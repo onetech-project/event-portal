@@ -215,6 +215,12 @@ bottom of the document. That is now forbidden by the same requirement numbers.
       driving a second API instance; nothing protects the other files.
       **This needs a decision, not a patch** — raising the e2e rig's booking burst reverses a
       recorded design choice, and pacing or retrying in the helpers would mask real refusals.
+      **Observation 2026-08-26 (Phase R4, R408):** the full suite passed in DEFAULT mode on that
+      run — 92 passed, 2 skipped, no 429. R4 neither touched throttling nor changed the number of
+      `POST /ticket/book` calls, so this is not a fix and must not be recorded as one. The likely
+      cause is incidental: R4 added three non-booking scenarios, and the extra elapsed time lets
+      the 0.33/s bucket refill between bookings. That the defect is this sensitive to unrelated
+      timing is itself evidence for the "needs a decision" verdict above — it will come back.
 - [X] R216 Downstream artifacts, done 2026-08-21 by `/speckit-clarify` and `/speckit-plan`:
       `spec.md` (Session 2026-08-21 + FR-014a/c/d/f, FR-043c, FR-044, FR-045, **FR-045a new**, FR-046,
       FR-047, FR-048, FR-051, US5, SC-011, SC-013), `plan.md`, `research.md` D9/D10/D11,
@@ -225,6 +231,173 @@ bottom of the document. That is now forbidden by the same requirement numbers.
 auto-tick cannot override a deliberate untick. **Reached 2026-08-21** for everything R3 owns —
 R201–R214 done and verified. R215 is held open by R217, a pre-existing throttle-budget defect in the
 suite that Phase R3 surfaced but did not cause.
+
+---
+
+## Phase R4: A non-overflowing document no longer self-ticks (added 2026-08-26 — BLOCKING)
+
+Eighth clarification, and the **fifth reversal of an already-implemented decision**. Phase R3 kept
+FR-014d untouched: a document too short to scroll had its end "already reached", so the box ticked
+itself as the modal opened. That is now the reported defect — a guest shown a two-line Terms
+document arrives at a pre-agreed checkbox they never touched.
+
+**What replaces it** (spec Clarifications, Session 2026-08-26):
+
+- **FR-014d reversed.** A document that does not overflow its reading area MUST NOT auto-tick. The
+  guest ticks it themselves. Acceptance is never impossible — only never automatic.
+- **"Does not overflow" is measured against the SAME rounding tolerance as the bottom test.** One
+  number, both boundaries. Two independent thresholds is exactly how a document overflowing by three
+  pixels satisfies the bottom test while resting at the top — the same defect one size up.
+- **FR-047a, new.** Overflow is re-measured on every resize while the tick is pending, in **both**
+  directions and never latched: shrink into overflow arms the tick, grow out of overflow disarms it.
+- **FR-048a, new.** The shared journey helpers take the manual route. A scroll-then-fall-back helper
+  is forbidden — it cannot tell a working auto-tick from a deleted one.
+
+> ## The two things that decide whether this works
+>
+> **1. Guarding `evaluate()` alone fixes NOTHING.** The `IntersectionObserver` is the *primary*
+> mechanism (D9) and calls `fire()` directly, never `evaluate()`. For a short document the trailing
+> sentinel sits permanently inside the root's viewport, so the observer reports `isIntersecting` on
+> its first delivery and ticks the box exactly as today. The obvious reading of FR-014d — "delete
+> the `scrollHeight <= clientHeight` short-circuit" — ships a change that reviews cleanly and
+> measurably does nothing. The guard goes in **`fire()`**, the one choke point all four trigger
+> paths share ([research.md D22](./research.md)).
+>
+> **2. The helper rewiring and the guard are ATOMIC.** Neither works without the other, in either
+> order:
+>
+> | | helper scrolls (today) | helper ticks the checkbox |
+> |---|---|---|
+> | **guard absent (today)** | works | **breaks** — the box is already auto-ticked, so the click *unticks* it |
+> | **guard present** | **breaks** — no auto-tick, Agree never appears, 15s timeout | works |
+>
+> Only the diagonal works. R403 and R404 are ONE commit. **Do not run the suite between them** and
+> do not treat either as independently verifiable.
+
+**Blast radius, verified rather than assumed.** 28 call sites break without R403 — 27
+`agreeToTermsAndBook()` and one `agreeExpectingRefusal()` across `guest-purchase.spec.ts`,
+`admin-console.spec.ts` and `cache-refresh.spec.ts` — because `createSellableEvent` seeds
+`"<p>These are the UAT terms and conditions.</p>"`. What does **not** break: all 8 Vitest tests in
+`terms-viewer.test.tsx` (they drive `useTermsAgreement` directly, which this phase does not touch),
+all four scenarios in the `Agreeing to the terms` block, the terms-republished scenario, and every
+scenario in `free-registration.spec.ts` — all already seed `putLongTerms` / `longTermsHtml`.
+
+**No backend change. No migration. No `SCHEMA.md` change. `data-model.md` needs nothing** — this
+phase changes when one client-side callback fires.
+
+- [X] R401 [US5] Add the **short-document** scenario to the `Agreeing to the terms` block in
+      `e2e/specs/guest-purchase.spec.ts`: seed with `createSellableEvent` and **do not** call
+      `putLongTerms` — its default one-paragraph fixture is exactly the case under test. Open the
+      booking dialog, and assert `getByRole("checkbox")` is **not** checked and
+      `getByRole("button", { name: /^agree$/i })` has count 0. Then tick it and assert Agree turns
+      up. **Run it and confirm it FAILS** against the current dialog — it must, at
+      `expect(checkbox).not.toBeChecked()`, because the box ticks itself today. Red before green
+      (Principle VIII, bugfix rule). Do **not** press Agree: the scenario needs no booking, and
+      `POST /ticket/book` is the request R217 shows the suite has no budget for.
+- [X] R402 [P] [US5] Add the same assertion for **surface B** in
+      `e2e/specs/free-registration.spec.ts` — FR-014d says *either surface*. `createRegistrationEvent`
+      seeds `longTermsHtml`, so override it with
+      `putTerms(token, event.id, "<p>Short.</p>")` after creating. Open the modal through the form's
+      checkbox (FR-014a still holds — the click opens the document, it does not tick the box), then
+      assert the **modal's** checkbox is unchecked. Note the two-checkbox ambiguity the file already
+      documents at its `formAgreementCheckbox` helper: once the modal is open, `getByRole("checkbox")`
+      matches two elements. **Confirm it FAILS** first.
+- [X] R403 [US5] **ATOMIC WITH R404 — same commit, do not run the suite in between.** In
+      `e2e/support/journey.ts`, change `agreeToTermsAndBook()` and `agreeExpectingRefusal()` to tick
+      the checkbox instead of calling `readTermsToTheEnd()`: `await dialog.getByRole("checkbox").click()`
+      then press Agree. Manual is the only route a short document offers, so the helpers finally state
+      what they exercise (FR-048a). **Do not write a scroll-then-fall-back helper** — it cannot
+      distinguish a working auto-tick from a deleted one, which is the failure Principle VIII exists
+      to prevent. Leave `readTermsToTheEnd()` itself in place: three specs still call it directly, all
+      against long documents.
+- [X] R404 [US5] **ATOMIC WITH R403.** In `frontend/components/terms/terms-viewer.tsx`: hoist
+      `TOLERANCE` to module scope, and move the overflow test into `fire()`:
+
+      ```ts
+      const fire = useCallback(() => {
+        if (firedRef.current) return;
+        const el = scrollRef.current;
+        if (!el || el.scrollHeight <= el.clientHeight + TOLERANCE) return;
+        firedRef.current = true;
+        onReachedEnd();
+      }, [onReachedEnd]);
+      ```
+
+      Then delete the `if (el.scrollHeight <= el.clientHeight + TOLERANCE) { fire(); return; }`
+      short-circuit from `evaluate()` and its now-false comment. **Set `firedRef` AFTER the guard,
+      never before** — a refused attempt must not spend the once-per-opening latch, or a document that
+      only later becomes scrollable could never tick. Do not touch `useTermsAgreement`, the
+      render-phase reset, or the `firedRef` re-arm on close: FR-045a is unchanged and already correct.
+- [X] R405 [P] [US5] Correct the now-false comments left behind by R403/R404. In
+      `e2e/support/journey.ts`: the block inside `agreeToTermsAndBook` explaining that it "takes the
+      reading route deliberately", and the `readTermsToTheEnd` doc comment claiming it is "harmless on
+      a SHORT document — the end counts as reached the moment it is shown (FR-014d)", which is now the
+      exact opposite of the requirement. In `frontend/components/terms/terms-viewer.tsx`: the
+      `evaluate` doc comment and the "Content just rendered: a short document is already 'read'" note
+      in the observer effect.
+- [X] R406 [P] [US5] **Add NO Vitest test for the short-document rule**, and record why in
+      `frontend/components/terms/terms-viewer.test.tsx`'s header comment. happy-dom reports
+      `scrollHeight`/`clientHeight` as `0`, so the amended guard evaluates `0 > 0 + TOLERANCE` as
+      false and the tick never fires **for every document, short or long**. A test asserting the box
+      does not tick therefore passes without laying anything out — green, meaningless, and aimed
+      straight at the requirement it claims to protect. The existing 8 tests stay exactly as they are.
+      ([contracts/terms-gate.md §6](./contracts/terms-gate.md))
+- [X] R407 [US5] Add the **FR-047a resize** scenario to `e2e/specs/guest-purchase.spec.ts`, the only
+      coverage that requirement will have. Against a `putLongTerms` document with the dialog open and
+      unscrolled, call `page.setViewportSize()` to grow the reading area until the document fits
+      entirely and assert the box **stays unchecked** — the direction an implementation gets wrong,
+      and the original defect running backwards. Then against the short fixture, shrink the viewport
+      until it overflows, scroll to the end, and assert it **does** tick. Expect this one to need
+      fiddling with viewport sizes; if the reading area proves not to be viewport-proportional,
+      say so in the task rather than asserting something weaker.
+- [X] R408 [US5] Run all three tiers and confirm R401, R402 and R407 now pass and nothing regressed:
+      `cd backend && ./scripts/test.sh ./...`, `cd frontend && ./node_modules/.bin/vitest run`, then
+      `cd e2e && npm test`, then the cache-off and throttle-off matrix runs (T079, T080). Pay
+      particular attention to the 28 rewired call sites in `guest-purchase.spec.ts`,
+      `admin-console.spec.ts` and `cache-refresh.spec.ts`. **R217 is expected to still bite the
+      default-mode full-suite run** — it is a pre-existing throttle-budget defect this phase neither
+      causes nor fixes. Report it as such rather than attributing it to R4.
+- [X] R410 **Unforeseen, found during R408 — the Vitest tier was resting on the artefact.**
+      Fifteen tests across two files failed the moment the guard landed, and the plan had
+      predicted none would. They pressed Agree without ticking the box, which worked only because
+      happy-dom reports every element as zero-height: the OLD FR-014d read that as `0 <= 0` and
+      fired the automatic tick as the dialog opened. The guard inverts the artefact to
+      `0 > 0 + TOLERANCE` = false, so nothing ticks itself at that tier any more.
+      Fixed by ticking the box, which is what a guest does on a short document anyway (FR-045) and
+      needs no layout: `frontend/components/booking/terms-dialog.test.tsx` (11 — the `agree()`
+      helper, plus the untick/re-tick test whose opening assertion was "already ticked, by the
+      phantom auto-tick") and
+      `frontend/app/(public)/events/[slug]/register/[ticketId]/page.test.tsx` (4 — a new
+      `acceptTerms()` helper; note the two checkboxes, so the modal's is scoped with `within`).
+      **The tests got more honest, not merely different** — each now drives the control a guest
+      actually uses instead of a measurement happy-dom cannot make.
+- [X] R411 **Fixes a PRE-EXISTING `react-hooks/refs` eslint error, raised by the user 2026-08-26.**
+      `useTermsAgreement` wrote `touchedRef.current = false` during render, inside the
+      `open`-transition reset. Pre-existing (line 214 at HEAD), not introduced by R404 — the guard
+      only shifted its line number. **This deliberately deviates from R204/R207 ("keep the
+      render-phase reset verbatim")**, and the justification is that the instruction was written to
+      stop someone re-adding a gate or breaking the reset SEMANTICS, both of which are preserved
+      exactly here. Fixed by folding `agreed` and `touched` into ONE state object in
+      `frontend/components/terms/terms-viewer.tsx`: they always changed together, and `touched`
+      existed only to qualify `agreed`, so the ref was the wrong home for it and the render-phase
+      write was the symptom. `onReachedEnd` reads `touched` through the state updater, which keeps
+      its dependency array empty — load-bearing, because `fire` depends on its identity and the
+      IntersectionObserver effect depends on `fire`, so a changing identity would rebuild the
+      observer whenever the guest touched the box. Verified: eslint clean for this rule (one
+      unrelated pre-existing `react/display-name` remains), Vitest 509/509 including the FR-045a
+      latch tests, and `e2e/` 92 passed / 2 skipped with all 11 terms scenarios green.
+- [X] R409 Downstream artifacts, done 2026-08-26 by `/speckit-clarify` and `/speckit-plan`:
+      `spec.md` (Session 2026-08-26, FR-014d reversed, **FR-047a** and **FR-048a** new, US5 scenario 7
+      rewritten), `plan.md` (Amendment 2026-08-26), `research.md` (D9 and D11 revised, **D22** new),
+      `contracts/terms-gate.md` (§2.1, §4, §6, §7, §7.1), `quickstart.md`, and this file.
+      `data-model.md` needed nothing and was deliberately left alone.
+
+**Checkpoint**: a short document leaves the box clear on both surfaces, a long one still ticks itself
+at the end, resizing moves the tick in both directions, and the 28 rewired call sites are green.
+**Reached 2026-08-26.** R401, R402 and R407 were each confirmed RED first — R407 by temporarily
+removing the guard, which failed it at the grow-direction assertion. Go tier green; Vitest 509/509
+across 46 files (after R410); `e2e/` green in all three modes run: default 92 passed / 2 skipped,
+`E2E_CACHE_ENABLED=false` 81 / 13, `E2E_RATE_LIMIT_ENABLED=false` 89 / 5.
 
 ---
 
@@ -661,9 +834,9 @@ the admin order and attendee lists, distinguishably.
 
 ### Phase Dependencies
 
-- **Phases R / R2 / R3 (clarification reversals)**: each blocks everything in the areas it touches.
-  **R3 is the only one still open**, and it is the last work outstanding on this feature apart from
-  the human walkthrough (T074).
+- **Phases R / R2 / R3 / R4 (clarification reversals)**: each blocks everything in the areas it
+  touches. **R3 and R4 are open**, and with the human walkthrough (T074) they are the last work
+  outstanding on this feature.
 - **Phase 1 (Governance)**: no dependencies — **blocks everything**.
 - **Phase 2 (Foundational)**: depends on Phase 1 — **blocks all user stories**.
 - **Phase 3 (US1, P1)**: depends on Phase 2. The MVP.
@@ -672,8 +845,13 @@ the admin order and attendee lists, distinguishably.
 - **Phase 6 (US5, P2)**: depends on Phase 2 (T016 shared viewer). Independent of US1's backend.
 - **Phase 8 (Polish)**: depends on all desired stories.
 - **Phase R3**: depends on Phase 6 having landed (it edits what Phase 6 built) and on T054's
-  long-document fixture, which R201 and R213 both need. Nothing depends on R3 in turn — it is the
-  tail.
+  long-document fixture, which R201 and R213 both need.
+- **Phase R4**: depends on Phase R3 having landed — it guards the `fire()` that R207 deliberately
+  left alone, and it rewires the helpers R3 concluded needed no change. It does **not** depend on
+  R215/R217 closing: R217 is a pre-existing throttle-budget defect in the suite, unrelated to this
+  phase, and holding R4 for it would block a user-visible bugfix on an unrelated one.
+  **Internal order is not free**: R401/R402 first and confirmed red, then R403+R404 as a single
+  atomic commit, then R405–R407, then R408. Nothing depends on R4 in turn — it is the tail.
 
 ### Cross-story notes
 

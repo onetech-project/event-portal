@@ -70,6 +70,32 @@ function renderView(ui: ReactNode) {
   return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
 }
 
+/**
+ * Opens the Terms modal from the form's control, agrees inside it, and returns.
+ *
+ * The modal's checkbox MUST be ticked. It used not to be: under happy-dom every
+ * element reports zero height, so the old FR-014d ("a document that cannot
+ * scroll counts as already read") fired the automatic tick as the modal opened
+ * and Agree was simply there. That was a happy-dom artefact rather than a
+ * behaviour, and four tests here were resting on it.
+ *
+ * FR-014d was REVERSED on 2026-08-26 and the artefact inverted: the overflow
+ * precondition reads `0 > 0 + TOLERANCE` = false, so nothing ticks itself at
+ * this tier for any document. Ticking is what a guest does on a short document
+ * anyway (FR-045), so this is now honest as well as working.
+ *
+ * Note the two checkboxes. The FORM's control opens the document and never
+ * ticks (FR-014a, unchanged); the MODAL's is the agreement. Once the modal is
+ * open a bare `getByRole("checkbox")` matches both and throws, so the second
+ * click is scoped to the dialog.
+ */
+async function acceptTerms(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("checkbox"));
+  const dialog = await screen.findByRole("dialog");
+  await user.click(within(dialog).getByRole("checkbox"));
+  await user.click(await within(dialog).findByRole("button", { name: /^agree$/i }));
+}
+
 async function fillValidForm(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText(/full name/i), "Halo Registrant");
   await user.type(screen.getByLabelText(/email address/i), "halo@example.com");
@@ -131,8 +157,7 @@ describe("RegistrationView", () => {
     await fillValidForm(user);
     await waitFor(() => expect(submit).toBeDisabled());
 
-    await user.click(screen.getByRole("checkbox"));
-    await user.click(await screen.findByRole("button", { name: /^agree$/i }));
+    await acceptTerms(user);
 
     await waitFor(() => expect(submit).toBeEnabled());
   });
@@ -173,6 +198,11 @@ describe("RegistrationView", () => {
 
     expect(within(dialog).getByText(/i agree to terms & conditions/i)).toBeInTheDocument();
     expect(within(dialog).getByText(/^cancel$/i)).toBeInTheDocument();
+
+    // Agree is an aria-disabled <span> until the box is ticked, so it carries no
+    // button role yet. Tick first: the subject here is that the footer HAS the
+    // three controls, not when the third becomes actionable.
+    await user.click(within(dialog).getByRole("checkbox"));
     expect(await within(dialog).findByRole("button", { name: /^agree$/i })).toBeInTheDocument();
     // And the old bare Accept is gone, not merely joined by the rest.
     expect(within(dialog).queryByRole("button", { name: /^accept$/i })).toBeNull();
@@ -185,8 +215,7 @@ describe("RegistrationView", () => {
 
     await screen.findByRole("form", { name: /invitation registration/i });
     await fillValidForm(user);
-    await user.click(screen.getByRole("checkbox"));
-    await user.click(await screen.findByRole("button", { name: /^agree$/i }));
+    await acceptTerms(user);
     await user.click(screen.getByRole("button", { name: /confirm registration/i }));
 
     const review = await screen.findByRole("dialog");
@@ -216,8 +245,7 @@ describe("RegistrationView", () => {
 
     await screen.findByRole("form", { name: /invitation registration/i });
     await fillValidForm(user);
-    await user.click(screen.getByRole("checkbox"));
-    await user.click(await screen.findByRole("button", { name: /^agree$/i }));
+    await acceptTerms(user);
     await user.click(screen.getByRole("button", { name: /confirm registration/i }));
     await user.click(await screen.findByRole("button", { name: /confirm & submit/i }));
 

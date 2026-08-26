@@ -179,12 +179,18 @@ export class GuestJourney {
     const dialog = this.page.getByRole("dialog");
     await expect(dialog).toBeVisible();
 
-    // Spec 022 FR-045: reaching the end of the document ticks the agreement box
-    // on the guest's behalf, which is what turns Agree up. This helper takes the
-    // reading route deliberately; the guest may equally tick the box themselves
-    // without scrolling (clarified 2026-08-21), which guest-purchase.spec.ts
-    // asserts separately — the two must not be wired to one condition.
-    await this.readTermsToTheEnd();
+    // Spec 022 FR-048a (2026-08-26): this helper takes the MANUAL route.
+    //
+    // Most fixtures seed a one-paragraph document, and since FR-014d was reversed
+    // such a document does not overflow its reading area and never ticks itself —
+    // manual is the only route it offers. Scrolling here would wait on an Agree
+    // button that never appears and time out.
+    //
+    // Deliberately NOT scroll-then-fall-back: a helper that tries both cannot tell
+    // a working automatic tick from a deleted one, which is the failure Principle
+    // VIII exists to prevent. The scroll route is asserted separately and against
+    // a genuinely long document, in guest-purchase.spec.ts.
+    await dialog.getByRole("checkbox").click();
     await dialog.getByRole("button", { name: /^agree$/i }).click();
 
     // Booking + agreement are two calls; the dialog closes and the app lands on
@@ -213,7 +219,8 @@ export class GuestJourney {
     const dialog = this.page.getByRole("dialog");
     await expect(dialog).toBeVisible();
 
-    await this.readTermsToTheEnd();
+    // The manual route, for the same reason as agreeToTermsAndBook (FR-048a).
+    await dialog.getByRole("checkbox").click();
     await dialog.getByRole("button", { name: /^agree$/i }).click();
   }
 
@@ -225,12 +232,15 @@ export class GuestJourney {
    * assertions: this one is "the guest read it", and pressing keys is what the
    * keyboard-only scenario tests deliberately and separately.
    *
-   * Harmless on a SHORT document — the end counts as reached the moment it is
-   * shown (FR-014d), so the box is already ticked, this scrolls nothing and
-   * returns. That is what lets every existing purchase scenario keep its short
-   * fixture unchanged. It is also exactly why a scenario that means to test the
-   * automatic tick must seed `longTermsHtml()`: against the short fixture this
-   * helper would pass even if the automatic tick were deleted.
+   * REQUIRES a document long enough to overflow its reading area. Since FR-014d
+   * was reversed (2026-08-26) a short document never ticks the box at all, so
+   * against one this helper scrolls nothing, waits on an Agree button that never
+   * appears, and times out after 15 seconds. Every caller seeds `longTermsHtml()`
+   * or `putLongTerms()`; that is a precondition, not a coincidence.
+   *
+   * The shared journey helpers no longer call this — they tick the checkbox
+   * (FR-048a). It survives for the scenarios whose actual subject is the scroll
+   * route.
    */
   async readTermsToTheEnd(): Promise<void> {
     const dialog = this.page.getByRole("dialog");

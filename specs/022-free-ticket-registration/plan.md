@@ -279,3 +279,140 @@ feature that looks finished and is not:
 
 *No third violation is claimed.* The transaction rules, domain isolation, cache rules and throttling
 rules are all satisfied by composition rather than exception — see the Constitution Check table.
+
+---
+
+## Amendment 2026-08-26 — a non-overflowing document no longer ticks its own box
+
+**Spec**: [spec.md § Clarifications → Session 2026-08-26](./spec.md) · **Requirements**: FR-014d
+(reversed), FR-047a (new), FR-048a (new) · **Branch in use**: `fix/tnc`
+
+### What changed and why
+
+FR-014d used to say that a document too short to scroll had its end "already reached", so the
+agreement box ticked itself as the modal opened. That is now the reported defect: a guest who has
+been shown a two-line Terms document arrives at a pre-agreed checkbox they never touched. The
+amendment reverses it — **the automatic tick is a reward for reaching the bottom of something that
+actually has a bottom, and nothing else.** A document that fits its reading area is manual-only.
+
+This is a bugfix in a Principle VIII covered flow (the guest purchase journey's terms dialog), so
+the constitution's third acceptance-gate bullet applies in full: **the new scenario MUST be seen
+red against the unfixed code before the fix lands.**
+
+### The one finding that decides whether this works
+
+> **Guarding `evaluate()` alone fixes nothing.** The `IntersectionObserver` is the *primary*
+> mechanism (D9), and it does not consult `evaluate()` — its callback calls `fire()` directly.
+> For a short document the trailing sentinel sits permanently inside the root's viewport, so the
+> observer reports `isIntersecting` on its very first delivery and ticks the box exactly as
+> before. An implementer who reads FR-014d, deletes the `scrollHeight <= clientHeight`
+> short-circuit in `evaluate()`, and stops there will ship a change that measurably does nothing.
+
+The fix is therefore to put the overflow precondition **inside `fire()`**, which is the single
+choke point all four trigger paths pass through — mount-time `evaluate()`, the `onScroll` handler,
+the `IntersectionObserver` callback, and the `ResizeObserver` callback:
+
+```ts
+const TOLERANCE = 4; // hoisted to module scope: FR-014d requires ONE number, shared with evaluate()
+
+const fire = useCallback(() => {
+  if (firedRef.current) return;
+  const el = scrollRef.current;
+  // FR-014d (amended): a document that does not overflow its reading area is
+  // manual-only. Re-measured on every call, never latched — which is FR-047a in
+  // both directions, for free.
+  if (!el || el.scrollHeight <= el.clientHeight + TOLERANCE) return;
+  firedRef.current = true;
+  onReachedEnd();
+}, [onReachedEnd]);
+```
+
+Two properties fall out of putting it here rather than at each call site, and both are required:
+
+- **FR-047a, both directions, at no cost.** The predicate is recomputed on every attempt, so a
+  reading area that shrinks into overflow arms the tick and one that grows out of overflow disarms
+  it. Nothing latches the *armed* state, which is what stops the keyboard-raised-then-lowered case
+  from ticking on the way back down.
+- **FR-014d's "one number".** `TOLERANCE` now governs both the overflow test and the
+  bottom-of-document test. Two independently-written thresholds are exactly how a document that
+  overflows by three pixels ends up satisfying the bottom test while resting at the top — the
+  reported defect, one size up.
+
+`firedRef` is deliberately set **after** the guard, not before: a refused attempt must not spend
+the once-per-opening latch, or a document that later becomes scrollable could never tick.
+
+### Blast radius
+
+| File | Change |
+|---|---|
+| [terms-viewer.tsx](../../frontend/components/terms/terms-viewer.tsx) | The `fire()` guard above; hoist `TOLERANCE`; drop the `evaluate()` short-circuit and its comment. **~10 lines.** |
+| [journey.ts](../../e2e/support/journey.ts) | `agreeToTermsAndBook()` and `agreeExpectingRefusal()` tick the checkbox instead of calling `readTermsToTheEnd()`; correct both stale comments. |
+| [guest-purchase.spec.ts](../../e2e/specs/guest-purchase.spec.ts) | One new scenario in the existing `Agreeing to the terms` block: a **short** document leaves the box clear. |
+| [free-registration.spec.ts](../../e2e/specs/free-registration.spec.ts) | The same assertion on surface B, since FR-014d says *either surface*. |
+| [contracts/terms-gate.md](./contracts/terms-gate.md) | §2.1, §4, §6, §7, §7.1 — see that file's own 2026-08-26 note. |
+
+**Nothing else moves.** No backend change, no migration, no `SCHEMA.md` change, no DTO, no cache
+key, no new endpoint. `data-model.md` is untouched and correct as written: this amendment changes
+when one client-side callback fires, and no entity, column, or relationship is involved.
+
+### What does *not* break, verified rather than assumed
+
+- **All 8 Vitest tests in [terms-viewer.test.tsx](../../frontend/components/terms/terms-viewer.test.tsx) keep
+  passing.** They exercise `useTermsAgreement` only, driving `onReachedEnd` as a direct input. This
+  amendment changes *when the viewer calls it*, not what the hook does with it — the split D10
+  chose is what makes that true.
+
+  > **CORRECTED 2026-08-26, after implementation.** That sentence was right about *that file* and
+  > this plan then generalised it to the Vitest tier, which was never checked and was wrong.
+  > **Fifteen tests across two other files failed the moment the guard landed** — 11 in
+  > `components/booking/terms-dialog.test.tsx` and 4 in the registration page's `page.test.tsx`.
+  > They pressed Agree without ticking the box, which worked only because happy-dom reports every
+  > element as zero-height: the OLD FR-014d read that as `0 <= 0` and fired the automatic tick as
+  > the dialog opened. The guard inverts the artefact, so nothing ticks itself at that tier now.
+  > Fixed by ticking the box — what a guest does on a short document anyway (FR-045), and no layout
+  > required. See task R410. The lesson worth keeping: D10 warned that a test resting on this
+  > artefact would pass while verifying nothing, and the warning was aimed at tests not yet
+  > written. Fifteen already existed.
+- **All four scenarios in the `Agreeing to the terms` block already seed `putLongTerms`**, as does
+  the terms-republished scenario and the whole of `free-registration.spec.ts`. Every existing
+  deliberate terms scenario survives untouched.
+- **The three direct `readTermsToTheEnd()` calls in specs are all against long documents.** Only
+  the two shared journey helpers need rewiring.
+
+What *does* break without the helper change: **28 call sites** — 27 `agreeToTermsAndBook()` and one
+`agreeExpectingRefusal()` across `guest-purchase.spec.ts`, `admin-console.spec.ts` and
+`cache-refresh.spec.ts` — because `createSellableEvent` seeds
+`"<p>These are the UAT terms and conditions.</p>"` ([api.ts:122](../../e2e/support/api.ts#L122)),
+which is far shorter than the reading area. `readTermsToTheEnd()` waits on the Agree **button**
+becoming visible, and Agree is an `aria-disabled` `<span>` until agreed, so it never appears and
+each of those scenarios burns its full 15-second timeout before failing.
+
+### Constitution Check — delta only
+
+| Principle | Verdict | Evidence |
+|---|---|---|
+| **VIII. E2E Acceptance Coverage** | ⚠️ **WORK REQUIRED** | Bugfix in a covered flow. The short-document scenario MUST be confirmed **red** against unfixed code — under today's build it fails at `expect(checkbox).not.toBeChecked()`, which is precisely the defect. Both cache modes and both throttling modes still apply. |
+| **I–VII, IX** | PASS, unaffected | No backend, domain, DTO, transaction, gateway, cache or throttle surface is touched. The change is one guard in one React component. |
+
+No new Complexity Tracking entry. The two deviations recorded for this feature are untouched —
+this amendment neither relies on them nor widens them.
+
+### Sequencing note for `/speckit-tasks`
+
+Order is not free here, and it is tighter than "tests first".
+
+**The helper rewiring and the guard are ATOMIC — neither works without the other**, in either
+order. Sequencing them as two independently-verifiable steps is the mistake this note exists to
+prevent:
+
+| | helper scrolls (today) | helper ticks the checkbox |
+|---|---|---|
+| **guard absent (today)** | ✅ works — short doc auto-ticks | ❌ the box is *already* auto-ticked, so the click **unticks** it and Agree vanishes |
+| **guard present** | ❌ no auto-tick, Agree never appears, 15s timeout | ✅ works |
+
+Only the diagonal works. Land `journey.ts` and `terms-viewer.tsx` in one commit and do not run the
+suite between them.
+
+Separately, the red-first scenario Principle VIII requires is the **new short-document** one, and
+it must be authored and observed failing *before* the guard. It does not touch the helpers, so it
+is genuinely independent of the interlock above — which is why it can, and must, come first.

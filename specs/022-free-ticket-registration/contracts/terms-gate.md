@@ -19,6 +19,16 @@ one of them.
 > Nothing about the *document* changed: it is still presented, still extracted into one shared
 > component, still reachable by keyboard and assistive technology.
 
+> ## What changed on 2026-08-26, in one paragraph
+>
+> **The automatic tick now requires a document that actually overflows its reading area.** A
+> document short enough to be shown whole no longer counts as "read by being shown": its box stays
+> clear and the guest ticks it themselves (FR-014d, reversed). Overflow is re-measured on every
+> attempt, in both directions and never latched, so a reading area that shrinks into overflow arms
+> the tick and one that grows out of it disarms the tick back to manual-only (FR-047a). The
+> checkbox, the layout, the shared extraction, `useTermsAgreement` and everything about FR-045a are
+> **unchanged**. The one thing that moved is the precondition on `fire()`.
+
 ## 1. The extraction boundary
 
 `frontend/components/booking/terms-dialog.tsx` mixed three separable things. Only the first two are
@@ -52,11 +62,37 @@ fact authorises. That separation is exactly why the reversal costs nothing here:
 
 ### 2.1 The end-of-document condition
 
-Satisfied when **any** of these is true:
+**Precondition, amended 2026-08-26 — the document MUST overflow its reading area:**
+
+```
+scrollHeight > clientHeight + TOLERANCE
+```
+
+Below that margin there is no end to reach, and the box stays clear for the guest to tick
+themselves (FR-014d). This condition was formerly listed as *satisfying* the end rather than
+gating it — it is now the exact inverse, and a reader who knows the old contract will read the new
+code as a regression unless they read this line.
+
+With that precondition met, the end is reached when **either** of these is true:
 
 1. `scrollTop + clientHeight >= scrollHeight - TOLERANCE`
-2. The content cannot scroll at all: `scrollHeight <= clientHeight` (FR-014d)
-3. A sentinel element placed after the last content node has intersected the viewport
+2. A sentinel element placed after the last content node has intersected the viewport
+
+**The precondition belongs inside `fire()`, not at each call site.** This is the single most
+important sentence in this revision. `fire()` is the one choke point all four trigger paths pass
+through — the mount-time `evaluate()`, the `onScroll` handler, the `IntersectionObserver` callback
+and the `ResizeObserver` callback. Guarding only `evaluate()` fixes **nothing**, because the
+observer is the primary mechanism and calls `fire()` directly: for a short document the trailing
+sentinel sits permanently inside the root's viewport, so the observer reports `isIntersecting` on
+its first delivery and ticks the box exactly as before. Putting the guard in `fire()` also delivers
+FR-047a for free — the predicate is recomputed on every attempt, so nothing latches the *armed*
+state in either direction. Set `firedRef` **after** the guard, never before: a refused attempt must
+not spend the once-per-opening latch, or a document that later becomes scrollable could never tick.
+
+**One `TOLERANCE`, shared.** The same constant MUST govern the overflow precondition and the
+bottom-of-document test (FR-014d). Two independently-chosen thresholds are precisely how a document
+overflowing by three pixels ends up satisfying the bottom test while resting at the top — the
+reported defect in a larger size. Hoist it to module scope so both readings cannot drift.
 
 **`TOLERANCE` must be non-zero.** Exact equality is the wrong test: fractional device pixel ratios,
 browser zoom and sub-pixel layout routinely leave `scrollTop + clientHeight` a fraction short of
@@ -142,9 +178,12 @@ labels.
 
 | State | Checkbox | Agree |
 |---|---|---|
-| Open, end not reached | unchecked, **clickable** | unavailable |
+| Open, document overflows, end not reached | unchecked, **clickable** | unavailable |
+| Open, document does **not** overflow | **unchecked — no auto-tick** (FR-014d, amended 2026-08-26) | unavailable until ticked |
 | Guest ticks it themselves | checked | **turns up**, no scrolling required |
-| End reached, box untouched | **auto-ticks** | turns up |
+| End reached on an overflowing document, box untouched | **auto-ticks** | turns up |
+| Reading area shrinks until it overflows, then end reached | **auto-ticks** (FR-047a) | turns up |
+| Reading area grows until the document fits, end never reached | **stays unchecked** (FR-047a) | stays unavailable |
 | End reached, box already unticked by the guest | **stays unticked** (FR-045a) | stays unavailable |
 | Guest unticks after either route | unchecked | unavailable again |
 | Reopened | unchecked again | unavailable again |
@@ -189,9 +228,26 @@ modal footer:  [ Agree ]   ← available as soon as the modal's own checkbox is 
 >   finds them — but every method is an empty `// TODO: Not implemented` stub. The callback never
 >   fires and never throws.
 >
-> The consequence is a test that fails silently upward: condition 2 evaluates `0 <= 0` as true, the
-> auto-tick reports itself satisfied on a document that was never laid out, and the assertion passes
-> while verifying a happy-dom artefact.
+> The consequence is a test that fails silently upward. Before 2026-08-26 the old condition 2
+> evaluated `0 <= 0` as true, so the auto-tick reported itself satisfied on a document that was
+> never laid out and a positive assertion passed while verifying a happy-dom artefact.
+>
+> **The trap inverted on 2026-08-26 rather than closing.** The overflow precondition now evaluates
+> `0 > 0 + TOLERANCE` as **false**, so the tick never fires at this tier. A test asserting the box
+> *does* tick now fails loudly, which is fine. But a test asserting the box **does not** tick —
+> exactly the assertion the amended FR-014d invites someone to write — passes on every document,
+> short or long, because nothing was ever laid out. It would be green, meaningless, and pointed
+> straight at the requirement it claims to protect. Assert the short-document rule in Playwright,
+> where a real browser measures a real reading area, and nowhere else.
+>
+> **This was not hypothetical.** When the guard landed, 15 existing Vitest tests failed at once —
+> 11 in `components/booking/terms-dialog.test.tsx` and 4 in the registration page's
+> `page.test.tsx`. All of them pressed Agree without ticking the box, which only ever worked
+> because the pre-2026-08-26 artefact ticked it for them. They were rewired to tick the box, which
+> needs no layout and is what a guest does on a short document anyway. Two files did NOT fail:
+> `terms-viewer.test.tsx`, which drives `useTermsAgreement` directly, and
+> `terms-dialog-shell.test.tsx`, which drives `agreed` as a prop — both by deliberate design, and
+> that design is the reason the blast radius was 15 tests rather than the whole tier.
 
 Split accordingly — and note that the revision moves work *down* a tier, which is the one place this
 change makes verification easier rather than harder:
@@ -199,7 +255,7 @@ change makes verification easier rather than harder:
 | Tier | Covers |
 |---|---|
 | **Vitest** | The whole manual route, which needs no layout at all: ticking the checkbox makes Agree available, unticking makes it unavailable, and no copy tells the guest to read first. Plus everything around the auto-tick with `onReachedEnd` driven directly as an input — that it ticks the box, that it fires at most once, that a fired-then-unticked box is not re-ticked, that closing resets. Do **not** assert on scroll metrics or observer callbacks. |
-| **Playwright** (`e2e/`) | The auto-tick itself, in a real browser with real layout, against a **long** document — the only tier where scrolling means anything. FR-048 additionally requires the manual route asserted here, without scrolling, so the two are known not to have been wired to the same condition. |
+| **Playwright** (`e2e/`) | The auto-tick itself, in a real browser with real layout, against a **long** document — the only tier where scrolling means anything. FR-048 additionally requires the manual route asserted here, without scrolling, so the two are known not to have been wired to the same condition. **And, from 2026-08-26, a SHORT document asserted to leave the box clear** — the amended FR-014d has no other coverage anywhere, and per Principle VIII that scenario MUST be seen red against the unfixed code before the guard lands. |
 
 ## 7. Implementation traps in the existing dialog
 
@@ -230,31 +286,59 @@ implementation.
    expect null; a naive `toBeDisabled()` fails as an error, not an assertion. This is unchanged, and
    it is now asserted from two directions instead of one.
 
-5. **The agreement state must live inside the existing reset.** `TermsDialog` resets its state only
+5. **The `IntersectionObserver` needs the overflow guard too — and it is the one that bites.**
+   The observer is the PRIMARY mechanism (§2.1) and its callback calls `fire()` directly, never
+   `evaluate()`. For a non-overflowing document the trailing sentinel is permanently inside the
+   root's viewport, so the observer fires on its first delivery. Deleting the `evaluate()`
+   short-circuit and stopping there produces a change that passes review, reads correctly, and
+   measurably does nothing. Guarding inside `fire()` closes this by construction — which is the
+   whole reason §2.1 insists on that placement rather than leaving it to each call site.
+
+6. **The agreement state must live inside the existing reset.** `TermsDialog` resets its state only
    when the dialog closes through its **own** `handleOpenChange` — a parent flipping the controlled
    `open` prop skips it entirely, which the component's doc comment calls out explicitly. State added
    outside that reset carries a stale acceptance into the next opening. `useTermsAgreement` keeps the
    render-phase reset that already handles this; the trap is adding a second piece of state beside it.
 
-### 7.1 The e2e helpers: no change required, and that is the finding
+### 7.1 The e2e helpers DO need changing (reversed 2026-08-26)
 
-`e2e/support/journey.ts` drives ~14 call sites through two helpers:
+*(This section said "no change required, and that is the finding" until 2026-08-26. It was true
+only while a short document ticked its own box. It is now the opposite, and it is the largest
+single piece of work in the amendment.)*
 
-- `agreeToTermsAndBook()` — line 149, calls `readTermsToTheEnd()` then presses Agree
-- `agreeExpectingRefusal()` — line 182, the same
+`e2e/support/journey.ts` drives the suite through two helpers:
 
-Both scroll to the end and then press Agree. **Scrolling still ticks the box, so both keep working
-against the revised behaviour unchanged.** The comment inside `agreeToTermsAndBook` that explains
-why it does not click the checkbox is now wrong and must be corrected, but the code is not.
+- `agreeToTermsAndBook()` — calls `readTermsToTheEnd()` then presses Agree — **27 call sites**
+- `agreeExpectingRefusal()` — the same — **1 call site**
 
-What FR-048 adds is a **second** route that nothing currently exercises: tick the checkbox without
-scrolling, and assert Agree turns up anyway. Without it the suite cannot tell the difference between
-"Agree follows the checkbox" and "Agree follows the scroll position, and the helper happens to
-scroll" — which is the whole of this change.
+Spread across `guest-purchase.spec.ts`, `admin-console.spec.ts` and `cache-refresh.spec.ts`.
 
-> **The trap that survives the revision.** Existing fixtures author
-> `putTerms(token, event.id, "<p>terms</p>")` — far shorter than the reading area, so condition 2
-> ticks the box the instant the modal opens and **every existing scenario stays green without
-> exercising either route**. That is "green because nobody looked" (Principle VIII). The auto-tick
-> scenario must author a genuinely long document and assert the unticked→ticked transition; the
-> manual scenario must assert it while still scrolled to the top.
+**All 28 break under the amended FR-014d, and they fail slowly.** `createSellableEvent` seeds
+`"<p>These are the UAT terms and conditions.</p>"` ([api.ts:122](../../../e2e/support/api.ts#L122)),
+far shorter than the reading area, so the box no longer ticks itself. `readTermsToTheEnd()` scrolls
+nothing and then waits on the Agree **button** becoming visible — and Agree is an `aria-disabled`
+`<span>` until agreed, so it never appears and each scenario burns its full 15-second timeout.
+
+**Both helpers MUST tick the checkbox instead of scrolling** (FR-048a). Manual is the only route a
+short document offers, so the helper finally states what it actually exercises. A helper that
+scrolls and then *falls back* to ticking MUST NOT be used: it cannot tell a working automatic tick
+from a deleted one, which is the failure Principle VIII exists to prevent. Both helpers' comments
+about taking "the reading route deliberately" become false and must be corrected with the code.
+
+**What must NOT change**, verified rather than assumed:
+
+- The four scenarios in `guest-purchase.spec.ts`'s `Agreeing to the terms` block, the
+  terms-republished scenario, and the whole of `free-registration.spec.ts` already seed
+  `putLongTerms` / `longTermsHtml`. They keep exercising the scroll route untouched.
+- All three direct `readTermsToTheEnd()` calls inside specs are against long documents.
+- Every Vitest test in `terms-viewer.test.tsx` drives `useTermsAgreement` directly and is
+  unaffected — this amendment changes when the viewer *calls* `onReachedEnd`, not what the hook
+  does with it.
+
+> **The fixture trap, inverted.** It used to be that short fixtures stayed green without exercising
+> either route. Now short fixtures go **red**, which is louder and safer — but the amended FR-014d
+> still has no coverage of its own unless a scenario deliberately authors a short document and
+> asserts the box stays clear. Per Principle VIII's bugfix rule that scenario MUST be confirmed red
+> against the unfixed code first: today it fails at `expect(checkbox).not.toBeChecked()`, which is
+> exactly the defect being reported. FR-014d says *either surface*, so `free-registration.spec.ts`
+> needs the same assertion on surface B.

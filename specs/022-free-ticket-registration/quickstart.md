@@ -102,6 +102,26 @@ whole risk is that they get wired to the same condition and only one is really t
 3. Cancel, reopen, and this time scroll to the end → the checkbox ticks itself and `Agree` turns up.
 4. Both routes must work. If only one does, they are wired to the same condition.
 
+**The short document (added 2026-08-26) — the defect this amendment fixes.** Author a *deliberately
+short* Terms document through the admin console: one paragraph, comfortably shorter than the
+reading area. Then, on **both** surfaces:
+
+1. Open the modal. The document is fully visible with nothing to scroll.
+2. **The checkbox MUST be unchecked and `Agree` MUST be unavailable** (FR-014d, amended). Against
+   the unfixed build the box is already ticked the instant the modal opens — that is the bug, and
+   seeing it once by hand is worth more than reading about it.
+3. Tick the box yourself → `Agree` turns up. Acceptance is never impossible here; it is only
+   never automatic.
+4. **Resize, both directions** (FR-047a). Narrow the window until the short document wraps into
+   overflow, then scroll to its end → it **ticks itself**. Reopen, and this time widen the window
+   until an overflowing document fits entirely → the box **stays unchecked**. The second half is
+   the one an implementation gets wrong: a tick that appears when the document stops overflowing is
+   the original defect running backwards.
+5. **The observer check.** With the short document still open and untouched, wait several seconds.
+   If the box ticks itself at any point without you scrolling, the overflow guard was added to
+   `evaluate()` but not to `fire()`, and the `IntersectionObserver` is still firing on the
+   permanently-visible sentinel — see [research.md D22](./research.md).
+
 ### 5. Register (User Story 1)
 
 Fill the form. Confirm each rule refuses, and that a submission with several bad fields reports **all
@@ -182,9 +202,21 @@ New spec file `e2e/specs/free-registration.spec.ts`:
 
 Changed: `guest-purchase.spec.ts` (both terms scenarios + long-document fixture),
 `admin-console.spec.ts` and `cache-refresh.spec.ts` (new field, new exclusion).
-**Not changed: `e2e/support/journey.ts`.** Its two helpers scroll to the end and press Agree, which
-still works — only the now-false comment inside `agreeToTermsAndBook` needs correcting. See
-[research.md D11](./research.md).
+
+> **Reversed 2026-08-26 — `e2e/support/journey.ts` IS changed.** This section previously read
+> "Not changed", on the ground that its two helpers scroll to the end and press Agree, which still
+> worked. Under the amended FR-014d it does not: `createSellableEvent` seeds a one-paragraph
+> document, so the box no longer ticks itself, `readTermsToTheEnd()` waits on an Agree button that
+> never appears, and **28 call sites** time out. Both `agreeToTermsAndBook()` and
+> `agreeExpectingRefusal()` must tick the checkbox instead (FR-048a), and both their comments must
+> be corrected with the code. See [research.md D11](./research.md) and
+> [contracts/terms-gate.md §7.1](./contracts/terms-gate.md).
+
+Added 2026-08-26 — **the amended FR-014d's only coverage**, one scenario per surface:
+
+12. A **short** document leaves the box unchecked and `Agree` unavailable, on the booking dialog
+    and on the registration form. Per Principle VIII's bugfix rule this MUST be confirmed **red**
+    against the unfixed code first — today it fails at `expect(checkbox).not.toBeChecked()`.
 
 ## Done when
 
@@ -194,3 +226,8 @@ still works — only the now-false comment inside `agreeToTermsAndBook` needs co
 - [ ] `SCHEMA.md` changed in the same commit as the migration
 - [ ] Both agreement routes were verified against a long document — not a `<p>terms</p>` fixture
 - [ ] The manual-tick scenario was seen **failing** against the current dialog before the change
+- [ ] The **short-document** scenario was seen failing before the guard landed, on both surfaces
+- [ ] A short document was opened by hand and left alone, and the box never ticked itself — the
+      `IntersectionObserver` path is guarded, not just `evaluate()`
+- [ ] Both resize directions verified: shrink-into-overflow arms the tick, grow-out-of-overflow
+      does not fire it

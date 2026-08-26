@@ -129,16 +129,28 @@ function apiError(status: number, code: number, message: string) {
 }
 
 /**
- * Opens the dialog and presses Agree.
+ * Opens the dialog, ticks the agreement box, and presses Agree.
  *
- * It does not tick the box, and does not need to: under happy-dom every element
- * reports zero height, so the end of the document counts as reached the moment
- * the terms render (FR-014d) and the automatic tick has already fired. That is a
- * happy-dom artefact, not a behaviour — see the note below.
+ * It MUST tick the box. It used not to, and did not need to: under happy-dom
+ * every element reports zero height, so the old FR-014d — "a document that
+ * cannot scroll counts as already read" — fired the automatic tick the instant
+ * the terms rendered. That was always a happy-dom artefact rather than a
+ * behaviour, and these tests were quietly resting on it.
+ *
+ * FR-014d was REVERSED on 2026-08-26, and the artefact now points the other way:
+ * the overflow precondition evaluates `0 > 0 + TOLERANCE` as false, so the
+ * automatic tick never fires at this tier for ANY document, short or long. The
+ * eleven tests using this helper failed the moment the guard landed — which is
+ * the artefact finally being paid for rather than a regression.
+ *
+ * Ticking the box is what a guest does on a short document anyway (FR-045), so
+ * the helper is now honest as well as working: no layout is involved and nothing
+ * here depends on a measurement happy-dom cannot make.
  */
 async function agree(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: /buy ticket/i }));
   await screen.findByText(/all ticket sales are final/i);
+  await user.click(screen.getByRole("checkbox"));
   await user.click(screen.getByRole("button", { name: /^agree$/i }));
 }
 
@@ -165,12 +177,22 @@ describe("TermsDialog", () => {
 
   // WHAT THIS TIER CANNOT TEST, stated so nobody adds a test that only appears
   // to cover it. Under happy-dom scrollHeight and clientHeight are getter-only
-  // zeroes and IntersectionObserver is an inert stub, so the end of the document
-  // reads as reached the instant the terms render: `0 <= 0` means "this document
-  // does not scroll, so it has been read" (FR-014d). A test asserting "Agree is
-  // withheld before scrolling" would be asserting a happy-dom artefact. The
-  // automatic tick is proved in e2e/specs/guest-purchase.spec.ts against a real
-  // browser and a deliberately LONG document.
+  // zeroes and IntersectionObserver is an inert stub, so NOTHING about overflow
+  // can be measured here.
+  //
+  // Before 2026-08-26 that read as `0 <= 0` — "this document does not scroll, so
+  // it has been read" — and the tick fired for every document. Since FR-014d was
+  // reversed it reads as `0 > 0 + TOLERANCE` = false, and the tick fires for NO
+  // document. The artefact did not go away; it changed sign.
+  //
+  // So the trap changed shape too, and the new one is worse. A test asserting
+  // "Agree is withheld before scrolling" used to be the tempting wrong test.
+  // Today the tempting wrong test is "a short document does not tick the box" —
+  // the amended FR-014d stated almost verbatim — which passes here for EVERY
+  // document, having laid out nothing and proved nothing. Do not write it.
+  // Both directions are proved in e2e/, against a real browser: the automatic
+  // tick against a deliberately LONG document, and the short-document rule
+  // against a deliberately short one (R401, R402).
   //
   // What IS testable here is the manual route, which needs no layout: the
   // checkbox is a CONTROL (FR-045, clarified 2026-08-21). It briefly was not —
@@ -184,16 +206,26 @@ describe("TermsDialog", () => {
     await userEvent.click(screen.getByRole("button", { name: /buy ticket/i }));
     await screen.findByText(/all ticket sales are final/i);
 
-    // Already ticked, by the phantom auto-tick described above.
+    // Starts CLEAR. This assertion used to read "already ticked, by the phantom
+    // auto-tick" — the happy-dom artefact the note above describes. Since the
+    // overflow guard landed (FR-014d, reversed) no automatic tick fires at this
+    // tier at all, so the dialog opens in the state a guest actually meets on a
+    // short document. The test got more honest, not merely different.
     const box = screen.getByRole("checkbox");
-    expect(box.getAttribute("aria-checked")).toBe("true");
+    expect(box.getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByRole("button", { name: /^agree$/i })).toBeNull();
 
-    // Withdrawing is the guest's, and takes Agree away with it.
+    // Agreeing is the guest's, and brings Agree with it — no scrolling involved.
+    await userEvent.click(box);
+    expect(box.getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByRole("button", { name: /^agree$/i })).not.toBeNull();
+
+    // Withdrawing is equally theirs, and takes Agree away again.
     await userEvent.click(box);
     expect(box.getAttribute("aria-checked")).toBe("false");
     expect(screen.queryByRole("button", { name: /^agree$/i })).toBeNull();
 
-    // And they can put it back, without touching the document.
+    // And they can put it back, without ever touching the document.
     await userEvent.click(box);
     expect(box.getAttribute("aria-checked")).toBe("true");
     expect(screen.queryByRole("button", { name: /^agree$/i })).not.toBeNull();
@@ -205,6 +237,8 @@ describe("TermsDialog", () => {
     await userEvent.click(screen.getByRole("button", { name: /buy ticket/i }));
     await screen.findByText(/all ticket sales are final/i);
 
+    // Tick first: nothing ticks the box for us any more (FR-014d, reversed).
+    await userEvent.click(screen.getByRole("checkbox"));
     await userEvent.click(screen.getByRole("button", { name: /^agree$/i }));
 
     await waitFor(() =>
@@ -244,6 +278,8 @@ describe("TermsDialog", () => {
     await userEvent.click(screen.getByRole("button", { name: /buy ticket/i }));
     await screen.findByText(/all ticket sales are final/i);
 
+    // Tick first: nothing ticks the box for us any more (FR-014d, reversed).
+    await userEvent.click(screen.getByRole("checkbox"));
     await userEvent.click(screen.getByRole("button", { name: /^agree$/i }));
 
     // The failure surfaces and the button becomes a retry.

@@ -21,10 +21,32 @@ import { useTermsAgreement } from "@/components/terms/terms-viewer";
  * verified nothing. Worse, the observer path cannot even be detected as inert,
  * because the constructor exists.
  *
- * So the scroll is proved in Playwright, against a real browser and a
- * deliberately LONG document (e2e/specs/free-registration.spec.ts and
- * guest-purchase.spec.ts). Here we drive `onReachedEnd` directly as an input and
- * test the state rules around it, which are real logic and need no layout.
+ * ## And DO NOT add one for the short-document rule (FR-014d, reversed 2026-08-26)
+ *
+ * This is the trap in its current shape, and it is worse than the one above
+ * because the wrong test reads like the requirement quoted verbatim.
+ *
+ * The amended FR-014d says a document that does not overflow its reading area
+ * must not tick the box. `TermsViewer.fire()` now enforces that with
+ * `scrollHeight > clientHeight + TOLERANCE`, which under happy-dom is
+ * `0 > 0 + 4` — false, always, for EVERY document. So a test asserting "a short
+ * document does not tick the box" passes here whatever it renders, including a
+ * document that is not short, including one that is not there. It would be
+ * green, permanent, and aimed precisely at the requirement it claims to protect.
+ *
+ * Note the sign change: before the reversal the artefact made the tick fire for
+ * everything, and terms-dialog.test.tsx was quietly resting on it — eleven of
+ * its tests failed the moment the guard landed. The artefact did not go away
+ * with the amendment; it inverted. Do not build on it in either direction.
+ *
+ * So both directions are proved in Playwright, against a real browser: the
+ * automatic tick against a deliberately LONG document, and the short-document
+ * rule against a deliberately short one, both with an assertion guarding that
+ * the fixture really is the shape the scenario claims (R401, R402 in
+ * e2e/specs/guest-purchase.spec.ts and e2e/specs/free-registration.spec.ts).
+ *
+ * Here we drive `onReachedEnd` directly as an input and test the state rules
+ * around it, which are real logic and need no layout.
  */
 describe("useTermsAgreement", () => {
   it("starts unagreed", () => {

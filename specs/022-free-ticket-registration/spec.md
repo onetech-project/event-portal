@@ -337,6 +337,56 @@
   master must produce an explicit field-level refusal, never a silent resolution to a zero value,
   which would now write a foreign key to no row rather than merely failing to match a name.
 
+### Session 2026-08-26
+
+- **Q: When the Terms & Conditions document overflows its reading area by only a hair — a pixel
+  or two — should the agreement box still tick itself the moment the modal opens?**
+  → **A: no. Arm the automatic tick only when the content overflows its reading area by MORE
+  than the rounding tolerance; at or below that margin the box is manual-only.** This REVERSES
+  FR-014d, which had a non-scrolling document treat its end as already reached. Deleting that
+  rule on its own would not have been enough, and that is the whole reason this clarification
+  exists: the end-of-document test is satisfied *at rest* whenever the overflow is smaller than
+  the tolerance, so a document exceeding its region by a fraction of that tolerance would still
+  tick itself on open exactly as a short one did — the same defect one size up. Binding the
+  measurement to the tolerance FR-047 already requires means ONE number governs both boundaries,
+  rather than two that can drift apart. Arming on any overflow at all was rejected for
+  reproducing the reported defect at the margin. Additionally requiring the guest to have moved
+  the scroll position was rejected because it adds an invisible precondition that a keyboard or
+  assistive-technology reader who reaches the end by the End key or by the trailing sentinel may
+  never satisfy — which FR-046 forbids.
+
+- **Q: If the document fits without scrolling when the modal opens, but the reading area later
+  shrinks — a rotated phone, a resized window, an on-screen keyboard — so that it now overflows,
+  should the automatic tick become available?**
+  → **A: yes. Re-measure whether the document overflows on every resize while the tick is still
+  pending, in BOTH directions.** Becoming scrollable arms the automatic tick; ceasing to overflow
+  disarms it back to manual-only. This is the only reading under which FR-014d holds at every
+  moment rather than only at the instant the modal opened: a guest looking at a document that
+  currently fits never receives a tick they did not ask for, and a guest whose window shrank into
+  a scrollable document still gets the convenience. Measuring overflow once at first layout was
+  rejected because FR-047 already requires re-evaluation on resize, and freezing the verdict would
+  either strand the convenience or hand out an unearned tick on a phone rotation. Latching the
+  ARMED direction — once overflowed, always armed — was rejected because it reinstates the
+  reported defect backwards: a document that overflows only while the on-screen keyboard is raised
+  would tick itself the moment the keyboard closes and the whole document fits on screen.
+
+- **Q: After this amendment a short Terms document no longer ticks the box, so `readTermsToTheEnd`
+  will scroll nothing, never see Agree appear, and time out — how should the `e2e/` suite be
+  reworked?**
+  → **A: the shared journey helpers take the MANUAL route and tick the checkbox; the scroll route
+  stays asserted in dedicated scenarios seeded with a document long enough to overflow, plus a new
+  scenario asserting a SHORT document leaves the box clear.** The blast radius is why this needed
+  deciding at spec level rather than in passing: the default event seeder authors a one-paragraph
+  document, `readTermsToTheEnd` waits on the Agree BUTTON becoming visible, and Agree is an
+  `aria-disabled` span until agreed — so it never appears, the helper burns its full timeout, and
+  every scenario that books an order fails. Manual is also the only route a short document offers,
+  so the helper finally states what it actually exercises. Seeding a long document by default was
+  rejected because it makes every unrelated scenario scroll a seventy-paragraph document and
+  leaves the default fixture unlike any real event, while reducing the amended behaviour to a
+  single scenario. A helper that scrolls and then falls back to ticking was rejected outright: it
+  cannot distinguish a working automatic tick from a deleted one, which is the green-because-
+  nobody-looked failure Principle VIII exists to prevent.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Invited guest registers and receives a free e-ticket (Priority: P1)
@@ -517,10 +567,13 @@ the registration form's modal.
 6. **Given** the registration form, **When** the guest interacts with the agreement checkbox,
    **Then** the same Terms & Conditions presentation opens, behaving the same way, and accepting
    returns them to the form with the box checked.
-7. **Given** either surface with a document short enough that its reading area cannot scroll,
-   **When** it opens, **Then** the end of the document counts as already reached, so the
-   automatic tick fires immediately and the guest is not left waiting for a scroll that cannot
-   happen.
+7. **Given** either surface with a document that does not overflow its reading area — including
+   one that exceeds it by less than the rounding tolerance — **When** it opens, **Then** the
+   agreement checkbox stays UNCHECKED and the automatic tick never fires, and the guest checks it
+   themselves to proceed (amended 2026-08-26; this scenario previously asserted the opposite).
+   - **And given** that same document, **When** the reading area shrinks until it overflows and
+     the guest then reaches the end, **Then** the automatic tick fires — whereas **When** the area
+     instead grows until the whole document fits, **Then** the box stays unchecked.
 8. **Given** a guest using only a keyboard, or a screen reader, on either surface, **When** they
    reach the end of the document by the means available to them, **Then** the automatic tick
    fires for them exactly as it does for a pointer user.
@@ -669,9 +722,15 @@ the registration form's modal.
   Reaching the end of the document MUST NOT be a precondition for accepting (clarified
   2026-08-21): a guest who ticks the box without reading MUST be able to proceed, or the gate
   has merely moved from the checkbox to the button.
-- **FR-014d**: When the document is short enough that its region cannot scroll, the end MUST be
-  treated as already reached, so the automatic tick fires as the modal opens rather than waiting
-  for a scroll that can never occur.
+- **FR-014d**: When the document does NOT overflow its reading area, the automatic tick MUST NOT
+  fire, and the guest MUST check the agreement control themselves (amended 2026-08-26; this
+  requirement previously mandated the exact opposite, and a reader who knows the earlier version
+  will read the new behaviour as a regression unless they read this). "Does not overflow" MUST be
+  measured against the same rounding tolerance FR-047 requires of the end-of-document test: a
+  document exceeding its region by less than that tolerance would satisfy the end test while
+  resting at the top, so it MUST be treated as non-overflowing and is likewise manual-only.
+  Acceptance is never impossible in this state — the checkbox is a control the guest may tick at
+  any moment (FR-014c, FR-045).
 - **FR-014e**: Accepting MUST check the form's agreement control and close the modal. Dismissing
   or cancelling the modal MUST leave the control unchecked and MUST NOT record consent.
 - **FR-014f**: The guest MUST be able to withdraw consent by clearing the agreement control,
@@ -882,11 +941,28 @@ the registration form's modal.
   automatic tick over a fractional pixel. It MUST re-evaluate when the reading area is resized —
   but only while the automatic tick is still pending, since per FR-045a it fires at most once and
   never after the guest has set the checkbox themselves.
+- **FR-047a**: That re-evaluation MUST reconsider whether the document overflows at all, in BOTH
+  directions (clarified 2026-08-26). A reading area that shrinks until the document overflows MUST
+  arm the automatic tick; one that grows until the document fits entirely MUST disarm it back to
+  manual-only per FR-014d. Overflow is a property of the document AND the current reading area,
+  re-read on every resize while the tick is pending — never a verdict taken once at first layout
+  and held for the rest of the opening. It MUST NOT be latched in the armed direction: a document
+  that overflows only while an on-screen keyboard is raised MUST NOT tick itself when the keyboard
+  closes and the whole document fits, which is the original defect running backwards.
 - **FR-048**: Because the booking dialog belongs to a Principle VIII covered flow, the affected
   `e2e/` scenarios MUST be updated in the same change and MUST assert BOTH routes deliberately:
   reaching the end as an explicit step and observing the automatic tick, and separately ticking
   the checkbox without scrolling and observing that Agree is available all the same. Neither may
   pass merely because a short fixture document never needed scrolling.
+- **FR-048a**: The shared journey helpers that agree on the guest's behalf MUST take the MANUAL
+  route and tick the checkbox, NOT scroll (clarified 2026-08-26). Under the amended FR-014d the
+  default short fixture no longer ticks itself, so a scroll-to-the-end helper waits on an Agree
+  action that never appears and fails every scenario that books an order; manual is in any case
+  the only route a short document offers. The scroll route MUST remain asserted in dedicated
+  scenarios seeded with a document long enough to overflow its reading area, and a FURTHER
+  scenario MUST assert that a short document leaves the checkbox clear — without it the defect
+  this amendment fixes has no coverage at all. A helper that scrolls and then FALLS BACK to
+  ticking MUST NOT be used: it cannot tell a working automatic tick from a deleted one.
 - **FR-049**: A registration MUST durably record that the guest agreed and **which version** of
   the Terms & Conditions they agreed to, using the same fields the purchase flow already writes
   (`orders.terms_agreed_at`, `orders.event_terms_id`). Recording only that they agreed, without
