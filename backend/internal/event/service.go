@@ -123,6 +123,27 @@ func (s *Service) GetPublishedEventBySlug(ctx context.Context, slug string) (Eve
 			ID: row.ID, Description: row.Description, Icon: row.Icon, Position: row.Position,
 		})
 	}
+
+	// Spec 024: the event's social channels, already joined to their platform's
+	// name and icon and ordered by platform id — the master list's own order, so
+	// every event presents its channels consistently rather than in save order.
+	//
+	// This read is NOT cached, and that is the point: it rides on this
+	// single-record detail read, which Principle VII keeps outside the cacheable
+	// set. An admin's link edit is therefore visible on the very next guest read
+	// with no invalidation anywhere. The repository already returns an empty
+	// slice rather than nil, so the field serializes as [] for an event with no
+	// links and the footer can map without a guard.
+	// s.eventSocialLinks, NOT s.repo.ListEventSocialLinks: the repository method
+	// returns rows with no platform name or icon. Resolution happens in the
+	// service, against the CACHED master list — which is what makes that surface
+	// read on every event page rather than only on the admin dropdown.
+	links, err := s.eventSocialLinks(ctx, detail.ID)
+	if err != nil {
+		return EventDetail{}, err
+	}
+	detail.SocialLinks = links
+
 	return detail, nil
 }
 

@@ -187,6 +187,31 @@ CREATE TABLE orders (
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
+
+-- 4e. MASTER_SOCIAL_MEDIA (master data, migration 0018)
+-- The shared platform list every event draws its social channels from (spec 024).
+-- Seeded by the migration AND administrator-managed: create, rename, re-icon,
+-- retire, restore. Because it has a write path, its cached surface is invalidated
+-- on commit; the service-start refresh is retained only as a backstop for a change
+-- arriving by migration. There is no DELETE — see is_active below.
+-- Born in the post-0013 master shape, so 0013's uuid->smallint surgery is never
+-- repeated here.
+CREATE TABLE master_social_media (
+    id SMALLINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, -- seeded 1..9; the ids ARE a schema contract (see below)
+    name VARCHAR(100) NOT NULL UNIQUE, -- display name ONLY; nothing resolves a platform by it
+    icon VARCHAR(100) NOT NULL, -- catalog-qualified '<catalog>:<key>'; a bare key means lucide, which is how spec 009's stored values keep resolving with no migration
+    is_active BOOLEAN NOT NULL DEFAULT TRUE, -- retire a platform by clearing this, never by deleting a row saved links point at
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+    created_by VARCHAR(50) NOT NULL, -- 'SYSTEM' for the seeded rows; a reserved literal, not an account
+    updated_at TIMESTAMP WITH TIME ZONE, -- nullable, NO default: the master shape, unlike the event-child one
+    updated_by VARCHAR(50) -- NULL on every seeded row; spec 024 admits no updater
+);
+-- The seeded ids are FIXED, exactly as order_statuses' are:
+--   1 WhatsApp   2 Instagram  3 Twitter/X  4 YouTube  5 TikTok
+--   6 Facebook   7 LinkedIn   8 GitHub     9 Other
+-- id 1 = WhatsApp is load-bearing: the guest header's Help-link override resolves
+-- WhatsApp BY ID, never by name, so renaming the row cannot break the Help link on
+-- every event (spec 024 FR-003, FR-020).
 -- 5. ORDER ITEMS
 -- A XOR line: either an individual ticket_type line or a package line, never both.
 -- A package line is stored ONCE at the package's own price, so total_amount stays
@@ -350,6 +375,32 @@ CREATE TABLE event_guidelines (
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
+-- 15. EVENT_SOCIAL_MEDIA (spec 024 — one event's presence on one platform)
+-- CASCADE like every other event-owned content table: links must never block an
+-- event delete and must never outlive the event.
+-- NOT a cached surface. These rows are read on the single-record event detail
+-- path, which Principle VII keeps outside the cacheable list — which is exactly
+-- why a link edit needs no invalidation anywhere.
+CREATE TABLE event_social_media (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    event_id UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    -- SMALLINT, not INTEGER: the FK column and master_social_media.id must be the
+    -- same type (the rule 0013 records for orders.status_id).
+    -- RESTRICT, not CASCADE: a platform in use is retired via is_active, never
+    -- deleted, so a delete that would orphan live links must fail loudly.
+    platform_id SMALLINT NOT NULL REFERENCES master_social_media(id) ON DELETE RESTRICT,
+    url TEXT NOT NULL, -- validated structurally on write (absolute, http/https, has a host); never fetched
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    created_by VARCHAR(50), -- carried at the request's explicit direction; DIVERGES from the other event-child tables, which have no audit-user columns
+    updated_by VARCHAR(50),
+    -- This constraint IS the one-link-per-platform rule (FR-014): two links for one
+    -- platform would render two identical marks a guest cannot tell apart. It
+    -- surfaces as pgconn 23505 and the repository MUST map it to a domain sentinel,
+    -- or a raw constraint violation reaches the API instead of a 409.
+    CONSTRAINT event_social_media_unique_platform UNIQUE (event_id, platform_id)
+);
+
 -- INDEXES FOR PERFORMANCE
 CREATE INDEX idx_events_slug ON events(slug);
 CREATE INDEX idx_orders_order_number ON orders(order_number);
@@ -378,3 +429,4 @@ CREATE INDEX idx_event_terms_event_id ON event_terms(event_id);
 CREATE INDEX idx_event_activities_event_id ON event_activities(event_id);
 CREATE INDEX idx_event_guest_stars_event_id ON event_guest_stars(event_id);
 CREATE INDEX idx_event_guidelines_event_id ON event_guidelines(event_id);
+CREATE INDEX idx_event_social_media_event_id ON event_social_media(event_id);

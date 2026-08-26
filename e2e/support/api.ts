@@ -783,3 +783,159 @@ export async function requestRaw(
   const text = await response.text();
   return { status: response.status, body: text ? JSON.parse(text) : {} };
 }
+
+// --- Spec 024: event social media --------------------------------------------
+
+export type SeededSocialLink = {
+  id: string;
+  platform_id: number;
+  platform_name: string;
+  icon: string;
+  url: string;
+};
+
+export type SocialPlatform = { id: number; name: string; icon: string };
+
+/**
+ * The seeded WhatsApp platform id (migration 000018).
+ *
+ * The header's Help override resolves WhatsApp BY ID, never by display name, so
+ * the id is a schema contract and a spec may name it. Asserting through a
+ * name lookup instead would pass even if the product had started matching on a
+ * renameable string, which is the bug the id-based resolution exists to prevent.
+ */
+export const WHATSAPP_PLATFORM_ID = 1;
+export const INSTAGRAM_PLATFORM_ID = 2;
+export const YOUTUBE_PLATFORM_ID = 4;
+
+/** The shared platform master, as the admin authoring dropdown reads it. */
+export async function listSocialPlatforms(token: string): Promise<SocialPlatform[]> {
+  const { status, data } = await request<SocialPlatform[]>("/admin/social-media", { token });
+  if (status !== 200) {
+    throw new Error(`list social platforms failed with ${status}: ${JSON.stringify(data)}`);
+  }
+  return data;
+}
+
+export async function createEventSocialLink(
+  token: string,
+  eventId: string,
+  options: { platformId: number; url: string },
+): Promise<SeededSocialLink> {
+  const { status, data } = await request<SeededSocialLink>(
+    `/admin/events/${eventId}/social-media`,
+    {
+      method: "POST",
+      token,
+      body: JSON.stringify({ platform_id: options.platformId, url: options.url }),
+    },
+  );
+  if (status !== 201) {
+    throw new Error(`create social link failed with ${status}: ${JSON.stringify(data)}`);
+  }
+  return data;
+}
+
+/**
+ * Raw variant for refusal scenarios: returns the envelope instead of throwing,
+ * so a spec can assert the status and sub-code a conflict renders.
+ */
+export function createEventSocialLinkRaw(
+  token: string,
+  eventId: string,
+  options: { platformId: number; url: string },
+): Promise<ApiResult<unknown>> {
+  return request(`/admin/events/${eventId}/social-media`, {
+    method: "POST",
+    token,
+    body: JSON.stringify({ platform_id: options.platformId, url: options.url }),
+  });
+}
+
+export async function listEventSocialLinks(
+  token: string,
+  eventId: string,
+): Promise<SeededSocialLink[]> {
+  const { status, data } = await request<SeededSocialLink[]>(
+    `/admin/events/${eventId}/social-media`,
+    { token },
+  );
+  if (status !== 200) {
+    throw new Error(`list social links failed with ${status}: ${JSON.stringify(data)}`);
+  }
+  return data;
+}
+
+export async function deleteEventSocialLink(
+  token: string,
+  eventId: string,
+  linkId: string,
+): Promise<void> {
+  const { status, data } = await request(`/admin/events/${eventId}/social-media/${linkId}`, {
+    method: "DELETE",
+    token,
+  });
+  // 200 with a null data field, not 204 — content.go's convention (spec 024).
+  if (status !== 200) {
+    throw new Error(`delete social link failed with ${status}: ${JSON.stringify(data)}`);
+  }
+}
+
+// --- Spec 024: the platform master's write path -------------------------------
+
+export async function createSocialPlatform(
+  token: string,
+  options: { name: string; icon: string },
+): Promise<SocialPlatform> {
+  const { status, data } = await request<SocialPlatform>("/admin/social-media", {
+    method: "POST",
+    token,
+    body: JSON.stringify(options),
+  });
+  if (status !== 201) {
+    throw new Error(`create social platform failed with ${status}: ${JSON.stringify(data)}`);
+  }
+  return data;
+}
+
+/** Raw variant for refusal scenarios: returns the envelope instead of throwing. */
+export function createSocialPlatformRaw(
+  token: string,
+  options: { name: string; icon: string },
+): Promise<ApiResult<unknown>> {
+  return request("/admin/social-media", {
+    method: "POST",
+    token,
+    body: JSON.stringify(options),
+  });
+}
+
+export async function updateSocialPlatform(
+  token: string,
+  id: number,
+  options: { name: string; icon: string },
+): Promise<void> {
+  const { status, data } = await request(`/admin/social-media/${id}`, {
+    method: "PUT",
+    token,
+    body: JSON.stringify(options),
+  });
+  if (status !== 200) {
+    throw new Error(`update social platform failed with ${status}: ${JSON.stringify(data)}`);
+  }
+}
+
+export async function setSocialPlatformActive(
+  token: string,
+  id: number,
+  isActive: boolean,
+): Promise<void> {
+  const { status, data } = await request(`/admin/social-media/${id}/active`, {
+    method: "PUT",
+    token,
+    body: JSON.stringify({ is_active: isActive }),
+  });
+  if (status !== 200) {
+    throw new Error(`set social platform active failed with ${status}: ${JSON.stringify(data)}`);
+  }
+}

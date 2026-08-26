@@ -97,27 +97,45 @@ nothing else (Constitution Principle VII). PostgreSQL remains the single source 
 truth; nothing exists only in Redis, and `FLUSHDB` costs latency and nothing else.
 Redis MUST NOT be used for writes, sessions, locks, queues, or pub/sub.
 
-*What is cached* — a closed set of ten list reads. Nine in both their public and
+*What is cached* — a closed set of eleven list reads. Nine in both their public and
 admin projections: the event catalogue, per-event ticket-type and package lists,
 and the admin order and attendee lists including their filtered variants. The
 tenth, admitted by constitution v6.1.0, is the **gender master list** in both its
 projections — the active-only list a holder form offers, and the all-known list
-checkout resolves a retired value through, which must stay separately correct. It is admitted by name
-and does NOT admit master data as a category: `fees` is read inside the
-order-writing transaction where a cache call is refused outright, and
-`order_statuses` is never read as a list. Nothing else: not detail reads, not ticket
-lookup by code, not payment status, not the QRIS image. The set is enforced by the
-key-constructor registry in `pkg/cache/surfaces.go`, and extending it requires a
-constitution amendment.
+checkout resolves a retired value through, which must stay separately correct. The
+eleventh, admitted by constitution v6.2.0, is the **social platform master list**
+(`master_social_media`), read on every guest page that renders a footer and
+changeable only by migration. It has exactly **one** projection because it is served
+by one query — a second MUST NOT be added for symmetry with the gender list, which
+has two only because its two queries return different columns.
+
+Both master lists are admitted by name and neither admits master data as a
+category: `fees` is read inside the order-writing transaction where a cache call is
+refused outright, and `order_statuses` is never read as a list. Note that spec 024
+adds two tables and only one of them is cached — the **per-event social links**
+(`event_social_media`) are ordinary event-owned rows read on the single-record event
+detail path, which is not a cacheable surface. That is deliberate: leaving them
+uncached is what means a link edit needs no invalidation at all. Nothing else: not
+detail reads, not ticket lookup by code, not payment status, not the QRIS image. The
+set is enforced by the key-constructor registry in `pkg/cache/surfaces.go`, and
+extending it requires a constitution amendment.
 
 *How it stays fresh* — refresh-on-event, never expiry. Each scope owns a
 generation counter in Redis and cache keys embed its current value, so a write
 invalidates every entry derived from that scope with a single `INCR`. For every
-surface with a write path that event is the commit. For a surface with **no** write
-path — the gender master list, which only a migration changes — the event is
-**service start**, which ties freshness to the deployment that carries the
-migration; that invalidation is scoped to master data alone and never prevents
-startup if Redis is unreachable, in which case the TTL backstop bounds the window.
+surface with a write path that event is the commit — including the **social
+platform master**, which gained administrator CRUD in spec 024 and is therefore
+invalidated on every committed create, rename, re-icon, retirement and restore.
+For a surface with **no** write path — the **gender master list**, which only a
+migration changes — the event is **service start**, which ties freshness to the
+deployment that carries the migration; that invalidation is scoped to master data
+alone and never prevents startup if Redis is unreachable, in which case the TTL
+backstop bounds the window. Because both master surfaces share the `master` scope,
+the single existing `Invalidate(Master())` at startup covers both — a second call,
+or a second scope, would discard the event catalogue and every admin order list on
+every boot. The platform list keeps that startup invalidation as a BACKSTOP, for a
+change that arrives by migration rather than through the console; it is no longer
+the mechanism.
 Four scopes exist:
 
 | Scope | Counter | Covers |
@@ -125,7 +143,14 @@ Four scopes exist:
 | `events` | `gen:events` | Catalogue + admin event list |
 | `event:{id}` | `gen:event:{id}` | That event's ticket-type and package lists |
 | `orders` | `gen:orders` | Every admin order and attendee variant |
-| `master` | `gen:master` | The gender master list, both projections |
+| `master` | `gen:master` | Gender master (both projections) + social platform master |
+
+The platform master is held as ONE entry covering every platform, retired rows
+included: a link saved against a withdrawn platform must still render its mark, and
+the active-only view the authoring dropdown wants is derived above the cache rather
+than held as a second key. The guest read resolves each link's platform name and
+icon from that entry rather than joining to the table, which is what makes this
+surface genuinely read on every event page — the grounds on which it was admitted.
 
 The single shared `orders` counter is what lets one order change reach every warm
 filter combination without the writer knowing which are warm. The TTL

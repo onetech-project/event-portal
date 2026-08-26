@@ -35,6 +35,33 @@ export const defaultHolder: Holder = {
 export class GuestJourney {
   constructor(private readonly page: Page) {}
 
+  // --- Spec 024: the guest chrome ---------------------------------------------
+  //
+  // The social marks are icon-only with an aria-label, so there is no text in
+  // the footer to match on. A regex over the footer's text would pass against a
+  // footer rendering NOTHING, which is exactly the false green the suite's
+  // "assert on exact labels" rule exists to prevent. These locate by exact
+  // accessible name.
+
+  /** One social mark in the footer, by its platform's exact name. */
+  socialMark(platformName: string) {
+    return this.page.getByRole("contentinfo").getByRole("link", { name: platformName, exact: true });
+  }
+
+  /** Every social mark currently in the footer. */
+  socialMarks() {
+    return this.page.getByRole("contentinfo").getByRole("link");
+  }
+
+  /**
+   * The header's Help link. Its accessible name is just its visible text —
+   * the WhatsApp glyph is aria-hidden — so all three FR-020 destinations are
+   * asserted through its href, never through anything visible.
+   */
+  helpLink() {
+    return this.page.getByRole("banner").getByRole("link", { name: /help/i });
+  }
+
   /** The public catalogue. */
   async openCatalogue(): Promise<void> {
     await this.page.goto("/events");

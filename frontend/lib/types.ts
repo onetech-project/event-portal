@@ -48,8 +48,43 @@ export type EventDetail = EventSummary & {
   activities: ActivityBlock[];
   guest_stars: GuestStarBlock[];
   guidelines: GuidelineBlock[];
+  /**
+   * The event's own social channels (spec 024), each already resolved to its
+   * platform's name and icon server-side — no guest surface fetches the platform
+   * master. Ordered by the master list's own order, so every event presents its
+   * channels consistently rather than in save order.
+   *
+   * Always an array, never null. The footer maps over it without a guard, and an
+   * empty array is what renders NO social row at all (FR-022).
+   */
+  social_links: EventSocialLink[];
   /** False disables Buy Ticket — the event has no authored T&C yet. */
   has_terms: boolean;
+};
+
+/** One event's presence on one platform (spec 024). */
+export type EventSocialLink = {
+  id: string;
+  platform_id: number;
+  platform_name: string;
+  /** Catalog-qualified icon value; a bare key means lucide. */
+  icon: string;
+  url: string;
+};
+
+/**
+ * One row of the shared platform master.
+ *
+ * `is_active` is admin-facing only. The management screen needs retired rows so
+ * they can be restored; the authoring dropdown filters them out. Guests never
+ * see this shape — a link's platform name and icon are copied onto
+ * EventSocialLink server-side.
+ */
+export type SocialPlatform = {
+  id: number;
+  name: string;
+  icon: string;
+  is_active: boolean;
 };
 
 export type PackageComponentSummary = {

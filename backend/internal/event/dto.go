@@ -72,6 +72,17 @@ type EventDetail struct {
 	Activities []ActivityDTO  `json:"activities"`
 	GuestStars []GuestStarDTO `json:"guest_stars"`
 	Guidelines []GuidelineDTO `json:"guidelines"`
+	// SocialLinks are the event's own social channels (spec 024), each already
+	// resolved to its platform's name and icon so no guest surface fetches the
+	// platform master. Always an array, never null — the guest footer and the
+	// header's Help-link override both read it, and the header must never be
+	// left without a destination (FR-020).
+	//
+	// Carried HERE rather than on a dedicated endpoint on purpose: EventFrame
+	// already fetches this response on every event-scoped page, so the footer and
+	// header consume data that is on the wire regardless, and no new
+	// unauthenticated surface is created.
+	SocialLinks []SocialLinkDTO `json:"social_links"`
 	// HasTerms false disables Buy Ticket with a notice — booking is refused
 	// while an event has no authored Terms & Conditions (409001).
 	HasTerms bool `json:"has_terms"`

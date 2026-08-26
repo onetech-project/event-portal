@@ -12,8 +12,9 @@ import (
 // Family names one cacheable list. The set below is CLOSED: Constitution
 // Principle VII enumerates exactly these surfaces, and adding to it requires
 // amending the constitution, not just adding a constant here. FamilyGendersMaster
-// was added that way — constitution v6.1.0 admits the gender master list BY NAME,
-// and deliberately does not admit master data as a category.
+// was added that way — constitution v6.1.0 admits the gender master list BY NAME —
+// and FamilySocialPlatformsMaster the same way, under v6.2.0. Neither admits
+// master data as a category, and the second one existing does not make it one.
 //
 // Family is also the Prometheus label, which is why it is a small fixed set —
 // an event id or a filter value must never reach a metric label.
@@ -41,6 +42,23 @@ const (
 	// rather than in the family — Family is the Prometheus label, and a variant
 	// there makes the label set grow with the variants.
 	FamilyGendersMaster Family = "genders_master"
+
+	// The social platform master list (spec 024, constitution v6.2.0). Read on
+	// every guest page that renders a footer, and changeable only by migration.
+	//
+	// ONE key, not two. The gender family directly above serves two projections
+	// because its two queries return different columns and neither is derivable
+	// from the other. This list is served by ONE query, so a second projection
+	// would be a key nothing distinguishes: it would halve the hit rate and add
+	// an entry to evict while making nothing more correct. The constitution
+	// states this explicitly so the neighbouring two-key shape is not copied for
+	// symmetry.
+	//
+	// Note what is NOT here: the per-event social links. They are ordinary
+	// event-owned rows read on the single-record event detail path, which
+	// Principle VII keeps outside the cacheable set — and leaving them uncached
+	// is precisely why a link edit needs no invalidation anywhere.
+	FamilySocialPlatformsMaster Family = "social_platforms_master"
 )
 
 // Families is the registry. Anything not listed here cannot be cached: the key
@@ -57,6 +75,7 @@ var Families = []Family{
 	FamilyAttendeesAdmin,
 	FamilyPackagesByEvent,
 	FamilyGendersMaster,
+	FamilySocialPlatformsMaster,
 }
 
 // --- Paging -----------------------------------------------------------------
@@ -148,6 +167,21 @@ func GendersActiveKey() Key {
 // separate keys.
 func GendersAllKey() Key {
 	return Key{Family: FamilyGendersMaster, Scope: Master(), Fingerprint: "proj=all"}
+}
+
+// SocialPlatformsKey is the active social platform master list — the shared
+// platforms an event draws its channels from, resolved into each guest-facing
+// link's name and icon.
+//
+// It shares the master scope with the gender keys, which is deliberate: both
+// change only when a migration changes them, so the single existing
+// Invalidate(Master()) at service start refreshes both with one INCR. Giving this
+// surface its own scope would force a second bump on every boot for no gain.
+//
+// The fingerprint is empty because there is exactly one projection. Do not add a
+// second — see FamilySocialPlatformsMaster.
+func SocialPlatformsKey() Key {
+	return Key{Family: FamilySocialPlatformsMaster, Scope: Master()}
 }
 
 // OrdersAdminKey is one page of one filter combination of the admin order list.

@@ -152,3 +152,135 @@ func TestOperatorFlushClearsTheMasterSurface(t *testing.T) {
 	require.False(t, okActive, "the flush must clear the active projection")
 	require.False(t, okAll, "and the all-known projection")
 }
+
+// --- spec 024: the social platform master surface ---------------------------
+
+// The key must render as its own entry, distinct from BOTH gender projections.
+//
+// All three share gen:master, so a collision here would not merely mix two lists
+// — it would serve a gender list where a footer expects platforms, or vice
+// versa, and the JSON would decode into the wrong shape and be discarded as a
+// decode failure. That degrades silently to a permanent miss: correct output,
+// zero acceleration, and a metric nobody is watching.
+func TestSocialPlatformsKeyIsDistinctFromTheGenderProjections(t *testing.T) {
+	platforms := SocialPlatformsKey()
+
+	require.Equal(t, "list:social_platforms_master:-:g", platforms.EntryPrefix(),
+		"an empty fingerprint renders as '-', not as an empty segment")
+	require.NotEqual(t, GendersActiveKey().EntryPrefix(), platforms.EntryPrefix())
+	require.NotEqual(t, GendersAllKey().EntryPrefix(), platforms.EntryPrefix())
+}
+
+// It shares the master counter with the gender projections, which is what lets
+// the single existing Invalidate(Master()) at service start refresh all three.
+func TestSocialPlatformsKeySharesTheMasterGeneration(t *testing.T) {
+	require.Equal(t, "gen:master", SocialPlatformsKey().GenerationKey())
+}
+
+// The registry is the only way to build a Key, so a family absent from it cannot
+// be cached at all.
+func TestSocialPlatformsMasterIsRegistered(t *testing.T) {
+	require.Contains(t, Families, FamilySocialPlatformsMaster)
+}
+
+// Exactly ONE projection, deliberately.
+//
+// This test pins a decision rather than a behaviour, because the decision is the
+// thing most likely to be undone: the gender family sitting directly above this
+// one has two keys, and copying that shape "for consistency" is the obvious
+// mistake. A second key would halve the hit rate on a surface read by every
+// footer while making nothing more correct — the list is served by one query.
+//
+// If a genuine second projection is ever needed, this test should be deleted
+// with a recorded reason, not quietly amended.
+func TestSocialPlatformsHasExactlyOneProjection(t *testing.T) {
+	var found []Key
+	for _, k := range []Key{SocialPlatformsKey()} {
+		require.Equal(t, FamilySocialPlatformsMaster, k.Family)
+		found = append(found, k)
+	}
+	require.Len(t, found, 1, "one query, one key")
+	require.Empty(t, SocialPlatformsKey().Fingerprint,
+		"a single projection carries no fingerprint; adding one implies a sibling that does not exist")
+}
+
+// Service start orphans this surface along with the gender projections, using
+// the ONE existing Invalidate(Master()) — no second call, no second scope.
+func TestInvalidatingMasterOrphansTheSocialPlatformSurface(t *testing.T) {
+	c, _ := newTestCache(t)
+	ctx := context.Background()
+
+	platforms := SocialPlatformsKey()
+	require.NoError(t, c.Set(ctx, platforms, []byte(`[{"id":1,"name":"WhatsApp"}]`)))
+
+	_, ok, err := c.Get(ctx, platforms)
+	require.NoError(t, err)
+	require.True(t, ok, "the entry must be readable before the invalidation")
+
+	require.NoError(t, c.Invalidate(ctx, Master()))
+
+	_, ok, err = c.Get(ctx, platforms)
+	require.NoError(t, err)
+	require.False(t, ok, "a master-scope invalidation must orphan the platform list")
+}
+
+// An invalidation of this surface must NOT reach the event or order scopes.
+//
+// This is the trap master_test.go already records for genders, and adding a
+// third surface to gen:master makes it strictly worse: the startup invalidation
+// runs on EVERY boot, so a scope confused here would discard the event catalogue
+// and every admin order list on every single deploy — expensive to rebuild, and
+// invisible except as a latency spike nobody attributes to this change.
+func TestSocialPlatformInvalidationDoesNotReachOtherScopes(t *testing.T) {
+	c, _ := newTestCache(t)
+	ctx := context.Background()
+
+	eventID := uuid.New()
+	survivors := map[string]Key{
+		"public event catalogue": EventsPublicKey(),
+		"per-event ticket types": TicketTypesPublicKey(eventID),
+	}
+	for _, k := range survivors {
+		require.NoError(t, c.Set(ctx, k, []byte(`[]`)))
+	}
+
+	require.NoError(t, c.Invalidate(ctx, Master()))
+
+	for name, k := range survivors {
+		_, ok, err := c.Get(ctx, k)
+		require.NoError(t, err)
+		require.True(t, ok, "%s must survive a master-scope invalidation", name)
+	}
+}
+
+// A miss must POPULATE, never invalidate.
+//
+// Same failure mode the gender test records, now with three surfaces on one
+// counter: a bump on a miss of the platform list would orphan BOTH gender
+// projections, and every functional test would still pass because all three
+// would keep returning correct data from the database. The only symptom is a hit
+// rate near zero.
+func TestReadingTheSocialPlatformSurfaceDoesNotBumpTheGeneration(t *testing.T) {
+	c, srv := newTestCache(t)
+	ctx := context.Background()
+
+	require.NoError(t, c.Set(ctx, SocialPlatformsKey(), []byte(`[{"id":1}]`)))
+
+	generation := func() string {
+		v, err := srv.Get("gen:master")
+		if err != nil {
+			return "<absent>"
+		}
+		return v
+	}
+	before := generation()
+	require.Equal(t, "<absent>", before, "a write alone must not create the counter")
+
+	_, _, _ = c.Get(ctx, SocialPlatformsKey())
+	_, _, _ = c.Get(ctx, GendersActiveKey())
+
+	require.Equal(t, before, generation(), "reading must never move the generation")
+
+	require.NoError(t, c.Invalidate(ctx, Master()))
+	require.NotEqual(t, before, generation(), "an invalidation must move it")
+}

@@ -1,5 +1,84 @@
 <!--
 Sync Impact Report
+Version change: 6.1.0 -> 6.2.0 (MINOR - a surface is ADDED to a closed enumeration. Nothing
+compliant under 6.1.0 becomes non-compliant: every surface already cacheable stays cacheable on
+identical terms, no principle is removed, and no existing requirement is withdrawn. This is the
+same branch of the versioning policy the 6.0.0 -> 6.1.0 report took for the same kind of change.)
+
+Trigger: spec 024 (Event Social Media Links). An event gains its own social presence, drawn from a
+shared platform list that supplies each channel's name and icon. That list is read on every guest
+page that renders a footer and, in spec 024, can change only when a migration changes it.
+Principle VII's surface list is closed, so the accelerator could not be applied without this
+amendment.
+
+Modified sections:
+  - Principle VII, cacheable-surfaces bullet - the social platform master list
+    (`master_social_media`) added to the enumeration BY NAME, with its rationale stated as the SAME
+    as the `genders` entry's rather than a broader one, so that admitting a second master list does
+    not quietly become admitting the category. Three things are pinned deliberately.
+
+    First, the ONE-PROJECTION rule. `genders` carries two projections because its two queries return
+    different columns and neither is derivable from the other. The platform list has one query, so
+    it gets one key. This is written into the principle because the `genders` precedent sitting
+    directly above it is an active invitation to copy the two-key shape for symmetry, and a second
+    key nothing distinguishes does not make anything more correct - it splits the hit rate and adds
+    a second entry to evict.
+
+    Second, the EXCLUSION of the per-event links. Spec 024 adds two tables and only one of them is
+    admitted. The per-event social links are ordinary event-owned rows read on the single-record
+    event detail path, which the following sentence already keeps outside the list. Recording the
+    exclusion inside the principle is what stops a later reader from "completing" the feature by
+    caching the other half of it - and it is load-bearing, because caching those rows would create
+    an invalidation obligation that the current design does not have at all.
+
+    Third, the BY-NAME limit is restated in the plural. The 6.1.0 text said "`genders` is admitted
+    by name and does not admit master data as a category". With two master lists admitted, that
+    sentence had to become "neither admits master data as a category", or the second entry would
+    read as the beginning of a pattern. `fees` and `order_statuses` keep their recorded reasons for
+    staying outside.
+
+Added principles: none. Removed sections: none.
+
+Governance-document sync (ARCHITECTURE.md, PRD.md, SCHEMA.md):
+  - ARCHITECTURE.md - UPDATED WITH THIS CHANGE: SS3.6a's cached-surface enumeration and its scope
+    table gain the social platform master, and the section notes the two new event-owned tables.
+  - PRD.md - UPDATED WITH THIS CHANGE: SS1.2's cache-scope line named the event, ticket_type, order
+    and gender lists only, so leaving it would have contradicted the principle it cites.
+  - SCHEMA.md - UPDATED WITH THIS CHANGE, and for a reason the 6.1.0 amendment did not have: spec
+    023 added no table, but spec 024 adds two (`master_social_media`, `event_social_media`) in
+    migration 000018. AGENTS.md requires SCHEMA.md to move in the same commit as the migration.
+
+STATED PLAINLY, BECAUSE NOTHING ELSE WILL ENFORCE IT: this admission relies on the surface having
+no application write path, which is what puts it under the service-start rule rather than the
+commit rule. Spec 024 initially DEFERRED administrator CRUD for the platform list. The moment that
+follow-up lands, the first constraint of the service-start rule activates and commit-triggered
+invalidation becomes mandatory for this surface; the startup invalidation then becomes redundant
+belt-and-braces rather than the mechanism. A CRUD screen shipped without it would leave every
+reader serving a stale list until the next restart, bounded only by the TTL backstop.
+
+DISCHARGED, 2026-08-26, WITHIN SPEC 024 ITSELF. The deferral was reversed and the platform master
+gained administrator CRUD, so the obligation above is now live rather than pending: every committed
+write to `master_social_media` invalidates the master scope, and the startup invalidation is
+retained only as the backstop for a change arriving by deployment. No amendment is required for
+that — the service-start rule already provides for exactly this transition, and this is the code
+coming into compliance with a rule the principle already carries, not a change to the rule.
+
+One further correction belongs here, because it concerns the GROUNDS of the admission rather than
+its mechanics. The rationale above says the surface is "read on every guest page that renders a
+footer". The first implementation did not do that: it resolved each link's platform name and icon
+with a SQL join, leaving the cached list read only by the admin dropdown and by write validation —
+an accelerator on a low-volume authenticated path, which is a materially weaker case than the one
+reviewed. The guest read now resolves from the cached list in application code and the join is
+gone, which makes the stated rationale true. Recorded rather than quietly fixed, because an
+admission whose justification does not match the code is the failure mode a closed list exists to
+prevent.
+
+Templates requiring follow-up: none. The plan template's Constitution Check reads this file at
+runtime.
+-->
+
+<!--
+Sync Impact Report
 Version change: 6.0.0 -> 6.1.0 (MINOR - a surface is ADDED to a closed list and an
 existing rule gains a third case. Nothing compliant under 6.0.0 becomes non-compliant:
 every surface already cacheable stays cacheable on identical terms, and commit-triggered
@@ -832,7 +911,8 @@ subject to all of the following rules. Every rule is a MUST.
 * **The cacheable surfaces are closed and enumerated.** Only *list* reads over these
   entity families may be cached, in both their public and their admin projections, and
   including filtered variants: `events`, `ticket_types`, ticket packages, `orders`,
-  `attendees`, and the `genders` master list. The guest-facing published event list and
+  `attendees`, the `genders` master list, and the social platform master list
+  (`master_social_media`). The guest-facing published event list and
   per-event `ticket_types` and package lists are the primary targets — they carry by far
   the highest read volume — and the admin lists are admitted because they are the same
   rows invalidated by the same writes, so excluding them would add an exception without
@@ -842,10 +922,19 @@ subject to all of the following rules. Every rule is a MUST.
   are covered — the active-only list a form offers, and the all-known list checkout
   resolves a retired value through — and they MUST remain separately correct, because
   collapsing them would either refuse a retired gender that checkout must accept or offer
-  one that a form must not. `genders` is admitted **by name and does not admit master data
-  as a category**: `fees` and `order_statuses` stay outside this list — the first because
-  it is read inside the order-writing transaction, where the rule below forbids a cache
-  call outright, and the second because it is never read as a list at all. Nothing else
+  one that a form must not. The social platform master list is admitted on the SAME
+  rationale as `genders` and not on a broader one: it is read on every guest page that
+  renders a footer, and — while spec 024 admits no application write path for it — it can
+  change only when a migration changes it. Unlike `genders` it has exactly ONE projection,
+  because it is served by one query; a second projection MUST NOT be invented for symmetry
+  with `genders`, since a key nothing distinguishes is a key that only splits the hit rate.
+  The per-event social links are NOT admitted and are not master data: they are ordinary
+  event-owned rows read on the single-record event detail path, which the sentence below
+  keeps outside this list. Both master lists are admitted **by name and neither admits
+  master data as a category**: `fees` and `order_statuses` stay outside this list — the
+  first because it is read inside the order-writing transaction, where the rule below
+  forbids a cache call outright, and the second because it is never read as a list at all.
+  Nothing else
   may be cached: not single-record detail reads, not ticket lookup by `ticket_code`, not
   payment or checkout status, not the QRIS image. Adding a surface to this list requires
   amending this constitution.
@@ -1147,4 +1236,4 @@ Versioning policy (semantic versioning for governance):
 - MINOR: New principle or materially expanded guidance added.
 - PATCH: Wording clarifications and non-semantic fixes.
 
-**Version**: 6.1.0 | **Ratified**: 2026-07-31 | **Last Amended**: 2026-08-24
+**Version**: 6.2.0 | **Ratified**: 2026-07-31 | **Last Amended**: 2026-08-26

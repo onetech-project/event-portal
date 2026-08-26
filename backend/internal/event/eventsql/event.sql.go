@@ -211,6 +211,47 @@ func (q *Queries) CreateEventGuideline(ctx context.Context, arg CreateEventGuide
 	return i, err
 }
 
+const createEventSocialLink = `-- name: CreateEventSocialLink :one
+INSERT INTO event_social_media (event_id, platform_id, url, created_by)
+VALUES ($1, $2, $3, $4)
+RETURNING id, event_id, platform_id, url, created_at, updated_at
+`
+
+type CreateEventSocialLinkParams struct {
+	EventID    uuid.UUID
+	PlatformID int16
+	Url        string
+	CreatedBy  *string
+}
+
+type CreateEventSocialLinkRow struct {
+	ID         uuid.UUID
+	EventID    uuid.UUID
+	PlatformID int16
+	Url        string
+	CreatedAt  *time.Time
+	UpdatedAt  *time.Time
+}
+
+func (q *Queries) CreateEventSocialLink(ctx context.Context, arg CreateEventSocialLinkParams) (CreateEventSocialLinkRow, error) {
+	row := q.db.QueryRow(ctx, createEventSocialLink,
+		arg.EventID,
+		arg.PlatformID,
+		arg.Url,
+		arg.CreatedBy,
+	)
+	var i CreateEventSocialLinkRow
+	err := row.Scan(
+		&i.ID,
+		&i.EventID,
+		&i.PlatformID,
+		&i.Url,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const createPackage = `-- name: CreatePackage :one
 INSERT INTO packages (event_id, name, description, price, sales_start, sales_end, is_active)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -298,6 +339,37 @@ func (q *Queries) CreatePackageComponent(ctx context.Context, arg CreatePackageC
 		&i.EventID,
 		&i.Quantity,
 		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const createSocialPlatform = `-- name: CreateSocialPlatform :one
+INSERT INTO master_social_media (name, icon, created_by)
+VALUES ($1, $2, $3)
+RETURNING id, name, icon, is_active
+`
+
+type CreateSocialPlatformParams struct {
+	Name      string
+	Icon      string
+	CreatedBy string
+}
+
+type CreateSocialPlatformRow struct {
+	ID       int16
+	Name     string
+	Icon     string
+	IsActive bool
+}
+
+func (q *Queries) CreateSocialPlatform(ctx context.Context, arg CreateSocialPlatformParams) (CreateSocialPlatformRow, error) {
+	row := q.db.QueryRow(ctx, createSocialPlatform, arg.Name, arg.Icon, arg.CreatedBy)
+	var i CreateSocialPlatformRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Icon,
+		&i.IsActive,
 	)
 	return i, err
 }
@@ -426,6 +498,23 @@ type DeleteEventGuidelineParams struct {
 
 func (q *Queries) DeleteEventGuideline(ctx context.Context, arg DeleteEventGuidelineParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteEventGuideline, arg.ID, arg.EventID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteEventSocialLink = `-- name: DeleteEventSocialLink :execrows
+DELETE FROM event_social_media WHERE id = $1 AND event_id = $2
+`
+
+type DeleteEventSocialLinkParams struct {
+	ID      uuid.UUID
+	EventID uuid.UUID
+}
+
+func (q *Queries) DeleteEventSocialLink(ctx context.Context, arg DeleteEventSocialLinkParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteEventSocialLink, arg.ID, arg.EventID)
 	if err != nil {
 		return 0, err
 	}
@@ -934,6 +1023,55 @@ func (q *Queries) ListEventOptions(ctx context.Context) ([]ListEventOptionsRow, 
 	return items, nil
 }
 
+const listEventSocialLinks = `-- name: ListEventSocialLinks :many
+SELECT id, event_id, platform_id, url, created_at, updated_at
+FROM event_social_media
+WHERE event_id = $1
+ORDER BY platform_id ASC
+`
+
+type ListEventSocialLinksRow struct {
+	ID         uuid.UUID
+	EventID    uuid.UUID
+	PlatformID int16
+	Url        string
+	CreatedAt  *time.Time
+	UpdatedAt  *time.Time
+}
+
+// Guest-facing. NO JOIN to master_social_media on purpose: the platform's name
+// and icon are resolved in Go from the CACHED master list, which is what makes
+// this surface genuinely read on every event page — the grounds on which
+// constitution v6.2.0 admitted it. A join here would leave the cache serving
+// only the admin dropdown, and the admission's own rationale untrue.
+// Ordered by platform id, which is the master list's own order (FR-021).
+func (q *Queries) ListEventSocialLinks(ctx context.Context, eventID uuid.UUID) ([]ListEventSocialLinksRow, error) {
+	rows, err := q.db.Query(ctx, listEventSocialLinks, eventID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEventSocialLinksRow{}
+	for rows.Next() {
+		var i ListEventSocialLinksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.EventID,
+			&i.PlatformID,
+			&i.Url,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEvents = `-- name: ListEvents :many
 SELECT id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale
 FROM events
@@ -1386,6 +1524,58 @@ func (q *Queries) ListPublishedPackagesByEventSlug(ctx context.Context, slug str
 	return items, nil
 }
 
+const listSocialPlatforms = `-- name: ListSocialPlatforms :many
+
+SELECT id, name, icon, is_active
+FROM master_social_media
+ORDER BY id ASC
+`
+
+type ListSocialPlatformsRow struct {
+	ID       int16
+	Name     string
+	Icon     string
+	IsActive bool
+}
+
+// Spec 024: social media.
+//
+// The platform master HAS a write path (the admin CRUD below), so its cached
+// surface is invalidated on commit, not at service start. Principle VII's
+// service-start rule applies only while a surface has no writer; the moment one
+// exists its first constraint activates and commit invalidation is mandatory.
+// Every platform, retired ones included, in the master list's own order.
+//
+// ONE query, deliberately, serving both projections: the active-only list the
+// authoring dropdown offers is filtered ABOVE the cache in Go. Two cached keys
+// would split the hit rate on a surface read by every event page while making
+// nothing more correct — and the retired rows are exactly what a saved link
+// pointing at a withdrawn platform still needs in order to render (FR-005).
+func (q *Queries) ListSocialPlatforms(ctx context.Context) ([]ListSocialPlatformsRow, error) {
+	rows, err := q.db.Query(ctx, listSocialPlatforms)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSocialPlatformsRow{}
+	for rows.Next() {
+		var i ListSocialPlatformsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Icon,
+			&i.IsActive,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTicketTypeDisplaysByIDs = `-- name: ListTicketTypeDisplaysByIDs :many
 SELECT tt.id, tt.name, tt.description, e.name AS event_name, e.slug AS event_slug,
        e.venue AS event_venue, e.address AS event_address,
@@ -1716,6 +1906,29 @@ func (q *Queries) RestoreQuota(ctx context.Context, arg RestoreQuotaParams) (int
 	return quota, err
 }
 
+const setSocialPlatformActive = `-- name: SetSocialPlatformActive :execrows
+UPDATE master_social_media
+SET is_active = $2, updated_by = $3, updated_at = now()
+WHERE id = $1
+`
+
+type SetSocialPlatformActiveParams struct {
+	ID        int16
+	IsActive  bool
+	UpdatedBy *string
+}
+
+// Retirement is a flag, never a DELETE: rows that saved links point at must keep
+// resolving (FR-005), and the FK is ON DELETE RESTRICT precisely so a delete
+// that would orphan live links fails loudly instead of succeeding quietly.
+func (q *Queries) SetSocialPlatformActive(ctx context.Context, arg SetSocialPlatformActiveParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setSocialPlatformActive, arg.ID, arg.IsActive, arg.UpdatedBy)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateEvent = `-- name: UpdateEvent :one
 UPDATE events
 SET name = $2, slug = $3, description = $4, venue = $5, address = $6,
@@ -1855,6 +2068,36 @@ func (q *Queries) UpdateEventGuideline(ctx context.Context, arg UpdateEventGuide
 	return result.RowsAffected(), nil
 }
 
+const updateEventSocialLink = `-- name: UpdateEventSocialLink :execrows
+UPDATE event_social_media
+SET platform_id = $3, url = $4, updated_by = $5, updated_at = now()
+WHERE id = $1 AND event_id = $2
+`
+
+type UpdateEventSocialLinkParams struct {
+	ID         uuid.UUID
+	EventID    uuid.UUID
+	PlatformID int16
+	Url        string
+	UpdatedBy  *string
+}
+
+// The `AND event_id = $2` is what turns a link id belonging to ANOTHER event into
+// a 404 rather than a cross-event edit. Dropping it silently creates an IDOR.
+func (q *Queries) UpdateEventSocialLink(ctx context.Context, arg UpdateEventSocialLinkParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateEventSocialLink,
+		arg.ID,
+		arg.EventID,
+		arg.PlatformID,
+		arg.Url,
+		arg.UpdatedBy,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updatePackage = `-- name: UpdatePackage :one
 UPDATE packages
 SET name = $2, description = $3, price = $4, sales_start = $5, sales_end = $6,
@@ -1913,6 +2156,32 @@ func (q *Queries) UpdatePackage(ctx context.Context, arg UpdatePackageParams) (U
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const updateSocialPlatform = `-- name: UpdateSocialPlatform :execrows
+UPDATE master_social_media
+SET name = $2, icon = $3, updated_by = $4, updated_at = now()
+WHERE id = $1
+`
+
+type UpdateSocialPlatformParams struct {
+	ID        int16
+	Name      string
+	Icon      string
+	UpdatedBy *string
+}
+
+func (q *Queries) UpdateSocialPlatform(ctx context.Context, arg UpdateSocialPlatformParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateSocialPlatform,
+		arg.ID,
+		arg.Name,
+		arg.Icon,
+		arg.UpdatedBy,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateTicketType = `-- name: UpdateTicketType :one

@@ -1412,6 +1412,231 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /api/v1/admin/social-media:
+    get:
+      tags: [Admin - Event Content]
+      summary: List social platforms
+      operationId: adminListSocialPlatforms
+      security: [{ adminAuth: [] }]
+      description: |
+        The shared platform master — EVERY platform, retired ones included, each carrying
+        `is_active`, in id order.
+
+        One representation serves both consumers: the management screen needs the retired rows in
+        order to restore them, and the authoring dropdown filters to the active ones.
+      responses:
+        '200':
+          description: The seeded platforms.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/SocialPlatform'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    post:
+      tags: [Admin - Event Content]
+      summary: Create a social platform
+      operationId: adminCreateSocialPlatform
+      security: [{ adminAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SocialPlatformRequest' }
+      responses:
+        '201':
+          description: The created platform.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/SocialPlatform'
+        '400':
+          description: '`400001` name or icon missing; `400004` the icon is in neither catalog.'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: '`409009` — a platform with that name already exists.'
+
+  /api/v1/admin/social-media/{platformId}:
+    parameters:
+      - name: platformId
+        in: path
+        required: true
+        schema: { type: integer }
+    put:
+      tags: [Admin - Event Content]
+      summary: Rename or re-icon a social platform
+      operationId: adminUpdateSocialPlatform
+      security: [{ adminAuth: [] }]
+      description: |
+        There is deliberately NO DELETE on this resource. A platform any event links to must keep
+        resolving, so it is withdrawn through `/active` below; the foreign key is
+        `ON DELETE RESTRICT` and would refuse the delete in any case.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SocialPlatformRequest' }
+      responses:
+        '200':
+          description: Renamed. 200 with a null `data` field, not 204.
+        '400':
+          description: '`400001` name or icon missing; `400004` unknown icon.'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No such platform (404001).
+        '409':
+          description: '`409009` — that name is already taken.'
+
+  /api/v1/admin/social-media/{platformId}/active:
+    parameters:
+      - name: platformId
+        in: path
+        required: true
+        schema: { type: integer }
+    put:
+      tags: [Admin - Event Content]
+      summary: Retire or restore a social platform
+      operationId: adminSetSocialPlatformActive
+      security: [{ adminAuth: [] }]
+      description: |
+        A retired platform is withheld from the authoring dropdown and refused for new links, while
+        links already saved against it keep resolving and keep rendering their mark.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [is_active]
+              properties:
+                is_active: { type: boolean }
+      responses:
+        '200':
+          description: Applied. 200 with a null `data` field, not 204.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No such platform (404001).
+
+  /api/v1/admin/events/{id}/social-media:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    get:
+      tags: [Admin - Event Content]
+      summary: List an event's social links
+      operationId: adminListEventSocialLinks
+      security: [{ adminAuth: [] }]
+      description: In platform-id order — the platform master's own order, not save order.
+      responses:
+        '200':
+          description: The event's social links.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/EventSocialLink'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No such event (404001).
+    post:
+      tags: [Admin - Event Content]
+      summary: Add a social link to an event
+      operationId: adminCreateEventSocialLink
+      security: [{ adminAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SocialLinkRequest' }
+      responses:
+        '201':
+          description: The created link, with its platform resolved.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/EventSocialLink'
+        '400':
+          description: |
+            `400005` the URL is malformed or uses an unsupported scheme;
+            `400006` the platform is unknown or no longer offered.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No such event (404001).
+        '409':
+          description: |
+            `409008` — this event already has a link for that platform. One link per platform
+            per event: two would render two identical marks a guest cannot tell apart.
+  /api/v1/admin/events/{id}/social-media/{blockId}:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+      - name: blockId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      tags: [Admin - Event Content]
+      summary: Replace one of an event's social links
+      operationId: adminUpdateEventSocialLink
+      security: [{ adminAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SocialLinkRequest' }
+      responses:
+        '200':
+          description: |
+            Replaced. Answers **200 with a null `data` field**, not 204 — the convention the
+            event-content routes use, which the frontend hooks and the e2e suite are built on.
+        '400':
+          description: '`400005` malformed URL; `400006` unknown platform.'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No such link on this event (404001).
+        '409':
+          description: '`409008` — that platform is already linked to this event.'
+    delete:
+      tags: [Admin - Event Content]
+      summary: Remove one of an event's social links
+      operationId: adminDeleteEventSocialLink
+      security: [{ adminAuth: [] }]
+      responses:
+        '200':
+          description: Removed. 200 with a null `data` field, not 204.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No such link on this event (404001).
+
   /api/v1/admin/events/{id}/activities:
     parameters:
       - $ref: '#/components/parameters/EventId'
@@ -2458,11 +2683,86 @@ components:
         guidelines:
           type: array
           items: { $ref: '#/components/schemas/Guideline' }
+        social_links:
+          type: array
+          description: |
+            Spec 024. The event's own social channels, each already resolved to its platform's
+            display name and icon server-side, ordered by the platform master's own order.
+
+            Always an array, never null. It rides on this detail read rather than a dedicated
+            endpoint because the frontend already fetches this response on every event-scoped
+            page — so the guest footer and the header's Help-link override consume data that is
+            on the wire regardless, and no new unauthenticated surface exists.
+
+            Carries no audit fields and no `is_active`: this is an unauthenticated response.
+          items: { $ref: '#/components/schemas/EventSocialLink' }
         has_terms:
           type: boolean
           description: |
             False disables Buy Ticket with a notice — booking is refused while an event has no
             authored Terms & Conditions (409001).
+
+    EventSocialLink:
+      type: object
+      description: One event's presence on one platform (spec 024).
+      properties:
+        id: { type: string, format: uuid }
+        platform_id:
+          type: integer
+          description: |
+            References the social platform master. The seeded ids are a schema contract —
+            `1` is WhatsApp, and the guest header resolves its Help override by that id rather
+            than by display name, so renaming the row cannot break the link.
+        platform_name: { type: string }
+        icon:
+          type: string
+          description: |
+            Catalog-qualified icon value, `"<catalog>:<key>"` where catalog is `lucide` or
+            `brand`. A BARE key with no prefix means `lucide` — the legacy form, kept so every
+            icon value stored before spec 024 keeps resolving with no data migration.
+        url: { type: string, format: uri }
+
+    SocialPlatform:
+      type: object
+      description: |
+        One row of the shared platform master (spec 024). Seeded by migration 000018 and
+        administrator-managed thereafter, which is why its cached surface is invalidated on commit
+        rather than only at service start.
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        icon: { type: string }
+        is_active:
+          type: boolean
+          description: |
+            Admin-facing only. A retired platform is withheld from the authoring dropdown and
+            refused for new links, while links already saved against it keep resolving. Guests
+            never see this shape — a link carries its platform's name and icon directly.
+
+    SocialPlatformRequest:
+      type: object
+      required: [name, icon]
+      properties:
+        name: { type: string, maxLength: 100 }
+        icon:
+          type: string
+          description: |
+            Catalog-qualified. Platform icons accept EITHER catalog (`lucide:` or `brand:`); a bare
+            key means lucide. Content-block icons remain lucide-only.
+
+    SocialLinkRequest:
+      type: object
+      required: [platform_id, url]
+      properties:
+        platform_id: { type: integer }
+        url:
+          type: string
+          format: uri
+          description: |
+            Validated STRUCTURALLY on write — absolute, `http`/`https`, with a host. The system
+            never fetches it. A host that disagrees with the platform (a YouTube address under
+            Instagram) is accepted: the platform selects the mark, it does not police the
+            destination. The admin form warns client-side instead.
 
     TicketTypeSummary:
       type: object

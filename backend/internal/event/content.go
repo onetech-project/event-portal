@@ -24,11 +24,16 @@ import (
 
 // validateIcon accepts nil/empty (no icon) or a key from the recognized
 // catalog embedded in iconkeys.
+//
+// Uses ValidContentIcon, not Valid: content blocks stay LUCIDE-ONLY. Spec 024's
+// brand catalog exists for social platform marks and does not widen this
+// surface — accepting a brand value here would let a crafted request store an
+// icon the admin picker cannot offer or edit back.
 func validateIcon(icon *string) error {
 	if icon == nil || *icon == "" {
 		return nil
 	}
-	if !iconkeys.Valid(*icon) {
+	if !iconkeys.ValidContentIcon(*icon) {
 		return apperr.BadRequest(apperr.CodeUnknownIcon,
 			fmt.Sprintf("Unknown icon key %q — pick one from the documented set.", *icon))
 	}
