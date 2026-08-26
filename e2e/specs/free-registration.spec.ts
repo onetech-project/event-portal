@@ -4,6 +4,7 @@ import {
   adminLogin,
   createRegistrationEvent,
   putLongTerms,
+  putTerms,
   genderIdFor,
   publicGenders,
   publicTicketTypes,
@@ -25,10 +26,12 @@ import { AdminConsole } from "../support/journey";
  * Two things here are deliberately awkward, and both are the point.
  *
  * The terms are seeded LONG (`createRegistrationEvent` uses `longTermsHtml`). The
- * default fixture is one short paragraph, which fits inside the dialog, and a
- * document shorter than its viewport counts as already reached — correctly, since
- * there is nothing to scroll, so the box ticks itself the moment the modal opens.
- * Against that fixture these scenarios would pass with the automatic tick deleted.
+ * default fixture is one short paragraph, which fits inside the dialog — and as of
+ * 2026-08-26 a document that does not overflow its reading area no longer ticks
+ * the box at all (FR-014d, reversed). So a short fixture would not merely make
+ * these scenarios pass vacuously, it would break them outright: there would be no
+ * end to reach and no automatic tick to observe. The long document is what gives
+ * the scroll route something to be about.
  *
  * And the mail is read off Mailpit rather than trusted from a 201. The whole
  * recovery story for this feature rests on delivery actually happening: the guest
@@ -243,6 +246,67 @@ test.describe("Agreement on the registration form", () => {
     await readTermsToTheEnd(page);
     await expect(dialog.getByRole("checkbox")).toBeChecked();
     await expect(dialog.getByRole("button", { name: /^agree$/i })).toBeVisible();
+  });
+
+  /**
+   * Spec 022 R402 / FR-014d, REVERSED 2026-08-26.
+   *
+   * Surface B of the same rule R401 pins on the booking dialog. FR-014d says
+   * "either surface", and the two are one shared component (FR-043) — but that is
+   * an argument for why it SHOULD hold here, not evidence that it does. The
+   * registration form reaches the viewer through its own page, its own hook
+   * instance and its own modal state, and this is the only thing that would
+   * notice if that path diverged.
+   *
+   * Confirmed RED against the unfixed viewer before the guard landed.
+   */
+  test("a document too short to scroll does NOT tick the box in the modal", async ({
+    page,
+  }) => {
+    const { event, registration } = await createRegistrationEvent(token, {
+      slug: "invitation-short-terms",
+    });
+    // createRegistrationEvent seeds longTermsHtml, so override it with a document
+    // that comfortably fits the reading area — the case under test.
+    await putTerms(token, event.id, "<p>Short terms. Nothing to scroll here.</p>");
+
+    await page.goto(`${config.frontendURL}/events/${event.slug}/register/${registration.id}`);
+
+    // FR-014a is unchanged by the reversal: clicking the FORM's control opens the
+    // document, it does not tick anything.
+    await page.getByRole("checkbox").click();
+
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+
+    // Guard the premise, as R401 does. A fixture that grew past the reading area
+    // would leave this scenario green while testing something else.
+    const region = dialog.getByRole("region", { name: /terms and conditions/i });
+    await expect(region).toBeVisible();
+    const overflows = await region.evaluate(
+      (el) => el.scrollHeight > el.clientHeight + 4,
+    );
+    expect(overflows).toBe(false);
+
+    await expect(dialog.getByRole("checkbox")).not.toBeChecked();
+    await expect(dialog.getByRole("button", { name: /^agree$/i })).toHaveCount(0);
+
+    // The sentinel is permanently in view on a document this short, so an
+    // implementation that guards `evaluate()` but not `fire()` ticks the box in
+    // this window (research.md D22).
+    await page.waitForTimeout(750);
+    await expect(dialog.getByRole("checkbox")).not.toBeChecked();
+
+    // No assertion on the FORM's box while the modal is open: base-ui marks the
+    // page behind an open dialog aria-hidden, so a role query cannot see it at
+    // all — `formAgreementBox` is a closed-modal locator. It is asserted below,
+    // once accepting has closed the modal.
+
+    // Manual acceptance still works, and still carries back to the form.
+    await dialog.getByRole("checkbox").click();
+    await expect(dialog.getByRole("button", { name: /^agree$/i })).toBeVisible();
+    await dialog.getByRole("button", { name: /^agree$/i }).click();
+    await expect(formAgreementBox(page)).toBeChecked();
   });
 
   /**

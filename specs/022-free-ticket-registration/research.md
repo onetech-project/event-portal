@@ -212,7 +212,8 @@ Booking has the identical window.
 
 **Decision**: Primary mechanism is an `IntersectionObserver` on a sentinel after the last content
 node; a tolerance-based scroll computation is the secondary trigger; `ResizeObserver` re-evaluates
-while the tick is still pending; non-scrollable content satisfies immediately.
+while the tick is still pending; ~~non-scrollable content satisfies immediately~~ **non-overflowing
+content never satisfies at all (amended 2026-08-26 — see D22)**.
 
 **Rationale**: FR-046 requires the automatic tick to fire for keyboard and assistive-technology
 users. A `scroll` handler makes it a pointer-only affordance — a screen-reader user who has read the
@@ -235,6 +236,13 @@ shipped `TermsViewer` already latches it in `firedRef` and re-arms on close, so 
 the existing code. It matters more than it did: the latch is now what stops the auto-tick from
 overriding a guest who deliberately unticked the box, rather than merely avoiding a redundant
 state write.
+
+**Revised 2026-08-26 — the mechanism is kept, one precondition is added.** The sentinel, the
+tolerance, the secondary scroll computation and the `ResizeObserver` all stand exactly as chosen
+here. What changes is that none of them may fire while the document fits its reading area. The
+`ResizeObserver` gains importance rather than losing it: it is now what implements FR-047a's
+both-directions re-measurement, where before it only guarded against a stale reading after a
+window change.
 
 ## D10. The scroll path cannot be tested at the unit tier — but the manual path can
 
@@ -259,11 +267,21 @@ never throws. A Vitest test therefore evaluates `0 <= 0`, concludes the content 
 and passes while asserting nothing, with no way to detect the observer is inert. Writing one and
 believing it is the specific failure this decision exists to prevent.
 
-## D11. The e2e helpers need no change — and the fixtures are still a trap
+**Confirmed the hard way, 2026-08-26.** This decision warned that a Vitest test resting on the
+happy-dom artefact would pass while verifying nothing, and aimed the warning at tests not yet
+written. Fifteen already existed: 11 in `terms-dialog.test.tsx` and 4 in the registration page's
+`page.test.tsx` pressed Agree without ticking the box, which worked only because the artefact
+ticked it for them. They all failed the moment the overflow guard inverted it. The two files that
+did **not** fail are the two this decision shaped — `terms-viewer.test.tsx` (drives the hook
+directly) and `terms-dialog-shell.test.tsx` (drives `agreed` as a prop). The split was right; what
+it did not do was reach back and fix the tests written before it.
+
+## D11. The e2e helpers need no change — **REVERSED 2026-08-26, they do**
 
 **Decision (revised 2026-08-21)**: `agreeToTermsAndBook()` ([journey.ts:149](../../e2e/support/journey.ts#L149))
-and `agreeExpectingRefusal()` (line 182) both scroll to the end and then press Agree. Scrolling still
-ticks the box, so **both keep working unchanged** and the ~14 call sites are untouched. Only the
+and `agreeExpectingRefusal()` (line 182) both scroll to the end and then press Agree. ~~Scrolling
+still ticks the box, so **both keep working unchanged** and the ~14 call sites are untouched.~~
+**← FALSE as of 2026-08-26; see the reversal at the end of this decision.** Only the
 comment inside `agreeToTermsAndBook` — which explains that the checkbox is no longer a control — is
 now false and must be corrected. Add two scenarios: the auto-tick against a long document, and the
 manual tick with no scrolling at all.
@@ -280,6 +298,22 @@ entire content of this change.
 content is non-scrollable, so the box is ticked the instant the modal opens and **the entire existing
 suite stays green without exercising either route**. Principle VIII names this exact failure: "a
 change that leaves the suite green only because the suite never looked has not been verified."
+
+### Reversed 2026-08-26
+
+**Both helpers now need changing, and this is the largest piece of the amendment.** The reasoning
+above held only while a short document ticked its own box. With FR-014d reversed it no longer
+does, so `readTermsToTheEnd()` scrolls nothing, waits on an Agree button that never appears, and
+times out — across **28 call sites** (27 `agreeToTermsAndBook()`, 1 `agreeExpectingRefusal()`) in
+`guest-purchase.spec.ts`, `admin-console.spec.ts` and `cache-refresh.spec.ts`.
+
+Both helpers take the manual route instead and tick the checkbox (FR-048a). A scroll-then-fall-back
+helper was rejected outright: it cannot distinguish a working automatic tick from a deleted one.
+
+**The trap inverts rather than disappearing.** Short fixtures now fail loudly instead of passing
+silently, which is the better failure — but the amended FR-014d still has no coverage unless a
+scenario deliberately authors a short document and asserts the box stays clear, on **both**
+surfaces. Full detail in [contracts/terms-gate.md §7.1](./contracts/terms-gate.md).
 
 ## D12. Migration and `sqlc`
 
@@ -414,6 +448,41 @@ generated package exposes the new column" is **unsatisfiable** and would read as
 The correct task is "add the column to the six queries that need it, then regenerate".
 
 ---
+
+## D22. The overflow precondition goes inside `fire()` — one choke point, not four
+
+**Decision**: `TermsViewer.fire()` refuses unless `scrollHeight > clientHeight + TOLERANCE`, with
+`TOLERANCE` hoisted to module scope and shared with the bottom-of-document test. `firedRef` is set
+*after* the guard, never before.
+
+**Rationale**: this is the difference between fixing the reported defect and appearing to. The
+obvious reading of the amended FR-014d is "delete the `scrollHeight <= clientHeight` short-circuit
+in `evaluate()`", and that alone **changes nothing observable**. `evaluate()` is the secondary
+mechanism. The `IntersectionObserver` is primary (D9) and calls `fire()` directly, and for a short
+document the trailing sentinel sits permanently inside the root's viewport — so the observer
+reports `isIntersecting` on its first delivery and ticks the box exactly as it does today. There
+are four trigger paths (mount-time `evaluate()`, `onScroll`, the `IntersectionObserver` callback,
+the `ResizeObserver` callback) and `fire()` is the only point all four share.
+
+**Two properties fall out of the placement**, both required and neither free at the call sites:
+
+- **FR-047a in both directions, at no cost.** The predicate is recomputed on every attempt, so
+  shrinking a reading area into overflow arms the tick and growing it out of overflow disarms the
+  tick back to manual-only. Nothing latches the *armed* state — which is what stops the
+  keyboard-raised-then-lowered document from ticking on the way back down.
+- **FR-014d's "one number".** The same `TOLERANCE` governs both the overflow precondition and the
+  bottom test. Two independently-chosen thresholds are exactly how a document that overflows by
+  three pixels satisfies the bottom test while resting at the top — the reported defect, one size
+  up, which is why the clarification bound the two together rather than naming a new constant.
+
+**`firedRef` after the guard, not before**: a refused attempt must not spend the once-per-opening
+latch, or a document that only later becomes scrollable could never tick at all.
+
+**Alternatives considered**: guarding each call site independently (rejected — four places to
+forget, and the observer is the one a reader overlooks precisely because `evaluate()` looks like
+where the logic lives); tracking an `overflows` piece of React state (rejected — it re-renders on
+resize for no benefit, and a stale value between layout and commit is a new failure mode where a
+direct measurement has none).
 
 ## Open questions for `/speckit-tasks`
 

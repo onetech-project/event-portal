@@ -13,12 +13,16 @@ import { TermsDialogShell } from "./terms-dialog-shell";
  * the one half of this feature that belongs at the unit tier. The other half —
  * reaching the end of a long document — cannot be tested here and is not
  * attempted: happy-dom reports every element as zero-height and registers inert
- * observers, so the end always reads as already reached. That half is proved in
- * e2e/specs/guest-purchase.spec.ts against a real browser.
+ * observers, so nothing about overflow can be measured. Before 2026-08-26 that
+ * made the end always read as already reached; since FR-014d was reversed it
+ * makes the end read as never reached. The artefact changed sign, it did not go
+ * away. That half is proved in e2e/specs/guest-purchase.spec.ts against a real
+ * browser.
  *
  * `agreed` is driven as a PROP here rather than through TermsViewer, precisely
- * so happy-dom's phantom auto-tick cannot make these assertions pass for the
- * wrong reason.
+ * so happy-dom's phantom measurements cannot make these assertions pass for the
+ * wrong reason — which is exactly why this file needed no change when the guard
+ * landed and terms-dialog.test.tsx needed eleven.
  */
 
 const TERMS = {

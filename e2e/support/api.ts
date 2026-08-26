@@ -662,14 +662,17 @@ export async function resendTicketEmail(orderNumber: string): Promise<ApiResult<
  * A Terms & Conditions document long enough that it must actually be SCROLLED.
  *
  * The default fixture is `<p>These are the UAT terms and conditions.</p>`, which
- * fits inside the dialog's reading area. The read-through gate treats a document
- * shorter than its viewport as already read (FR-014d) — correctly, since there is
- * nothing to scroll — so every scenario using the short fixture satisfies the gate
- * by being shown, and proves nothing about the gate.
+ * fits inside the dialog's reading area — and since FR-014d was REVERSED on
+ * 2026-08-26 such a document never ticks the agreement box at all. There is no
+ * end to reach, so there is no automatic tick to observe.
  *
- * That is the "green because nobody looked" case Principle VIII exists to prevent:
- * the suite would pass identically against a build with the gate deleted. Any
- * scenario asserting the gate MUST seed this instead.
+ * Any scenario whose subject is the SCROLL route must therefore seed this
+ * instead. Against the short fixture that route does not merely prove nothing,
+ * it cannot run: scrolling reaches no end, the Agree button never appears, and
+ * the scenario times out. (Before the reversal the failure was quieter and
+ * worse — a short document satisfied the gate by being shown, so the suite would
+ * pass identically against a build with the gate deleted. That was the "green
+ * because nobody looked" case Principle VIII exists to prevent.)
  *
  * 60 numbered clauses is comfortably past the dialog's max height at every
  * viewport the suite runs, without being so large it slows the render.

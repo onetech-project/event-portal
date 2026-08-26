@@ -1434,15 +1434,17 @@ test.describe("Guest purchase, end to end", () => {
 
 
 /**
- * Spec 022 T053 / FR-044-FR-045. The read-through gate on the BOOKING surface.
+ * Spec 022 T053 / FR-044-FR-045. Agreement on the BOOKING surface.
  *
- * The terms are re-seeded LONG here on purpose. Every other scenario in this file
- * uses the default one-paragraph fixture, which fits inside the dialog — and the
- * gate treats a document shorter than its reading area as already read (FR-014d),
- * correctly, since there is nothing to scroll. So those scenarios satisfy the gate
- * by being shown and would pass identically against a build with the gate removed.
+ * Most scenarios here re-seed the terms LONG on purpose. Every other scenario in
+ * this file uses the default one-paragraph fixture, which fits inside the dialog
+ * — and since FR-014d was reversed (2026-08-26) a document that does not overflow
+ * its reading area never ticks the box at all. So the scroll route simply has
+ * nothing to happen against a short fixture, and a scenario meaning to test it
+ * must seed `putLongTerms`.
  *
- * These two are the ones that would not.
+ * The one deliberate exception is the last scenario, which seeds the SHORT
+ * fixture because the short document IS its subject (R401).
  */
 test.describe("Agreeing to the terms", () => {
   test("reaching the end of the document ticks the box and turns Agree up", async ({
@@ -1573,6 +1575,134 @@ test.describe("Agreeing to the terms", () => {
 
     const orderNumber = await journey.agreeToTermsAndBook();
     expect(orderNumber).toMatch(/^ORD-/);
+  });
+
+  /**
+   * Spec 022 R401 / FR-014d, REVERSED 2026-08-26.
+   *
+   * The reported defect. FR-014d used to say a document too short to scroll had
+   * its end "already reached", so the box ticked itself as the modal opened — a
+   * guest shown two lines of text arrived at a pre-agreed checkbox they never
+   * touched. It now must stay clear.
+   *
+   * This is the ONLY scenario covering the amended rule on this surface, and per
+   * Principle VIII's bugfix rule it was confirmed RED against the unfixed dialog
+   * before the guard landed: it failed at the first `not.toBeChecked()`.
+   *
+   * Deliberately does not press Agree. The rule under test is about the checkbox,
+   * booking would prove nothing extra here, and `POST /ticket/book` is the request
+   * the suite has no throttle budget for (R217).
+   */
+  test("a document too short to scroll does NOT tick the box", async ({ page }) => {
+    const { event, ticketType } = await createSellableEvent(token, {
+      slug: "booking-short-terms",
+      quota: 5,
+    });
+    // Deliberately NO putLongTerms. `createSellableEvent` seeds a one-paragraph
+    // document, which is exactly the case under test.
+
+    const journey = new GuestJourney(page);
+    await journey.openTicketSelection(event.slug);
+    await journey.selectQuantity(ticketType.name, 1);
+    await journey.buyTicket();
+
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+
+    // Guard the premise. If that fixture ever grows past the reading area this
+    // scenario would still pass, while testing something else entirely.
+    const region = dialog.getByRole("region", { name: /terms and conditions/i });
+    await expect(region).toBeVisible();
+    const overflows = await region.evaluate(
+      (el) => el.scrollHeight > el.clientHeight + 4,
+    );
+    expect(overflows).toBe(false);
+
+    // The whole document is on screen and there is nothing to scroll. The guest
+    // has been SHOWN the text, which is not the same as having agreed to it.
+    await expect(dialog.getByRole("checkbox")).not.toBeChecked();
+    await expect(dialog.getByRole("button", { name: /^agree$/i })).toHaveCount(0);
+
+    // Give the IntersectionObserver every chance to fire. On a short document the
+    // trailing sentinel sits permanently inside the root's viewport, so an
+    // implementation that guards `evaluate()` but not `fire()` ticks the box here
+    // — the exact half-fix this scenario exists to catch (research.md D22).
+    await page.waitForTimeout(750);
+    await expect(dialog.getByRole("checkbox")).not.toBeChecked();
+
+    // Acceptance is never impossible in this state, only never automatic.
+    await dialog.getByRole("checkbox").click();
+    await expect(dialog.getByRole("checkbox")).toBeChecked();
+    await expect(dialog.getByRole("button", { name: /^agree$/i })).toBeVisible();
+  });
+
+  /**
+   * Spec 022 R407 / FR-047a, new 2026-08-26.
+   *
+   * Whether a document overflows is a property of the document AND the reading
+   * area, so it changes when the window does — a rotated phone, a resized
+   * window, an on-screen keyboard. FR-047a says re-measure on every resize while
+   * the tick is pending, in BOTH directions, and never latch the armed state.
+   *
+   * This is the only coverage that requirement has, and the GROW direction is the
+   * half an implementation gets wrong: latching "it overflowed once, so the tick
+   * stays armed" reinstates the reported defect backwards — a document that
+   * overflows only while the keyboard is up would tick itself the moment the
+   * keyboard closes and everything fits on screen.
+   *
+   * The dialog is `max-h-[calc(100dvh-6rem)]`, so the reading area is
+   * viewport-proportional and `setViewportSize` genuinely moves it. Width is held
+   * constant on purpose: changing it would re-wrap the text and change the
+   * document's height too, leaving the measurement ambiguous.
+   */
+  test("resizing re-measures overflow in both directions", async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 600 });
+
+    const { event, ticketType } = await createSellableEvent(token, {
+      slug: "booking-resize",
+      quota: 5,
+    });
+    await putTerms(token, event.id, longTermsHtml(8));
+
+    const journey = new GuestJourney(page);
+    await journey.openTicketSelection(event.slug);
+    await journey.selectQuantity(ticketType.name, 1);
+    await journey.buyTicket();
+
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    const region = dialog.getByRole("region", { name: /terms and conditions/i });
+    await expect(region).toBeVisible();
+
+    const overflows = () =>
+      region.evaluate((el) => el.scrollHeight > el.clientHeight + 4);
+
+    // Short area: the document overflows, and sitting at the top is not the end.
+    expect(await overflows()).toBe(true);
+    await expect(dialog.getByRole("checkbox")).not.toBeChecked();
+
+    // GROW until the whole document fits. The guest still has not agreed to
+    // anything — they have merely been shown all of it at once, which is exactly
+    // the state FR-014d says is manual-only.
+    await page.setViewportSize({ width: 900, height: 1600 });
+    await expect.poll(overflows).toBe(false);
+
+    // The ResizeObserver has fired and the bottom test now passes trivially, so
+    // this is precisely where a latched or unguarded implementation ticks.
+    await page.waitForTimeout(750);
+    await expect(dialog.getByRole("checkbox")).not.toBeChecked();
+    await expect(dialog.getByRole("button", { name: /^agree$/i })).toHaveCount(0);
+
+    // SHRINK back into overflow: the automatic tick must arm again, not stay
+    // disabled by having once been disarmed.
+    await page.setViewportSize({ width: 900, height: 600 });
+    await expect.poll(overflows).toBe(true);
+    await expect(dialog.getByRole("checkbox")).not.toBeChecked();
+
+    // And reaching the end now ticks it, as it always did.
+    await journey.readTermsToTheEnd();
+    await expect(dialog.getByRole("checkbox")).toBeChecked();
+    await expect(dialog.getByRole("button", { name: /^agree$/i })).toBeVisible();
   });
 });
 
