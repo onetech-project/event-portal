@@ -1,5 +1,6 @@
 "use client";
 
+import { SocialLinksCard } from "@/components/admin/social-links-form";
 import { useState } from "react";
 
 import { IconField } from "@/components/admin/icon-field";
@@ -39,6 +40,7 @@ export function EventContentManager({ eventId }: { eventId: string }) {
       <ActivitiesCard eventId={eventId} />
       <GuestStarsCard eventId={eventId} />
       <GuidelinesCard eventId={eventId} />
+      <SocialLinksCard eventId={eventId} />
     </div>
   );
 }

@@ -27,6 +27,7 @@ const EVENT: EventDetail = {
   guidelines: [
     { id: "gl1", description: "Strictly 17+ only.", icon: "id-card", position: 1 },
   ],
+  social_links: [],
   has_terms: true,
 };
 

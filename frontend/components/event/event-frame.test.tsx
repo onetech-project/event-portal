@@ -29,6 +29,7 @@ const EVENT: EventDetail = {
   activities: [],
   guest_stars: [],
   guidelines: [],
+  social_links: [],
   has_terms: true,
 };
 

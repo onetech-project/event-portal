@@ -720,6 +720,16 @@ test.describe("Guest purchase, end to end", () => {
 
     // (a) Forms step: the subtotal, and the fee-inclusive total NOWHERE on the
     // page. Against unfixed code the panel renders 550.000 here.
+    //
+    // WAIT FOR THE ORDER TO LOAD BEFORE READING THE BODY. `textContent()` is a
+    // one-shot read: it waits for <body> to exist, which it always does, and not
+    // for the panel inside it to render. Without this the assertions can run
+    // against a page still showing "Loading your order…", and the failure mode
+    // cuts BOTH ways — `toMatch(/500/)` fails spuriously, while
+    // `not.toMatch(/550/)` PASSES spuriously on a page rendering no figures at
+    // all. The second is the dangerous one: it is a false green that would let a
+    // regression through.
+    await expect(page.getByText(/loading your order/i)).toHaveCount(0);
     const formsBody = await page.locator("body").textContent();
     expect(formsBody).toMatch(/500[.,]000/);
     expect(formsBody).not.toMatch(/550[.,]000/);

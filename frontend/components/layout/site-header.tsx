@@ -1,5 +1,4 @@
-import { FaWhatsapp } from "react-icons/fa6";
-
+import { HelpLink } from "@/components/layout/help-link";
 import { SiteNav } from "@/components/layout/site-nav";
 
 /**
@@ -40,16 +39,11 @@ export function SiteHeader() {
           <SiteNav />
         </div>
 
-        <a
-          href="https://wa.me/6285894311174"
-          target="_blank"
-          rel="noreferrer"
-          className="flex items-center gap-2 text-base font-bold tracking-[0.4px] text-white transition-opacity hover:opacity-80"
-        >
-          {/* WhatsApp green, straight from the design. */}
-          <FaWhatsapp aria-hidden size={24} className="text-[#25d366]" />
-          Help
-        </a>
+        {/* Spec 024: the destination is now the current event's WhatsApp where it
+            has one, and the operator's number everywhere else. The markup moved
+            into a client leaf unchanged, so this file stays a server component —
+            the same split SiteNav already uses. */}
+        <HelpLink />
       </div>
     </header>
   );

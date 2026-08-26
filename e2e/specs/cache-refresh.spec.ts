@@ -14,6 +14,7 @@ import {
   metrics,
   publicGenders,
   isoHoursFromNow,
+  listSocialPlatforms,
   publicTicketTypes,
   putTerms,
   request,
@@ -243,6 +244,74 @@ test.describe("Read cache stays invisible to users", () => {
       'cache_requests_total{family="genders_master",result="hit"}',
     );
     expect(after - before).toBe(5);
+  });
+
+  /**
+   * Spec 024. The social platform master is the SECOND surface with no write
+   * path, and it shares `gen:master` with the two gender projections. That
+   * sharing is what makes this scenario worth having rather than a copy: if a
+   * read of either surface ever bumped the shared generation, the two would
+   * evict each other on every request, both lists would still be perfectly
+   * correct, and the ONLY visible symptom would be the hit counter below
+   * flatlining.
+   *
+   * Asserts on the counter for the same reason the gender scenario does: the
+   * platform names would pass against an implementation that caches nothing.
+   */
+  test("the social platform master is served from cache after the first read", async () => {
+    const first = await listSocialPlatforms(token);
+    expect(first.length).toBe(9);
+
+    const before = metricValue(
+      await metrics(),
+      'cache_requests_total{family="social_platforms_master",result="hit"}',
+    );
+
+    for (let i = 0; i < 5; i++) {
+      expect(await listSocialPlatforms(token)).toEqual(first);
+    }
+
+    const after = metricValue(
+      await metrics(),
+      'cache_requests_total{family="social_platforms_master",result="hit"}',
+    );
+    expect(after - before).toBe(5);
+  });
+
+  /**
+   * The two master surfaces must not evict each other. Reading one repeatedly
+   * must leave the other's warm entry intact — which is exactly what a
+   * read-that-invalidates would break, invisibly.
+   */
+  test("reading the platform master does not evict the gender master", async () => {
+    await publicGenders();
+    await listSocialPlatforms(token);
+
+    const before = metricValue(
+      await metrics(),
+      'cache_requests_total{family="genders_master",result="hit"}',
+    );
+
+    for (let i = 0; i < 3; i++) {
+      await listSocialPlatforms(token);
+    }
+    await publicGenders();
+
+    const after = metricValue(
+      await metrics(),
+      'cache_requests_total{family="genders_master",result="hit"}',
+    );
+    expect(after - before).toBe(1);
+  });
+
+  test("an operator flush leaves the platform list correct", async () => {
+    const before = await listSocialPlatforms(token);
+
+    const flushed = await flushCache(token);
+    expect(flushed.status).toBe(200);
+
+    // Rebuilt from PostgreSQL, byte-identical, same order.
+    expect(await listSocialPlatforms(token)).toEqual(before);
   });
 
   test("an operator flush leaves the gender list correct", async () => {

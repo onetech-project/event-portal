@@ -82,12 +82,23 @@ func TestEventDetailIsContentOnly(t *testing.T) {
 
 	// Clarification 2026-08-05: no ticket or package data on the detail —
 	// those live behind GET /ticket/:event_id and GET /packages/:event_id.
+	//
+	// social_links joined this set in spec 024. It belongs on the DETAIL read
+	// rather than on an endpoint of its own because EventFrame already fetches
+	// this response on every event-scoped page, so the guest footer and the
+	// header's Help-link override consume data that is on the wire regardless —
+	// and no new unauthenticated surface is created.
 	assert.ElementsMatch(t,
 		[]string{"id", "name", "slug", "description", "venue", "address",
 			"start_date", "end_date", "banner_url", "scale",
-			"activities", "guest_stars", "guidelines", "has_terms"},
+			"activities", "guest_stars", "guidelines", "has_terms", "social_links"},
 		keysOf(body))
 	assert.Equal(t, true, body["has_terms"], "authored terms enable Buy Ticket")
+
+	// An event with no links serializes as [], never null: the footer maps over
+	// it without a guard, and FR-022 requires no empty placeholder to render.
+	assert.Equal(t, []any{}, body["social_links"],
+		"an event with no social links must serialize an empty array, not null")
 }
 
 func TestTicketEndpointReturnsTypesWithRemainingQuota(t *testing.T) {

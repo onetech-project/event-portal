@@ -502,10 +502,30 @@ func run(log *logger.Logger) error {
 
 	// Everything else under /admin/* is JWT protected.
 	adminAPI := e.Group("/api/v1", admin.RequireAuth(admin.NewTokenIssuer(cfg.JWTSecret, cfg.JWTTTL)))
-	eventAdminHandler := event.NewHandler(eventSvc)
+	// The actor resolver is supplied HERE, in the composition root, because it is
+	// the one package allowed to see every domain (Principle I). The event domain
+	// cannot read admin claims itself: they live behind an unexported context key
+	// in internal/admin, and importing that would violate Principle II and fail
+	// cmd/api/architecture_test.go.
+	eventAdminHandler := event.NewHandler(eventSvc).WithActor(func(c echo.Context) *string {
+		claims := admin.ClaimsFromContext(c)
+		if claims == nil {
+			return nil
+		}
+		id := claims.AdminID.String()
+		return &id
+	})
 	eventAdminHandler.RegisterAdminRoutes(adminAPI)
 	// CMS content surface (spec 008 US4): terms + content blocks, same JWT group.
 	eventAdminHandler.RegisterAdminContentRoutes(adminAPI)
+	// Social surface (spec 024): the platform master read plus per-event link CRUD.
+	//
+	// NOTE: no startup-refresh wiring is added for the platform master. The
+	// existing rc.Invalidate(startupCtx, cache.Master()) above already bumps
+	// gen:master, and Master() carries no id, so the new family is orphaned by
+	// that one INCR. A second Invalidate — or a second scope — would discard the
+	// event catalogue and every admin order list on every boot.
+	eventAdminHandler.RegisterAdminSocialRoutes(adminAPI)
 	event.NewHandler(eventSvc).RegisterPackageRoutes(adminAPI)
 	order.NewAdminHandler(adminOrderSvc).RegisterAdminRoutes(adminAPI)
 	ticket.NewHandler(ticketSvc).RegisterAdminRoutes(adminAPI)

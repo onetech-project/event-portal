@@ -607,7 +607,17 @@ test.describe("Admin console pagination", () => {
     await admin.signIn(config.admin.email, config.admin.password);
     await page.goto(`/admin/orders?event_id=${event.id}&page_size=2&page=2`);
 
+    // Wait for the rows before capturing them. `visibleRowKeys()` reads
+    // `allInnerTexts()` once; on a table that has not rendered yet it returns []
+    // rather than waiting, so the baseline could be captured empty and then
+    // compared against a properly-loaded page — which is exactly how this
+    // reported "Expected [] / Received [ORD-…]".
+    //
+    // Three orders at page_size=2 puts exactly one on page two, so the count is
+    // known and asserting it is stronger than merely waiting for "not zero".
+    await expect(page.locator("tbody tr")).toHaveCount(1);
     const onPageTwo = await admin.visibleRowKeys();
+    expect(onPageTwo).toHaveLength(1);
     const shared = page.url();
 
     // What a colleague opening the link sees.

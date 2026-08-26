@@ -1,30 +1,18 @@
-import type { IconType } from "react-icons";
-import {
-  // FaFacebookF,
-  FaInstagram,
-  // FaTiktok,
-  // FaTwitter,
-  FaYoutube,
-} from "react-icons/fa6";
-
-/**
- * The social row from the design, in its drawn order.
- *
- * These come from react-icons/fa6 — the same Font Awesome 6 Brands set the
- * design draws them from, so the marks match glyph for glyph rather than being
- * approximated. The design uses the classic bird (), not the X mark.
- */
-const SOCIALS: { label: string; href: string; Icon: IconType }[] = [
-  { label: "Instagram", href: "https://www.instagram.com/jive.expo?igsh=YzVzY3VndmhjanRz", Icon: FaInstagram },
-  // { label: "Twitter", href: "https://twitter.com/", Icon: FaTwitter },
-  { label: "YouTube", href: "https://youtube.com/@jivepromotionsofficial?si=gNewdGT4OCB9VFV3", Icon: FaYoutube },
-  // { label: "TikTok", href: "https://tiktok.com/", Icon: FaTiktok },
-  // { label: "Facebook", href: "https://facebook.com/", Icon: FaFacebookF },
-];
+import { SocialRow } from "@/components/layout/social-row";
 
 /**
  * The guest-facing JIVE footer on the dark brand bar. Admin screens do not use
  * it — they have their own chrome.
+ *
+ * Spec 024 removed the hardcoded operator social row that used to live here. It
+ * rendered on EVERY guest page, so the homepage and the event list advertised
+ * the operator's own Instagram and YouTube alongside events belonging to other
+ * organisers. The row is now per-event data (SocialRow), and it renders nothing
+ * at all on a page that is not scoped to a single event.
+ *
+ * This file stays a SERVER component on purpose: `new Date().getFullYear()`
+ * below is evaluated once on the server, and converting the file wholesale to a
+ * client component would start evaluating it in the browser as well.
  */
 export function SiteFooter() {
   return (
@@ -34,21 +22,7 @@ export function SiteFooter() {
           © {new Date().getFullYear()} Jive. All rights reserved.
         </p>
 
-        <ul className="flex items-center gap-4.5">
-          {SOCIALS.map(({ label, href, Icon }) => (
-            <li key={label}>
-              <a
-                href={href}
-                target="_blank"
-                rel="noreferrer"
-                aria-label={label}
-                className="block text-white transition-opacity hover:opacity-70"
-              >
-                <Icon aria-hidden size={24} />
-              </a>
-            </li>
-          ))}
-        </ul>
+        <SocialRow />
       </div>
     </footer>
   );

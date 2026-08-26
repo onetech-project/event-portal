@@ -50,11 +50,25 @@ export async function closeDb(): Promise<void> {
  * `genders` is deliberately absent: it is master data seeded by migration 0012,
  * and the visitor form's gender select would be empty without it. Same for
  * `schema_migrations`, which is golang-migrate's bookkeeping.
+ *
+ * `master_social_media` is absent for exactly the same reason (spec 024,
+ * migration 0018) and MUST STAY ABSENT. Truncating it would delete the nine
+ * seeded platforms, and the failure would not look like fixture damage: every
+ * event page would simply render no social marks and the Help link would fall
+ * back on every event, so the specs asserting FR-020 through FR-023 would fail
+ * as though the feature were broken. `RESTART IDENTITY` would compound it by
+ * resetting the identity sequence, so re-seeded rows would not even keep the
+ * fixed ids the header resolves WhatsApp by.
+ *
+ * `event_social_media` IS truncated. It is application data, not master data.
+ * It is listed explicitly rather than left to CASCADE from `events`, so that a
+ * future change to the FK cannot silently start leaking rows between specs.
  */
 export async function resetDatabase(): Promise<void> {
   await db().query(`
     TRUNCATE tickets, payments, attendees, order_fees, order_items, orders,
-             package_tickets, packages, ticket_types, events, admins, fees
+             package_tickets, packages, ticket_types, event_social_media,
+             events, admins, fees
     RESTART IDENTITY CASCADE
   `);
 }
@@ -164,4 +178,40 @@ export async function ticketStatusOf(code: string): Promise<string> {
   );
   if (rows.length === 0) throw new Error(`no ticket ${code}`);
   return rows[0].status;
+}
+
+/**
+ * Puts the social platform master back exactly as migration 000018 left it.
+ *
+ * REQUIRED AFTER ANY SPEC THAT WRITES TO THE MASTER LIST. `master_social_media`
+ * is deliberately excluded from resetDatabase() — it is migration-seeded, and
+ * truncating it would leave every event page with no marks. The flip side, which
+ * spec 024's platform CRUD introduced, is that a created, renamed or retired
+ * platform survives into every later spec, and the failure surfaces somewhere
+ * else entirely as "expected 9 platforms, got 10".
+ */
+export async function restoreSocialPlatforms(): Promise<void> {
+  // Dependent links FIRST. The foreign key is ON DELETE RESTRICT — deliberately,
+  // so a platform any event links to cannot be deleted out from under it — which
+  // means deleting a test-created platform fails while its link still exists.
+  // Any link on a platform above the seeded nine is itself test data.
+  await db().query(`DELETE FROM event_social_media WHERE platform_id > 9`);
+  await db().query(`DELETE FROM master_social_media WHERE id > 9`);
+  await db().query(`
+    UPDATE master_social_media AS m SET
+      name = v.name, icon = v.icon, is_active = TRUE,
+      updated_at = NULL, updated_by = NULL
+    FROM (VALUES
+      (1::smallint, 'WhatsApp',  'brand:whatsapp'),
+      (2::smallint, 'Instagram', 'brand:instagram'),
+      (3::smallint, 'Twitter/X', 'brand:x-twitter'),
+      (4::smallint, 'YouTube',   'brand:youtube'),
+      (5::smallint, 'TikTok',    'brand:tiktok'),
+      (6::smallint, 'Facebook',  'brand:facebook'),
+      (7::smallint, 'LinkedIn',  'brand:linkedin'),
+      (8::smallint, 'GitHub',    'brand:github'),
+      (9::smallint, 'Other',     'lucide:link-2')
+    ) AS v(id, name, icon)
+    WHERE m.id = v.id`);
+  await db().query(`SELECT setval(pg_get_serial_sequence('master_social_media','id'), 9)`);
 }

@@ -10,6 +10,7 @@ import { LucideProps, LucideIcon } from 'lucide-react';
 import { DynamicIcon, dynamicIconImports, IconName } from 'lucide-react/dynamic';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { iconsData } from "./icons-data";
+import { BRAND_ICONS } from "./brand-icons";
 import { useVirtualizer, VirtualItem } from '@tanstack/react-virtual';
 import { Skeleton } from "@/components/ui/skeleton";
 import Fuse from 'fuse.js';
@@ -18,9 +19,23 @@ import { useDebounceValue } from "usehooks-ts";
 export type IconData = typeof iconsData[number];
 
 interface IconPickerProps extends Omit<React.ComponentPropsWithoutRef<typeof PopoverTrigger>, 'onSelect' | 'onOpenChange'> {
-  value?: IconName
-  defaultValue?: IconName
-  onValueChange?: (value: IconName) => void
+  /**
+   * A catalog-qualified icon value. A bare key means lucide (the legacy form
+   * every pre-spec-024 row carries); `brand:<key>` names the brand catalog.
+   * Typed as string rather than lucide's IconName union because the value space
+   * is now two catalogs, not one.
+   */
+  value?: string
+  defaultValue?: string
+  onValueChange?: (value: string) => void
+  /**
+   * Offer the brand catalog alongside lucide. OFF by default, and deliberately
+   * opt-in rather than global: the server accepts brand values for social
+   * PLATFORM icons only, and still refuses them on content blocks. A picker that
+   * offered brands everywhere would let an admin choose a value the server then
+   * rejects — breaking the rule that everything offered is accepted.
+   */
+  includeBrands?: boolean
   open?: boolean
   defaultOpen?: boolean
   onOpenChange?: (open: boolean) => void
@@ -32,7 +47,7 @@ interface IconPickerProps extends Omit<React.ComponentPropsWithoutRef<typeof Pop
   modal?: boolean
 }
 
-const IconRenderer = React.memo(({ name }: { name: IconName }) => {
+const IconRenderer = React.memo(({ name }: { name: string }) => {
   return <Icon name={name} />;
 });
 IconRenderer.displayName = "IconRenderer";
@@ -52,21 +67,33 @@ const IconsColumnSkeleton = () => {
   )
 }
 
-const useIconsData = () => {
+const useIconsData = (includeBrands = false) => {
   const [icons, setIcons] = useState<IconData[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
     let isMounted = true;
-    
+
     const loadIcons = async () => {
       setIsLoading(true);
 
       const { iconsData } = await import('./icons-data');
+      const brands = includeBrands ? (await import('./brand-icons-data')).brandIconsData : [];
       if (isMounted) {
-        setIcons(iconsData.filter((icon: IconData) => {
+        const lucide = iconsData.filter((icon: IconData) => {
           return icon.name in dynamicIconImports;
-        }));
+        });
+        // Brands first: they are the handful an admin is actually looking for on
+        // a platform, and burying them behind 2,000 lucide glyphs would make the
+        // catalog technically complete and practically unusable.
+        setIcons([
+          ...brands.map((b) => ({
+            name: `brand:${b.name}`,
+            categories: ["brands"],
+            tags: b.tags,
+          })),
+          ...lucide,
+        ]);
         setIsLoading(false);
       }
     };
@@ -76,7 +103,7 @@ const useIconsData = () => {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [includeBrands]);
 
   return { icons, isLoading };
 };
@@ -96,15 +123,16 @@ const IconPicker = React.forwardRef<
   searchPlaceholder = "Search for an icon...",
   triggerPlaceholder = "Select an icon",
   iconsList,
+  includeBrands = false,
   categorized = true,
   modal = false,
   ...props
 }, ref) => {
-  const [selectedIcon, setSelectedIcon] = useState<IconName | undefined>(defaultValue)
+  const [selectedIcon, setSelectedIcon] = useState<string | undefined>(defaultValue)
   const [isOpen, setIsOpen] = useState(defaultOpen || false)
   const [search, setSearch] = useDebounceValue("", 100);
   const [isPopoverVisible, setIsPopoverVisible] = useState(defaultOpen || false);
-  const { icons } = useIconsData();
+  const { icons } = useIconsData(includeBrands);
   const [isLoading, setIsLoading] = useState(true);
   
   const iconsToUse = useMemo(() => iconsList || icons, [iconsList, icons]);
@@ -210,7 +238,7 @@ const IconPicker = React.forwardRef<
     overscan: 5,
   });
 
-  const handleValueChange = useCallback((icon: IconName) => {
+  const handleValueChange = useCallback((icon: string) => {
     if (value === undefined) {
       setSelectedIcon(icon)
     }
@@ -234,7 +262,7 @@ const IconPicker = React.forwardRef<
     }
   }, [open, onOpenChange, virtualizer, setSearch]);
 
-  const handleIconClick = useCallback((iconName: IconName) => {
+  const handleIconClick = useCallback((iconName: string) => {
     handleValueChange(iconName);
     handleOpenChange(false);
   }, [handleValueChange, handleOpenChange]);
@@ -288,8 +316,8 @@ const IconPicker = React.forwardRef<
             "p-2 rounded-md border hover:bg-foreground/10 transition",
             "flex items-center justify-center"
           )}
-          onClick={() => handleIconClick(icon.name as IconName)}>
-          <IconRenderer name={icon.name as IconName} />
+          onClick={() => handleIconClick(icon.name)}>
+          <IconRenderer name={icon.name} />
         </TooltipTrigger>
         <TooltipContent>
           <p>{icon.name}</p>
@@ -433,14 +461,32 @@ const IconPicker = React.forwardRef<
 IconPicker.displayName = "IconPicker";
 
 interface IconProps extends Omit<LucideProps, 'ref'> {
-  name: IconName;
+  /** Catalog-qualified, or a bare key meaning lucide. */
+  name: string;
 }
 
+/**
+ * Resolves an icon value from either catalog.
+ *
+ * lucide goes through DynamicIcon's per-icon lazy chunks, so its 2,000+ glyphs
+ * never enter the bundle. Brands come from a static map because react-icons
+ * ships no dynamic import map — which is exactly why that catalog is curated
+ * rather than generated wholesale.
+ */
 const Icon = React.forwardRef<
   React.ComponentRef<LucideIcon>,
   IconProps
 >(({ name, ...props }, ref) => {
-  return <DynamicIcon name={name} {...props} ref={ref} />;
+  const separator = name.indexOf(":");
+  const catalog = separator >= 0 ? name.slice(0, separator) : "lucide";
+  const key = separator >= 0 ? name.slice(separator + 1) : name;
+
+  if (catalog === "brand") {
+    const Brand = BRAND_ICONS[key];
+    return Brand ? <Brand {...props} /> : null;
+  }
+  if (!(key in dynamicIconImports)) return null;
+  return <DynamicIcon name={key as IconName} {...props} ref={ref} />;
 });
 Icon.displayName = "Icon";
 

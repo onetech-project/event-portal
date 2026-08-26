@@ -50,10 +50,20 @@ func RequirePool(t *testing.T) *pgxpool.Pool {
 }
 
 // Truncate empties every table. CASCADE handles the FK graph in one statement.
+//
+// Master data seeded by migrations is deliberately NOT listed: `genders`,
+// `order_statuses`, and — from spec 024, migration 0018 — `master_social_media`.
+// Truncating the last of these would delete the nine seeded platforms, and every
+// test touching an event's social links would fail as though the feature were
+// broken rather than as though the fixture were.
+//
+// `event_social_media` IS truncated: it is application data. It is listed
+// explicitly rather than left to CASCADE from `events`, so a future FK change
+// cannot silently start leaking rows between tests.
 func Truncate(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	_, err := pool.Exec(context.Background(),
-		`TRUNCATE tickets, payments, attendees, order_fees, order_items, orders, package_tickets, packages, ticket_types, events, admins, fees CASCADE`)
+		`TRUNCATE tickets, payments, attendees, order_fees, order_items, orders, package_tickets, packages, ticket_types, event_social_media, events, admins, fees CASCADE`)
 	require.NoError(t, err)
 }
 

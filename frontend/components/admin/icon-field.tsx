@@ -8,7 +8,6 @@ import { X } from "lucide-react";
 import { ContentIcon } from "@/components/event/content-icon";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
-import type { IconName } from "@/components/ui/icon-picker";
 
 // The picker drags in the full icon metadata catalog and fuzzy search, so it
 // stays out of the admin page bundle (spec 009 R5): nothing loads until the
@@ -46,10 +45,17 @@ export function IconField({
   value,
   onChange,
   label,
+  includeBrands = false,
 }: {
   value: string;
   onChange: (icon: string) => void;
   label: string;
+  /**
+   * Offer the brand catalog too. Off by default: the server accepts brand values
+   * for social PLATFORM icons only and still refuses them on content blocks, so
+   * offering them everywhere would let an admin pick a value the server rejects.
+   */
+  includeBrands?: boolean;
 }) {
   const [activated, setActivated] = useState(false);
 
@@ -63,8 +69,9 @@ export function IconField({
       <div className="flex items-center gap-2">
         {activated ? (
           <IconPicker
-            value={value === "" ? undefined : (value as IconName)}
+            value={value === "" ? undefined : value}
             onValueChange={(icon) => onChange(icon)}
+            includeBrands={includeBrands}
             defaultOpen
           >
             <Button type="button" variant="outline" aria-label={triggerLabel} className={triggerClass}>

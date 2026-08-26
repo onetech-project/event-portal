@@ -29,6 +29,7 @@ import type {
   PaymentNotification,
   PaymentOrderHold,
   ResendResponse,
+  SocialPlatform,
   TicketOrderDetail,
   TicketTypeAdminView,
   TicketTypeSummary,
@@ -52,6 +53,7 @@ export const queryKeys = {
   ticket: (code: string) => ["tickets", code] as const,
   order: (orderNumber: string) => ["orders", orderNumber] as const,
   genders: ["genders"] as const,
+  socialPlatforms: ["admin", "social-media"] as const,
   // Paged list keys carry their page and size. Omitting them would serve page 1's
   // rows for page 2 out of the client cache, with the server never consulted.
   adminEvents: (params?: ListParams) =>
@@ -486,8 +488,15 @@ export function useUpsertEventTerms(eventId: string) {
   });
 }
 
-/** The three content-block collections share one route shape. */
-export type ContentBlockKind = "activities" | "guest-stars" | "guidelines";
+/**
+ * The admin child-collection route shape: `/admin/events/{id}/{kind}`.
+ *
+ * "social-media" (spec 024) joins the three content-block kinds because it is
+ * the same shape end to end — same nesting, same 201-on-create, same 200-with-
+ * null-data on update and delete — so the four hooks below serve it verbatim
+ * rather than gaining a near-duplicate set.
+ */
+export type ContentBlockKind = "activities" | "guest-stars" | "guidelines" | "social-media";
 
 function contentKey(eventId: string, kind: ContentBlockKind) {
   return [...queryKeys.adminEvent(eventId), "content", kind] as const;
@@ -525,6 +534,62 @@ export function useDeleteContentBlock(eventId: string, kind: ContentBlockKind) {
     mutationFn: (id: string) =>
       adminFetch<void>(`/admin/events/${eventId}/${kind}/${id}`, { method: "DELETE" }),
     onSuccess: () => client.invalidateQueries({ queryKey: contentKey(eventId, kind) }),
+  });
+}
+
+/**
+ * The shared social platform master (spec 024).
+ *
+ * `staleTime: Infinity` matches `useGenders`, and for the same reason: this list
+ * has no application write path at all — only a migration changes it — so
+ * refetching it during a session can never return anything different. It is the
+ * one deliberate exception to the app-wide `staleTime: 0`, which exists because
+ * quotas are live inventory. Platforms are not.
+ */
+export function useSocialPlatforms() {
+  return useQuery({
+    queryKey: queryKeys.socialPlatforms,
+    queryFn: () => adminFetch<SocialPlatform[]>("/admin/social-media"),
+    // NOT Infinity any more. The list gained a write path (spec 024's master
+    // CRUD), so a session CAN change it — and an admin who has just renamed a
+    // platform must see the new name in the authoring dropdown without a reload.
+    // The gender list keeps Infinity precisely because it still has no writer.
+    staleTime: 0,
+  });
+}
+
+export function useCreateSocialPlatform() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { name: string; icon: string }) =>
+      adminFetch<SocialPlatform>("/admin/social-media", { method: "POST", body }),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.socialPlatforms }),
+  });
+}
+
+export function useUpdateSocialPlatform() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: number; body: { name: string; icon: string } }) =>
+      adminFetch<void>(`/admin/social-media/${id}`, { method: "PUT", body }),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.socialPlatforms }),
+  });
+}
+
+/**
+ * Retire or restore a platform. There is no delete: a row that saved links point
+ * at must keep resolving, and the database refuses a delete that would orphan
+ * one.
+ */
+export function useSetSocialPlatformActive() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, isActive }: { id: number; isActive: boolean }) =>
+      adminFetch<void>(`/admin/social-media/${id}/active`, {
+        method: "PUT",
+        body: { is_active: isActive },
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.socialPlatforms }),
   });
 }
 

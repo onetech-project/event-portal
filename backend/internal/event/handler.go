@@ -11,11 +11,30 @@ import (
 // Handler exposes the event domain over HTTP.
 type Handler struct {
 	svc *Service
+	// actor resolves the acting administrator's identity for audit columns
+	// (spec 024's created_by/updated_by).
+	//
+	// It is a FUNCTION rather than a call into internal/admin because Principle
+	// II forbids one domain importing another, and cmd/api/architecture_test.go
+	// enforces it. The claims live behind an unexported context key in the admin
+	// domain, so the composition root — the one package allowed to see every
+	// domain — supplies the reader via WithActor. Left unset, the audit columns
+	// stay NULL, which is correct-but-unattributed rather than wrong.
+	actor func(echo.Context) *string
 }
 
 // NewHandler builds the event HTTP handler.
 func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
+}
+
+// WithActor installs the acting-admin resolver. Passing nil leaves audit columns
+// unattributed rather than panicking on a write.
+func (h *Handler) WithActor(fn func(echo.Context) *string) *Handler {
+	if fn != nil {
+		h.actor = fn
+	}
+	return h
 }
 
 // RegisterPublicRoutes mounts the guest-facing catalog endpoints on the

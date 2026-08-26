@@ -90,6 +90,16 @@ const (
 	CodeOrderExpired      = "ORDER_EXPIRED"
 	CodeUnknownIcon       = "UNKNOWN_ICON"
 
+	// Spec 024 (event social media). Every one of these is registered in Numeric
+	// below as well as declared here — the switch is explicit and its default is
+	// status*1000, so a code declared but not registered renders 400000/409000
+	// and silently loses the sub-code the contract promises. CodeSlugNotUnique is
+	// the standing example of that mistake; do not add a fourth.
+	CodeInvalidSocialURL        = "INVALID_SOCIAL_URL"
+	CodeUnknownSocialPlatform   = "UNKNOWN_SOCIAL_PLATFORM"
+	CodeSocialPlatformLinked    = "SOCIAL_PLATFORM_ALREADY_LINKED"
+	CodeSocialPlatformNameTaken = "SOCIAL_PLATFORM_NAME_TAKEN"
+
 	// Transport-level fallbacks used by the shared HTTP error handler.
 	CodeNotFound = "NOT_FOUND"
 	CodeInternal = "INTERNAL_ERROR"
@@ -111,6 +121,10 @@ func Numeric(status int, code string) int {
 		return 400003
 	case CodeUnknownIcon:
 		return 400004
+	case CodeInvalidSocialURL:
+		return 400005
+	case CodeUnknownSocialPlatform:
+		return 400006
 	case CodeUnauthorized, CodeInvalidCredentials, CodeInvalidSignature:
 		return 401001
 	case CodeNotFound, CodeEventNotFound, CodeTicketTypeNotFound, CodeTicketNotFound,
@@ -141,6 +155,11 @@ func Numeric(status int, code string) int {
 	// answered correctly and the answer is final.
 	case CodePaymentSessionDuplicate:
 		return 409006
+	// 409008, not 409007: that number is retired above and must stay unclaimed.
+	case CodeSocialPlatformLinked:
+		return 409008
+	case CodeSocialPlatformNameTaken:
+		return 409009
 	// The 200 band: outcomes that must not be retried and so cannot use a failing
 	// status line. Registering each is load-bearing rather than tidy — the default
 	// below is status*1000, so an unregistered code on a 200 renders 200000,
