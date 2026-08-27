@@ -30,6 +30,7 @@ The goal of this MVP is validation, not scalability. High availability, microser
 **Event & Ticket Types:**
 *   Admin can CRUD events (Name, Slug, Description, Venue, Address, Start/End Date, Banner, Status).
 *   Admin can create multiple ticket types per event (Name, Price, Quota, Sales Start/End, Event Start/End).
+*   Admin ticket-type and package listings report units ordered **broken down by order status** — settled, awaiting payment, expired, cancelled — never as a single merged "sold" figure. A merged figure counts holds and released orders as sales and only ever rises.
 *   A ticket type's **Sales** window says when it can be bought; its **Event** window says when it admits its holder, and the two are independent (spec 015). The Event window must sit inside the parent event's dates, is what every guest-facing surface names for that ticket, and is enforced at the door: a ticket presented outside it is refused as `Not yet valid` or `Expired`, with no grace period either side.
 *   *Deletion Constraint:* Admin is strictly prohibited from deleting an `Event` or `Ticket Type` if there is at least one associated `Order`. API must return `400 Bad Request`.
 

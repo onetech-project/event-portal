@@ -7,6 +7,7 @@ import { Controller, useForm } from "react-hook-form";
 
 import { EventStatusField } from "@/components/admin/event-status-field";
 import { PackageForm } from "@/components/admin/package-form";
+import { SoldBreakdown } from "@/components/admin/sold-breakdown";
 import { TicketTypeForm } from "@/components/admin/ticket-type-form";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -274,8 +275,13 @@ function TicketTypesSection({ event }: Readonly<{ event: EventAdminDetail }>) {
                   )}
                 </p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Sisa Kuota / Remaining Quota: <strong>{ticketType.quota}</strong> ·{" "}
-                  {ticketType.sold} sold
+                  Sisa Kuota / Remaining Quota: <strong>{ticketType.quota}</strong>
+                </p>
+                {/* Per order status, never one merged figure: a single count blends
+                    settled sales with unpaid holds and dead orders, which only ever
+                    rises and reads as though every booking were a sale (spec 025). */}
+                <p className="mt-1 text-xs text-muted-foreground">
+                  <SoldBreakdown buckets={ticketType.sold_by_status} />
                 </p>
                 <p className="text-xs text-muted-foreground">
                   On sale {formatDateTime(ticketType.sales_start)} —{" "}
@@ -423,8 +429,13 @@ function PackagesSection({ event }: Readonly<{ event: EventAdminDetail }>) {
                 {/* Derived from the constituents' remaining quota — a package
                     stores no inventory of its own. */}
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Available: <strong>{pkg.available_units}</strong> bundle(s) · {pkg.sold}{" "}
-                  sold · {pkg.is_active ? "Active" : "Inactive"}
+                  Available: <strong>{pkg.available_units}</strong> bundle(s) ·{" "}
+                  {pkg.is_active ? "Active" : "Inactive"}
+                </p>
+                {/* Same buckets and labels as the ticket-type rows above — two
+                    accounting rules on one page would be worse than one wrong one. */}
+                <p className="mt-1 text-xs text-muted-foreground">
+                  <SoldBreakdown buckets={pkg.sold_by_status} />
                 </p>
                 <p className="text-xs text-muted-foreground">
                   On sale {formatDateTime(pkg.sales_start)} — {formatDateTime(pkg.sales_end)}

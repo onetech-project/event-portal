@@ -41,7 +41,7 @@ CREATE TABLE ticket_types (
     -- standard non-refundable wording.
     description TEXT,
     price NUMERIC(12, 2) NOT NULL,
-    quota INT NOT NULL CHECK (quota >= 0), -- Atomic constraint to prevent overselling
+    quota INT NOT NULL CHECK (quota >= 0), -- Atomic constraint to prevent overselling. REMAINING quota, never an allocation; any sold-count displayed beside it is derived from order_items and attributed per order status, never merged (constitution, Critical Data Flow Rules)
     -- When this type may be BOUGHT. Prints nowhere guest-facing; it only gates
     -- whether a row on the selection page is choosable.
     sales_start TIMESTAMP WITH TIME ZONE NOT NULL,

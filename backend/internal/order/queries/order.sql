@@ -129,6 +129,31 @@ FROM attendees
 WHERE order_id = $1
 ORDER BY id ASC;
 
+-- name: ListTicketTypeIDsByOrderID :many
+-- The distinct ticket types an order touches, package lines expanded through the
+-- junction. Same shape as ListQuotaHoldsByOrderID but without the quantities and
+-- without a transaction: this is a post-commit cache-scope lookup, not part of any
+-- write.
+--
+-- It exists because `orders` carries no event_id — an order reaches its event only
+-- through its lines. The restore path already gets these ids for free from the
+-- holds it just returned; this is for the paths that restore nothing, above all
+-- settlement, which still moves units between the admin breakdown's buckets and so
+-- still invalidates that event's cached listings (spec 025 FR-014, R-004).
+SELECT DISTINCT ticket_type_id
+FROM (
+    SELECT oi.ticket_type_id
+    FROM order_items oi
+    WHERE oi.order_id = sqlc.arg(order_id) AND oi.ticket_type_id IS NOT NULL
+
+    UNION ALL
+
+    SELECT pt.ticket_type_id
+    FROM order_items oi
+    JOIN package_tickets pt ON pt.package_id = oi.package_id
+    WHERE oi.order_id = sqlc.arg(order_id) AND oi.package_id IS NOT NULL
+) touched;
+
 -- name: ListQuotaHoldsByOrderID :many
 -- An order's total per-ticket-type hold, expanding package lines through the
 -- junction. This is the exact inverse of the checkout aggregation, so restoring
@@ -195,36 +220,66 @@ SELECT (
     EXISTS (SELECT 1 FROM attendees a WHERE a.ticket_type_id = ANY(sqlc.arg(ids)::uuid[]))
 ) AS has_orders;
 
+-- name: ListOrderStatuses :many
+-- The order-status master list, in id order. Feeds the admin sold-count
+-- breakdown, which reports one bucket per status (spec 025 FR-010).
+--
+-- DELIBERATELY not filtered by is_active. A status is retired by clearing that
+-- flag, never by deleting the row (migration 0009), so a retired status can
+-- still own historical orders. Filtering it out would drop those units from the
+-- breakdown silently, and the buckets would stop summing to total units ordered
+-- — FR-011's invariant, and the thing that makes the figures auditable.
+SELECT id, name
+FROM order_statuses
+ORDER BY id;
+
 -- name: SoldCountByTicketTypes :many
 -- Derived, never stored (constitution, Critical Data Flow Rules). Batched over a
 -- whole page of ticket types so admin listings issue one query, not N.
 --
 -- The UNION arm is not optional: a package line carries no ticket_type_id, so a
 -- count reading only the first arm would under-report every bundled sale.
-SELECT ticket_type_id, SUM(qty)::bigint AS sold
+--
+-- Attributed by the status of the order each line belongs to (spec 025 FR-002).
+-- This is GROUPED, never FILTERED: a WHERE on status would answer one question
+-- and silently discard every other line, where grouping keeps every line counted
+-- and lets the buckets be checked against the total (FR-011). Reading this
+-- without the orders join is the defect spec 025 exists to fix — it counted
+-- unpaid holds and released orders as sales, so the figure only ever rose.
+--
+-- Both UNION arms must carry order_id: it is the only thing to join on, and an
+-- arm that omitted it would drop every bundled sale from the attribution.
+SELECT sales.ticket_type_id, os.name AS status, SUM(sales.qty)::bigint AS units
 FROM (
-    SELECT oi.ticket_type_id, oi.quantity AS qty
+    SELECT oi.order_id, oi.ticket_type_id, oi.quantity AS qty
     FROM order_items oi
     WHERE oi.ticket_type_id = ANY(sqlc.arg(ids)::uuid[])
 
     UNION ALL
 
-    SELECT pt.ticket_type_id, oi.quantity * pt.quantity AS qty
+    SELECT oi.order_id, pt.ticket_type_id, oi.quantity * pt.quantity AS qty
     FROM order_items oi
     JOIN package_tickets pt ON pt.package_id = oi.package_id
     WHERE oi.package_id IS NOT NULL
       AND pt.ticket_type_id = ANY(sqlc.arg(ids)::uuid[])
 ) sales
-GROUP BY ticket_type_id;
+JOIN orders o ON o.id = sales.order_id
+JOIN order_statuses os ON os.id = o.status_id
+GROUP BY sales.ticket_type_id, os.name;
 
 -- name: SoldCountByPackage :many
--- Derived count of how many units of each package have been sold, used by the
+-- Derived count of how many units of each package have been ordered, used by the
 -- admin package dashboard. A package line is stored once at the package's own
--- price, so the count is a straight SUM(quantity) over order_items, no expansion.
-SELECT package_id, SUM(quantity)::bigint AS sold
-FROM order_items
-WHERE package_id = ANY(sqlc.arg(ids)::uuid[])
-GROUP BY package_id;
+-- price, so there is no expansion arm here — one line, one package.
+--
+-- Attributed by order status for the same reason the ticket-type count is, and
+-- with the same grouped-not-filtered rule (spec 025 FR-005).
+SELECT oi.package_id, os.name AS status, SUM(oi.quantity)::bigint AS units
+FROM order_items oi
+JOIN orders o ON o.id = oi.order_id
+JOIN order_statuses os ON os.id = o.status_id
+WHERE oi.package_id = ANY(sqlc.arg(ids)::uuid[])
+GROUP BY oi.package_id, os.name;
 
 -- Admin read-only views ----------------------------------------------------
 

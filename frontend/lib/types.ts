@@ -450,6 +450,26 @@ export type EventAdminView = {
   updated_at: string | null;
 };
 
+/**
+ * One order status's share of the units ordered against a ticket type or package.
+ *
+ * Derived at read time, never stored. It is a count of UNITS, never money:
+ * registration-originated units are free and still counted, and whether money was
+ * involved is `is_visible` on the ticket type, not anything in here (spec 025).
+ */
+export type SoldBucket = {
+  /** The master-list status NAME, e.g. "PAID". Never an id. */
+  status: string;
+  /** Units in this bucket. Present and zero rather than omitted when empty. */
+  units: number;
+  /**
+   * Whether these units currently reserve quota. True for PENDING and PAID.
+   * This is what stops a reader subtracting released units from the remaining
+   * quota a second time — expired and cancelled seats are already back in it.
+   */
+  holds_inventory: boolean;
+};
+
 export type TicketTypeAdminView = {
   id: string;
   event_id: string;
@@ -459,8 +479,14 @@ export type TicketTypeAdminView = {
   price: string;
   /** The remaining quota — the same live counter checkout decrements. */
   quota: number;
-  /** Derived, read-only sold count. */
-  sold: number;
+  /**
+   * Derived, read-only, one bucket per order status in master-list order.
+   *
+   * NOT summable against `quota`: quota is what remains, and the buckets whose
+   * `holds_inventory` is false already handed their seats back. It replaced a
+   * single `sold` figure that counted holds and dead orders as sales.
+   */
+  sold_by_status: SoldBucket[];
   /** When this type may be BOUGHT. */
   sales_start: string;
   sales_end: string;
@@ -516,8 +542,8 @@ export type PackageAdminView = {
   components: PackageComponentSummary[];
   /** Derived, read-only. Whole sets the constituents can still cover. */
   available_units: number;
-  /** Derived from order lines, never stored. */
-  sold: number;
+  /** Derived from order lines, never stored. Same buckets as a ticket type. */
+  sold_by_status: SoldBucket[];
   created_at: string | null;
   updated_at: string | null;
 };

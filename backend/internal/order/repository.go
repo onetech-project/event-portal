@@ -332,6 +332,24 @@ func (r *Repository) ListOrderItemsByOrderID(ctx context.Context, orderID uuid.U
 	return out, nil
 }
 
+// ListTicketTypeIDsByOrderID returns the distinct ticket types an order touches,
+// package lines expanded. Unlike the holds read it takes no transaction: its only
+// caller resolves cache scopes after the commit.
+func (r *Repository) ListTicketTypeIDsByOrderID(ctx context.Context, orderID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := r.queries.ListTicketTypeIDsByOrderID(ctx, orderID)
+	if err != nil {
+		return nil, fmt.Errorf("list ticket types for order: %w", err)
+	}
+	out := make([]uuid.UUID, 0, len(rows))
+	for _, row := range rows {
+		if !row.Valid {
+			continue
+		}
+		out = append(out, row.UUID)
+	}
+	return out, nil
+}
+
 // ListQuotaHoldsByOrderID returns what an order actually holds per ticket type,
 // with package lines already expanded through package_tickets. Rows arrive sorted
 // by ticket type, matching deduction order so restore stays on the same
@@ -682,16 +700,26 @@ func (r *Repository) HasOrdersForTicketTypes(ctx context.Context, tx pgx.Tx, tic
 	return has != nil && *has, nil
 }
 
-// SoldCountByTicketType returns units sold per ticket type in one query for a
-// whole page. The count is always derived, never stored: a stored counter could
-// drift from the truth, and SCHEMA.md defines no column for it (constitution,
-// Critical Data Flow Rules).
+// SoldCountByTicketType returns units ordered per ticket type, broken down by the
+// status of the order each line belongs to, in one query for a whole page. The
+// count is always derived, never stored: a stored counter could drift from the
+// truth, and SCHEMA.md defines no column for it (constitution, Critical Data Flow
+// Rules).
 //
 // The underlying query counts standalone lines AND package lines expanded through
 // package_tickets, so a bundled sale is attributed to every ticket type it
 // consumed rather than disappearing from the figure.
-func (r *Repository) SoldCountByTicketType(ctx context.Context, ticketTypeIDs []uuid.UUID) (map[uuid.UUID]int, error) {
-	counts := make(map[uuid.UUID]int, len(ticketTypeIDs))
+//
+// The return type is deliberately built from builtins alone. This method is part
+// of event.OrderChecker, a port this domain satisfies STRUCTURALLY — naming a
+// struct owned by either domain would force one to import the other and invert the
+// dependency (ARCHITECTURE.md §3.2). The inner map is keyed by status NAME, which
+// is what every interface already exchanges.
+//
+// Statuses absent from the result simply had no units; zero-filling is the
+// consumer's job, because only it knows the full master list (spec 025 R-003).
+func (r *Repository) SoldCountByTicketType(ctx context.Context, ticketTypeIDs []uuid.UUID) (map[uuid.UUID]map[string]int, error) {
+	counts := make(map[uuid.UUID]map[string]int, len(ticketTypeIDs))
 	if len(ticketTypeIDs) == 0 {
 		return counts, nil
 	}
@@ -706,16 +734,49 @@ func (r *Repository) SoldCountByTicketType(ctx context.Context, ticketTypeIDs []
 		if !row.TicketTypeID.Valid {
 			continue
 		}
-		counts[row.TicketTypeID.UUID] = int(row.Sold)
+		byStatus, ok := counts[row.TicketTypeID.UUID]
+		if !ok {
+			byStatus = map[string]int{}
+			counts[row.TicketTypeID.UUID] = byStatus
+		}
+		byStatus[row.Status] += int(row.Units)
 	}
 	return counts, nil
 }
 
-// SoldCountByPackage returns units sold per package in one query, used by the
-// admin package dashboard. A package line is stored once at the package's own
-// price, so this is a straight SUM(quantity) over order_items.
-func (r *Repository) SoldCountByPackage(ctx context.Context, packageIDs []uuid.UUID) (map[uuid.UUID]int, error) {
-	counts := make(map[uuid.UUID]int, len(packageIDs))
+// OrderStatuses returns the order-status master list by name, in id order.
+//
+// The event domain needs it to zero-fill its sold-count breakdown: the grouped
+// count returns no row for a status with no units, and a bucket that is missing
+// must still render as zero (spec 025 FR-009). order_statuses is this domain's
+// table, so the event domain reaches it through this port rather than querying it
+// directly — a cross-domain table read would slip past architecture_test.go,
+// which checks package imports, not stray SQL (spec 025 R-011).
+//
+// Retired statuses are included on purpose. See the query's own comment: they can
+// still own historical orders, and dropping them would break the invariant that
+// the buckets sum to total units ordered.
+func (r *Repository) OrderStatuses(ctx context.Context) ([]string, error) {
+	rows, err := r.queries.ListOrderStatuses(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list order statuses: %w", err)
+	}
+	names := make([]string, 0, len(rows))
+	for _, row := range rows {
+		names = append(names, row.Name)
+	}
+	return names, nil
+}
+
+// SoldCountByPackage returns units ordered per package, broken down by order
+// status, in one query for the admin package dashboard. A package line is stored
+// once at the package's own price, so there is no expansion arm — one line, one
+// package.
+//
+// Same builtin-only return type as SoldCountByTicketType, for the same
+// structural-satisfaction reason, and the same zero-fill contract.
+func (r *Repository) SoldCountByPackage(ctx context.Context, packageIDs []uuid.UUID) (map[uuid.UUID]map[string]int, error) {
+	counts := make(map[uuid.UUID]map[string]int, len(packageIDs))
 	if len(packageIDs) == 0 {
 		return counts, nil
 	}
@@ -728,7 +789,12 @@ func (r *Repository) SoldCountByPackage(ctx context.Context, packageIDs []uuid.U
 		if !row.PackageID.Valid {
 			continue
 		}
-		counts[row.PackageID.UUID] = int(row.Sold)
+		byStatus, ok := counts[row.PackageID.UUID]
+		if !ok {
+			byStatus = map[string]int{}
+			counts[row.PackageID.UUID] = byStatus
+		}
+		byStatus[row.Status] += int(row.Units)
 	}
 	return counts, nil
 }

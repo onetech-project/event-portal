@@ -39,6 +39,14 @@ type EventProvider interface {
 }
 ```
 
+Rule: where a port is satisfied **structurally** rather than through an adapter, its method
+signatures MUST use builtin types only. `order.Repository` satisfies `event.OrderChecker` this
+way — `cmd/api/main.go` wires it in directly — so naming a struct owned by either domain in
+those signatures would force one to import the other and invert the dependency. Derived
+cross-domain reads therefore travel as plain maps and slices (for example, a per-status sold
+count as `map[uuid.UUID]map[string]int`) and are mapped into the consuming domain's DTO
+immediately. `cmd/api/architecture_test.go` fails the build if this regresses.
+
 **3.3. DTO Isolation**
 
 Rule: sqlc generated database structs MUST NOT be leaked to the HTTP response. Every domain must have a dto.go defining the exact JSON shape.

@@ -6,6 +6,8 @@ adminLogin,
   adminOrdersPage,
   bookAsAnotherGuest,
   createRegistrationEvent,
+  bookPackageAsAnotherGuest,
+  createPackage,
   createSellableEvent,
   genderIdFor,
   isoHoursFromNow,
@@ -20,10 +22,11 @@ import {
   seedAdmin,
   ticketCodesFor,
   ticketStatusOf,
+  ticketsIssuedFor,
   waitFor,
 } from "../support/db";
 import { AdminConsole, defaultHolder, GuestJourney } from "../support/journey";
-import { settleOrder } from "../support/payment";
+import { deliverNotification, expireOrder, PaymentStatus, settleOrder } from "../support/payment";
 import { config } from "../support/env";
 
 /**
@@ -858,3 +861,262 @@ async function registerViaApi(slug: string, ticketTypeId: string, email: string)
   });
   if (status !== 201) throw new Error(`registration failed with ${status}`);
 }
+
+/**
+ * Spec 025. The admin sold count used to be derived without any order-status
+ * filter, so a single "N sold" figure counted unpaid holds, expiries and
+ * cancellations alongside real sales. It only ever rose, and nothing on the page
+ * said so — an operator sizing a venue or reconciling takings was reading a number
+ * that pointed the wrong way.
+ *
+ * These scenarios are the acceptance gate for replacing it with one bucket per
+ * order status. Every order is arranged through the REAL API and moved by a
+ * genuinely signed notification — never by writing status into the database, which
+ * would skip the cache invalidation and make the arrangement lie.
+ */
+test.describe("Admin sold-count breakdown", () => {
+  /**
+   * The booking endpoint keeps its SHIPPED rate limit in this suite (Principle
+   * IX), and these scenarios place several bookings back to back — fast enough to
+   * drain the bucket. Retry on 429 only; anything else still throws, so a genuine
+   * failure is never swallowed. Same shape as `bookOnce` above.
+   */
+  async function retryOn429<T>(attempt: () => Promise<T>): Promise<T> {
+    for (let tries = 0; ; tries++) {
+      try {
+        return await attempt();
+      } catch (err) {
+        const throttled = err instanceof Error && err.message.includes("429");
+        if (!throttled || tries >= 6) throw err;
+        await new Promise((resolve) => setTimeout(resolve, 3_200));
+      }
+    }
+  }
+
+  const book = (eventId: string, ticketTypeId: string, qty: number) =>
+    retryOn429(() => bookAsAnotherGuest(eventId, ticketTypeId, qty));
+
+  const bookPackage = (eventId: string, packageId: string, qty: number) =>
+    retryOn429(() => bookPackageAsAnotherGuest(eventId, packageId, qty));
+
+  /**
+   * THE REGRESSION (T011). Against the unfixed code the expired units are counted
+   * as sold, the row reads "3 sold", and the settled assertion below fails.
+   */
+  test("an expired order's units are not reported as settled", async ({ page }) => {
+    const { event, ticketType } = await createSellableEvent(token, {
+      slug: "uat-sold-expired",
+      name: "Sold Breakdown Expiry",
+      quota: 10,
+    });
+
+    // `order_id` on the book response is the public ORDER NUMBER (order/dto.go).
+    const { order_id: orderNumber } = await book(event.id, ticketType.id, 3);
+
+    // The hold is live: those seats are out of remaining quota.
+    expect(await quotaOf(ticketType.id)).toBe(7);
+
+    expect(await expireOrder(orderNumber)).toBe(200);
+    await waitFor(
+      () => orderStatusOf(orderNumber),
+      (status) => status === "EXPIRED",
+      { what: "the order to reach EXPIRED" },
+    );
+
+    // Expiry handed the seats back, so remaining quota is whole again.
+    expect(await quotaOf(ticketType.id)).toBe(10);
+
+    const admin = new AdminConsole(page);
+    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.openEvent(event.id);
+
+    const breakdown = page.getByText(/Kuota dikembalikan \/ Quota returned:/i).locator("..");
+    await expect(breakdown).toContainText(/Kedaluwarsa \/ Expired:\s*3/);
+
+    // The point of the feature: those 3 units are not a sale.
+    const holding = page.getByText(/Memakai kuota \/ Holds quota:/i).locator("..");
+    await expect(holding).toContainText(/Terjual \/ Sold:\s*0/);
+  });
+
+  /** Four orders, four states, four figures. The old surface reported 17. */
+  test("each order status is reported in its own bucket", async ({ page }) => {
+    const { event, ticketType } = await createSellableEvent(token, {
+      slug: "uat-sold-four",
+      name: "Sold Breakdown Four States",
+      quota: 50,
+    });
+
+    const paid = (await book(event.id, ticketType.id, 2)).order_id;
+    expect(await settleOrder(paid)).toBe(200);
+    await waitFor(
+      () => orderStatusOf(paid),
+      (status) => status === "PAID",
+      { what: "the order to reach PAID" },
+    );
+
+    // Left alone on purpose: this one stays PENDING.
+    await book(event.id, ticketType.id, 3);
+
+    const expired = (await book(event.id, ticketType.id, 5)).order_id;
+    expect(await expireOrder(expired)).toBe(200);
+    await waitFor(
+      () => orderStatusOf(expired),
+      (status) => status === "EXPIRED",
+      { what: "the order to reach EXPIRED" },
+    );
+
+    const cancelled = (await book(event.id, ticketType.id, 7)).order_id;
+    expect(
+      await deliverNotification({ orderNumber: cancelled, status: PaymentStatus.Cancel }),
+    ).toBe(200);
+    await waitFor(
+      () => orderStatusOf(cancelled),
+      (status) => status === "CANCELLED",
+      { what: "the order to reach CANCELLED" },
+    );
+
+    const admin = new AdminConsole(page);
+    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.openEvent(event.id);
+
+    const holding = page.getByText(/Memakai kuota \/ Holds quota:/i).locator("..");
+    await expect(holding).toContainText(/Terjual \/ Sold:\s*2/);
+    await expect(holding).toContainText(/Menunggu \/ Pending:\s*3/);
+
+    const released = page.getByText(/Kuota dikembalikan \/ Quota returned:/i).locator("..");
+    await expect(released).toContainText(/Kedaluwarsa \/ Expired:\s*5/);
+    await expect(released).toContainText(/Dibatalkan \/ Cancelled:\s*7/);
+
+    // Not one merged figure anywhere on the page.
+    await expect(page.getByText(/\b17 sold\b/i)).toHaveCount(0);
+  });
+
+  /**
+   * SC-001 (T027). The sharpest invariant available: tickets are issued one per
+   * attendee on PAID, so the settled bucket must equal the tickets that actually
+   * exist. A wrong status-to-bucket mapping passes every per-bucket assertion
+   * above and fails this one.
+   */
+  test("the settled figure equals the tickets actually issued", async ({ page }) => {
+    const { event, ticketType } = await createSellableEvent(token, {
+      slug: "uat-sold-issued",
+      name: "Sold Equals Issued",
+      quota: 20,
+    });
+
+    // A full guest journey, because tickets are issued one per ATTENDEE and
+    // attendees only exist once the holder forms are filled. An API-only booking
+    // would settle with nothing to issue and the comparison would be vacuous.
+    const guest = new GuestJourney(page);
+    await guest.openTicketSelection(event.slug);
+    await guest.selectQuantity(ticketType.name, 2);
+    const paid = await guest.agreeToTermsAndBook();
+    await guest.fillHolder(0, defaultHolder);
+    await guest.fillHolder(1, { ...defaultHolder, name: "Second Holder", email: "second@example.test" });
+    await guest.payWithQris();
+    await guest.expectAwaitingPayment();
+    expect(await settleOrder(paid)).toBe(200);
+    await guest.expectConfirmation();
+
+    // Noise that must not reach the settled bucket.
+    const expired = (await book(event.id, ticketType.id, 4)).order_id;
+    expect(await expireOrder(expired)).toBe(200);
+    await waitFor(
+      () => orderStatusOf(expired),
+      (status) => status === "EXPIRED",
+      { what: "the order to reach EXPIRED" },
+    );
+
+    const issued = await waitFor(
+      () => ticketsIssuedFor(ticketType.id),
+      (count) => count > 0,
+      { what: "tickets to be issued for the settled order" },
+    );
+    expect(issued).toBe(2);
+
+    const admin = new AdminConsole(page);
+    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.openEvent(event.id);
+
+    const holding = page.getByText(/Memakai kuota \/ Holds quota:/i).locator("..");
+    await expect(holding).toContainText(new RegExp(`Terjual \\/ Sold:\\s*${issued}`));
+  });
+
+  /**
+   * T028 (US2). Packages carried the identical defect and are corrected with the
+   * same buckets and labels — two accounting rules on one page would be worse
+   * than one wrong one.
+   */
+  test("package rows report the same buckets as ticket types", async ({ page }) => {
+    const { event, ticketType } = await createSellableEvent(token, {
+      slug: "uat-sold-package",
+      name: "Sold Breakdown Packages",
+      quota: 30,
+    });
+    const pkg = await createPackage(token, {
+      eventId: event.id,
+      name: "Weekend Bundle",
+      price: "250000.00",
+      ticketTypeIds: [ticketType.id],
+    });
+
+    const paid = (await bookPackage(event.id, pkg.id, 1)).order_id;
+    expect(await settleOrder(paid)).toBe(200);
+    await waitFor(
+      () => orderStatusOf(paid),
+      (status) => status === "PAID",
+      { what: "the order to reach PAID" },
+    );
+
+    const expired = (await bookPackage(event.id, pkg.id, 1)).order_id;
+    expect(await expireOrder(expired)).toBe(200);
+    await waitFor(
+      () => orderStatusOf(expired),
+      (status) => status === "EXPIRED",
+      { what: "the order to reach EXPIRED" },
+    );
+
+    const admin = new AdminConsole(page);
+    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.openEvent(event.id);
+
+    await expect(page.getByText(/Weekend Bundle/)).toBeVisible();
+    const released = page.getByText(/Kuota dikembalikan \/ Quota returned:/i).last().locator("..");
+    await expect(released).toContainText(/Kedaluwarsa \/ Expired:\s*1/);
+  });
+
+  /**
+   * SC-004 (T041). The reconciliation an operator relies on: released seats show
+   * in their bucket AND are back in remaining quota, and the surface must not
+   * present that as double counting — which is what the split heading is for.
+   */
+  test("released seats appear in their bucket and back in remaining quota", async ({ page }) => {
+    const { event, ticketType } = await createSellableEvent(token, {
+      slug: "uat-sold-reconcile",
+      name: "Sold Breakdown Reconciliation",
+      quota: 10,
+    });
+
+    const orderNumber = (await book(event.id, ticketType.id, 4)).order_id;
+    expect(await quotaOf(ticketType.id)).toBe(6);
+
+    expect(await expireOrder(orderNumber)).toBe(200);
+    await waitFor(
+      () => orderStatusOf(orderNumber),
+      (status) => status === "EXPIRED",
+      { what: "the order to reach EXPIRED" },
+    );
+    expect(await quotaOf(ticketType.id)).toBe(10);
+
+    const admin = new AdminConsole(page);
+    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.openEvent(event.id);
+
+    await expect(page.getByText(/Sisa Kuota \/ Remaining Quota/i).locator("..")).toContainText("10");
+
+    // The 4 released units sit under the heading that says they gave their quota
+    // back, so nobody subtracts them from the 10 a second time.
+    const released = page.getByText(/Kuota dikembalikan \/ Quota returned:/i).locator("..");
+    await expect(released).toContainText(/Kedaluwarsa \/ Expired:\s*4/);
+  });
+});

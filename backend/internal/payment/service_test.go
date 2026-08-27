@@ -90,6 +90,10 @@ func (a orderAdapter) DueForExpiry(ctx context.Context, now time.Time, limit int
 	return out, nil
 }
 
+func (a orderAdapter) TicketTypeIDs(ctx context.Context, orderID uuid.UUID) ([]uuid.UUID, error) {
+	return a.repo.ListTicketTypeIDsByOrderID(ctx, orderID)
+}
+
 func (a orderAdapter) QuotaHolds(ctx context.Context, tx pgx.Tx, orderID uuid.UUID) ([]payment.QuotaHold, error) {
 	items, err := a.repo.ListQuotaHoldsByOrderID(ctx, tx, orderID)
 	if err != nil {

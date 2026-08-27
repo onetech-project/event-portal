@@ -46,6 +46,61 @@ type EventAdminDetail struct {
 	TicketTypes []TicketTypeAdminView `json:"ticket_types"`
 }
 
+// SoldBucket is one order status's share of the units ordered against a ticket
+// type or package. Derived at read time, never stored (constitution, Critical
+// Data Flow Rules).
+//
+// It is a count of units, never an amount of money. Registration-originated units
+// are free and still counted here; a surface that needs to say whether money moved
+// reads the ticket type's IsVisible flag, not this (spec 025 FR-015, FR-017).
+type SoldBucket struct {
+	// Status is the master-list NAME, e.g. "PAID". Never an id.
+	Status string `json:"status"`
+	// Units is how many units sit in this bucket. Zero-filled, so a status with
+	// nothing in it renders as 0 rather than vanishing (FR-009).
+	Units int `json:"units"`
+	// HoldsInventory reports whether these units currently reserve quota, which is
+	// what stops an operator subtracting released units from remaining quota a
+	// second time (FR-007).
+	HoldsInventory bool `json:"holds_inventory"`
+}
+
+// statusHoldsInventory classifies a status against the quota contract: checkout
+// decrements at PENDING, settlement keeps the seats, and cancel/expire/deny/
+// failure hand them back.
+//
+// order_statuses stores a name and an active flag and nothing about quota, so this
+// is domain knowledge rather than data. An unrecognised status therefore defaults
+// to NOT holding: it still appears in the breakdown with its units counted, so the
+// sum invariant holds, but it makes no claim about reserved seats that nobody has
+// verified (spec 025 R-008).
+func statusHoldsInventory(status string) bool {
+	switch status {
+	case "PENDING", "PAID":
+		return true
+	default:
+		return false
+	}
+}
+
+// buildSoldBreakdown turns the order domain's sparse per-status counts into the
+// full, ordered bucket set a surface renders.
+//
+// `statuses` is the master list in id order and drives both completeness and
+// order; `counts` carries only the statuses that had units. Every status yields a
+// bucket, so the buckets always sum to total units ordered (FR-010, FR-011).
+func buildSoldBreakdown(statuses []string, counts map[string]int) []SoldBucket {
+	buckets := make([]SoldBucket, 0, len(statuses))
+	for _, status := range statuses {
+		buckets = append(buckets, SoldBucket{
+			Status:         status,
+			Units:          counts[status],
+			HoldsInventory: statusHoldsInventory(status),
+		})
+	}
+	return buckets
+}
+
 // TicketTypeAdminView is a ticket type as the admin dashboard sees it.
 //
 // Quota is the REMAINING quota — the same live counter guest checkout decrements
@@ -53,8 +108,10 @@ type EventAdminDetail struct {
 // the admin UI must label it "Sisa Kuota / Remaining Quota" (constitution,
 // Critical Data Flow Rules).
 //
-// Sold is derived (SUM(order_items.quantity)) and read-only; it is supplied for
-// context and ignored if a client sends it back.
+// SoldByStatus is derived from order_items, attributed by the status of the order
+// each line belongs to, and read-only; it is supplied for context and ignored if a
+// client sends it back. It replaced a single merged `sold` figure that counted
+// unpaid holds and released orders as sales (spec 025).
 type TicketTypeAdminView struct {
 	ID      uuid.UUID `json:"id"`
 	EventID uuid.UUID `json:"event_id"`
@@ -63,9 +120,12 @@ type TicketTypeAdminView struct {
 	Description *string     `json:"description"`
 	Price       money.Money `json:"price"`
 	Quota       int32       `json:"quota"`
-	Sold        int         `json:"sold"`
-	SalesStart  time.Time   `json:"sales_start"`
-	SalesEnd    time.Time   `json:"sales_end"`
+	// SoldByStatus carries one bucket per order status, in master-list order. It
+	// is NOT summable against Quota: Quota is what remains, and the released
+	// buckets already handed their seats back (FR-007).
+	SoldByStatus []SoldBucket `json:"sold_by_status"`
+	SalesStart   time.Time    `json:"sales_start"`
+	SalesEnd     time.Time    `json:"sales_end"`
 	// EventStart/EventEnd bound when a ticket of this type ADMITS its holder, as
 	// opposed to when it may be bought (spec 015). The admin event page derives
 	// its stranded-window warning by comparing these against the parent event's
@@ -308,7 +368,9 @@ type PackageAdminDTO struct {
 	IsActive       bool                  `json:"is_active"`
 	Components     []PackageComponentDTO `json:"components"`
 	AvailableUnits int32                 `json:"available_units"`
-	Sold           int32                 `json:"sold"`
+	// SoldByStatus mirrors the ticket-type breakdown: same buckets, same labels,
+	// same grouped-not-filtered derivation (FR-005).
+	SoldByStatus []SoldBucket `json:"sold_by_status"`
 	CreatedAt      *time.Time            `json:"created_at"`
 	UpdatedAt      *time.Time            `json:"updated_at"`
 }

@@ -380,6 +380,29 @@ export async function bookAsAnotherGuest(
   return data;
 }
 
+/**
+ * The same second-guest booking, but for a bundle. `/ticket/book` takes either a
+ * ticket_type_id or a package_id on a line, never both, so this cannot share the
+ * function above without making its argument a union for one caller.
+ */
+export async function bookPackageAsAnotherGuest(
+  eventId: string,
+  packageId: string,
+  quantity: number,
+): Promise<{ order_id: string }> {
+  const { status, data } = await request<{ order_id: string }>("/ticket/book", {
+    method: "POST",
+    body: JSON.stringify({
+      event_id: eventId,
+      items: [{ package_id: packageId, quantity }],
+    }),
+  });
+  if (status !== 201) {
+    throw new Error(`book package failed with ${status}: ${JSON.stringify(data)}`);
+  }
+  return data;
+}
+
 // --- Reads used for assertions ---------------------------------------------
 
 export async function publicEventList(): Promise<Array<{ slug: string; name: string }>> {
