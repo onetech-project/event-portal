@@ -1208,9 +1208,14 @@ limit which cannot actually be enforced is never documented as though it can.
   that checkout decrements and that cancel/expire/deny/failure restore. It is NOT the
   original allocation, and SCHEMA.md defines no `quota_total` column. Any admin-facing
   surface exposing this field MUST label it as remaining (never "Total"), and any
-  sold-count shown alongside it MUST be derived (`SUM(order_items.quantity)`), never
-  stored. Rationale: treating this column as a static total lets an admin edit reset it
-  above the true remainder, silently creating tickets that were never allocated.
+  sold-count shown alongside it MUST be derived from `order_items`, never stored, and
+  MUST be attributed by the status of the order each counted line belongs to — reported
+  per status, never merged into a single figure. An unattributed
+  `SUM(order_items.quantity)` is NOT a sold count: it counts unpaid holds and released
+  orders alike, so it only ever rises and overstates what actually settled. Rationale:
+  treating this column as a static total lets an admin edit reset it above the true
+  remainder, silently creating tickets that were never allocated; and a merged
+  sold-count tells an operator money arrived when it did not.
 
 ## Governance
 

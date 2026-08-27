@@ -314,7 +314,7 @@ func TestAdminGetEventIncludesItsTicketTypes(t *testing.T) {
 	// NOT filtered — containment applies to the purchase path, not to
 	// administration (FR-009) — so the admin table can label these types.
 	assert.ElementsMatch(t,
-		[]string{"id", "event_id", "name", "description", "price", "quota", "sold",
+		[]string{"id", "event_id", "name", "description", "price", "quota", "sold_by_status",
 			"sales_start", "sales_end", "event_start", "event_end", "is_visible"},
 		keysOf(first))
 	assert.Equal(t, true, first["is_visible"],
@@ -322,7 +322,40 @@ func TestAdminGetEventIncludesItsTicketTypes(t *testing.T) {
 			"wire-level guard on the DEFAULT TRUE, and it fails loudly if the column's "+
 			"default is ever copied back from the is_registration_only draft")
 	assert.InDelta(t, 42.0, first["quota"], 0.001)
-	assert.InDelta(t, 0.0, first["sold"], 0.001)
+
+	// Spec 025: one bucket per order status, every one present even at zero, so a
+	// client can never confuse "no expired orders" with "no expired bucket".
+	assertZeroedBreakdown(t, first["sold_by_status"])
+}
+
+// assertZeroedBreakdown checks the wire shape of a sold breakdown that should be
+// all zeros: the full master-list bucket set, in order, with the holds-inventory
+// flag set the way the quota contract implies.
+func assertZeroedBreakdown(t *testing.T, raw any) {
+	t.Helper()
+
+	buckets, ok := raw.([]any)
+	require.True(t, ok, "sold_by_status is an array, not a map: object key order is not guaranteed on the wire")
+	require.Len(t, buckets, 4)
+
+	var names []string
+	for _, entry := range buckets {
+		bucket := entry.(map[string]any)
+		names = append(names, bucket["status"].(string))
+		assert.InDeltaf(t, 0.0, bucket["units"], 0.001, "%s starts at zero", bucket["status"])
+	}
+	assert.Equal(t, []string{"PENDING", "PAID", "CANCELLED", "EXPIRED"}, names,
+		"master-list id order, which is pinned by migration 0013")
+
+	byName := map[string]map[string]any{}
+	for _, entry := range buckets {
+		bucket := entry.(map[string]any)
+		byName[bucket["status"].(string)] = bucket
+	}
+	assert.Equal(t, true, byName["PENDING"]["holds_inventory"], "a hold has taken its seats out of remaining quota")
+	assert.Equal(t, true, byName["PAID"]["holds_inventory"], "a settled order keeps its seats")
+	assert.Equal(t, false, byName["EXPIRED"]["holds_inventory"], "expiry handed the seats back")
+	assert.Equal(t, false, byName["CANCELLED"]["holds_inventory"], "cancellation handed the seats back")
 }
 
 func TestAdminGetEventReturns404ForAnUnknownID(t *testing.T) {
@@ -398,7 +431,7 @@ func TestAdminDeleteEventReturns400WhenItHasOrders(t *testing.T) {
 
 // --- Ticket types (flat routes per the locked PRD §1.5) -------------------
 
-func TestAdminCreateTicketTypeReturns201WithZeroSold(t *testing.T) {
+func TestAdminCreateTicketTypeReturns201WithAZeroedBreakdown(t *testing.T) {
 	e, pool := newAdminAPI(t)
 	ev := testsupport.SeedEvent(t, pool, "host-event", "PUBLISHED")
 
@@ -408,7 +441,7 @@ func TestAdminCreateTicketTypeReturns201WithZeroSold(t *testing.T) {
 	body := decodeObject(t, rec)
 	assert.Equal(t, ev.ID.String(), body["event_id"], "event_id is a body field, not a path segment")
 	assert.InDelta(t, 100.0, body["quota"], 0.001)
-	assert.InDelta(t, 0.0, body["sold"], 0.001)
+	assertZeroedBreakdown(t, body["sold_by_status"])
 	assert.Equal(t, "150000.00", body["price"])
 }
 

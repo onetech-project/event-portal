@@ -19,7 +19,12 @@ const existing: TicketTypeAdminView = {
   description: null,
   price: "150000.00",
   quota: 7,
-  sold: 3,
+  sold_by_status: [
+    { status: "PENDING", units: 0, holds_inventory: true },
+    { status: "PAID", units: 3, holds_inventory: true },
+    { status: "CANCELLED", units: 0, holds_inventory: false },
+    { status: "EXPIRED", units: 0, holds_inventory: false },
+  ],
   sales_start: "2026-07-01T00:00:00Z",
   sales_end: "2026-08-31T00:00:00Z",
   event_start: "2026-09-02T02:00:00Z",
@@ -81,12 +86,27 @@ describe("TicketTypeForm", () => {
     expect(screen.getByText(/set absolutely/i)).toBeInTheDocument();
   });
 
-  it("shows the read-only sold count beside the quota when editing", () => {
+  it("shows the read-only per-status breakdown beside the quota when editing", () => {
     renderWithQuery(
       <TicketTypeForm eventId="ev-1" ticketType={existing} onDone={vi.fn()} />,
     );
 
-    expect(screen.getByText(/3 sold/i)).toBeInTheDocument();
+    // The settled figure, labelled as settled. A bare "3 sold" is what this
+    // surface used to show, and it counted holds and dead orders too (spec 025).
+    expect(screen.getByText(/Terjual \/ Sold/i)).toBeInTheDocument();
+    expect(screen.getByText("3")).toBeInTheDocument();
+  });
+
+  it("renders every bucket when editing, including the empty ones", () => {
+    renderWithQuery(
+      <TicketTypeForm eventId="ev-1" ticketType={existing} onDone={vi.fn()} />,
+    );
+
+    // FR-009: a zero bucket is shown as zero. "No expired orders" and "the
+    // expired bucket is missing" must not look the same.
+    for (const label of [/Menunggu \/ Pending/i, /Kedaluwarsa \/ Expired/i, /Dibatalkan \/ Cancelled/i]) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
   });
 
   it("does not offer a sold input, since sold is derived", () => {

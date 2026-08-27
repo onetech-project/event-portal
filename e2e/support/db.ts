@@ -137,6 +137,26 @@ export async function ticketCodesFor(orderNumber: string): Promise<string[]> {
   return rows.map((r) => r.ticket_code);
 }
 
+/**
+ * How many tickets exist for a ticket type, counted through the attendees that
+ * carry it. Tickets are issued one per attendee on PAID, so this is the
+ * independent check the settled bucket must agree with exactly (spec 025 SC-001).
+ *
+ * A READ, like everything else in this file. The suite never writes ticket or
+ * order state — those writes are what invalidate the cache, so going around the
+ * API would make the arrangement lie.
+ */
+export async function ticketsIssuedFor(ticketTypeId: string): Promise<number> {
+  const { rows } = await db().query<{ count: string }>(
+    `SELECT count(*)::text AS count
+       FROM tickets t
+       JOIN attendees a ON a.id = t.attendee_id
+      WHERE a.ticket_type_id = $1`,
+    [ticketTypeId],
+  );
+  return Number(rows[0].count);
+}
+
 export async function attendeeCountFor(orderNumber: string): Promise<number> {
   const { rows } = await db().query<{ count: string }>(
     `SELECT count(*)::text AS count

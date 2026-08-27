@@ -298,6 +298,10 @@ func (a paymentOrderAdapter) DueForExpiry(ctx context.Context, now time.Time, li
 	return out, nil
 }
 
+func (a paymentOrderAdapter) TicketTypeIDs(ctx context.Context, orderID uuid.UUID) ([]uuid.UUID, error) {
+	return a.orders.ListTicketTypeIDsByOrderID(ctx, orderID)
+}
+
 func (a paymentOrderAdapter) QuotaHolds(ctx context.Context, tx pgx.Tx, orderID uuid.UUID) ([]payment.QuotaHold, error) {
 	// Not ListOrderItemsByOrderID: a package line carries no ticket type, so
 	// restoring from raw lines would release nothing for a bundle. This query

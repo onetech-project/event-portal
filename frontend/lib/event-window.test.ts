@@ -15,7 +15,12 @@ function ticketType(
     description: null,
     price: "150000.00",
     quota: 10,
-    sold: 0,
+    sold_by_status: [
+      { status: "PENDING", units: 0, holds_inventory: true },
+      { status: "PAID", units: 0, holds_inventory: true },
+      { status: "CANCELLED", units: 0, holds_inventory: false },
+      { status: "EXPIRED", units: 0, holds_inventory: false },
+    ],
     sales_start: "2026-07-01T00:00:00Z",
     sales_end: "2026-08-31T00:00:00Z",
     event_start,

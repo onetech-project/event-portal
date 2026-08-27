@@ -153,6 +153,14 @@ type OrderProvider interface {
 	// asking the pool for a second connection while holding one can exhaust the
 	// pool and deadlock under load.
 	QuotaHolds(ctx context.Context, tx pgx.Tx, orderID uuid.UUID) ([]QuotaHold, error)
+	// TicketTypeIDs returns the ticket types an order touches, package lines
+	// expanded. No transaction: it is called after the commit, purely to resolve
+	// which event's cached lists an outcome invalidated.
+	//
+	// `orders` carries no event_id, so this is the only route from an order to its
+	// event. The restore path gets the same ids for free out of QuotaHolds; this
+	// serves the paths that restore nothing (spec 025 R-004).
+	TicketTypeIDs(ctx context.Context, orderID uuid.UUID) ([]uuid.UUID, error)
 	// UpdateStatusIfPending applies a transition only while the order is still
 	// PENDING, reporting whether it actually applied.
 	UpdateStatusIfPending(ctx context.Context, tx pgx.Tx, orderID uuid.UUID, status string) (bool, error)
@@ -794,10 +802,19 @@ func (s *Service) applyOutcome(ctx context.Context, ord OrderRef, outcome Outcom
 // second pool connection while quota row locks are held, which is the same
 // starvation this domain avoids elsewhere.
 //
-// Cost on the webhook's response path is one INCR plus, on a restore, one indexed
-// SELECT — small enough to keep here rather than defer, and worth it: a guest
-// watching an event page should see returned tickets immediately, not after a PDF
-// has been rendered and an email sent.
+// Cost on the webhook's response path is one INCR plus one indexed SELECT — two
+// on a settlement, where the ticket types have to be looked up rather than falling
+// out of the restore. Small enough to keep here rather than defer, and worth it: a
+// guest watching an event page should see returned tickets immediately, not after
+// a PDF has been rendered and an email sent.
+//
+// THE EVENT SCOPE IS NOT CONDITIONAL ON A RESTORE. It used to be, and that was
+// correct while the admin sold-count was an unfiltered SUM over order_items: a
+// settlement moved no quota and changed no figure, so there was nothing to
+// refresh. Since spec 025 that count is attributed per order status, so settling
+// moves units out of the pending bucket and into the settled one — the cached admin
+// ticket-type and package listings for that event are wrong the moment the webhook
+// lands. Both keys are scoped under cache.Event(id).
 func (s *Service) invalidateAfterOutcome(ctx context.Context, ord OrderRef, restored []QuotaHold) {
 	if s.cache == nil {
 		return
@@ -805,26 +822,50 @@ func (s *Service) invalidateAfterOutcome(ctx context.Context, ord OrderRef, rest
 
 	scopes := []cache.Scope{cache.Orders()}
 
-	// Quota went back to the pool, so the guest-facing ticket and package lists
-	// for the affected events are now understating availability.
-	if len(restored) > 0 && s.eventScopes != nil {
-		ticketTypeIDs := make([]uuid.UUID, 0, len(restored))
-		for _, hold := range restored {
-			ticketTypeIDs = append(ticketTypeIDs, hold.TicketTypeID)
-		}
-		eventIDs, err := s.eventScopes.EventIDsForTicketTypes(ctx, ticketTypeIDs)
-		if err != nil {
-			// The order list still gets refreshed below. The ticket lists fall
-			// back to their TTL backstop, which is exactly what it is for.
-			s.log.ErrorContext(ctx, "could not resolve events for restored quota; their ticket lists may be briefly stale",
-				"order_number", ord.OrderNumber, "error", err.Error())
-		}
-		for _, eventID := range eventIDs {
-			scopes = append(scopes, cache.Event(eventID))
+	if s.eventScopes != nil {
+		if ticketTypeIDs := s.ticketTypesTouched(ctx, ord, restored); len(ticketTypeIDs) > 0 {
+			eventIDs, err := s.eventScopes.EventIDsForTicketTypes(ctx, ticketTypeIDs)
+			if err != nil {
+				// The order list still gets refreshed below. The event-scoped lists
+				// fall back to their TTL backstop, which is exactly what it is for.
+				s.log.ErrorContext(ctx, "could not resolve events for an order outcome; their ticket and admin lists may be briefly stale",
+					"order_number", ord.OrderNumber, "error", err.Error())
+			}
+			for _, eventID := range eventIDs {
+				scopes = append(scopes, cache.Event(eventID))
+			}
 		}
 	}
 
 	_ = s.cache.Invalidate(ctx, scopes...)
+}
+
+// ticketTypesTouched names the ticket types an outcome affected, so their events'
+// cached lists can be invalidated.
+//
+// A restore already carries them — those holds were just read and returned, so
+// reusing them keeps the release path at exactly the cost it had before. Every
+// other path (settlement above all) has to ask, because `orders` carries no
+// event_id and an order reaches its event only through its lines.
+//
+// A failure here is logged and swallowed: a stale-until-TTL admin listing is worth
+// far less than the webhook's 200 OK, which the provider will otherwise retry.
+func (s *Service) ticketTypesTouched(ctx context.Context, ord OrderRef, restored []QuotaHold) []uuid.UUID {
+	if len(restored) > 0 {
+		ids := make([]uuid.UUID, 0, len(restored))
+		for _, hold := range restored {
+			ids = append(ids, hold.TicketTypeID)
+		}
+		return ids
+	}
+
+	ids, err := s.orders.TicketTypeIDs(ctx, ord.ID)
+	if err != nil {
+		s.log.ErrorContext(ctx, "could not resolve ticket types for an order outcome; its event's lists may be briefly stale",
+			"order_number", ord.OrderNumber, "error", err.Error())
+		return nil
+	}
+	return ids
 }
 
 // fulfillAsync runs post-payment work off the request path so the provider gets

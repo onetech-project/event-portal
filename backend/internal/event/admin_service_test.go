@@ -3,10 +3,12 @@ package event_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,6 +24,54 @@ import (
 // newAdminService wires the real order repository as the OrderChecker, so the
 // delete guards and sold counts are exercised against real order data rather than
 // a stub that could agree with a wrong implementation.
+// countingOrderChecker wraps the real order repository and counts how many times
+// each port method is called, so FR-013's batching guarantee can be asserted
+// directly rather than inferred from a stopwatch.
+type countingOrderChecker struct {
+	*order.Repository
+	soldCalls   int
+	statusCalls int
+}
+
+func (c *countingOrderChecker) SoldCountByTicketType(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]map[string]int, error) {
+	c.soldCalls++
+	return c.Repository.SoldCountByTicketType(ctx, ids)
+}
+
+func (c *countingOrderChecker) OrderStatuses(ctx context.Context) ([]string, error) {
+	c.statusCalls++
+	return c.Repository.OrderStatuses(ctx)
+}
+
+/*
+FR-013 and SC-007: producing the breakdown for a page of ticket types must not
+issue work proportional to the number of rows on it.
+
+Counted rather than timed. A wall-clock assertion on a page of this size is
+flaky, and when it does fail it says only "slower", not which read moved into
+the loop — which is the whole failure mode being guarded against, because both
+the batched count and the status master list are easy to reach for from inside
+the per-row mapper.
+*/
+func TestListTicketTypesBatchesTheBreakdownRegardlessOfPageSize(t *testing.T) {
+	pool := testsupport.RequirePool(t)
+	counter := &countingOrderChecker{Repository: order.NewRepository(pool)}
+	svc := event.NewService(pool, event.NewRepository(pool), counter, testsupport.DiscardLogger())
+	ctx := context.Background()
+
+	ev := testsupport.SeedEvent(t, pool, "batched-breakdown", "PUBLISHED")
+	for i := range 8 {
+		testsupport.SeedTicketType(t, pool, ev.ID, fmt.Sprintf("Type %d", i), "100000.00", 10)
+	}
+
+	types, err := svc.ListTicketTypes(ctx, ev.ID)
+
+	require.NoError(t, err)
+	require.Len(t, types, 8)
+	assert.Equal(t, 1, counter.soldCalls, "one batched count for the whole page, never one per row")
+	assert.Equal(t, 1, counter.statusCalls, "the status master list is read once per page, not per row")
+}
+
 func newAdminService(t *testing.T) (*event.Service, *testsupport.Pool) {
 	t.Helper()
 	pool := testsupport.RequirePool(t)
@@ -221,8 +271,38 @@ func TestCreateTicketTypeStartsWithZeroSold(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, int32(100), created.Quota)
-	assert.Zero(t, created.Sold)
 	assert.Equal(t, "150000.00", created.Price.String())
+
+	// Every bucket is present and zero rather than the breakdown being empty: a
+	// missing bucket and an empty one must not render the same (spec 025 FR-009).
+	require.NotEmpty(t, created.SoldByStatus, "a new ticket type still reports the full bucket set")
+	for _, bucket := range created.SoldByStatus {
+		assert.Zerof(t, bucket.Units, "a freshly created ticket type has no units in %s", bucket.Status)
+	}
+}
+
+// unitsIn reads one status's bucket out of a breakdown. It fails the test on a
+// missing bucket rather than returning zero, because "absent" and "zero" are
+// exactly the two things FR-009 requires a surface to tell apart.
+func unitsIn(t *testing.T, buckets []event.SoldBucket, status string) int {
+	t.Helper()
+	for _, bucket := range buckets {
+		if bucket.Status == status {
+			return bucket.Units
+		}
+	}
+	require.Failf(t, "missing bucket", "no %s bucket in %#v", status, buckets)
+	return 0
+}
+
+// totalUnits is FR-011's invariant in one line: the buckets account for every
+// unit ever ordered, so they can be checked against an independent count.
+func totalUnits(buckets []event.SoldBucket) int {
+	total := 0
+	for _, bucket := range buckets {
+		total += bucket.Units
+	}
+	return total
 }
 
 func TestCreateTicketTypeRejectsAnUnknownEvent(t *testing.T) {
@@ -258,10 +338,11 @@ func TestListTicketTypesReportsDerivedSoldCounts(t *testing.T) {
 		byID[tt.ID.String()] = tt
 	}
 
-	assert.Equal(t, 3, byID[sold.ID.String()].Sold)
+	assert.Equal(t, 3, unitsIn(t, byID[sold.ID.String()].SoldByStatus, "PAID"))
 	assert.Equal(t, int32(7), byID[sold.ID.String()].Quota,
 		"quota is the REMAINING quota and is independent of the derived sold count")
-	assert.Zero(t, byID[unsold.ID.String()].Sold)
+	assert.Zero(t, unitsIn(t, byID[unsold.ID.String()].SoldByStatus, "PAID"),
+		"a ticket type with no sales reports a zero bucket, not a missing one")
 }
 
 // The submitted quota replaces the remaining quota absolutely; the server must
@@ -282,7 +363,8 @@ func TestUpdateTicketTypeSetsRemainingQuotaAbsolutely(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, int32(20), updated.Quota, "20 means 20 remaining, not 20 minus 3 sold")
-	assert.Equal(t, 3, updated.Sold, "the sold count is reported but never subtracted")
+	assert.Equal(t, 3, unitsIn(t, updated.SoldByStatus, "PAID"),
+		"the sold count is reported but never subtracted")
 	assert.Equal(t, int32(20), testsupport.QuotaOf(t, pool, tt.ID))
 }
 
@@ -324,7 +406,8 @@ func TestGetTicketTypeIncludesItsSoldCount(t *testing.T) {
 	got, err := svc.GetTicketType(ctx, tt.ID)
 
 	require.NoError(t, err)
-	assert.Equal(t, 4, got.Sold)
+	assert.Equal(t, 4, unitsIn(t, got.SoldByStatus, "PAID"))
+	assert.Equal(t, 4, totalUnits(got.SoldByStatus), "the buckets account for every unit ordered")
 }
 
 // --- Ticket-type delete ---------------------------------------------------

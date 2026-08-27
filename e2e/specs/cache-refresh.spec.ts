@@ -21,9 +21,10 @@ import {
   updateEvent,
   updateTicketTypeWindow,
 } from "../support/api";
-import { quotaOf, resetDatabase, seedAdmin } from "../support/db";
+import { orderStatusOf, quotaOf, resetDatabase, seedAdmin, waitFor } from "../support/db";
 import { config } from "../support/env";
 import { defaultHolder, GuestJourney } from "../support/journey";
+import { settleOrder } from "../support/payment";
 
 /**
  * UAT for the read cache (spec 014 / Constitution Principle VII).
@@ -493,4 +494,107 @@ test.describe("Registration-only types stay off the cached guest list", () => {
       // invalidating — not a filter bug.
     );
   });
+
 });
+
+
+test.describe("The admin sold breakdown behind the cache", () => {
+  /**
+   * The booking endpoint keeps its SHIPPED rate limit here (Principle IX), and a
+   * full-suite run reaches this spec with the bucket already drawn down. Retry on
+   * 429 only; anything else still throws.
+   */
+  async function retryOn429<T>(attempt: () => Promise<T>): Promise<T> {
+    for (let tries = 0; ; tries++) {
+      try {
+        return await attempt();
+      } catch (err) {
+        const throttled = err instanceof Error && err.message.includes("429");
+        if (!throttled || tries >= 6) throw err;
+        await new Promise((resolve) => setTimeout(resolve, 3_200));
+      }
+    }
+  }
+
+  /**
+   * Spec 025 (T024). THE REGRESSION for the cache half of the feature.
+   *
+   * `TicketTypesAdminKey` is scoped under `cache.Event(id)`, and the payment
+   * domain used to add that scope ONLY when an outcome restored quota. That was
+   * right while the admin sold-count was an unfiltered sum: a settlement moved no
+   * quota and changed no figure. Attributing the count per order status changed
+   * it — settling moves units out of the pending bucket and into the settled one — so
+   * a settle that does not invalidate leaves the admin listing showing the sale as
+   * still pending until the TTL backstop expires.
+   *
+   * THIS SCENARIO ONLY MEANS ANYTHING WITH THE CACHE ON. Under
+   * E2E_CACHE_ENABLED=false every read goes to the database and it passes without
+   * exercising the invalidation at all.
+   */
+  test("settling an order refreshes the admin breakdown on the next read", async () => {
+    const { event, ticketType } = await createSellableEvent(token, {
+      slug: "uat-cache-settle-breakdown",
+      name: "Cache Settle Breakdown",
+      quota: 10,
+    });
+
+    const { order_id: orderNumber } = await retryOn429(() =>
+      bookAsAnotherGuest(event.id, ticketType.id, 2),
+    );
+
+    // The LIST read is the cached one (cache.TicketTypesAdminKey, scoped under
+    // cache.Event(id)). The by-id read is deliberately uncached, so asserting
+    // through it would exercise no invalidation and pass either way.
+    const held = await adminTicketTypes(token, event.id);
+    expect(bucket(soldOf(held, ticketType.id), "PENDING")).toBe(2);
+    expect(bucket(soldOf(held, ticketType.id), "PAID")).toBe(0);
+
+    // A genuinely signed notification, through the real handler.
+    expect(await settleOrder(orderNumber)).toBe(200);
+    await waitFor(
+      () => orderStatusOf(orderNumber),
+      (status) => status === "PAID",
+      { what: "the order to settle" },
+    );
+
+    const settled = await adminTicketTypes(token, event.id);
+
+    // Against the unfixed invalidation this still reads PENDING 2 / PAID 0.
+    expect(bucket(soldOf(settled, ticketType.id), "PAID")).toBe(2);
+    expect(bucket(soldOf(settled, ticketType.id), "PENDING")).toBe(0);
+  });
+});
+
+type AdminTicketTypeRow = {
+  id: string;
+  sold_by_status: Array<{ status: string; units: number }>;
+};
+
+/** The CACHED admin ticket-type list for one event. */
+async function adminTicketTypes(token: string, eventId: string): Promise<AdminTicketTypeRow[]> {
+  const { status, data } = await request<AdminTicketTypeRow[]>(
+    `/admin/ticket-types?event_id=${eventId}`,
+    { token },
+  );
+  if (status !== 200) {
+    throw new Error(`admin ticket types failed with ${status}: ${JSON.stringify(data)}`);
+  }
+  return data;
+}
+
+function soldOf(rows: AdminTicketTypeRow[], ticketTypeId: string) {
+  const row = rows.find((r) => r.id === ticketTypeId);
+  if (!row) {
+    throw new Error(`ticket type ${ticketTypeId} not in ${JSON.stringify(rows)}`);
+  }
+  return row.sold_by_status;
+}
+
+/** Reads one status's units out of a breakdown, failing loudly on a missing bucket. */
+function bucket(buckets: Array<{ status: string; units: number }>, status: string): number {
+  const found = buckets.find((b) => b.status === status);
+  if (!found) {
+    throw new Error(`no ${status} bucket in ${JSON.stringify(buckets)}`);
+  }
+  return found.units;
+}

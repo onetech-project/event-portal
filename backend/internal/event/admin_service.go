@@ -309,9 +309,17 @@ func (s *Service) CreateTicketType(ctx context.Context, req TicketTypeRequest) (
 	// Only this event's scope — another event's cached lists are untouched (FR-009).
 	cache.InvalidateAfterCommit(ctx, s.cache, cache.Event(created.EventID))
 
-	// A freshly created ticket type has no sales yet, so its sold count is zero
-	// without needing a query.
-	return toTicketTypeView(created, 0), nil
+	// A freshly created ticket type has no sales yet, so every bucket is zero.
+	// The master list is still read: FR-009 wants the buckets present-and-zero,
+	// not absent, and a client must not have to infer the status set.
+	var statuses []string
+	if s.orders != nil {
+		statuses, err = s.orders.OrderStatuses(ctx)
+		if err != nil {
+			return TicketTypeAdminView{}, err
+		}
+	}
+	return toTicketTypeView(created, buildSoldBreakdown(statuses, nil)), nil
 }
 
 // UpdateTicketType validates and replaces a ticket type's fields.
@@ -462,15 +470,22 @@ func (s *Service) DeleteTicketType(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-// withSoldCounts attaches the derived sold count to a page of ticket types using
-// one batched query, never an N+1 loop and never a cross-domain JOIN.
+// withSoldCounts attaches the derived per-status sold breakdown to a page of
+// ticket types using one batched query, never an N+1 loop and never a cross-domain
+// JOIN.
+//
+// Both reads happen ONCE here, outside the row loop: the batched count, and the
+// status master list that zero-fills it. Moving either into the loop would issue
+// work proportional to the number of rows on the page, which FR-013 forbids and
+// which is the N+1 this function's whole shape exists to avoid.
 func (s *Service) withSoldCounts(ctx context.Context, rows []TicketTypeRow) ([]TicketTypeAdminView, error) {
 	views := make([]TicketTypeAdminView, 0, len(rows))
 	if len(rows) == 0 {
 		return views, nil
 	}
 
-	sold := map[uuid.UUID]int{}
+	sold := map[uuid.UUID]map[string]int{}
+	var statuses []string
 	if s.orders != nil {
 		ids := make([]uuid.UUID, 0, len(rows))
 		for _, row := range rows {
@@ -482,23 +497,30 @@ func (s *Service) withSoldCounts(ctx context.Context, rows []TicketTypeRow) ([]T
 		if err != nil {
 			return nil, err
 		}
+
+		statuses, err = s.orders.OrderStatuses(ctx)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	for _, row := range rows {
-		views = append(views, toTicketTypeView(row, sold[row.ID]))
+		views = append(views, toTicketTypeView(row, buildSoldBreakdown(statuses, sold[row.ID])))
 	}
 	return views, nil
 }
 
-func toTicketTypeView(row TicketTypeRow, sold int) TicketTypeAdminView {
+// toTicketTypeView is a pure mapper: it performs no reads, so it is safe to call
+// once per row. The breakdown is assembled by the caller for that reason.
+func toTicketTypeView(row TicketTypeRow, soldByStatus []SoldBucket) TicketTypeAdminView {
 	return TicketTypeAdminView{
 		ID:          row.ID,
 		EventID:     row.EventID,
 		Name:        row.Name,
 		Description: row.Description,
 		Price:       money.From(row.Price),
-		Quota:       row.Quota,
-		Sold:        sold,
+		Quota:        row.Quota,
+		SoldByStatus: soldByStatus,
 		SalesStart:  row.SalesStart,
 		SalesEnd:    row.SalesEnd,
 		EventStart:  row.EventStart,

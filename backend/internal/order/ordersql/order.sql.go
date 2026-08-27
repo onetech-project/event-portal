@@ -1231,6 +1231,45 @@ func (q *Queries) ListOrderItemsByOrderID(ctx context.Context, orderID uuid.UUID
 	return items, nil
 }
 
+const listOrderStatuses = `-- name: ListOrderStatuses :many
+SELECT id, name
+FROM order_statuses
+ORDER BY id
+`
+
+type ListOrderStatusesRow struct {
+	ID   int32
+	Name string
+}
+
+// The order-status master list, in id order. Feeds the admin sold-count
+// breakdown, which reports one bucket per status (spec 025 FR-010).
+//
+// DELIBERATELY not filtered by is_active. A status is retired by clearing that
+// flag, never by deleting the row (migration 0009), so a retired status can
+// still own historical orders. Filtering it out would drop those units from the
+// breakdown silently, and the buckets would stop summing to total units ordered
+// — FR-011's invariant, and the thing that makes the figures auditable.
+func (q *Queries) ListOrderStatuses(ctx context.Context) ([]ListOrderStatusesRow, error) {
+	rows, err := q.db.Query(ctx, listOrderStatuses)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOrderStatusesRow{}
+	for rows.Next() {
+		var i ListOrderStatusesRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOrdersAdmin = `-- name: ListOrdersAdmin :many
 SELECT o.id, o.order_number, o.buyer_name, o.buyer_email, o.buyer_phone, o.total_amount,
        os.name AS status,
@@ -1440,6 +1479,52 @@ func (q *Queries) ListQuotaHoldsByOrderID(ctx context.Context, orderID uuid.UUID
 	return items, nil
 }
 
+const listTicketTypeIDsByOrderID = `-- name: ListTicketTypeIDsByOrderID :many
+SELECT DISTINCT ticket_type_id
+FROM (
+    SELECT oi.ticket_type_id
+    FROM order_items oi
+    WHERE oi.order_id = $1 AND oi.ticket_type_id IS NOT NULL
+
+    UNION ALL
+
+    SELECT pt.ticket_type_id
+    FROM order_items oi
+    JOIN package_tickets pt ON pt.package_id = oi.package_id
+    WHERE oi.order_id = $1 AND oi.package_id IS NOT NULL
+) touched
+`
+
+// The distinct ticket types an order touches, package lines expanded through the
+// junction. Same shape as ListQuotaHoldsByOrderID but without the quantities and
+// without a transaction: this is a post-commit cache-scope lookup, not part of any
+// write.
+//
+// It exists because `orders` carries no event_id — an order reaches its event only
+// through its lines. The restore path already gets these ids for free from the
+// holds it just returned; this is for the paths that restore nothing, above all
+// settlement, which still moves units between the admin breakdown's buckets and so
+// still invalidates that event's cached listings (spec 025 FR-014, R-004).
+func (q *Queries) ListTicketTypeIDsByOrderID(ctx context.Context, orderID uuid.UUID) ([]uuid.NullUUID, error) {
+	rows, err := q.db.Query(ctx, listTicketTypeIDsByOrderID, orderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.NullUUID{}
+	for rows.Next() {
+		var ticket_type_id uuid.NullUUID
+		if err := rows.Scan(&ticket_type_id); err != nil {
+			return nil, err
+		}
+		items = append(items, ticket_type_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const orderNumberExists = `-- name: OrderNumberExists :one
 SELECT EXISTS (SELECT 1 FROM orders WHERE order_number = $1) AS taken
 `
@@ -1485,20 +1570,26 @@ func (q *Queries) SetEmailSent(ctx context.Context, id uuid.UUID) (int64, error)
 }
 
 const soldCountByPackage = `-- name: SoldCountByPackage :many
-SELECT package_id, SUM(quantity)::bigint AS sold
-FROM order_items
-WHERE package_id = ANY($1::uuid[])
-GROUP BY package_id
+SELECT oi.package_id, os.name AS status, SUM(oi.quantity)::bigint AS units
+FROM order_items oi
+JOIN orders o ON o.id = oi.order_id
+JOIN order_statuses os ON os.id = o.status_id
+WHERE oi.package_id = ANY($1::uuid[])
+GROUP BY oi.package_id, os.name
 `
 
 type SoldCountByPackageRow struct {
 	PackageID uuid.NullUUID
-	Sold      int64
+	Status    string
+	Units     int64
 }
 
-// Derived count of how many units of each package have been sold, used by the
+// Derived count of how many units of each package have been ordered, used by the
 // admin package dashboard. A package line is stored once at the package's own
-// price, so the count is a straight SUM(quantity) over order_items, no expansion.
+// price, so there is no expansion arm here — one line, one package.
+//
+// Attributed by order status for the same reason the ticket-type count is, and
+// with the same grouped-not-filtered rule (spec 025 FR-005).
 func (q *Queries) SoldCountByPackage(ctx context.Context, ids []uuid.UUID) ([]SoldCountByPackageRow, error) {
 	rows, err := q.db.Query(ctx, soldCountByPackage, ids)
 	if err != nil {
@@ -1508,7 +1599,7 @@ func (q *Queries) SoldCountByPackage(ctx context.Context, ids []uuid.UUID) ([]So
 	items := []SoldCountByPackageRow{}
 	for rows.Next() {
 		var i SoldCountByPackageRow
-		if err := rows.Scan(&i.PackageID, &i.Sold); err != nil {
+		if err := rows.Scan(&i.PackageID, &i.Status, &i.Units); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1520,26 +1611,29 @@ func (q *Queries) SoldCountByPackage(ctx context.Context, ids []uuid.UUID) ([]So
 }
 
 const soldCountByTicketTypes = `-- name: SoldCountByTicketTypes :many
-SELECT ticket_type_id, SUM(qty)::bigint AS sold
+SELECT sales.ticket_type_id, os.name AS status, SUM(sales.qty)::bigint AS units
 FROM (
-    SELECT oi.ticket_type_id, oi.quantity AS qty
+    SELECT oi.order_id, oi.ticket_type_id, oi.quantity AS qty
     FROM order_items oi
     WHERE oi.ticket_type_id = ANY($1::uuid[])
 
     UNION ALL
 
-    SELECT pt.ticket_type_id, oi.quantity * pt.quantity AS qty
+    SELECT oi.order_id, pt.ticket_type_id, oi.quantity * pt.quantity AS qty
     FROM order_items oi
     JOIN package_tickets pt ON pt.package_id = oi.package_id
     WHERE oi.package_id IS NOT NULL
       AND pt.ticket_type_id = ANY($1::uuid[])
 ) sales
-GROUP BY ticket_type_id
+JOIN orders o ON o.id = sales.order_id
+JOIN order_statuses os ON os.id = o.status_id
+GROUP BY sales.ticket_type_id, os.name
 `
 
 type SoldCountByTicketTypesRow struct {
 	TicketTypeID uuid.NullUUID
-	Sold         int64
+	Status       string
+	Units        int64
 }
 
 // Derived, never stored (constitution, Critical Data Flow Rules). Batched over a
@@ -1547,6 +1641,16 @@ type SoldCountByTicketTypesRow struct {
 //
 // The UNION arm is not optional: a package line carries no ticket_type_id, so a
 // count reading only the first arm would under-report every bundled sale.
+//
+// Attributed by the status of the order each line belongs to (spec 025 FR-002).
+// This is GROUPED, never FILTERED: a WHERE on status would answer one question
+// and silently discard every other line, where grouping keeps every line counted
+// and lets the buckets be checked against the total (FR-011). Reading this
+// without the orders join is the defect spec 025 exists to fix — it counted
+// unpaid holds and released orders as sales, so the figure only ever rose.
+//
+// Both UNION arms must carry order_id: it is the only thing to join on, and an
+// arm that omitted it would drop every bundled sale from the attribution.
 func (q *Queries) SoldCountByTicketTypes(ctx context.Context, ids []uuid.UUID) ([]SoldCountByTicketTypesRow, error) {
 	rows, err := q.db.Query(ctx, soldCountByTicketTypes, ids)
 	if err != nil {
@@ -1556,7 +1660,7 @@ func (q *Queries) SoldCountByTicketTypes(ctx context.Context, ids []uuid.UUID) (
 	items := []SoldCountByTicketTypesRow{}
 	for rows.Next() {
 		var i SoldCountByTicketTypesRow
-		if err := rows.Scan(&i.TicketTypeID, &i.Sold); err != nil {
+		if err := rows.Scan(&i.TicketTypeID, &i.Status, &i.Units); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

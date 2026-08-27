@@ -139,9 +139,24 @@ func TestExpiryRestoresQuotaAndInvalidatesTheTicketList(t *testing.T) {
 		"the next read must show the restored quota")
 }
 
-// A settlement moves the order but restores no quota, so only the orders scope
-// is bumped — the event's ticket list is still correct and must stay warm.
-func TestSettlementInvalidatesOrdersButNotTheTicketList(t *testing.T) {
+// A settlement restores no quota, but it DOES move units between the admin sold
+// breakdown's buckets — out of held, into settled — so the event scope must be
+// invalidated (spec 025 FR-014).
+//
+// This test asserted the opposite until spec 025, and that assertion was right at
+// the time: the admin sold-count was then an unfiltered SUM over order_items, which
+// a settlement did not change, so there was nothing to refresh. Attributing the
+// count per order status is what made the cached admin listing wrong the instant a
+// webhook lands.
+//
+// THE ACCEPTED COST: cache.Event(id) is one scope covering the guest ticket list as
+// well as the admin ticket-type and package listings. The guest list genuinely is
+// still correct after a settlement, and it gets discarded anyway. That is the
+// granularity the cache is built on — one INCR bumps a whole scope — and the
+// constitution's coherence rule asks for invalidation scoped to the affected event,
+// which this is. Under Principle VII the cache is a disposable read accelerator, so
+// the cost is a re-read, never a wrong answer.
+func TestSettlementInvalidatesTheEventScopeForTheAdminBreakdown(t *testing.T) {
 	f := newPaymentCacheFixture(t)
 	ctx := context.Background()
 
@@ -158,8 +173,8 @@ func TestSettlementInvalidatesOrdersButNotTheTicketList(t *testing.T) {
 	f.settle(t, ctx)
 
 	require.False(t, f.ordersListCached(t), "the order changed status")
-	require.True(t, f.ticketListCached(t),
-		"no quota moved, so the ticket list is still correct and must not be discarded")
+	require.False(t, f.ticketListCached(t),
+		"settlement moves units into the settled bucket, so the event's cached listings must be refreshed")
 }
 
 // Providers retry. A replayed notification against an already-PAID order writes

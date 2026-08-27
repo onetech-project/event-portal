@@ -75,10 +75,17 @@ func (s *Service) listPackagesByEvent(ctx context.Context, eventID uuid.UUID) ([
 		byPackage[c.PackageID] = append(byPackage[c.PackageID], c)
 	}
 
-	// Sold counts are needed for admin views; batched across packages.
-	soldMap := map[uuid.UUID]int{}
+	// Sold counts are needed for admin views; batched across packages. Both this
+	// and the status master list are read ONCE, outside the row loop below —
+	// moving either inside would be work proportional to page size (FR-013).
+	soldMap := map[uuid.UUID]map[string]int{}
+	var statuses []string
 	if s.orders != nil {
 		soldMap, err = s.orders.SoldCountByPackage(ctx, ids)
+		if err != nil {
+			return nil, err
+		}
+		statuses, err = s.orders.OrderStatuses(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -86,7 +93,8 @@ func (s *Service) listPackagesByEvent(ctx context.Context, eventID uuid.UUID) ([
 
 	out := make([]PackageAdminDTO, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, toPackageAdminDTO(row.PackageRow, row.AvailableUnits, soldMap[row.ID], byPackage[row.ID]))
+		out = append(out, toPackageAdminDTO(row.PackageRow, row.AvailableUnits,
+			buildSoldBreakdown(statuses, soldMap[row.ID]), byPackage[row.ID]))
 	}
 	return out, nil
 }
@@ -114,16 +122,20 @@ func (s *Service) GetPackageAdmin(ctx context.Context, id uuid.UUID) (PackageAdm
 		return PackageAdminDTO{}, err
 	}
 
-	sold := 0
+	var soldByStatus []SoldBucket
 	if s.orders != nil {
 		soldMap, err := s.orders.SoldCountByPackage(ctx, []uuid.UUID{id})
 		if err != nil {
 			return PackageAdminDTO{}, err
 		}
-		sold = soldMap[id]
+		statuses, err := s.orders.OrderStatuses(ctx)
+		if err != nil {
+			return PackageAdminDTO{}, err
+		}
+		soldByStatus = buildSoldBreakdown(statuses, soldMap[id])
 	}
 
-	return toPackageAdminDTO(row, availability.AvailableUnits, sold, components), nil
+	return toPackageAdminDTO(row, availability.AvailableUnits, soldByStatus, components), nil
 }
 
 // PackageAvailabilityDiagnostic explains why a package is or is not offered:
@@ -441,7 +453,7 @@ func toAdminComponentParams(components []PackageComponentRequest) []AdminPackage
 	return out
 }
 
-func toPackageAdminDTO(row PackageRow, available int32, sold int, components []PackageComponentRow) PackageAdminDTO {
+func toPackageAdminDTO(row PackageRow, available int32, soldByStatus []SoldBucket, components []PackageComponentRow) PackageAdminDTO {
 	componentDTOs := make([]PackageComponentDTO, 0, len(components))
 	for _, c := range components {
 		componentDTOs = append(componentDTOs, PackageComponentDTO{
@@ -461,7 +473,7 @@ func toPackageAdminDTO(row PackageRow, available int32, sold int, components []P
 		IsActive:       row.IsActive,
 		Components:     componentDTOs,
 		AvailableUnits: available,
-		Sold:           int32(sold),
+		SoldByStatus:   soldByStatus,
 		CreatedAt:      row.CreatedAt,
 		UpdatedAt:      row.UpdatedAt,
 	}

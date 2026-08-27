@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 
 import { Button } from "@/components/ui/button";
+import { SoldBreakdown } from "@/components/admin/sold-breakdown";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field } from "@/components/ui/field";
@@ -25,7 +26,9 @@ import type { TicketTypeAdminView } from "@/lib/types";
  * the value submitted replaces the remainder outright; the server never
  * re-subtracts past sales from it (constitution, Critical Data Flow Rules).
  *
- * `sold` is derived and read-only, shown for context only.
+ * `sold_by_status` is derived and read-only, shown for context only. It is one
+ * bucket per order status rather than a single figure: a merged count blends
+ * settled sales with unpaid holds and dead orders (spec 025).
  */
 export function TicketTypeForm({
   eventId,
@@ -183,7 +186,13 @@ export function TicketTypeForm({
             error={errors.quota?.message}
             hint={
               <>
-                {isEditing ? `${ticketType.sold} sold so far. ` : null}
+                {isEditing ? (
+                  <>
+                    {/* FR-001 forbids a merged total on ANY admin surface, so the
+                        editor shows the same buckets the listing does. */}
+                    <SoldBreakdown buckets={ticketType.sold_by_status} />{" "}
+                  </>
+                ) : null}
                 This value is set absolutely — it replaces the remaining quota and is
                 not reduced by past sales. Avoid editing it during active sales.
               </>

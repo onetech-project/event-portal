@@ -745,3 +745,57 @@ async function waitForRegistrationTicketCode(email: string): Promise<string> {
   }
   throw new Error(`no ticket issued for ${email} within 30s`);
 }
+
+/**
+ * Spec 025 (T043). Registration units are counted in the SETTLED bucket, on the
+ * same footing as purchases: that bucket counts tickets issued and inventory
+ * permanently consumed, not money received.
+ *
+ * A ticket type is wholly purchasable or wholly registration-only, so the
+ * distinction is carried by a marker on the row rather than by a fifth bucket
+ * that would be empty on every other ticket type (spec 025 FR-016, FR-017).
+ *
+ * This pins the marker TOGETHER with a non-zero settled figure. Either one alone
+ * is safe to break: drop the marker and the count silently starts reading as
+ * revenue; drop the count and the reconciliation stops adding up.
+ */
+test.describe("A registration counts as settled, and says it was not a sale", () => {
+  test("the admin row shows the settled units and marks the type as not bought", async ({
+    page,
+  }) => {
+    const { event, registration } = await createRegistrationEvent(token, {
+      slug: "invitation-settled-marker",
+    });
+
+    await page.goto(`${config.frontendURL}/events/${event.slug}/register/${registration.id}`);
+    await fillRegistrationForm(page, HOLDER.email);
+    await acceptTerms(page);
+    await page.getByRole("button", { name: /confirm registration/i }).click();
+    await page.getByRole("dialog").getByRole("button", { name: /confirm & submit/i }).click();
+    await page.waitForURL(/\/register\/[^/]+\/success$/, { timeout: 30_000 });
+
+    const admin = new AdminConsole(page);
+    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.openEvent(event.id);
+
+    // Scoped to the invitation type's own card: the event also carries a
+    // purchasable type, and an unscoped match would not say which row it read.
+    // Each ticket type renders as a Card; filter the list down to the invitation
+    // one. The event also carries a purchasable type, and an unscoped match would
+    // not say which row it read.
+    const card = page
+      .locator("div")
+      .filter({ hasText: /Invitation Access/ })
+      .filter({ hasText: /Sisa Kuota \/ Remaining Quota/ })
+      .last();
+
+    // The registration settled, so its unit is in the settled bucket — a free
+    // order still issues a real ticket and still consumes a place.
+    await expect(card).toContainText(/Terjual \/ Sold:\s*1/);
+
+    // And the same card says plainly that no money was involved, so the figure
+    // above is never read as revenue.
+    await expect(card).toContainText(/registered for, not bought/i);
+    await expect(card).toContainText(/Invitation only/i);
+  });
+});

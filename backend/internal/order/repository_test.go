@@ -482,9 +482,76 @@ func TestSoldCountByTicketTypesIsDerivedAndBatched(t *testing.T) {
 	counts, err := repo.SoldCountByTicketType(ctx, []uuid.UUID{a.ID, b.ID, unsold.ID})
 
 	require.NoError(t, err)
-	assert.Equal(t, 5, counts[a.ID])
-	assert.Equal(t, 1, counts[b.ID])
-	assert.Zero(t, counts[unsold.ID], "a ticket type with no sales reports zero, not a missing key")
+	assert.Equal(t, 5, counts[a.ID]["PAID"])
+	assert.Equal(t, 1, counts[b.ID]["PAID"])
+	assert.Empty(t, counts[unsold.ID], "a ticket type with no orders returns no buckets; zero-filling is the consumer's job")
+}
+
+// The defect spec 025 fixes: every one of these four orders used to raise a single
+// figure, so a ticket type with one real sale and three dead orders reported four.
+func TestSoldCountByTicketTypesAttributesEachOrderToItsOwnStatus(t *testing.T) {
+	repo, pool := newRepo(t)
+	ctx := context.Background()
+
+	ev := testsupport.SeedEvent(t, pool, "sold-by-status", "PUBLISHED")
+	tt := testsupport.SeedTicketType(t, pool, ev.ID, "Regular", "100000.00", 100)
+
+	paid := testsupport.SeedOrder(t, pool, "ORD-ST-PAID", "PAID")
+	pending := testsupport.SeedOrder(t, pool, "ORD-ST-PEND", "PENDING")
+	expired := testsupport.SeedOrder(t, pool, "ORD-ST-EXP", "EXPIRED")
+	cancelled := testsupport.SeedOrder(t, pool, "ORD-ST-CAN", "CANCELLED")
+	testsupport.SeedOrderItem(t, pool, paid.ID, tt.ID, 2)
+	testsupport.SeedOrderItem(t, pool, pending.ID, tt.ID, 3)
+	testsupport.SeedOrderItem(t, pool, expired.ID, tt.ID, 5)
+	testsupport.SeedOrderItem(t, pool, cancelled.ID, tt.ID, 7)
+
+	counts, err := repo.SoldCountByTicketType(ctx, []uuid.UUID{tt.ID})
+
+	require.NoError(t, err)
+	assert.Equal(t, 2, counts[tt.ID]["PAID"])
+	assert.Equal(t, 3, counts[tt.ID]["PENDING"])
+	assert.Equal(t, 5, counts[tt.ID]["EXPIRED"])
+	assert.Equal(t, 7, counts[tt.ID]["CANCELLED"])
+
+	// FR-011: no line counted twice, none dropped — checked against an
+	// independent total rather than against the sum of the assertions above.
+	total := 0
+	for _, units := range counts[tt.ID] {
+		total += units
+	}
+	assert.Equal(t, 17, total, "the buckets account for every unit ordered")
+}
+
+// A bundled sale carries no ticket_type_id, so it can only reach a constituent
+// through package_tickets — and it must land in its ORDER's bucket, not merged in
+// with the direct lines.
+func TestSoldCountByTicketTypesAttributesBundledUnitsPerStatus(t *testing.T) {
+	repo, pool := newRepo(t)
+	ctx := context.Background()
+
+	ev := testsupport.SeedEvent(t, pool, "sold-bundle-status", "PUBLISHED")
+	tt := testsupport.SeedTicketType(t, pool, ev.ID, "Regular", "100000.00", 100)
+	pkg := testsupport.SeedPackage(t, pool, ev.ID, "Bundle", "180000.00", true)
+	testsupport.SeedPackageTicket(t, pool, pkg.ID, tt.ID, ev.ID, 2)
+
+	paid := testsupport.SeedOrder(t, pool, "ORD-BN-PAID", "PAID")
+	expired := testsupport.SeedOrder(t, pool, "ORD-BN-EXP", "EXPIRED")
+	testsupport.SeedOrderItemPackage(t, pool, paid.ID, pkg.ID, 3, decimal.RequireFromString("540000.00"))
+	testsupport.SeedOrderItemPackage(t, pool, expired.ID, pkg.ID, 1, decimal.RequireFromString("180000.00"))
+	testsupport.SeedOrderItem(t, pool, paid.ID, tt.ID, 1)
+
+	counts, err := repo.SoldCountByTicketType(ctx, []uuid.UUID{tt.ID})
+
+	require.NoError(t, err)
+	// 3 bundles x 2 per bundle, plus the 1 direct line on the same paid order.
+	assert.Equal(t, 7, counts[tt.ID]["PAID"])
+	assert.Equal(t, 2, counts[tt.ID]["EXPIRED"], "1 bundle x 2 per bundle on the expired order")
+
+	pkgCounts, err := repo.SoldCountByPackage(ctx, []uuid.UUID{pkg.ID})
+
+	require.NoError(t, err)
+	assert.Equal(t, 3, pkgCounts[pkg.ID]["PAID"], "the package counts bundles, not expanded tickets")
+	assert.Equal(t, 1, pkgCounts[pkg.ID]["EXPIRED"])
 }
 
 func TestSoldCountByTicketTypesHandlesAnEmptyRequest(t *testing.T) {
@@ -494,6 +561,18 @@ func TestSoldCountByTicketTypesHandlesAnEmptyRequest(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Empty(t, counts)
+}
+
+// FR-010: the bucket set is data, not a constant. A retired status must still be
+// listed, because it can still own historical orders — dropping it would break the
+// sum invariant with nothing to show for it.
+func TestOrderStatusesReturnsTheWholeMasterListInIDOrder(t *testing.T) {
+	repo, _ := newRepo(t)
+
+	statuses, err := repo.OrderStatuses(context.Background())
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"PENDING", "PAID", "CANCELLED", "EXPIRED"}, statuses)
 }
 
 // T050: ListQuotaHoldsByOrderID expands package lines through the junction and

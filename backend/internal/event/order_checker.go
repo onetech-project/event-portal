@@ -26,11 +26,29 @@ type OrderChecker interface {
 	// when deleting an event, which must consider all of its ticket types.
 	HasOrdersForTicketTypes(ctx context.Context, tx pgx.Tx, ticketTypeIDs []uuid.UUID) (bool, error)
 	// SoldCountByTicketType returns the derived sold count per ticket type,
-	// batched for a whole page. Never stored, never JOINed across domains.
-	SoldCountByTicketType(ctx context.Context, ticketTypeIDs []uuid.UUID) (map[uuid.UUID]int, error)
-	// SoldCountByPackage returns the derived sold count per package, batched
-	// for the admin dashboard. Uses the package_id column on order_items.
-	SoldCountByPackage(ctx context.Context, packageIDs []uuid.UUID) (map[uuid.UUID]int, error)
+	// broken down by the status of the order each line belongs to, batched for a
+	// whole page. Never stored, never JOINed across domains.
+	//
+	// Outer key: ticket type. Inner key: order-status NAME. Value: units.
+	//
+	// Builtin types are not a style choice here. The order domain satisfies this
+	// port STRUCTURALLY — cmd/api wires its repository in with no adapter — so a
+	// named struct on either side would force one domain to import the other and
+	// invert the dependency. architecture_test.go fails the build if that happens.
+	//
+	// The inner map carries only statuses that had units; zero-filling against the
+	// master list is this domain's job (spec 025 FR-009, R-003).
+	SoldCountByTicketType(ctx context.Context, ticketTypeIDs []uuid.UUID) (map[uuid.UUID]map[string]int, error)
+	// SoldCountByPackage returns the same per-status breakdown for packages,
+	// batched for the admin dashboard. Uses the package_id column on order_items.
+	SoldCountByPackage(ctx context.Context, packageIDs []uuid.UUID) (map[uuid.UUID]map[string]int, error)
+	// OrderStatuses returns the order-status master list by name, in id order.
+	//
+	// It is what makes the breakdown's bucket set data rather than a constant: a
+	// status added to the master list appears with no code change (FR-010). The
+	// list deliberately includes retired statuses — they can still own historical
+	// orders, and omitting them would break the sum invariant (FR-011).
+	OrderStatuses(ctx context.Context) ([]string, error)
 	// HasOrdersForPackage reports whether a package is referenced by an
 	// order_items or attendees row, guarding its delete.
 	HasOrdersForPackage(ctx context.Context, tx pgx.Tx, packageID uuid.UUID) (bool, error)
