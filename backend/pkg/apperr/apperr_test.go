@@ -80,6 +80,9 @@ func TestNumericRegistry(t *testing.T) {
 		{http.StatusBadRequest, apperr.CodeInsufficientQuota, 400002},
 		{http.StatusBadRequest, apperr.CodeTermsNotAccepted, 400003},
 		{http.StatusBadRequest, apperr.CodeUnknownIcon, 400004},
+		{http.StatusBadRequest, apperr.CodeInvalidSocialURL, 400005},
+		{http.StatusBadRequest, apperr.CodeUnknownSocialPlatform, 400006},
+		{http.StatusBadRequest, apperr.CodeRegistrationHasNoReceipt, 400007},
 		{http.StatusUnauthorized, apperr.CodeUnauthorized, 401001},
 		{http.StatusNotFound, apperr.CodeOrderNotFound, 404001},
 		{http.StatusNotFound, apperr.CodeTermsMissing, 404002},
@@ -108,6 +111,36 @@ func TestNumericRegistry(t *testing.T) {
 		t.Run(tc.code, func(t *testing.T) {
 			assert.Equal(t, tc.want, apperr.Numeric(tc.status, tc.code))
 		})
+	}
+}
+
+// No two codes in the 400 band render the same number.
+//
+// Spec 026 was planned against 400004 for REGISTRATION_HAS_NO_RECEIPT, which
+// CodeUnknownIcon already held. Numeric would have compiled and returned 400004
+// for both, and the per-code table above would have passed for each of them
+// separately — a table of independent rows cannot see a collision. A client
+// branching on the number would have shown "unknown icon" for a registration's
+// missing receipt. This asserts the property the table cannot.
+func TestBadRequestCodesAreDistinct(t *testing.T) {
+	codes := []string{
+		apperr.CodeValidation,
+		apperr.CodeInsufficientQuota,
+		apperr.CodeTermsNotAccepted,
+		apperr.CodeUnknownIcon,
+		apperr.CodeInvalidSocialURL,
+		apperr.CodeUnknownSocialPlatform,
+		apperr.CodeRegistrationHasNoReceipt,
+	}
+
+	seen := make(map[int]string, len(codes))
+	for _, code := range codes {
+		n := apperr.Numeric(http.StatusBadRequest, code)
+		if prior, taken := seen[n]; taken {
+			t.Errorf("%s and %s both render %d; a client cannot tell them apart", prior, code, n)
+			continue
+		}
+		seen[n] = code
 	}
 }
 

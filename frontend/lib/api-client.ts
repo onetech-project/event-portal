@@ -143,6 +143,86 @@ export async function adminFetch<T>(
   }
 }
 
+/**
+ * A file the API returned as raw bytes, with the name the server gave it.
+ *
+ * The only endpoints answering this way are the admin document downloads (spec
+ * 026): a PDF is bytes, and wrapping it in the JSON envelope would mean
+ * base64-inflating a document to carry a code that is always 200000. Errors on
+ * those routes still ride the envelope, because the client branches on the code.
+ */
+export type DownloadedFile = {
+  blob: Blob;
+  /** From Content-Disposition, or "" when the header is absent or unparseable. */
+  filename: string;
+};
+
+/**
+ * Calls an authenticated admin endpoint that answers with bytes rather than JSON.
+ *
+ * A sibling of adminFetch rather than a flag on it: the return type differs, and
+ * a boolean argument that changes what a function returns is harder to read than
+ * two functions. It shares the pieces that matter — the same bearer header, the
+ * same envelope error parsing, the same 401 token drop — so a session expiring
+ * mid-download lands on the login screen exactly as it would anywhere else.
+ *
+ * The token travels in the header, never in the URL. A plain <a download> cannot
+ * set a header, which is why this goes through fetch at all: a query-string token
+ * would be a working admin credential written into API logs, proxy logs, and the
+ * browser's own history (spec 026 FR-016, research R-001).
+ */
+export async function adminFetchBlob(path: string): Promise<DownloadedFile> {
+  const token = readToken();
+  if (!token) {
+    throw new ApiError(401, API_CODES.unauthorized, "Your session has expired. Please sign in again.");
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl()}${path}`, {
+      method: "GET",
+      cache: "no-store",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  } catch {
+    throw new ApiError(
+      0,
+      API_CODES.network,
+      "Could not reach the server. Check your connection and try again.",
+    );
+  }
+
+  if (!response.ok) {
+    const error = await toApiError(response);
+    // Same reasoning as adminFetch: a token the server refuses is, from the
+    // operator's side, indistinguishable from one that timed out.
+    if (error.status === 401) {
+      clearToken("expired");
+    }
+    throw error;
+  }
+
+  return {
+    blob: await response.blob(),
+    filename: filenameFromDisposition(response.headers.get("Content-Disposition")),
+  };
+}
+
+/**
+ * Reads the filename out of a Content-Disposition header.
+ *
+ * Returns "" rather than guessing when the header is missing or does not carry a
+ * filename — the caller has the order number and can build a better fallback than
+ * anything derivable here.
+ */
+function filenameFromDisposition(header: string | null): string {
+  if (!header) {
+    return "";
+  }
+  const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(header);
+  return match ? decodeURIComponent(match[1].trim()) : "";
+}
+
 async function toApiError(response: Response): Promise<ApiError> {
   const fallback = `Request failed with status ${response.status}.`;
 

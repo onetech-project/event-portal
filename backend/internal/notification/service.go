@@ -154,6 +154,161 @@ func NewService(orders OrderProvider, tickets TicketProvider, mailer Mailer, bra
 	return &Service{orders: orders, tickets: tickets, mailer: mailer, brand: brand, log: log}
 }
 
+// buildReceipt renders an order's payment receipt, or nil if the order is a
+// free registration.
+//
+// This and buildTickets exist so that the email path and the admin download path
+// (spec 026) cannot diverge. Both call THESE functions, over the same
+// OrderDelivery projection, so "the downloaded receipt is the receipt the buyer
+// was emailed" is true by construction rather than by two call sites happening to
+// agree. Duplicating the render calls would satisfy spec 026 FR-006/FR-007 on the
+// day it was written and then quietly stop.
+//
+// The filename is built here for the same reason: it is part of a document's
+// identity (spec 026 FR-008), not a detail of whichever transport is carrying it.
+//
+// A registration has NO receipt (spec 022 FR-036, constitution v5.0.0) — a proof
+// of payment for a payment that never happened is worse than none — so the result
+// is nil for one. Callers MUST branch on nil rather than assume a document.
+//
+// Nothing here writes, sends, or touches the order; it is a pure render over data
+// the caller already loaded.
+func buildReceipt(order OrderDelivery, brand Branding) (*Attachment, error) {
+	if order.IsRegistration {
+		return nil, nil
+	}
+	pdf, err := RenderReceiptPDF(order, brand)
+	if err != nil {
+		return nil, fmt.Errorf("render receipt for %s: %w", order.OrderNumber, err)
+	}
+	return &Attachment{
+		Filename:    fmt.Sprintf("receipt-%s.pdf", order.OrderNumber),
+		ContentType: "application/pdf",
+		Content:     pdf,
+	}, nil
+}
+
+// buildTickets renders one PDF holding every ticket in the order. See
+// buildReceipt for why both live here rather than at each call site.
+//
+// It requires at least one ticket — the renderer refuses an empty document — so
+// callers gate on that first. It is deliberately separate from buildReceipt: a
+// settled order whose tickets failed to issue still has a receipt, and folding
+// the two renders together made the receipt fail on a document it never returns.
+func buildTickets(order OrderDelivery, tickets []TicketDetail, brand Branding) (*Attachment, error) {
+	pdf, err := RenderTicketsPDF(order, tickets, brand)
+	if err != nil {
+		return nil, fmt.Errorf("render tickets for %s: %w", order.OrderNumber, err)
+	}
+	return &Attachment{
+		Filename:    fmt.Sprintf("tickets-%s.pdf", order.OrderNumber),
+		ContentType: "application/pdf",
+		Content:     pdf,
+	}, nil
+}
+
+// buildDocuments renders both documents an order's delivery carries. The email
+// path needs the pair; the download routes each need one, and call the halves
+// directly.
+func buildDocuments(order OrderDelivery, tickets []TicketDetail, brand Branding) (receipt, ticketsDoc *Attachment, err error) {
+	if receipt, err = buildReceipt(order, brand); err != nil {
+		return nil, nil, err
+	}
+	if ticketsDoc, err = buildTickets(order, tickets, brand); err != nil {
+		return nil, nil, err
+	}
+	return receipt, ticketsDoc, nil
+}
+
+// TicketsDocument returns an order's admission document — every ticket in the
+// order as one PDF — for an operator to download (spec 026 US1).
+//
+// It renders through buildDocuments, so the bytes are the same document the buyer
+// was emailed, and it SENDS NOTHING: no mail leaves, email_sent is not written,
+// no status moves. That is the whole point of the feature. The console's only
+// existing option is a resend, which is useless when the buyer's address is the
+// thing that is wrong, and unwelcome when the operator simply needs the file.
+// Being read-only also makes it repeatable — an operator may download the same
+// document as many times as they like (FR-010, FR-011).
+func (s *Service) TicketsDocument(ctx context.Context, orderID uuid.UUID) (*Attachment, error) {
+	order, err := s.settledOrder(ctx, orderID)
+	if err != nil {
+		return nil, err
+	}
+
+	tickets, err := s.tickets.TicketDetailsForOrder(ctx, orderID)
+	if err != nil {
+		return nil, err
+	}
+	// FR-018: never an empty admission document. A document listing no tickets
+	// would be carried to a door and refused there, which is worse than an error
+	// the operator sees now.
+	if len(tickets) == 0 {
+		return nil, apperr.NotFound(apperr.CodeTicketNotFound,
+			"This order has no tickets to download.")
+	}
+
+	return buildTickets(order, tickets, s.brand)
+}
+
+// ReceiptDocument returns an order's payment receipt for download (spec 026 US2).
+//
+// Read-only in exactly the same way as TicketsDocument, with one extra refusal: a
+// registration has no receipt at all (spec 022 FR-036), because there was no
+// payment to prove. That is read from the order's own flag and never inferred —
+// a zero total and a missing payments row are both things an abandoned purchase
+// shows too, and a wrong inference here hands someone a proof of payment for a
+// payment that never happened.
+func (s *Service) ReceiptDocument(ctx context.Context, orderID uuid.UUID) (*Attachment, error) {
+	order, err := s.settledOrder(ctx, orderID)
+	if err != nil {
+		return nil, err
+	}
+
+	if order.IsRegistration {
+		return nil, apperr.BadRequest(apperr.CodeRegistrationHasNoReceipt,
+			"A free registration has no payment receipt.")
+	}
+
+	receipt, err := buildReceipt(order, s.brand)
+	if err != nil {
+		return nil, err
+	}
+	if receipt == nil {
+		// Unreachable while IsRegistration is buildReceipt's only nil condition,
+		// and that is refused above. Kept so a future change there surfaces as an
+		// error rather than as a nil dereference in the handler.
+		return nil, errors.New("notification: order is not a registration but has no receipt")
+	}
+	return receipt, nil
+}
+
+// settledOrder loads an order and refuses one with no documents to hand out.
+//
+// The gate order is deliberate and matches the resend path's, so the console
+// reports the same reason for the same order whichever button was pressed:
+// missing order first (a 404 before any work), then not-settled.
+//
+// Tickets are deliberately NOT loaded here. The receipt does not read them, and
+// a settled order whose tickets failed to issue still has a payment to prove —
+// that anomaly is exactly when an operator needs the receipt in hand. Only
+// TicketsDocument loads them, and only it refuses when there are none (FR-018,
+// and the contract's gate 5 reads "tickets only").
+func (s *Service) settledOrder(ctx context.Context, orderID uuid.UUID) (OrderDelivery, error) {
+	order, err := s.orders.OrderForDelivery(ctx, orderID)
+	if err != nil {
+		return OrderDelivery{}, err
+	}
+
+	// Same refusal and same code the resend already returns for this condition.
+	if order.Status != "PAID" {
+		return OrderDelivery{}, apperr.BadRequest(apperr.CodeOrderNotPaid,
+			fmt.Sprintf("Documents are only available for a paid order; this order is %s.", order.Status))
+	}
+
+	return order, nil
+}
+
 // SendTicketEmail delivers an order's tickets to the BUYER (spec 011 FR-012,
 // constitution v3.0.0): exactly ONE email, addressed to the order's
 // primary-contact snapshot — the first holder form's address, that form being
@@ -207,21 +362,9 @@ func (s *Service) SendTicketEmail(ctx context.Context, orderID uuid.UUID) (strin
 	// email_sent TRUE and the resend disarmed, which is the one outcome worse
 	// than not sending. That rule is unchanged for a registration; there is
 	// simply one document rather than two.
-	//
-	// A registration has NO receipt (spec 022 FR-036, constitution v5.0.0): a
-	// proof of payment for a payment that never happened is worse than none.
-	var receiptPDF []byte
-	if !order.IsRegistration {
-		receiptPDF, err = RenderReceiptPDF(order, s.brand)
-		if err != nil {
-			return "", fmt.Errorf("render receipt for %s: %w", order.OrderNumber, err)
-		}
-	}
-
-	// One PDF holding every ticket in the order.
-	ticketsPDF, err := RenderTicketsPDF(order, tickets, s.brand)
+	receipt, ticketsDoc, err := buildDocuments(order, tickets, s.brand)
 	if err != nil {
-		return "", fmt.Errorf("render tickets for %s: %w", order.OrderNumber, err)
+		return "", err
 	}
 
 	body, inline := buildEmailBody(order, tickets, s.brand)
@@ -231,18 +374,10 @@ func (s *Service) SendTicketEmail(ctx context.Context, orderID uuid.UUID) (strin
 	// two mail clients cannot show the buyer a different first attachment, and so
 	// tests can assert positionally.
 	attachments := make([]Attachment, 0, 2)
-	if !order.IsRegistration {
-		attachments = append(attachments, Attachment{
-			Filename:    fmt.Sprintf("receipt-%s.pdf", order.OrderNumber),
-			ContentType: "application/pdf",
-			Content:     receiptPDF,
-		})
+	if receipt != nil {
+		attachments = append(attachments, *receipt)
 	}
-	attachments = append(attachments, Attachment{
-		Filename:    fmt.Sprintf("tickets-%s.pdf", order.OrderNumber),
-		ContentType: "application/pdf",
-		Content:     ticketsPDF,
-	})
+	attachments = append(attachments, *ticketsDoc)
 
 	// A registration's subject must not promise a receipt it does not carry.
 	subject := fmt.Sprintf("[%s] E-receipt & E-Ticket for %s", order.OrderNumber, tickets[0].EventName)

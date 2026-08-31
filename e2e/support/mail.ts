@@ -16,6 +16,8 @@
  * silently absent Mailpit must fail these specs, not pass them.
  */
 
+import { inflateSync } from "node:zlib";
+
 import { config } from "./env";
 
 /** One attachment as Mailpit reports it. */
@@ -117,6 +119,22 @@ export async function waitForMail(
   );
 }
 
+/**
+ * How many messages the mailbox holds for an address, right now.
+ *
+ * The negative counterpart to waitForMail: proving something did NOT send. Spec
+ * 026 needs it — an admin downloading a document must mail nobody, and a download
+ * that quietly sends is the most damaging way that feature could be wrong. It
+ * would mail a buyer every time an operator opened their order, and no assertion
+ * on the response bytes would ever see it.
+ */
+export async function messageCountFor(address: string): Promise<number> {
+  const list = await mailpit<{ messages: MessageSummary[] }>("/api/v1/messages?limit=200");
+  return list.messages.filter((m) =>
+    m.To.some((to) => to.Address.toLowerCase() === address.toLowerCase()),
+  ).length;
+}
+
 /** Downloads one attachment's bytes. */
 export async function downloadAttachment(
   messageID: string,
@@ -146,6 +164,42 @@ export function pdfPageCount(content: Buffer): number {
   const pages = text.split("/Type /Page").length - 1;
   const trees = text.split("/Type /Pages").length - 1;
   return pages - trees;
+}
+
+/**
+ * The decompressed content streams of a PDF, sorted.
+ *
+ * Two renders of an unchanged order are NEVER byte-identical: the library stamps
+ * `/CreationDate` and `/ModDate` from the clock, and it writes embedded images in
+ * Go map order, so the same objects come out permuted with different object
+ * numbers and a different xref table. A byte comparison therefore fails for
+ * reasons that have nothing to do with what the document says.
+ *
+ * What is stable is the set of content streams — the drawing operators and the
+ * image data — which is exactly the part a reader sees. Sorting drops the
+ * ordering the map iteration randomises. This is the honest comparison for "the
+ * downloaded receipt is the receipt the buyer was emailed" (spec 026 FR-006).
+ */
+export function pdfContentStreams(content: Buffer): string[] {
+  const streams: string[] = [];
+  const text = content.toString("latin1");
+  const pattern = /stream\r?\n/g;
+
+  for (let match = pattern.exec(text); match !== null; match = pattern.exec(text)) {
+    const start = match.index + match[0].length;
+    const end = text.indexOf("endstream", start);
+    if (end < 0) continue;
+    // Trim the EOL the writer puts before `endstream`; it is not stream data.
+    const raw = content.subarray(start, text[end - 2] === "\r" ? end - 2 : end - 1);
+    try {
+      streams.push(inflateSync(raw).toString("latin1"));
+    } catch {
+      // Not every stream is deflated — an uncompressed one is content too.
+      streams.push(raw.toString("latin1"));
+    }
+  }
+
+  return streams.sort();
 }
 
 /**

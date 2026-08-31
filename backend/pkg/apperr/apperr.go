@@ -100,6 +100,14 @@ const (
 	CodeSocialPlatformLinked    = "SOCIAL_PLATFORM_ALREADY_LINKED"
 	CodeSocialPlatformNameTaken = "SOCIAL_PLATFORM_NAME_TAKEN"
 
+	// Spec 026 (admin document download). A registration has no receipt at all
+	// (spec 022 FR-036) — there was no payment to prove — so asking for one is a
+	// bad request about a real order, distinct from ORDER_NOT_FOUND. It has its
+	// own code because the admin console shows a different control for it rather
+	// than an error, and a generic VALIDATION_ERROR could not drive that.
+	// Registered in Numeric below as well as here.
+	CodeRegistrationHasNoReceipt = "REGISTRATION_HAS_NO_RECEIPT"
+
 	// Transport-level fallbacks used by the shared HTTP error handler.
 	CodeNotFound = "NOT_FOUND"
 	CodeInternal = "INTERNAL_ERROR"
@@ -125,6 +133,9 @@ func Numeric(status int, code string) int {
 		return 400005
 	case CodeUnknownSocialPlatform:
 		return 400006
+	// 400007, not 400004: that number belongs to CodeUnknownIcon above.
+	case CodeRegistrationHasNoReceipt:
+		return 400007
 	case CodeUnauthorized, CodeInvalidCredentials, CodeInvalidSignature:
 		return 401001
 	case CodeNotFound, CodeEventNotFound, CodeTicketTypeNotFound, CodeTicketNotFound,
