@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { API_CODES, ApiError, apiFetch, adminFetch } from "./api-client";
-import { clearToken, storeToken } from "./auth";
+import { API_CODES, ApiError, apiFetch, adminFetch, adminFetchBlob } from "./api-client";
+import { clearToken, readToken, storeToken } from "./auth";
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -168,5 +168,110 @@ describe("adminFetch", () => {
     await expect(adminFetch("/admin/events")).rejects.toMatchObject({ status: 401 });
 
     expect(window.localStorage.getItem("ticketing.admin.token")).toBeNull();
+  });
+});
+
+function futureExpiry() {
+  return new Date(Date.now() + 3_600_000).toISOString();
+}
+
+describe("adminFetchBlob", () => {
+  function pdfResponse(status = 200, disposition?: string) {
+    const headers: Record<string, string> = { "Content-Type": "application/pdf" };
+    if (disposition !== undefined) {
+      headers["Content-Disposition"] = disposition;
+    }
+    return new Response(new Blob(["%PDF-1.4 fake"], { type: "application/pdf" }), {
+      status,
+      headers,
+    });
+  }
+
+  it("attaches the stored bearer token in the header, never in the URL", async () => {
+    storeToken("admin-token", futureExpiry());
+    const spy = mockFetch(pdfResponse());
+
+    await adminFetchBlob("/admin/orders/abc/tickets");
+
+    const [url, init] = spy.mock.calls[0];
+    expect(init.headers).toMatchObject({ Authorization: "Bearer admin-token" });
+    // The whole point of fetching rather than using <a download>: a token in the
+    // URL would land in API logs, proxy logs, and browser history (FR-016).
+    expect(url).not.toContain("admin-token");
+    clearToken();
+  });
+
+  it("returns the bytes on success", async () => {
+    storeToken("admin-token", futureExpiry());
+    mockFetch(pdfResponse());
+
+    const file = await adminFetchBlob("/admin/orders/abc/tickets");
+
+    expect(await file.blob.text()).toContain("%PDF");
+    clearToken();
+  });
+
+  it("reads the filename the server assigned", async () => {
+    storeToken("admin-token", futureExpiry());
+    mockFetch(pdfResponse(200, 'attachment; filename="tickets-ORD-1.pdf"'));
+
+    const file = await adminFetchBlob("/admin/orders/abc/tickets");
+
+    expect(file.filename).toBe("tickets-ORD-1.pdf");
+    clearToken();
+  });
+
+  // A proxy that strips the header must not produce a wrong name; the caller
+  // supplies one built from the order number instead.
+  it("reports no filename when the header is absent", async () => {
+    storeToken("admin-token", futureExpiry());
+    mockFetch(pdfResponse(200));
+
+    const file = await adminFetchBlob("/admin/orders/abc/tickets");
+
+    expect(file.filename).toBe("");
+    clearToken();
+  });
+
+  it("parses the error envelope on a refusal", async () => {
+    storeToken("admin-token", futureExpiry());
+    mockFetch(jsonResponse({ code: 400007, message: "A registration has no receipt.", data: null }, 400));
+
+    await expect(adminFetchBlob("/admin/orders/abc/receipt")).rejects.toMatchObject({
+      status: 400,
+      code: 400007,
+      message: "A registration has no receipt.",
+    });
+    clearToken();
+  });
+
+  it("clears the token on 401 so the next navigation goes to the login screen", async () => {
+    storeToken("admin-token", futureExpiry());
+    mockFetch(jsonResponse({ code: 401001, message: "Unauthorized", data: null }, 401));
+
+    await expect(adminFetchBlob("/admin/orders/abc/tickets")).rejects.toBeInstanceOf(ApiError);
+
+    expect(readToken()).toBeNull();
+  });
+
+  it("refuses without a stored token rather than sending an anonymous request", async () => {
+    clearToken();
+    const spy = mockFetch(pdfResponse());
+
+    await expect(adminFetchBlob("/admin/orders/abc/tickets")).rejects.toMatchObject({
+      code: API_CODES.unauthorized,
+    });
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("wraps a transport failure in an ApiError like every other call", async () => {
+    storeToken("admin-token", futureExpiry());
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("network down")));
+
+    await expect(adminFetchBlob("/admin/orders/abc/tickets")).rejects.toMatchObject({
+      status: 0,
+      code: API_CODES.network,
+    });
+    clearToken();
   });
 });

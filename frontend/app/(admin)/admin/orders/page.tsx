@@ -1,11 +1,24 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import {
+  DownloadIcon,
+  EllipsisVerticalIcon,
+  HistoryIcon,
+  MailIcon,
+} from "lucide-react";
 
 import { OrderPaymentPanel } from "@/components/admin/order-payment-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { EmptyState, Loading, PageHeading, StatusAlert } from "@/components/ui/feedback";
@@ -28,7 +41,13 @@ import { ApiError } from "@/lib/api-client";
 import { formatCurrency, formatDateTime } from "@/lib/format";
 import { Pagination } from "@/components/ui/pagination";
 import { useListParams } from "@/lib/use-list-params";
-import { useAdminEventOptions, useAdminOrders, useResendTicketEmail } from "@/lib/queries";
+import {
+  useAdminEventOptions,
+  useAdminOrders,
+  useDownloadReceipt,
+  useDownloadTickets,
+  useResendTicketEmail,
+} from "@/lib/queries";
 
 const STATUSES = ["PENDING", "PAID", "CANCELLED", "EXPIRED"] as const;
 const ALL = "__all__";
@@ -73,6 +92,20 @@ export default function AdminOrdersPage() {
 
   const resend = useResendTicketEmail();
   const resendError = resend.error instanceof ApiError ? resend.error : null;
+
+  // Spec 026. Two separate mutations, so a receipt download in flight does not
+  // disable the e-ticket button on the same row.
+  const downloadTickets = useDownloadTickets();
+  const downloadReceipt = useDownloadReceipt();
+  // FR-019: a failed download reports itself and saves nothing. Whichever failed
+  // most recently is the one worth showing; they are never both in flight from a
+  // single press.
+  const downloadError =
+    downloadTickets.error instanceof ApiError
+      ? downloadTickets.error
+      : downloadReceipt.error instanceof ApiError
+        ? downloadReceipt.error
+        : null;
 
   return (
     <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-8">
@@ -150,6 +183,18 @@ export default function AdminOrdersPage() {
           <StatusAlert>{resendError.message}</StatusAlert>
         </div>
       ) : null}
+      {/*
+        FR-019. A download that fails says so and leaves no file behind — a
+        half-written PDF an operator carries to the door is worse than no file.
+        There is deliberately no success alert: the browser's own download
+        indicator already confirms it, and an alert claiming success would be the
+        second thing on screen saying so.
+      */}
+      {downloadError ? (
+        <div className="mb-4">
+          <StatusAlert>{downloadError.message}</StatusAlert>
+        </div>
+      ) : null}
 
       {isPending ? <Loading /> : null}
       {error ? <StatusAlert>{error.message}</StatusAlert> : null}
@@ -199,29 +244,117 @@ export default function AdminOrdersPage() {
                   <TableCell className="text-xs text-muted-foreground">
                     {formatDateTime(order.created_at)}
                   </TableCell>
-                  <TableCell className="flex gap-2">
-                    <Button
-                      variant="outline"
-                      onClick={() =>
-                        setInspecting({
-                          id: order.id,
-                          number: order.order_number,
-                          status: order.status,
-                        })
-                      }
-                    >
-                      Payment history
-                    </Button>
-                    {/* Only a PAID order has tickets to resend. */}
-                    {order.status === "PAID" ? (
-                      <Button
-                        variant="outline"
-                        disabled={resend.isPending}
-                        onClick={() => resend.mutate(order.id)}
+                  <TableCell className="text-right">
+                    {/*
+                      Every per-order action lives behind one kebab. Four
+                      controls on a row pushed the columns an operator actually
+                      reads off the side of the table, and only one of them is
+                      ever wanted at a time.
+
+                      The trigger names the order, so a screen reader hears
+                      which row it is about — "Actions" alone repeats once per
+                      row and identifies nothing.
+                    */}
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        render={<Button variant="ghost" size="icon" />}
+                        aria-label={`Actions for ${order.order_number}`}
                       >
-                        Resend email
-                      </Button>
-                    ) : null}
+                        <EllipsisVerticalIcon />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent>
+                        <DropdownMenuItem
+                          onClick={() =>
+                            setInspecting({
+                              id: order.id,
+                              number: order.order_number,
+                              status: order.status,
+                            })
+                          }
+                        >
+                          <HistoryIcon />
+                          Payment history
+                        </DropdownMenuItem>
+                        {/* Only a PAID order has tickets to resend. */}
+                        {order.status === "PAID" ? (
+                          <DropdownMenuItem
+                            disabled={resend.isPending}
+                            onClick={() => resend.mutate(order.id)}
+                          >
+                            <MailIcon />
+                            Resend email
+                          </DropdownMenuItem>
+                        ) : null}
+                        {/*
+                          FR-005. The downloads must not be mistaken for the
+                          resend: a resend mails the buyer, a download sends
+                          nothing and hands the operator the file. Inside the
+                          menu the separator and the "Download" verb carry that
+                          distinction, since the visual weight a row of buttons
+                          used for it is gone.
+
+                          Same PAID gate as the resend — an unsettled order has
+                          no documents.
+
+                          FR-017: while a download runs, every item for THAT
+                          document is disabled, list-wide, and reopening the
+                          menu on the row that issued it reads "Preparing…".
+                          One mutation cannot track two requests at once, so
+                          allowing a second press would leave the pending label
+                          pointing at the wrong row and could save a file under
+                          the other order's name. Serializing per document is
+                          the honest option, and it is also what stops an
+                          impatient operator saving four copies of the same
+                          file. The two documents have separate mutations, so a
+                          receipt download never blocks an e-ticket.
+                        */}
+                        {order.status === "PAID" ? (
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              disabled={downloadTickets.isPending}
+                              onClick={() =>
+                                downloadTickets.mutate({
+                                  orderId: order.id,
+                                  orderNumber: order.order_number,
+                                })
+                              }
+                            >
+                              <DownloadIcon />
+                              {downloadTickets.isPending &&
+                              downloadTickets.variables?.orderId === order.id
+                                ? "Preparing e-ticket…"
+                                : "Download e-ticket"}
+                            </DropdownMenuItem>
+                          </>
+                        ) : null}
+                        {/*
+                          FR-004. No receipt item for a registration: it reached
+                          PAID without a payment, so there is no proof of
+                          payment to hand out. The row's Registration badge
+                          already explains the absence, which is why this omits
+                          the item rather than showing a disabled one an
+                          operator would keep pressing.
+                        */}
+                        {order.status === "PAID" && !order.is_registration ? (
+                          <DropdownMenuItem
+                            disabled={downloadReceipt.isPending}
+                            onClick={() =>
+                              downloadReceipt.mutate({
+                                orderId: order.id,
+                                orderNumber: order.order_number,
+                              })
+                            }
+                          >
+                            <DownloadIcon />
+                            {downloadReceipt.isPending &&
+                            downloadReceipt.variables?.orderId === order.id
+                              ? "Preparing receipt…"
+                              : "Download receipt"}
+                          </DropdownMenuItem>
+                        ) : null}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </TableCell>
                 </TableRow>
               ))}

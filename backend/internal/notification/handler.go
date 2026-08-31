@@ -1,6 +1,8 @@
 package notification
 
 import (
+	"context"
+	"fmt"
 	"math"
 	"net/http"
 	"time"
@@ -23,10 +25,16 @@ func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
-// RegisterAdminRoutes mounts the resend endpoint. The caller applies the JWT
-// middleware to the group.
+// RegisterAdminRoutes mounts the resend endpoint and the two document downloads.
+// The caller applies the JWT middleware to the group.
+//
+// The downloads are GETs because they only read: unlike the resend beside them
+// they send no mail and write nothing, so repeating one is harmless (spec 026
+// FR-010, FR-011).
 func (h *Handler) RegisterAdminRoutes(g *echo.Group) {
 	g.POST("/admin/orders/:id/resend-email", h.resend)
+	g.GET("/admin/orders/:id/tickets", h.downloadTickets)
+	g.GET("/admin/orders/:id/receipt", h.downloadReceipt)
 }
 
 // RegisterPublicRoutes mounts the guest-facing resend. The caller supplies the
@@ -155,4 +163,50 @@ func (h *Handler) resend(c echo.Context) error {
 		Message: "Email resent",
 		SentTo:  recipient,
 	})
+}
+
+// downloadTickets serves an order's e-ticket document (spec 026 US1).
+func (h *Handler) downloadTickets(c echo.Context) error {
+	return h.download(c, h.svc.TicketsDocument)
+}
+
+// downloadReceipt serves an order's payment receipt (spec 026 US2).
+func (h *Handler) downloadReceipt(c echo.Context) error {
+	return h.download(c, h.svc.ReceiptDocument)
+}
+
+// download renders a document as the response body.
+//
+// READ THIS BEFORE "FIXING" IT: these two routes are the only endpoints in the
+// API whose SUCCESS is not the {code, message, data} envelope. A PDF is bytes.
+// Enveloping one would mean base64-inflating a document by a third to carry a
+// code that is always 200000, and then having the browser decode it back before
+// it could be saved. So a 200 here is the raw file.
+//
+// Errors DO keep the envelope, and that asymmetry is deliberate rather than
+// sloppy: the client branches on the numeric code — 401001 to send the operator
+// back to the login screen, 400007 to explain that a registration has no receipt
+// — and it can only do that if a refusal looks like every other refusal in the
+// API. So the exception is exactly one status band wide.
+//
+// Content-Disposition names the file. The name comes from the document itself,
+// which is built in one place for both this route and the email, so the file an
+// operator downloads and the file a buyer receives cannot end up named
+// differently (FR-008).
+func (h *Handler) download(c echo.Context, load func(context.Context, uuid.UUID) (*Attachment, error)) error {
+	orderID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return apperr.Wrap(err, http.StatusBadRequest, apperr.CodeValidation, "id must be a UUID.")
+	}
+
+	doc, err := load(c.Request().Context(), orderID)
+	if err != nil {
+		return err
+	}
+
+	// Quoted, because an order number is not guaranteed to be free of characters
+	// the header's grammar treats as separators.
+	c.Response().Header().Set(echo.HeaderContentDisposition,
+		fmt.Sprintf("attachment; filename=%q", doc.Filename))
+	return c.Blob(http.StatusOK, doc.ContentType, doc.Content)
 }

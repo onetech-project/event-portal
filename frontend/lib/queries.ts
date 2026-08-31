@@ -2,7 +2,8 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { adminFetch, ApiError, apiFetch } from "./api-client";
+import { adminFetch, adminFetchBlob, ApiError, apiFetch } from "./api-client";
+import { downloadFilename, saveBlob } from "./download";
 import type {
   EventOption,
   ListParams,
@@ -757,6 +758,61 @@ export function useResendTicketEmail() {
         method: "POST",
       }),
   });
+}
+
+/**
+ * Downloads one of an order's documents (spec 026).
+ *
+ * A mutation rather than a query, and that is not a technicality: a query is a
+ * cacheable read of state the UI displays, whereas this is an action the operator
+ * takes, whose result is a file leaving the browser. Making it a query would mean
+ * TanStack could refetch it on a window focus and silently save a second copy.
+ *
+ * The variable is the order id, so `isPending` is scoped to the request in flight
+ * and the caller can key its own per-row state off `variables` (FR-017). While one
+ * download is running, a second press of the SAME control is dropped rather than
+ * queued — the operator gets one file per press, not one per impatient click.
+ *
+ * The token rides the Authorization header the whole way and the object URL is
+ * revoked as soon as the file is handed over, so no link to the document survives
+ * the download (FR-016). A 401 anywhere in here runs `adminFetchBlob`'s shared
+ * expiry path — the same one every other admin action uses — which clears the
+ * stored token so the next navigation lands on sign-in rather than on an
+ * unexplained failure (FR-014).
+ */
+function useDownloadDocument(document: "tickets" | "receipt") {
+  return useMutation({
+    mutationFn: async ({ orderId, orderNumber }: DownloadDocumentVars) => {
+      const file = await adminFetchBlob(
+        `/admin/orders/${encodeURIComponent(orderId)}/${document}`,
+      );
+      // The server names the file; the fallback only covers a proxy that strips
+      // Content-Disposition, and still identifies the order.
+      saveBlob(file.blob, downloadFilename(file.filename, `${document}-${orderNumber}.pdf`));
+    },
+  });
+}
+
+/** What a download needs: the id to fetch by, the number to fall back to. */
+export type DownloadDocumentVars = {
+  orderId: string;
+  orderNumber: string;
+};
+
+/** Downloads an order's e-ticket document — every ticket in the order (US1). */
+export function useDownloadTickets() {
+  return useDownloadDocument("tickets");
+}
+
+/**
+ * Downloads an order's payment receipt (US2).
+ *
+ * Refused with 400007 for a free registration, which has no receipt because it
+ * had no payment. The caller does not show this control for such an order, so the
+ * code is a backstop rather than the normal path.
+ */
+export function useDownloadReceipt() {
+  return useDownloadDocument("receipt");
 }
 
 // --- Admin: fee master (clarified 2026-08-05) ------------------------------

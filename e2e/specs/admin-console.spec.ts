@@ -1,4 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+
+import { expect, test, type Page } from "@playwright/test";
 
 import {
 adminLogin,
@@ -16,6 +18,7 @@ adminLogin,
   updateTicketTypeWindow,
 } from "../support/api";
 import {
+  orderRow,
   orderStatusOf,
   quotaOf,
   resetDatabase,
@@ -27,6 +30,15 @@ import {
 } from "../support/db";
 import { AdminConsole, defaultHolder, GuestJourney } from "../support/journey";
 import { deliverNotification, expireOrder, PaymentStatus, settleOrder } from "../support/payment";
+import {
+  clearMailbox,
+  downloadAttachment,
+  isPDF,
+  messageCountFor,
+  pdfContentStreams,
+  pdfPageCount,
+  waitForMail,
+} from "../support/mail";
 import { config } from "../support/env";
 
 /**
@@ -387,10 +399,10 @@ test.describe("Admin console", () => {
     await admin.signIn(config.admin.email, config.admin.password);
     await admin.openOrders();
 
-    await page
-      .getByRole("row", { name: new RegExp(orderNumber) })
-      .getByRole("button", { name: /payment history/i })
-      .click();
+    const menu = await admin.openRowActions(
+      page.getByRole("row", { name: new RegExp(orderNumber) }),
+    );
+    await menu.getByRole("menuitem", { name: /payment history/i }).click();
 
     // The stub mints its reference from the order number, so the expected value
     // is knowable without reaching into the stub's memory.
@@ -427,10 +439,10 @@ test.describe("Admin console", () => {
     await admin.signIn(config.admin.email, config.admin.password);
     await admin.openOrders();
 
-    await page
-      .getByRole("row", { name: new RegExp(orderNumber) })
-      .getByRole("button", { name: /payment history/i })
-      .click();
+    const menu = await admin.openRowActions(
+      page.getByRole("row", { name: new RegExp(orderNumber) }),
+    );
+    await menu.getByRole("menuitem", { name: /payment history/i }).click();
 
     await expect(page.getByText(/no payment session was opened/i)).toBeVisible();
     await expect(page.getByText(/seats held vs\. remaining/i)).toBeVisible();
@@ -836,7 +848,10 @@ test.describe("Free registration in the admin console", () => {
 
     // And the resend itself works for an order with no payment and no receipt.
     await admin.openOrders();
-    await page.getByRole("button", { name: /resend email/i }).first().click();
+    const actions = await admin.openRowActions(
+      page.getByRole("row").filter({ hasText: "PAID" }).first(),
+    );
+    await actions.getByRole("menuitem", { name: /resend email/i }).click();
     await expect(page.getByText(/email resent/i)).toBeVisible();
   });
 });
@@ -1118,5 +1133,238 @@ test.describe("Admin sold-count breakdown", () => {
     // back, so nobody subtracts them from the 10 a second time.
     const released = page.getByText(/Kuota dikembalikan \/ Quota returned:/i).locator("..");
     await expect(released).toContainText(/Kedaluwarsa \/ Expired:\s*4/);
+  });
+});
+
+/**
+ * Spec 026: downloading the two documents from the console.
+ *
+ * The console could only ever RE-SEND these, to the buyer's stored address. That
+ * fails exactly when it is needed — a mistyped address, a spam filter, a mailbox
+ * nobody is watching, a guest standing at the door — and it never puts the file
+ * in the operator's own hands.
+ *
+ * These scenarios drive the real controls in a real browser and assert on the
+ * bytes that actually land on disk. The one that matters most is the last:
+ * downloading must mail nobody.
+ */
+test.describe("Admin document download", () => {
+  /** A real settled purchase, driven through the browser. Returns its order number. */
+  async function settledPurchase(page: Page, slug: string): Promise<string> {
+    const { event, ticketType } = await createSellableEvent(token, { slug, quota: 5 });
+
+    const guest = new GuestJourney(page);
+    await guest.openTicketSelection(event.slug);
+    await guest.selectQuantity(ticketType.name, 1);
+    const orderNumber = await guest.agreeToTermsAndBook();
+    await guest.fillHolder(0, defaultHolder);
+    await guest.payWithQris();
+
+    await settleOrder(orderNumber);
+    await waitFor(
+      () => orderStatusOf(orderNumber),
+      (s) => s === "PAID",
+      { what: "the order to be paid" },
+    );
+    return orderNumber;
+  }
+
+  /**
+   * Presses one download control on an order's row and returns the saved bytes.
+   *
+   * The controls live behind the row's action menu, so this opens it first —
+   * the same two presses an operator makes.
+   */
+  async function download(
+    page: Page,
+    orderNumber: string,
+    control: RegExp,
+  ): Promise<{ filename: string; content: Buffer }> {
+    const admin = new AdminConsole(page);
+    const row = page.getByRole("row").filter({ hasText: orderNumber });
+    const menu = await admin.openRowActions(row);
+    const [saved] = await Promise.all([
+      page.waitForEvent("download"),
+      menu.getByRole("menuitem", { name: control }).click(),
+    ]);
+
+    const path = await saved.path();
+    if (!path) throw new Error(`the browser saved no file for ${control}`);
+    return { filename: saved.suggestedFilename(), content: await readFile(path) };
+  }
+
+  // US1. The failure the console cannot handle today: a guest at the door whose
+  // email never arrived, and an operator with no way to produce their pass.
+  test("an operator downloads a settled order's e-ticket document", async ({ page }) => {
+    await clearMailbox();
+    const orderNumber = await settledPurchase(page, "uat-download-tickets");
+    // The delivery must land BEFORE the counting below, or "no new mail" would
+    // pass by racing it rather than by nothing being sent.
+    await waitForMail(defaultHolder.email);
+    const mailBefore = await messageCountFor(defaultHolder.email);
+
+    const admin = new AdminConsole(page);
+    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.openOrders();
+
+    const { filename, content } = await download(page, orderNumber, /e-ticket/i);
+
+    // FR-008: the same name the email attachment carries, so a file saved here
+    // and one saved from the inbox are recognizably the same artifact.
+    expect(filename).toBe(`tickets-${orderNumber}.pdf`);
+    // FR-017: a real PDF, not a truncated or empty file. `%PDF-` is the whole
+    // point of the check — a zero-byte download is still a successful download.
+    expect(isPDF(content)).toBe(true);
+    expect(pdfPageCount(content)).toBe(1);
+
+    // T034 / SC-005. The assertion no unit test can make: downloading sent
+    // nothing. A download that mails would mail the buyer every time an operator
+    // opened their order, and it is invisible without this.
+    const before = await orderRow(orderNumber);
+    await download(page, orderNumber, /e-ticket/i);
+    await download(page, orderNumber, /e-ticket/i);
+
+    const after = await orderRow(orderNumber);
+    expect(after.status).toBe(before.status);
+    expect(after.email_sent).toEqual(before.email_sent);
+    expect(await messageCountFor(defaultHolder.email)).toBe(mailBefore);
+  });
+
+  // US2. FR-006/FR-007: one renderer feeds the email and the download, so the
+  // document an operator hands over is the document the buyer was sent.
+  test("the downloaded receipt is the receipt the buyer was emailed", async ({ page }) => {
+    await clearMailbox();
+    const orderNumber = await settledPurchase(page, "uat-download-receipt");
+
+    const mail = await waitForMail(defaultHolder.email);
+    const emailed = mail.Attachments.find((a) => a.FileName === `receipt-${orderNumber}.pdf`);
+    expect(emailed, "the delivery must carry a receipt to compare against").toBeTruthy();
+    const emailedBytes = await downloadAttachment(mail.ID, emailed!.PartID);
+
+    const admin = new AdminConsole(page);
+    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.openOrders();
+
+    const { filename, content } = await download(page, orderNumber, /receipt/i);
+
+    expect(filename).toBe(`receipt-${orderNumber}.pdf`);
+    expect(isPDF(content)).toBe(true);
+
+    // Rendered content, NOT bytes. The library stamps a creation timestamp and
+    // orders embedded images by map iteration, so two renders of an unchanged
+    // order are never byte-identical — a byte assertion here would fail for a
+    // reason unrelated to what the document says.
+    expect(pdfContentStreams(content)).toEqual(pdfContentStreams(emailedBytes));
+  });
+
+  // FR-003/FR-004. Gating, on the surface an operator actually looks at.
+  test("the controls appear only where the documents exist", async ({ page }) => {
+    const { event, ticketType } = await createSellableEvent(token, {
+      slug: "uat-download-gating",
+      quota: 5,
+    });
+
+    // An unsettled order: booked and abandoned before payment.
+    const guest = new GuestJourney(page);
+    await guest.openTicketSelection(event.slug);
+    await guest.selectQuantity(ticketType.name, 1);
+    const pending = await guest.agreeToTermsAndBook();
+    await guest.fillHolder(0, defaultHolder);
+
+    const admin = new AdminConsole(page);
+    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.openOrders();
+
+    const pendingRow = page.getByRole("row").filter({ hasText: pending });
+    await expect(pendingRow).toBeVisible();
+
+    // Inside the opened menu, not on the row: behind a kebab an absent control
+    // and an unopened menu look identical, so a count taken on the closed row
+    // would pass even if the gating were gone entirely.
+    const menu = await admin.openRowActions(pendingRow);
+    await expect(menu.getByRole("menuitem", { name: /payment history/i })).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: /e-ticket/i })).toHaveCount(0);
+    await expect(menu.getByRole("menuitem", { name: /receipt/i })).toHaveCount(0);
+  });
+
+  // FR-004 on a registration: the asymmetry is the feature, not an oversight. A
+  // registration reached PAID without a payment, so there is no proof of one to
+  // hand out — but its holder still has a pass to admit.
+  test("a registration offers the e-ticket and no receipt", async ({ page }) => {
+    const { event, registration } = await createRegistrationEvent(token, {
+      slug: "uat-download-registration",
+    });
+    await registerViaApi(event.slug, registration.id, "downloader@example.com");
+
+    const admin = new AdminConsole(page);
+    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.openOrders();
+
+    const row = page.getByRole("row").filter({ hasText: "Registration" }).first();
+    const menu = await admin.openRowActions(row);
+    await expect(menu.getByRole("menuitem", { name: /e-ticket/i })).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: /receipt/i })).toHaveCount(0);
+  });
+
+  // FR-019. The failure path, which no other scenario reaches: the operator is
+  // told, and NO file is saved. A silently-empty or truncated download is the bad
+  // outcome here — it looks like success until someone presents it at a gate — so
+  // this asserts the absence of a download event, not merely the presence of an
+  // error. The refusal is injected at the network boundary because the server has
+  // no reachable 500 for a valid settled order, which is the point: the client
+  // must handle one it cannot cause.
+  test("a failed download reports itself and saves nothing", async ({ page }) => {
+    const orderNumber = await settledPurchase(page, "uat-download-failure");
+
+    const admin = new AdminConsole(page);
+    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.openOrders();
+
+    await page.route("**/admin/orders/*/tickets", (route) =>
+      route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ code: 500000, message: "Could not render the document.", data: null }),
+      }),
+    );
+
+    let saved = false;
+    page.on("download", () => {
+      saved = true;
+    });
+
+    const row = page.getByRole("row").filter({ hasText: orderNumber });
+    const menu = await admin.openRowActions(row);
+    await menu.getByRole("menuitem", { name: /e-ticket/i }).click();
+
+    await expect(page.getByText(/could not render the document/i)).toBeVisible();
+    expect(saved, "a failed download must leave no file behind").toBe(false);
+  });
+
+  // US3 / FR-013. The routes inherit their 401 from the JWT group, which is why
+  // this asserts the property rather than building it — and asserts it on the
+  // bytes, because a refusal that still returned a document would be the whole
+  // failure. Also the copied-link case: the credential is in a header, never in
+  // the URL, so an address pasted anywhere else is not a working link (FR-016).
+  test("neither document is obtainable without a session", async ({ page }) => {
+    const orderNumber = await settledPurchase(page, "uat-download-auth");
+    const [order] = await adminOrders(token, { status: "PAID" });
+    expect(order.order_number).toBe(orderNumber);
+
+    const id = (await orderRow(orderNumber)).id;
+
+    for (const document of ["tickets", "receipt"]) {
+      const attempts: Record<string, string>[] = [{}, { authorization: "Bearer not-a-real-token" }];
+      for (const headers of attempts) {
+        const response = await fetch(`${config.apiURL}/admin/orders/${id}/${document}`, {
+          headers,
+        });
+
+        expect(response.status).toBe(401);
+        const body = await response.text();
+        expect(body).not.toContain("%PDF-");
+        expect(JSON.parse(body).code).toBe(401001);
+      }
+    }
   });
 });

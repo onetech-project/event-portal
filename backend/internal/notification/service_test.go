@@ -1,10 +1,14 @@
 package notification_test
 
 import (
+	"bytes"
+	"compress/zlib"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -49,9 +53,13 @@ func (f *fakeOrders) OrderIDByNumber(context.Context, string) (uuid.UUID, error)
 type fakeTickets struct {
 	tickets []notification.TicketDetail
 	err     error
+	// calls counts lookups, so a test can assert a path did not query tickets at
+	// all rather than merely tolerate their absence.
+	calls int
 }
 
 func (f *fakeTickets) TicketDetailsForOrder(context.Context, uuid.UUID) ([]notification.TicketDetail, error) {
+	f.calls++
 	return f.tickets, f.err
 }
 
@@ -1006,5 +1014,257 @@ func TestResendingARegistrationNeverPrintsAMonetaryFigure(t *testing.T) {
 	for _, forbidden := range []string{"Rp", "IDR", "Total", "Receipt", "Subtotal"} {
 		assert.NotContains(t, body, forbidden,
 			"a resent registration email must carry no money and no receipt")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Spec 026: admin document download.
+//
+// The property under test throughout is that these two methods READ. The console
+// already has a resend; what it did not have was a way to get the documents
+// without mailing the buyer, and a "download" that quietly sent an email — or
+// that flipped email_sent and so disarmed the resend — would be worse than the
+// gap it fills.
+// ---------------------------------------------------------------------------
+
+// FR-002. The document holds every ticket in the order, which is the same
+// document the buyer was emailed.
+func TestTicketsDocumentReturnsTheOrdersAdmissionDocument(t *testing.T) {
+	f := newDeliveryFixture(t)
+
+	doc, err := f.svc.TicketsDocument(context.Background(), f.orderID)
+
+	require.NoError(t, err)
+	require.NotNil(t, doc)
+	assert.Equal(t, "tickets-ORD-20260731-ABCDEF.pdf", doc.Filename)
+	assert.Equal(t, "application/pdf", doc.ContentType)
+	assert.True(t, strings.HasPrefix(string(doc.Content), "%PDF-"), "must be a real PDF")
+}
+
+// FR-003.
+func TestReceiptDocumentReturnsTheOrdersReceipt(t *testing.T) {
+	f := newDeliveryFixture(t)
+
+	doc, err := f.svc.ReceiptDocument(context.Background(), f.orderID)
+
+	require.NoError(t, err)
+	require.NotNil(t, doc)
+	assert.Equal(t, "receipt-ORD-20260731-ABCDEF.pdf", doc.Filename)
+	assert.Equal(t, "application/pdf", doc.ContentType)
+	assert.True(t, strings.HasPrefix(string(doc.Content), "%PDF-"), "must be a real PDF")
+}
+
+// FR-006 / FR-007. The downloaded documents ARE the emailed ones, because both
+// come from buildDocuments. This asserts it over the pair actually sent rather
+// than over a second render, so the day someone gives the download its own
+// renderer this fails.
+//
+// Byte-for-byte is not the claim, and two separate things in the file layer stop
+// it from ever being true (research R-004, extended):
+//
+//  1. gofpdf stamps /CreationDate and /ModDate from the clock.
+//  2. It writes embedded images — the QR codes, the brand mark — in Go map
+//     iteration order, so two renders of the same order emit the same objects
+//     permuted, with different object numbers and a different xref table. This is
+//     not a same-run/cross-run distinction: two consecutive calls in one process
+//     differ this way.
+//
+// Neither is content. What a reader sees is the decompressed streams: the page
+// content operators and the images. Comparing those as a multiset is the strongest
+// claim that is actually about the document rather than about how gofpdf happened
+// to lay the file out — and the alternative, pinning gofpdf's ordering and clock,
+// would change every BUYER's emailed document to make a test easier.
+func TestDownloadedDocumentsMatchTheEmailedOnes(t *testing.T) {
+	f := newDeliveryFixture(t)
+
+	_, err := f.svc.SendTicketEmail(context.Background(), f.orderID)
+	require.NoError(t, err)
+	require.Len(t, f.mailer.sent, 1)
+	emailed := f.mailer.sent[0].Attachments
+	require.Len(t, emailed, 2)
+
+	receipt, err := f.svc.ReceiptDocument(context.Background(), f.orderID)
+	require.NoError(t, err)
+	tickets, err := f.svc.TicketsDocument(context.Background(), f.orderID)
+	require.NoError(t, err)
+
+	assert.Equal(t, emailed[0].Filename, receipt.Filename)
+	assert.Equal(t, emailed[1].Filename, tickets.Filename)
+	assert.Equal(t, emailed[0].ContentType, receipt.ContentType)
+	assert.Equal(t, emailed[1].ContentType, tickets.ContentType)
+	assert.Equal(t, pdfContent(t, emailed[0].Content), pdfContent(t, receipt.Content),
+		"the downloaded receipt must display what the emailed receipt displays")
+	assert.Equal(t, pdfContent(t, emailed[1].Content), pdfContent(t, tickets.Content),
+		"the downloaded e-ticket must display what the emailed e-ticket displays")
+}
+
+// The renderers are non-deterministic at the FILE level, so this states the limit
+// of the assertion above rather than leaving a future reader to discover it by
+// watching TestDownloadedDocumentsMatchTheEmailedOnes fail intermittently and
+// "fix" it with a retry. Two renders of one unchanged order differ in bytes and
+// agree in content. If this ever stops holding, gofpdf's behaviour changed and the
+// comparison above should be revisited, not silently loosened.
+func TestTheSameRenderIsNotByteStableButIsContentStable(t *testing.T) {
+	f := newDeliveryFixture(t)
+
+	first, err := f.svc.TicketsDocument(context.Background(), f.orderID)
+	require.NoError(t, err)
+	second, err := f.svc.TicketsDocument(context.Background(), f.orderID)
+	require.NoError(t, err)
+
+	assert.Equal(t, pdfContent(t, first.Content), pdfContent(t, second.Content),
+		"same order, same content")
+}
+
+// pdfContent returns everything a PDF actually renders — every decompressed
+// stream, sorted — with the file's own layout discarded.
+//
+// Sorted because object order is not content: gofpdf emits embedded images in map
+// order, so the identical document comes out permuted from one call to the next.
+// A sorted multiset compares what the pages hold while ignoring the sequence they
+// were written in.
+func pdfContent(t *testing.T, doc []byte) []string {
+	t.Helper()
+
+	out := make([]string, 0, 8)
+	for _, m := range pdfStream.FindAllSubmatch(doc, -1) {
+		raw := m[1]
+		zr, err := zlib.NewReader(bytes.NewReader(raw))
+		if err != nil {
+			// Not every stream is deflated; an uncompressed one is its own content.
+			out = append(out, string(raw))
+			continue
+		}
+		inflated, err := io.ReadAll(zr)
+		require.NoError(t, err)
+		require.NoError(t, zr.Close())
+		out = append(out, string(inflated))
+	}
+	require.NotEmpty(t, out, "a rendered document must contain at least one stream")
+
+	sort.Strings(out)
+	return out
+}
+
+// One stream body, between the keywords that delimit it.
+var pdfStream = regexp.MustCompile(`(?s)stream\r?\n(.*?)\r?\nendstream`)
+
+// FR-010, FR-011 — the point of the whole feature. Downloading sends no mail and
+// writes nothing, so it can be repeated, and it does not disarm the resend beside
+// it by flipping email_sent.
+func TestDownloadingSendsNoEmailAndWritesNothing(t *testing.T) {
+	f := newDeliveryFixture(t)
+
+	for i := 0; i < 3; i++ {
+		_, err := f.svc.TicketsDocument(context.Background(), f.orderID)
+		require.NoError(t, err)
+		_, err = f.svc.ReceiptDocument(context.Background(), f.orderID)
+		require.NoError(t, err)
+	}
+
+	assert.Empty(t, f.mailer.sent, "a download must not mail the buyer")
+	assert.Zero(t, f.orders.markCalled, "email_sent must stay untouched, so resend stays armed")
+}
+
+// FR-004. A registration reached PAID without a payment, so there is no receipt
+// to issue (spec 022 FR-036) — the refusal carries its own code because the
+// console shows a different control for it rather than an error.
+func TestReceiptDocumentRefusesARegistration(t *testing.T) {
+	f := newDeliveryFixture(t)
+	f.orders.order.IsRegistration = true
+
+	_, err := f.svc.ReceiptDocument(context.Background(), f.orderID)
+
+	var appErr *apperr.Error
+	require.ErrorAs(t, err, &appErr)
+	assert.Equal(t, http.StatusBadRequest, appErr.HTTPStatus)
+	assert.Equal(t, apperr.CodeRegistrationHasNoReceipt, appErr.Code)
+	// SC-006: the numeric code, not merely a non-200 — a client branches on this.
+	assert.Equal(t, 400007, apperr.Numeric(appErr.HTTPStatus, appErr.Code))
+}
+
+// FR-004 again, from the other side: a registration still HAS an admission
+// document. Refusing both would take away the one thing an operator needs at the
+// door for a free registration.
+func TestTicketsDocumentIsAvailableForARegistration(t *testing.T) {
+	f := newDeliveryFixture(t)
+	f.orders.order.IsRegistration = true
+
+	doc, err := f.svc.TicketsDocument(context.Background(), f.orderID)
+
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(string(doc.Content), "%PDF-"))
+}
+
+// The same refusal and the same code the resend already gives for this order, so
+// the console reports one reason whichever button was pressed.
+func TestDocumentsAreRefusedForAnOrderThatIsNotPaid(t *testing.T) {
+	for _, status := range []string{"PENDING", "CANCELLED", "EXPIRED"} {
+		t.Run(status, func(t *testing.T) {
+			f := newDeliveryFixture(t)
+			f.orders.order.Status = status
+
+			_, ticketsErr := f.svc.TicketsDocument(context.Background(), f.orderID)
+			_, receiptErr := f.svc.ReceiptDocument(context.Background(), f.orderID)
+
+			for _, err := range []error{ticketsErr, receiptErr} {
+				var appErr *apperr.Error
+				require.ErrorAs(t, err, &appErr)
+				assert.Equal(t, http.StatusBadRequest, appErr.HTTPStatus)
+				assert.Equal(t, apperr.CodeOrderNotPaid, appErr.Code)
+			}
+		})
+	}
+}
+
+// FR-018. A settled order with no ticket rows is refused rather than answered
+// with an empty document — an e-ticket holding no tickets looks like a valid
+// answer at the venue door and is not.
+func TestTheAdmissionDocumentIsRefusedWhenTheOrderHasNoTickets(t *testing.T) {
+	f := newDeliveryFixture(t)
+	f.tickets.tickets = nil
+
+	_, err := f.svc.TicketsDocument(context.Background(), f.orderID)
+
+	var appErr *apperr.Error
+	require.ErrorAs(t, err, &appErr)
+	assert.Equal(t, http.StatusNotFound, appErr.HTTPStatus)
+	assert.Equal(t, apperr.CodeTicketNotFound, appErr.Code)
+}
+
+// ...but the receipt is not, and the asymmetry is the point. A settled order
+// with no tickets is an order whose issuance failed after the buyer paid: the
+// payment is real and the operator needs its proof precisely then. Refusing the
+// receipt here would withhold the document for the one order whose money is
+// hardest to account for. The receipt does not read tickets at all, so there is
+// nothing for their absence to break.
+func TestTheReceiptIsStillAvailableWhenTheOrderHasNoTickets(t *testing.T) {
+	f := newDeliveryFixture(t)
+	f.tickets.tickets = nil
+
+	doc, err := f.svc.ReceiptDocument(context.Background(), f.orderID)
+
+	require.NoError(t, err)
+	require.NotNil(t, doc)
+	assert.True(t, bytes.HasPrefix(doc.Content, []byte("%PDF-")))
+	// Not merely tolerant of their absence — it never asks. A receipt that reads
+	// tickets would start failing again the moment someone reintroduced a gate on
+	// them, and this is what would notice.
+	assert.Zero(t, f.tickets.calls, "the receipt must not depend on an order's tickets")
+}
+
+// A missing order is a 404 before any rendering work happens.
+func TestDocumentsPropagateAMissingOrder(t *testing.T) {
+	f := newDeliveryFixture(t)
+	f.orders.getErr = apperr.NotFound(apperr.CodeOrderNotFound, "no such order")
+
+	_, ticketsErr := f.svc.TicketsDocument(context.Background(), f.orderID)
+	_, receiptErr := f.svc.ReceiptDocument(context.Background(), f.orderID)
+
+	for _, err := range []error{ticketsErr, receiptErr} {
+		var appErr *apperr.Error
+		require.ErrorAs(t, err, &appErr)
+		assert.Equal(t, http.StatusNotFound, appErr.HTTPStatus)
+		assert.Equal(t, apperr.CodeOrderNotFound, appErr.Code)
 	}
 }

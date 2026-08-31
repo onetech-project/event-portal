@@ -394,6 +394,18 @@ export class AdminConsole {
     await this.page.goto("/admin/orders");
   }
 
+  /**
+   * Opens a row's action menu and returns it.
+   *
+   * Every per-order action lives behind one kebab, so an action does not exist
+   * in the DOM until the menu is open — a scenario that clicks straight at
+   * "Resend email" would be asserting on a control no operator can see either.
+   */
+  async openRowActions(row: Locator): Promise<Locator> {
+    await row.getByRole("button", { name: /actions for/i }).click();
+    return this.page.getByRole("menu");
+  }
+
   async openValidation(): Promise<void> {
     await this.page.goto("/admin/validate");
   }
