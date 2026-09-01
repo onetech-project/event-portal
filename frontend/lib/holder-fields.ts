@@ -88,7 +88,10 @@ export const PHONE_MESSAGE = "Enter a phone number of 12-15 digits.";
 
 export const phoneSchema = z.string().regex(/^[0-9]{12,15}$/, PHONE_MESSAGE);
 
-export const holderNameSchema = z.string().trim().min(1, "Full name is required.");
+export const holderNameSchema = z
+  .string()
+  .trim()
+  .min(1, "Full name is required.");
 
 export const holderEmailSchema = z.email("Enter a valid email address.");
 

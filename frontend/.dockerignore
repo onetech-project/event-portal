@@ -13,9 +13,20 @@ build
 # Tests and tooling the image never runs.
 **/*.test.ts
 **/*.test.tsx
-vitest.config.mts
-vitest.setup.ts
+bunfig.toml
+bun-test.setup.ts
 coverage
+
+# The acceptance suite, relocated here from the repository root (spec 018 T015).
+# The patterns above match `.test.` only, so without these the whole Playwright
+# suite — its specs, its Playwright dependency tree and its Postgres driver —
+# enters the build context, and `next build` type-checks it because tsconfig
+# includes **/*.ts. Excluding the directory is the fix; the two glob entries
+# guard against a stray spec or config landing outside it.
+__test__
+**/*.spec.ts
+playwright*.config.ts
+tsconfig.e2e.json
 
 # Editor and VCS noise.
 .git

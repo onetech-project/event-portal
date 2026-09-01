@@ -1,0 +1,118 @@
+/**
+ * An event, as the guest list, the guest detail page and the admin editor see it.
+ *
+ * Wire types mirroring the API contracts under specs/. Money fields arrive as
+ * decimal strings (e.g. "150000.00") so no precision is lost in JSON — format
+ * them with `formatCurrency` rather than doing arithmetic on them.
+ */
+
+import type {
+  ActivityBlock,
+  GuestStarBlock,
+  GuidelineBlock,
+} from "@/types/event/content-block";
+import type { TicketTypeAdminView } from "@/types/ticket/ticket-type";
+
+export type EventSummary = {
+  id: string;
+  name: string;
+  slug: string;
+  venue: string;
+  address: string;
+  start_date: string;
+  end_date: string;
+  banner_url: string | null;
+};
+
+/**
+ * Content-only detail (clarification 2026-08-05): ticket and package data live
+ * behind GET /ticket/:event_id and GET /packages/:event_id, fetched only on
+ * the ticket selection page. description carries sanitized HTML.
+ */
+export type EventDetail = EventSummary & {
+  description: string | null;
+  /** Expected visitor count, rendered as "{count}+ Visitors"; null hides it. */
+  scale: number | null;
+  /** CMS content blocks, position-ordered; always arrays, never null. */
+  activities: ActivityBlock[];
+  guest_stars: GuestStarBlock[];
+  guidelines: GuidelineBlock[];
+  /**
+   * The event's own social channels (spec 024), each already resolved to its
+   * platform's name and icon server-side — no guest surface fetches the platform
+   * master. Ordered by the master list's own order, so every event presents its
+   * channels consistently rather than in save order.
+   *
+   * Always an array, never null. The footer maps over it without a guard, and an
+   * empty array is what renders NO social row at all (FR-022).
+   */
+  social_links: EventSocialLink[];
+  /** False disables Buy Ticket — the event has no authored T&C yet. */
+  has_terms: boolean;
+};
+
+/** One event's presence on one platform (spec 024). */
+export type EventSocialLink = {
+  id: string;
+  platform_id: number;
+  platform_name: string;
+  /** Catalog-qualified icon value; a bare key means lucide. */
+  icon: string;
+  url: string;
+};
+
+/**
+ * One row of the shared platform master.
+ *
+ * `is_active` is admin-facing only. The management screen needs retired rows so
+ * they can be restored; the authoring dropdown filters them out. Guests never
+ * see this shape — a link's platform name and icon are copied onto
+ * EventSocialLink server-side.
+ */
+export type SocialPlatform = {
+  id: number;
+  name: string;
+  icon: string;
+  is_active: boolean;
+};
+
+/** The current Terms & Conditions document shown by the booking dialog. */
+export type EventTerms = {
+  id: string;
+  /** Sanitized HTML authored in the admin CMS. */
+  content: string;
+  updated_at: string | null;
+};
+
+export type EventAdminView = {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  venue: string;
+  address: string;
+  start_date: string;
+  end_date: string;
+  banner_url: string | null;
+  status: "DRAFT" | "PUBLISHED" | "COMPLETED";
+  /** Expected visitor count for the detail info bar. */
+  scale: number | null;
+  created_at: string | null;
+  updated_at: string | null;
+};
+
+export type EventAdminDetail = EventAdminView & {
+  ticket_types: TicketTypeAdminView[];
+};
+
+/**
+ * An event reduced to what a filter dropdown needs.
+ *
+ * Deliberately its own read rather than a projection of the paginated admin
+ * event list: a filter that could only name the first page of events would be a
+ * filter that quietly lies (spec 021 research R6).
+ */
+export type EventOption = {
+  id: string;
+  name: string;
+};

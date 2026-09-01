@@ -32,8 +32,14 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
-# ...except the template, which documents what the app needs.
+# ...except the templates, which document what the app needs.
+#
+# The second negation matters: `.env*` matches basenames at any depth, so it
+# swallowed `.env.uat.example` — and the `.env.example` negation does not cover
+# it, because that pattern is an exact name rather than a prefix. A template
+# nobody can commit is a template nobody reads (spec 018 T020).
 !.env.example
+!.env.*.example
 
 # vercel
 .vercel
@@ -41,3 +47,31 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# --- Acceptance suite (frontend-architecture-refactor FR-038b-i) --------------------------------
+# Merged here when the suite's configuration moved to this directory. Every
+# pattern below is deliberately UNANCHORED so it matches at any depth: the
+# suite's output lives in `__test__/`, but Playwright is now invoked from this
+# directory and can write `blob-report/` and `.playwright/` right here.
+#
+# `node_modules/` is the one that earns its place twice. The rule above is
+# `/node_modules` — anchored to this directory, so it does NOT cover a stray
+# install inside `__test__/`. This one does. The suite shares this package's
+# dependency tree (FR-038c-i) and should never have its own, but ~45MB becomes
+# committable the day someone installs there by habit.
+#
+# The suite's env files are NOT listed: they are `.env.e2e` and `.env.e2e.uat`
+# now (FR-038c-ii) and the `.env*` rule above already covers them, while
+# `!.env.*.example` still commits their templates.
+node_modules/
+# The suite's own production build (FR-038g-iii). It lives inside __test__/ so
+# the framework's tsconfig.json injection lands where this package already
+# excludes it; unanchored like its neighbours, so it matches at any depth.
+.next-e2e/
+test-results/
+test-results-uat/
+playwright-report/
+playwright-report-uat/
+blob-report/
+.playwright/
+*.log

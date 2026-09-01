@@ -397,21 +397,28 @@ sequenceDiagram
 **3.8. Admin Flow**
 
 Every `/admin/*` route except login sits behind the JWT middleware. The frontend's
-route guard is a convenience redirect only — the API rejects an unauthenticated
+route gatekeeper is a convenience redirect only — the API rejects an unauthenticated
 request whatever the browser chose to render.
+
+**The credential is an HttpOnly cookie, not browser storage** (frontend-architecture-refactor). Page script
+cannot read it, which removes the whole class of token-exfiltration that `localStorage`
+exposed, and costs a CSRF surface in exchange — closed by `SameSite=Lax` plus the
+framework's own origin check on every action. The consequence for this diagram: the
+browser never attaches a bearer token, because it does not have one. The application
+server reads the cookie and attaches it upstream.
 
 *Journey and decision points*
 
 ```mermaid
 flowchart TD
-    A["Admin opens /admin/*"] --> B{"Session in localStorage?"}
+    A["Admin opens /admin/*"] --> B{"Session cookie present<br/>and unexpired?"}
     B -- no --> C["Redirect to /admin/login?next=…"]
     C --> D["POST /api/v1/admin/login"]
     D --> E{"Credentials valid?"}
     E -- no --> F["401 INVALID_CREDENTIALS —<br/>identical for unknown email and wrong password"]
     F --> C
-    E -- yes --> G["JWT + expires_at stored;<br/>admin returns to where they were headed"]
-    B -- yes --> H["Bearer token on every call"]
+    E -- yes --> G["Set-Cookie: HttpOnly session;<br/>admin returns to where they were headed"]
+    B -- yes --> H["Server reads the cookie and<br/>attaches the bearer upstream"]
     G --> H
 
     H --> I{"What are they doing?"}
@@ -462,11 +469,11 @@ sequenceDiagram
     else Valid
         AS->>AS: Issue JWT with the configured TTL
         AS-->>FE: token, expires_at
-        FE->>FE: Persist to localStorage
-        Note over FE: Resolved in an effect after mount — localStorage exists<br/>neither during SSR nor hydration, and redirecting from<br/>that first render is what used to bounce every refresh
+        FE->>FE: Set-Cookie — HttpOnly, SameSite=Lax, Secure in production
+        Note over FE: Read on the SERVER, on every request, so there is no<br/>after-mount effect and no first render to bounce.<br/>A second marker cookie carries no credential and<br/>outlives the session, so an expiry can still be<br/>explained after the browser drops the real one
     end
 
-    Note over FE,API: Every later /admin/* call carries the bearer token.<br/>An expired one redirects back to login with reason=expired
+    Note over FE,API: Every later /admin/* call is made by the APPLICATION SERVER,<br/>which attaches the bearer from the cookie. The browser makes<br/>no call to the API at all. An expired session redirects back<br/>to login with reason=expired
 
     A->>FE: Scan a ticket QR at the door
     FE->>API: POST /api/v1/admin/tickets/validate
@@ -498,15 +505,38 @@ sequenceDiagram
 
 **3.9. End-to-End Acceptance Suite (UAT)**
 
-Rule: `e2e/` is the acceptance gate for every change touching a covered flow
-(Constitution Principle VIII). It is not an optional extra tier — a PR that changes
+Rule: the Playwright acceptance suite is the gate for every change touching a covered
+flow (Constitution Principle VIII). It is not an optional extra tier — a PR that changes
 the guest purchase journey, the admin console, or cache coherence without a
-corresponding `e2e/` diff is incomplete.
+corresponding diff to that suite is incomplete.
+
+The suite lives at `frontend/__test__/`, relocated from the repository root by frontend-architecture-refactor.
+Its configuration does not. A tool's configuration belongs where the tool is invoked
+from, and the suite is invoked from `frontend/` — so both Playwright configs,
+`tsconfig.e2e.json` and the `.env.e2e*` files sit at the frontend root, while `__test__/`
+holds the specs, the support modules, the UAT profile and generated output (frontend-architecture-refactor
+FR-028g). The suite already shares the frontend's `package.json` and dependency tree; a
+directory holding both the suite and its own tooling would read as a second project
+nested inside the first.
+
+**The suite runs against a production build, which it makes itself on every run**
+(frontend-architecture-refactor FR-005k, FR-038g). It served `next dev` only because the API address used
+to be compiled into the bundle and could not be pointed at the suite's own API port;
+that constraint is gone, and a gate that tests a development server is not testing what
+ships. The build is repeated every run rather than reused, for the reason the API is
+started with `go run` — a reused artifact lets the gate pass against source that has
+since changed. Output goes to `__test__/.next-e2e/`, never the application's `.next`. A
+development-server run remains available as a named opt-in for iteration, is never a
+default, and is not evidence for the gate.
+Principle VIII identifies it by role rather than by path precisely so that a directory
+move can never read as weakening a gate; wherever it sits, its dependencies, type-checking
+and artifacts stay out of the application's production build and image, and the
+application's own unit runner does not collect its specs.
 
 *Topology* — the suite assembles the real system and substitutes exactly one thing:
 
 ```
-Playwright (Chromium)  ──▶  Next.js dev :3100  ──▶  Go API :8100  ──▶  PostgreSQL :5433
+Playwright (Chromium)  ──▶  Next.js build :3100 ──▶  Go API :8100  ──▶  PostgreSQL :5433
                                                           │                Redis :6380
                                                           ▼
                                                 Manjo gateway stub :8101
@@ -542,7 +572,94 @@ start if its database URL is non-local or production-shaped. `genders` and
 `order_statuses` are preserved: they are migration-seeded master data the visitor form
 and order queries depend on.
 
-See `e2e/README.md` for prerequisites, the per-spec coverage table, environment
+See `frontend/__test__/README.md` for prerequisites, the per-spec coverage table, environment
 variables, and `E2E_SLOW_MO` for watching a headed run at human speed.
+
+
+**3.10. Frontend Topology (frontend-architecture-refactor)**
+
+The frontend was restructured so that a file's location states what it is allowed to do,
+and the lint step refuses a commit that disagrees. Three things changed shape.
+
+*The deployment inverted.* The browser used to hold the API's address and call it
+directly. It no longer knows the address exists: `NEXT_PUBLIC_API_BASE_URL` was **deleted**,
+not renamed, and the value now lives in `API_BASE_URL`, read only on the server. In the
+compose network the application server addresses the API by its service name, which the
+old host-local default could not have resolved from inside a container.
+
+```mermaid
+flowchart LR
+    subgraph Browser
+        P["Pages, already rendered"]
+        Q["Interactive + hydrated reads<br/>(TanStack Query)"]
+    end
+    subgraph "Application server (Next.js)"
+        SC["Server components"]
+        RH["Route handlers<br/>app/api/** — GET only"]
+        SA["Server actions<br/>services/** — mutations only"]
+        W["lib/server/api.ts<br/>the ONLY module that knows the address"]
+    end
+    API["Go API"]
+
+    P -.->|"no request"| API
+    Q -->|"same-origin"| RH
+    SC --> W
+    RH --> W
+    SA --> W
+    W --> API
+```
+
+Only three callers may reach the wrapper, and the division is not stylistic:
+
+| Caller | Serves |
+|---|---|
+| Server component | The reads that render a page |
+| Route handler, **GET only** | Reads the browser must repeat — a payment stream, a re-check, or the refetch path for a read the server prefetched and dehydrated into the page — where neither a page nor an action can host the response |
+| Server action | Mutations, **and nothing else** |
+
+A read never travels through an action. An action that only fetches is a read wearing an
+action's clothes: it skips the render the data was for, and it defeats the caching and
+revalidation model both halves depend on.
+
+*Reads that can change while a page is open are prefetched on the server and hydrated in
+the browser.* The server fetches them through the wrapper and dehydrates them into the
+query cache the page ships with, so the first paint costs no browser request; the browser
+then owns them and refreshes on window focus once its freshness window has passed. Every
+such read has a `GET` handler of its own as that refetch path — a hydrated query with
+nowhere to refetch from is stuck with data it cannot renew. Master reference data (the
+gender list) is the deliberate exception in the other direction: the browser fetches it
+once and holds it for the session, because seeding a list that cannot change would cost a
+round trip on every navigation that renders a form.
+
+*The route handler is a new category and a narrow one.* It exists because a browser
+sometimes has to ask again — a payment status stream, an availability re-check, the refetch
+path for a hydrated read — and the
+credential or the address it would need is server-side. Each handler is a same-origin
+GET that holds the credential and forwards upstream. There are seven, and the GET
+restriction is a hard rule rather than a convention: a handler that mutated would be a
+server action with a URL, reachable cross-origin, outside the framework's action-origin
+check.
+
+*The tree states ownership.* Components are filed by audience and then by domain, and the
+domain names are the **same closed set the Go backend uses** — `admin`, `event`, `order`,
+`payment`, `ticket`, `notification` — so one vocabulary describes both halves and a
+contributor moving between them learns no second set.
+
+```text
+components/admin/<domain>/     components/public/<domain>/
+components/{ui,icons,layout}/  cross-cutting; belong to no domain
+hooks/<domain>/                one file per hook
+lib/server/                    server-only, unreachable from a client component
+lib/client/                    browser-side, never addresses the API
+lib/<domain>/ + lib/*.ts       domain helpers; the root is for what owns no domain
+schema/<domain>/  types/<domain>/  services/<operation>/
+store/                         empty — a placement rule, not a container
+proxy.ts                       the route gatekeeper, ENTRY POINT ONLY
+```
+
+Six rules enforce it at commit time; three needed custom ESLint rules because no installed
+rule expresses them. The one worth knowing here: `lib/server/**` is unreachable from any
+client component, and that cannot be a path rule — the client boundary is a **directive**,
+not a directory, so `"use client"` can appear anywhere in the tree.
 
 ***

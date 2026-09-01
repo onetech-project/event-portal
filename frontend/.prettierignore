@@ -1,0 +1,30 @@
+# Build output and dependencies.
+node_modules
+.next
+out
+build
+coverage
+
+# The lockfile is generated; reformatting it defeats its diffing.
+bun.lock
+
+# Generated data, not authored source. `icons-data.ts` is ~8,800 lines of
+# emitted icon metadata; formatting it produces a large diff nobody reads and a
+# slow pre-commit hook.
+**/*-data.ts
+
+# The acceptance suite is formatted under its own toolchain, not the
+# application's (spec 018 FR-038b). Its sources live in `__test__/`; its two
+# Playwright configs sit at this level and must be named separately (frontend-architecture-refactor
+# FR-038b-iii). The suite no longer "owns its own tooling" — FR-028g puts a
+# tool's configuration where the tool is invoked from, which is here.
+__test__
+playwright.config.ts
+playwright.uat.config.ts
+
+# Markdown is prose, not source. This repository's markdown is governance and
+# agent-instruction text, hand-wrapped at deliberate widths — the constitution
+# wraps at ~88 chars and reads as paragraphs, not as data. `AGENTS.md` also
+# carries a managed BEGIN/END block that a generator rewrites, so reformatting
+# it invites a conflict for no benefit.
+*.md

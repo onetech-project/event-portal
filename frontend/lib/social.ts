@@ -1,4 +1,4 @@
-import type { EventSocialLink } from "@/lib/types";
+import type { EventSocialLink } from "@/types/event/event";
 
 /**
  * The operator's own WhatsApp, and the header Help link's destination whenever
@@ -32,7 +32,10 @@ export const WHATSAPP_PLATFORM_ID = 1;
 export function isRenderableUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
-    return (parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.host !== "";
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      parsed.host !== ""
+    );
   } catch {
     return false;
   }
@@ -46,7 +49,7 @@ export function isRenderableUrl(url: string): boolean {
  * while the event is still loading and on every non-event page.
  *
  * Pass `undefined` for links whenever there is no event in hand. Do NOT pass a
- * loading flag: `useEventBySlug("")` is disabled on non-event pages, and a
+ * loading flag: `useEventSocialLinks("")` is disabled on non-event pages, and a
  * disabled query in TanStack Query v5 reports `pending` FOREVER — branching on
  * that would leave the Help link in a permanent loading state on the homepage.
  */
@@ -57,7 +60,9 @@ export function resolveHelpHref(links: EventSocialLink[] | undefined): string {
 }
 
 /** Every link with a usable URL, whatever platform it is on. */
-export function renderableLinks(links: EventSocialLink[] | undefined): EventSocialLink[] {
+export function renderableLinks(
+  links: EventSocialLink[] | undefined,
+): EventSocialLink[] {
   return (links ?? []).filter((l) => isRenderableUrl(l.url));
 }
 
@@ -77,6 +82,10 @@ export function renderableLinks(links: EventSocialLink[] | undefined): EventSoci
  * An event whose ONLY link is WhatsApp therefore renders no footer row at all,
  * which is the correct reading of "nothing to show" rather than a special case.
  */
-export function footerLinks(links: EventSocialLink[] | undefined): EventSocialLink[] {
-  return renderableLinks(links).filter((l) => l.platform_id !== WHATSAPP_PLATFORM_ID);
+export function footerLinks(
+  links: EventSocialLink[] | undefined,
+): EventSocialLink[] {
+  return renderableLinks(links).filter(
+    (l) => l.platform_id !== WHATSAPP_PLATFORM_ID,
+  );
 }

@@ -1,3 +1,6 @@
+import Link from "next/link";
+import { Suspense } from "react";
+
 import { HelpLink } from "@/components/layout/help-link";
 import { SiteNav } from "@/components/layout/site-nav";
 
@@ -13,6 +16,7 @@ export function SiteHeader() {
     <header className="bg-ink">
       <div className="mx-auto flex h-24.25 max-w-330 items-center justify-between gap-6 px-6">
         <div className="flex items-center gap-6">
+          <Link href="/events" aria-label="JIVE home" className="shrink-0">
             {/*
               Capped by HEIGHT, with width following the asset's own ratio, so the
               bar can never grow to accommodate a mark (spec 016 FR-023b). A 200px
@@ -36,14 +40,26 @@ export function SiteHeader() {
               height={55}
               className="h-13.75 w-auto object-contain"
             />
-          <SiteNav />
+          </Link>
+          {/* Boundaried because it reads the pathname, not for taste (FR-024g).
+              `usePathname` is request data under partial prerendering, so
+              without this the nav would drag the whole route — logo and all —
+              out of the static shell. The fallback is `null` because the nav
+              already renders nothing inside a purchase journey, so "not yet"
+              and "not here" look identical; and because it streams in the same
+              response as the shell, not a later round trip. */}
+          <Suspense fallback={null}>
+            <SiteNav />
+          </Suspense>
         </div>
 
         {/* Spec 024: the destination is now the current event's WhatsApp where it
             has one, and the operator's number everywhere else. The markup moved
             into a client leaf unchanged, so this file stays a server component —
             the same split SiteNav already uses. */}
-        <HelpLink />
+        <Suspense fallback={null}>
+          <HelpLink />
+        </Suspense>
       </div>
     </header>
   );

@@ -49,7 +49,10 @@ export function formatDateRange(start: string, end: string): string {
   }
 
   const day = new Intl.DateTimeFormat("en-GB", { day: "numeric" });
-  const dayMonth = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
+  const dayMonth = new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "short",
+  });
   const full = new Intl.DateTimeFormat("en-GB", {
     day: "numeric",
     month: "short",
@@ -62,7 +65,10 @@ export function formatDateRange(start: string, end: string): string {
     from.getDate() === to.getDate();
   if (sameDay) return full.format(from);
 
-  if (from.getFullYear() === to.getFullYear() && from.getMonth() === to.getMonth()) {
+  if (
+    from.getFullYear() === to.getFullYear() &&
+    from.getMonth() === to.getMonth()
+  ) {
     return `${day.format(from)} - ${full.format(to)}`;
   }
   if (from.getFullYear() === to.getFullYear()) {
@@ -88,7 +94,9 @@ export function formatVisitorCount(count: number): string {
       // 1000000 reads "1M".
       const rounded = Math.round(scaled * 10) / 10;
       return (
-        new Intl.NumberFormat("id-ID", { maximumFractionDigits: 1 }).format(rounded) + suffix
+        new Intl.NumberFormat("id-ID", { maximumFractionDigits: 1 }).format(
+          rounded,
+        ) + suffix
       );
     }
   }

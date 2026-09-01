@@ -15,7 +15,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { PAGE_SIZES } from "@/lib/types";
+import { PAGE_SIZES } from "@/types/common/paging";
 import { cn } from "@/lib/utils";
 
 /**
@@ -81,7 +81,11 @@ export function Pagination({
               if (value) onPageSizeChange(Number(value));
             }}
           >
-            <SelectTrigger size="sm" aria-label="Rows per page" className="w-20">
+            <SelectTrigger
+              size="sm"
+              aria-label="Rows per page"
+              className="w-20"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -177,7 +181,9 @@ export function Pagination({
  */
 function sizeOptions(current: number): number[] {
   const sizes = [...PAGE_SIZES] as number[];
-  return sizes.includes(current) ? sizes : [current, ...sizes].sort((a, b) => a - b);
+  return sizes.includes(current)
+    ? sizes
+    : [current, ...sizes].sort((a, b) => a - b);
 }
 
 const ELLIPSIS = -1;
@@ -193,7 +199,9 @@ function pageWindow(page: number, totalPages: number): number[] {
   }
 
   const pages = new Set<number>([1, totalPages, page - 1, page, page + 1]);
-  const shown = [...pages].filter((n) => n >= 1 && n <= totalPages).sort((a, b) => a - b);
+  const shown = [...pages]
+    .filter((n) => n >= 1 && n <= totalPages)
+    .sort((a, b) => a - b);
 
   const out: number[] = [];
   shown.forEach((n, i) => {

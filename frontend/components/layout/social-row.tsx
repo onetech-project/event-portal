@@ -1,8 +1,8 @@
 "use client";
 
-import { ContentIcon } from "@/components/event/content-icon";
-import { useCurrentEventSlug } from "@/lib/use-current-event-slug";
-import { useEventBySlug } from "@/lib/queries";
+import { ContentIcon } from "@/components/icons/content-icon";
+import { useCurrentEventSlug } from "@/hooks/event/useCurrentEventSlug";
+import { useEventSocialLinks } from "@/hooks/event/useEventSocialLinks";
 import { footerLinks } from "@/lib/social";
 
 /**
@@ -24,9 +24,9 @@ import { footerLinks } from "@/lib/social";
  */
 export function SocialRow() {
   const slug = useCurrentEventSlug();
-  const { data: event } = useEventBySlug(slug);
+  const { data } = useEventSocialLinks(slug);
 
-  const links = footerLinks(event?.social_links);
+  const links = footerLinks(data);
   if (links.length === 0) return null;
 
   return (

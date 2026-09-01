@@ -1,0 +1,43 @@
+{
+  // The acceptance suite's own compiler configuration (frontend-architecture-refactor T019, moved to
+  // the frontend root and renamed in frontend-architecture-refactor FR-038b-ii).
+  //
+  // It had none before, which is why a call to `settleOrder` with one argument
+  // too many sat in `__test__/specs/guest-purchase.spec.ts` undetected: nothing
+  // ever type-checked this code. The application's tsconfig does not cover it
+  // either — it excludes `__test__` and both Playwright configs so the suite
+  // stays out of `next build` — so without this file the suite is unchecked.
+  //
+  // This is a Node/Playwright program, not a Next.js one: no JSX, no DOM lib,
+  // no bundler plugin. It is deliberately NOT extending ./tsconfig.json, and it
+  // is deliberately NOT wired to it by a project reference: a referenced
+  // project may not disable emit and the application's config sets `noEmit`, so
+  // that edge fails every `tsc -p` and every `next build` with TS6310. Legalising
+  // it would mean emitting declarations nothing imports, and even then only
+  // `tsc -b` would walk the edge — a broken build in exchange for no coverage.
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "resolveJsonModule": true,
+    "verbatimModuleSyntax": true
+  },
+  // Scoped to the suite's directory, and the two configs named individually.
+  // A bare `*.config.ts` glob was harmless one level down; from the frontend
+  // root it would match the application's own `next.config.ts` (FR-038b-ii).
+  "include": [
+    "__test__/specs/**/*.ts",
+    "__test__/uat/**/*.ts",
+    "__test__/support/**/*.ts",
+    "playwright.config.ts",
+    "playwright.uat.config.ts"
+  ],
+  "exclude": ["node_modules"]
+}

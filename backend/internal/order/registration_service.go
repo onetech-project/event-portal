@@ -136,6 +136,12 @@ func (s *Service) activeGenders(ctx context.Context) (map[int16]struct{}, error)
 // network latency — and `pkg/cache` refuses outright on a transaction context,
 // so an inlining refactor fails loudly rather than quietly halving throughput.
 func (s *Service) RegisterFree(ctx context.Context, ticketTypeID uuid.UUID, req RegistrationRequest) error {
+	// The ACTIVE map, not the known one (SC-017). The wire carries the gender
+	// IDENTIFIER now rather than its name, so there is nothing left to resolve
+	// here — only to check — and registration's form is rendered fresh from the
+	// prerequisites call every time, so it can never legitimately submit a
+	// retired entry. Checkout deliberately does the opposite (FR-031), because a
+	// RESTORED booking form does carry a value that was active when it was saved.
 	genders, err := s.activeGenders(ctx)
 	if err != nil {
 		return err

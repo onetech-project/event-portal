@@ -109,6 +109,22 @@ services:
       PG_SERVER_KEY: ${PG_SERVER_KEY:-}
       PG_CLIENT_KEY: ${PG_CLIENT_KEY:-}
       PG_CALLBACK_TOKEN: ${PG_CALLBACK_TOKEN}
+      # Whose X-Forwarded-For this API believes, and therefore what its five
+      # rate limiters and the payment stream's ten-per-address cap are really
+      # counting (spec 023 FR-005d). Empty trusts loopback and private networks
+      # Empty — the default — means X-Forwarded-For is IGNORED and the address
+      # comes from the connection. That is deliberately strict: a throttle keyed
+      # on a header any caller can set is not a throttle.
+      #
+      # It pairs with the frontend's TRUST_PROXY_HEADERS. Setting that alone
+      # forwards an address this API then discards, so every guest shares one
+      # bucket and the failure appears only under concurrent load. Set BOTH, or
+      # neither.
+      #
+      # Narrow it to the frontend's subnet wherever this API's port is published
+      # to a host: an external caller then arrives via the bridge network and so
+      # looks private to the container.
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
       SMTP_HOST: ${SMTP_HOST:-mailpit}
       SMTP_PORT: ${SMTP_PORT:-1025}
       SMTP_FROM: ${SMTP_FROM:-tickets@example.com}
@@ -130,15 +146,40 @@ services:
       context: ./frontend
     container_name: ticketing-frontend
     restart: unless-stopped
+    depends_on:
+      - api
     environment:
       # All read at start-up, nothing baked into the bundle, so the image built
       # for UAT is the image promoted to production — only these values change.
       #
-      # The URL is the one the *browser* resolves, so it is the published API
-      # address, never the compose service name.
-      API_BASE_URL: ${API_BASE_URL:-http://localhost:8080/api/v1}
-    depends_on:
-      - api
+      # The API's address as the application server sees it (spec 023 FR-005i).
+      # A runtime value, not a build argument: it is read on the server, so it
+      # changes with a restart rather than a rebuild.
+      #
+      # `localhost:8080` here would be the frontend container itself. Inside the
+      # compose network the API answers on its service name and on the container
+      # port — 8080 — not on ${API_PORT}, which is only the host-side mapping.
+      API_BASE_URL: ${API_BASE_URL:-http://api:8080/api/v1}
+      # Whether an upstream proxy's address headers may be believed, and so
+      # whether the visitor's address is forwarded to the API (spec 023
+      # FR-005c). False here because nothing sits in front of this stack:
+      # believing a header no proxy wrote would let any visitor claim any
+      # address, through us, and evade the very per-address limits the
+      # forwarding exists to keep working.
+      #
+      # Set it true wherever a reverse proxy does front the deployment —
+      # otherwise every guest reaches the API from this container's address and
+      # the eleventh is refused checkout because ten others are mid-payment.
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-false}
+      # The key server actions are encrypted and signed with (FR-006g).
+      #
+      # Set explicitly and kept STABLE across redeploys. Left unset, the
+      # framework generates one per build — which is invisible on a single
+      # container that is never replaced, and breaks the moment there are two
+      # replicas or a rolling restart: an action reference created by one build
+      # is undecryptable by another, and the admin's next submission fails with
+      # nothing in the logs tying it to a deploy.
+      NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: ${NEXT_SERVER_ACTIONS_ENCRYPTION_KEY:-}
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
 

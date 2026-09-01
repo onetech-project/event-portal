@@ -1,5 +1,3 @@
-"use client";
-
 import type { ReactNode } from "react";
 
 import { Label } from "@/components/ui/label";
@@ -33,7 +31,12 @@ export function Field({
   className?: string;
 }) {
   return (
-    <Label className={cn("flex flex-col items-stretch gap-1.5 font-normal", className)}>
+    <Label
+      className={cn(
+        "flex flex-col items-stretch gap-1.5 font-normal",
+        className,
+      )}
+    >
       <span className="text-sm font-medium">
         {label}
         {required ? (
@@ -48,7 +51,11 @@ export function Field({
 
       {children}
 
-      {hint ? <span className="text-xs font-normal text-muted-foreground">{hint}</span> : null}
+      {hint ? (
+        <span className="text-xs font-normal text-muted-foreground">
+          {hint}
+        </span>
+      ) : null}
 
       {error ? (
         <span role="alert" className="text-xs font-normal text-destructive">

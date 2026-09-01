@@ -2,7 +2,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { stubGlobal } from "@/lib/test/globals";
 
 import { TermsDialogShell } from "./terms-dialog-shell";
 
@@ -31,8 +32,14 @@ const TERMS = {
   updated_at: "2026-08-01T00:00:00Z",
 };
 
+/**
+ * What THIS application's own route handler answers with (spec 018 FR-005): the
+ * payload itself, not the API's `{code, message, data}` envelope. The dialog
+ * reads `/api/events/:slug/terms`, which unwraps the API's answer before the
+ * browser ever sees it.
+ */
 function envelope(data: unknown) {
-  return new Response(JSON.stringify({ code: 200000, message: "Success", data }), {
+  return new Response(JSON.stringify(data), {
     status: 200,
     headers: { "Content-Type": "application/json" },
   });
@@ -83,9 +90,9 @@ function agreeButton() {
 }
 
 beforeEach(() => {
-  vi.stubGlobal(
+  stubGlobal(
     "fetch",
-    vi.fn().mockImplementation(() => Promise.resolve(envelope(TERMS))),
+    mock().mockImplementation(() => Promise.resolve(envelope(TERMS))),
   );
 });
 
@@ -94,7 +101,9 @@ describe("TermsDialogShell", () => {
     render(<Harness />, { wrapper: wrapper() });
     await screen.findByText(/all ticket sales are final/i);
 
-    expect(screen.getByRole("checkbox").getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByRole("checkbox").getAttribute("aria-checked")).toBe(
+      "false",
+    );
     expect(agreeButton()).toBeNull();
   });
 
@@ -105,7 +114,9 @@ describe("TermsDialogShell", () => {
 
     await userEvent.click(screen.getByRole("checkbox"));
 
-    expect(screen.getByRole("checkbox").getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("checkbox").getAttribute("aria-checked")).toBe(
+      "true",
+    );
     expect(agreeButton()).not.toBeNull();
   });
 
@@ -116,12 +127,14 @@ describe("TermsDialogShell", () => {
     await userEvent.click(screen.getByRole("checkbox"));
     await userEvent.click(screen.getByRole("checkbox"));
 
-    expect(screen.getByRole("checkbox").getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByRole("checkbox").getAttribute("aria-checked")).toBe(
+      "false",
+    );
     expect(agreeButton()).toBeNull();
   });
 
   it("runs the caller's handler when Agree is pressed", async () => {
-    const onAction = vi.fn();
+    const onAction = mock();
     render(<Harness onAction={onAction} />, { wrapper: wrapper() });
     await screen.findByText(/all ticket sales are final/i);
 
@@ -157,7 +170,9 @@ describe("TermsDialogShell", () => {
 
     await userEvent.click(screen.getByRole("checkbox"));
 
-    expect(screen.getByRole("checkbox").getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("checkbox").getAttribute("aria-checked")).toBe(
+      "true",
+    );
     expect(agreeButton()).toBeNull();
   });
 

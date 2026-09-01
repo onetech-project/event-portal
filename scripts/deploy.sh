@@ -17,6 +17,11 @@
 # lets the image that passed uat be the image prod runs, with only that file
 # different.
 #
+# The API's address is NOT among them any more (spec 018 FR-005i). It is read on
+# the server at run time from API_BASE_URL, which lives in the remote compose
+# file's environment — a file this script does not own and cannot set. See the
+# reminder printed during "Configuration".
+#
 # The tag built here is also the tag the server runs. The remote compose files
 # take their image from `${IMAGE_NAME}:${IMAGE_TAG}`, so the deploy rewrites
 # those two keys in the .env beside each one — together with the frontend's
@@ -180,9 +185,7 @@ if [[ "${DO_FRONTEND}" == true && "${DO_DEPLOY}" == true \
   echo "error: deploying the frontend requires --env uat or --env prod" >&2
   echo "       the image carries no configuration; frontend/.env.<env> is" >&2
   echo "       shipped to the server as the runtime config it reads at start-up." >&2
-  echo "       Pass --no-frontend-env to leave the server's existing config alone." >&2
-  exit 1
-fi
+  echo "       Pass --no-frontend-env to leave the server's existing config alone." >&2  exit 1fi
 
 FE_IMAGE="${REGISTRY_PATH}/${FE_IMAGE_NAME}:${TAG_FE}"
 BE_IMAGE="${REGISTRY_PATH}/${BE_IMAGE_NAME}:${TAG_BE}"
@@ -229,6 +232,42 @@ if [[ "${DO_DEPLOY}" == true && "${DO_FRONTEND}" == true && "${WRITE_FRONTEND_EN
 fi
 if [[ "${DO_DEPLOY}" == true && "${DO_BACKEND}" == true && "${DO_MIGRATIONS}" == true ]]; then
   info "migrations  : ${LOCAL_MIGRATIONS_DIR} -> ${REMOTE_MIGRATIONS_DIR}"
+fi
+
+# A one-time deployment requirement introduced by spec 018 FR-005i, printed
+# rather than checked because the remote compose file is not this repository's.
+#
+# The frontend now reads the API's address on the SERVER, from API_BASE_URL. The
+# image ships a default of http://api:8080/api/v1, which is right only when the
+# API is a service named `api` on the same compose network. Anywhere else — a
+# separate compose project, an external host — an unset API_BASE_URL means the
+# name does not resolve and every upstream call fails.
+if [[ "${DO_FRONTEND}" == true ]]; then
+  printf '\n    \033[1;33mrequired on the server:\033[0m %s\n' \
+    "the frontend service's environment must set API_BASE_URL" >&2
+  printf '      %s\n' \
+    "e.g. API_BASE_URL: https://uat-api-jive.manjo.co.id/api/v1" \
+    "It is read at run time, so a restart applies it — no rebuild." \
+    "Unset, the image defaults to http://api:8080/api/v1 and reaches" \
+    "the API only if it is a service named 'api' on the same network." \
+    "" \
+    "Set TRUST_PROXY_HEADERS=true there too if a reverse proxy fronts" \
+    "the frontend. Without it every guest reaches the API from one" \
+    "address and its per-address limits stop telling them apart." \
+    "" \
+    "And one more the same proxy makes necessary" \
+    "(frontend-architecture-refactor FR-006g):" \
+    "  NEXT_SERVER_ACTIONS_ENCRYPTION_KEY=<a stable random value>" \
+    "    Generated per build when unset, so two replicas or a rolling" \
+    "    restart cannot decrypt each other's action references." \
+    "" \
+    "Configure the PROXY itself to forward the host — set Host or" \
+    "X-Forwarded-Host to the public hostname (FR-006f). Server actions" \
+    "compare the browser's Origin against X-Forwarded-Host, falling back" \
+    "to Host; a proxy that rewrites Host and sets neither fails every" \
+    "admin write on its origin check. There is no allowlist setting to" \
+    "paper over that any more, and there should not be: the repair" \
+    "belongs at the proxy." >&2
 fi
 
 # --- registry login ----------------------------------------------------------

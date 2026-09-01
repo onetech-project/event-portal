@@ -1,9 +1,9 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, mock } from "bun:test";
 
 import { Pagination } from "./pagination";
-import { DEFAULT_PAGE_SIZE } from "@/lib/types";
+import { DEFAULT_PAGE_SIZE } from "@/types/common/paging";
 
 /**
  * The one control every admin list uses. Its job is to be identical everywhere
@@ -13,7 +13,9 @@ import { DEFAULT_PAGE_SIZE } from "@/lib/types";
 
 const noop = () => {};
 
-function renderPagination(overrides: Partial<React.ComponentProps<typeof Pagination>> = {}) {
+function renderPagination(
+  overrides: Partial<React.ComponentProps<typeof Pagination>> = {},
+) {
   return render(
     <Pagination
       page={1}
@@ -42,7 +44,10 @@ describe("what it reports", () => {
   it("announces the position to assistive technology", () => {
     renderPagination({ page: 3, totalPages: 7 });
     const nav = screen.getByRole("navigation", { name: /pagination/i });
-    expect(nav).toHaveAttribute("aria-label", expect.stringMatching(/pagination/i));
+    expect(nav).toHaveAttribute(
+      "aria-label",
+      expect.stringMatching(/pagination/i),
+    );
     expect(screen.getByText(/page 3 of 7/i)).toBeInTheDocument();
   });
 });
@@ -50,7 +55,9 @@ describe("what it reports", () => {
 describe("what it offers", () => {
   it("does not offer a previous page from the first", () => {
     renderPagination({ page: 1, totalPages: 7 });
-    expect(screen.getByRole("button", { name: /previous page/i })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /previous page/i }),
+    ).toBeDisabled();
     expect(screen.getByRole("button", { name: /first page/i })).toBeDisabled();
   });
 
@@ -62,21 +69,29 @@ describe("what it offers", () => {
 
   it("offers both directions in the middle", () => {
     renderPagination({ page: 4, totalPages: 7 });
-    expect(screen.getByRole("button", { name: /previous page/i })).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: /previous page/i }),
+    ).toBeEnabled();
     expect(screen.getByRole("button", { name: /next page/i })).toBeEnabled();
   });
 
   it("renders nothing at all when there is nothing to page through", () => {
     // FR-016: an empty list keeps its own empty state; "page 1 of 0" is not a
     // thing an operator should ever be shown.
-    const { container } = renderPagination({ page: 1, total: 0, totalPages: 0 });
+    const { container } = renderPagination({
+      page: 1,
+      total: 0,
+      totalPages: 0,
+    });
     expect(container).toBeEmptyDOMElement();
   });
 
   it("offers no movement when everything fits on one page", () => {
     renderPagination({ page: 1, total: 12, totalPages: 1 });
     expect(screen.getByRole("button", { name: /next page/i })).toBeDisabled();
-    expect(screen.getByRole("button", { name: /previous page/i })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /previous page/i }),
+    ).toBeDisabled();
   });
 
   it("marks the current page for assistive technology", () => {
@@ -90,18 +105,20 @@ describe("what it offers", () => {
 
 describe("what it does", () => {
   it("moves forward and back by one", async () => {
-    const onPageChange = vi.fn();
+    const onPageChange = mock();
     renderPagination({ page: 4, totalPages: 7, onPageChange });
 
     await userEvent.click(screen.getByRole("button", { name: /next page/i }));
     expect(onPageChange).toHaveBeenCalledWith(5);
 
-    await userEvent.click(screen.getByRole("button", { name: /previous page/i }));
+    await userEvent.click(
+      screen.getByRole("button", { name: /previous page/i }),
+    );
     expect(onPageChange).toHaveBeenCalledWith(3);
   });
 
   it("jumps to the first and last page", async () => {
-    const onPageChange = vi.fn();
+    const onPageChange = mock();
     renderPagination({ page: 4, totalPages: 7, onPageChange });
 
     await userEvent.click(screen.getByRole("button", { name: /first page/i }));
@@ -112,7 +129,7 @@ describe("what it does", () => {
   });
 
   it("jumps to a numbered page", async () => {
-    const onPageChange = vi.fn();
+    const onPageChange = mock();
     renderPagination({ page: 1, totalPages: 7, onPageChange });
 
     await userEvent.click(screen.getByRole("button", { name: "Page 3" }));
@@ -120,7 +137,7 @@ describe("what it does", () => {
   });
 
   it("is reachable and operable by keyboard alone", async () => {
-    const onPageChange = vi.fn();
+    const onPageChange = mock();
     renderPagination({ page: 1, totalPages: 7, onPageChange });
 
     const next = screen.getByRole("button", { name: /next page/i });
@@ -140,7 +157,7 @@ describe("page size", () => {
   });
 
   it("reports a new size to the caller", async () => {
-    const onPageSizeChange = vi.fn();
+    const onPageSizeChange = mock();
     renderPagination({ pageSize: 20, onPageSizeChange });
 
     await userEvent.click(screen.getByLabelText(/rows per page/i));

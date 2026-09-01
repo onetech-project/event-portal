@@ -1,190 +1,78 @@
-"use client";
+import { HydrationBoundary, dehydrate } from "@tanstack/react-query";
 
-import { zodResolver } from "@hookform/resolvers/zod";
-import Link from "next/link";
-import { useEffect, useState } from "react";
-import { useForm } from "react-hook-form";
+import { EventList } from "@/components/admin/event/event-list";
+import { NewEventPanel } from "@/components/admin/event/new-event-panel";
+import { PageHeading, StatusAlert } from "@/components/ui/feedback";
+import { buildListQuery, readListParamsFrom } from "@/lib/admin/list-params";
+import { STALE_LIVE, getQueryClient } from "@/lib/query-client";
+import { queryKeys } from "@/lib/query-key";
+import { ApiError, adminFetch } from "@/lib/server/api";
+import type { Page } from "@/types/common/paging";
+import type { EventAdminView } from "@/types/event/event";
 
-import { EventStatusField } from "@/components/admin/event-status-field";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field } from "@/components/ui/field";
-import { EmptyState, Loading, PageHeading, StatusAlert } from "@/components/ui/feedback";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { ApiError } from "@/lib/api-client";
-import { formatDateTime, toApiDateTime } from "@/lib/format";
-import { Pagination } from "@/components/ui/pagination";
-import { useAdminEvents, useCreateEvent } from "@/lib/queries";
-import { useListParams } from "@/lib/use-list-params";
-import { eventFormSchema, type EventForm } from "@/lib/schemas";
-
-export default function AdminEventsPage() {
-  const list = useListParams();
-  const { data: events, isPending, error } = useAdminEvents(list.params);
-  const [showForm, setShowForm] = useState(false);
-
-  // Deleting the last event on the last page would otherwise leave an operator
-  // looking at an empty table; the server clamps and this adopts what it served.
-  const servedPage = events?.page;
-  const { syncServedPage } = list;
-  useEffect(() => {
-    if (servedPage !== undefined) syncServedPage(servedPage);
-  }, [servedPage, syncServedPage]);
+/**
+ * A server component (frontend-architecture-refactor FR-023).
+ *
+ * The list is fetched on the server with the admin's credential never leaving
+ * it, and **dehydrated into the page's query cache** (FR-005r) rather than
+ * handed to the list as a prop — so an operator returning to a tab they left
+ * open sees a list that has caught up (FR-005t). Only the "New event" toggle,
+ * the form behind it and the list's own rendering are client code; the page
+ * heading is passed into that island as a child so it stays server-rendered.
+ *
+ * Which page to read comes from the address rather than component state (spec
+ * 021 FR-011) — that is what leaves the read on the server, and the same query
+ * string is what identifies the cache entry (FR-005b).
+ */
+export default async function AdminEventsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const list = readListParamsFrom(await searchParams);
+  const query = buildListQuery(list);
+  const queryClient = getQueryClient();
+  const failure = await loadEvents(queryClient, query);
 
   return (
     <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-8">
-      <div className="flex items-center justify-between">
+      <NewEventPanel>
         <PageHeading title="Events" subtitle="All events, in every status." />
-        <Button onClick={() => setShowForm((open) => !open)} variant="outline">
-          {showForm ? "Cancel" : "New event"}
-        </Button>
-      </div>
+      </NewEventPanel>
 
-      {showForm ? (
-        <div className="mb-8">
-          <CreateEventCard onCreated={() => setShowForm(false)} />
-        </div>
-      ) : null}
-
-      {isPending ? <Loading /> : null}
-      {error ? <StatusAlert>{error.message}</StatusAlert> : null}
-      {events?.items.length === 0 ? (
-        <EmptyState>No events yet. Create one to start selling.</EmptyState>
-      ) : null}
-
-      <div className="space-y-3">
-        {events?.items.map((event) => (
-          <Card key={event.id}>
-            <CardContent className="flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <p className="font-medium">{event.name}</p>
-                <p className="text-sm text-muted-foreground">
-                  /{event.slug} · {event.venue}
-                </p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {formatDateTime(event.start_date)} — {formatDateTime(event.end_date)}
-                </p>
-              </div>
-
-              <div className="flex items-center gap-3">
-                <Badge variant="secondary">{event.status}</Badge>
-                <Button render={<Link href={`/admin/events/${event.id}`} />} variant="outline">
-                  Manage
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-
-      {events ? (
-        <Pagination
-          page={events.page}
-          pageSize={events.page_size}
-          total={events.total}
-          totalPages={events.total_pages}
-          onPageChange={list.setPage}
-          onPageSizeChange={list.setPageSize}
-        />
-      ) : null}
+      {failure !== null ? (
+        <StatusAlert>{failure}</StatusAlert>
+      ) : (
+        <HydrationBoundary state={dehydrate(queryClient)}>
+          <EventList query={query} />
+        </HydrationBoundary>
+      )}
     </main>
   );
 }
 
-function CreateEventCard({ onCreated }: Readonly<{ onCreated: () => void }>) {
-  const create = useCreateEvent();
-
-  const {
-    register,
-    control,
-    handleSubmit,
-    reset,
-    formState: { errors },
-  } = useForm<EventForm>({
-    resolver: zodResolver(eventFormSchema),
-    defaultValues: {
-      name: "",
-      slug: "",
-      description: "",
-      venue: "",
-      address: "",
-      startDate: "",
-      endDate: "",
-      bannerUrl: "",
-      scale: "",
-      status: "DRAFT",
-    },
-  });
-
-  const onSubmit = handleSubmit(async (values) => {
-    await create.mutateAsync({
-      name: values.name,
-      slug: values.slug,
-      description: values.description || null,
-      venue: values.venue,
-      address: values.address,
-      start_date: toApiDateTime(values.startDate),
-      end_date: toApiDateTime(values.endDate),
-      banner_url: values.bannerUrl ? values.bannerUrl : null,
-      scale: values.scale ? Number(values.scale) : null,
-      status: values.status,
+/**
+ * Seeds this page of the list into the request's query cache, or returns the
+ * reason there is nothing to show.
+ *
+ * `fetchQuery` rather than `prefetchQuery`: this page branches on the outcome,
+ * and prefetch neither throws nor dehydrates a failed read — the list would
+ * render empty rather than saying what went wrong (research R14).
+ */
+async function loadEvents(
+  queryClient: ReturnType<typeof getQueryClient>,
+  query: string,
+): Promise<string | null> {
+  try {
+    await queryClient.fetchQuery({
+      queryKey: queryKeys.adminEvents(query),
+      queryFn: () => adminFetch<Page<EventAdminView>>(`/admin/events?${query}`),
+      staleTime: STALE_LIVE,
     });
-    reset();
-    onCreated();
-  });
-
-  const error = create.error instanceof ApiError ? create.error : null;
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>New event</CardTitle>
-      </CardHeader>
-
-      <CardContent className="space-y-4">
-        {error ? <StatusAlert>{error.message}</StatusAlert> : null}
-
-        <form onSubmit={onSubmit} aria-label="New event" className="grid gap-4 sm:grid-cols-2">
-          <Field label="Name" error={errors.name?.message}>
-            <Input {...register("name")} />
-          </Field>
-          <Field label="Slug" error={errors.slug?.message} hint="Used in the public URL.">
-            <Input {...register("slug")} placeholder="jazz-night-2026" />
-          </Field>
-          <Field label="Venue" error={errors.venue?.message}>
-            <Input {...register("venue")} />
-          </Field>
-          <Field label="Address" error={errors.address?.message}>
-            <Input {...register("address")} />
-          </Field>
-          <Field label="Starts" error={errors.startDate?.message}>
-            <Input type="datetime-local" {...register("startDate")} />
-          </Field>
-          <Field label="Ends" error={errors.endDate?.message}>
-            <Input type="datetime-local" {...register("endDate")} />
-          </Field>
-          <Field
-            label="Banner URL"
-            error={errors.bannerUrl?.message}
-            hint="A link to an existing image — there is no upload here."
-          >
-            <Input {...register("bannerUrl")} placeholder="https://…" />
-          </Field>
-          <EventStatusField control={control} error={errors.status?.message} />
-          <div className="sm:col-span-2">
-            <Field label="Description" error={errors.description?.message}>
-              <Textarea {...register("description")} />
-            </Field>
-          </div>
-          <div className="sm:col-span-2">
-            <Button type="submit" disabled={create.isPending}>
-              {create.isPending ? "Creating…" : "Create event"}
-            </Button>
-          </div>
-        </form>
-      </CardContent>
-    </Card>
-  );
+    return null;
+  } catch (error) {
+    return error instanceof ApiError
+      ? error.message
+      : "Could not load events. Please try again.";
+  }
 }

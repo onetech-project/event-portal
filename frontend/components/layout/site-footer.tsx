@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+
 import { SocialRow } from "@/components/layout/social-row";
 
 /**
@@ -13,6 +15,23 @@ import { SocialRow } from "@/components/layout/social-row";
  * This file stays a SERVER component on purpose: `new Date().getFullYear()`
  * below is evaluated once on the server, and converting the file wholesale to a
  * client component would start evaluating it in the browser as well.
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * `new Date()` here is legal again, and was briefly not.
+ *
+ * Under partial prerendering, reading the clock in a component being prerendered
+ * is an error — the build cannot know what "now" will be when the page is finally
+ * served — and this footer is reached by EVERY route, because the root
+ * `not-found.tsx` renders it. That single call failed the build for all of them,
+ * and was resolved with a `"use cache"` directive.
+ *
+ * Partial prerendering was then withdrawn (FR-024f, reversed 2026-08-27), so the
+ * directive is gone with it and the year is evaluated per render as before.
+ *
+ * The `<Suspense>` around `SocialRow` below **stays**. It is not a leftover of
+ * that experiment: it isolates a request-time read under FR-024g and is correct
+ * whether or not anything is being prerendered.
+ * ─────────────────────────────────────────────────────────────────────────────
  */
 export function SiteFooter() {
   return (
@@ -22,7 +41,14 @@ export function SiteFooter() {
           © {new Date().getFullYear()} Jive. All rights reserved.
         </p>
 
-        <SocialRow />
+        {/* `null` is not a placeholder here, it is the component's own empty
+            state. SocialRow already returns null on any page not scoped to one
+            event and while its query is in flight, so the fallback and the
+            resolved render agree on every page that has nothing to show — no
+            flash, no reserved box, no shifted copyright line. */}
+        <Suspense fallback={null}>
+          <SocialRow />
+        </Suspense>
       </div>
     </footer>
   );

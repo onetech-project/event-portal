@@ -22,7 +22,13 @@ backend/     Go modular monolith (Echo v4, sqlc, pgx)
   pkg/              shared non-domain utilities (db, config, logger, money, …)
   migrations/       golang-migrate up/down pairs, schema per SCHEMA.md
 frontend/    Next.js App Router, TypeScript, TailwindCSS, TanStack Query
-e2e/         Playwright acceptance suite — a real browser against the real stack
+  __test__/       Playwright acceptance suite — a real browser against the real
+                  stack. Specs, support modules and generated output only: it
+                  shares the frontend's package.json, and its configuration
+                  (playwright*.config.ts, tsconfig.e2e.json, .env.e2e*) sits at
+                  the frontend root, where the suite is invoked from. It still
+                  stays out of the application's build, image, type-check and
+                  unit-test run.
 ```
 
 Each domain owns its tables and exposes `dto.go`, `repository.go`, `service.go`,
@@ -62,9 +68,9 @@ go run ./cmd/seedadmin -email admin@example.com -password 'a-strong-password'
 go run ./cmd/api                          # :8080
 
 cd ../frontend
-npm install
+bun install
 cp .env.example .env.local
-npm run dev                               # :3000
+bun run dev                               # :3000
 ```
 
 Guests start at `/events`; admins sign in at `/admin/login`.
@@ -175,8 +181,9 @@ ordinary invalidation covers the column like any other (research D19).
 
 ```bash
 cd backend && ./scripts/test.sh ./...   # Go: unit + database-backed
-cd frontend && npx vitest run           # TypeScript: logic + components
-cd e2e && npm test                      # Playwright: the whole system, in a browser
+cd frontend && bun run test:unit        # TypeScript: logic + components
+cd frontend && bun run test:e2e         # Playwright: the whole system, in a browser
+                                        # (builds the frontend and tests the build)
 ```
 
 **The e2e suite is the acceptance gate, not an optional extra** (Constitution
@@ -184,9 +191,9 @@ Principle VIII). It drives a real browser against the real Next.js app, the real
 API, and real PostgreSQL and Redis — the payment provider is the only substitution, and
 even that is replaced at the network boundary so settlement still arrives as a signed
 webhook the production handler verifies. If you change the purchase journey, the admin
-console, or anything the cache serves, update `e2e/specs/` in the same change; if you
+console, or anything the cache serves, update `frontend/__test__/specs/` in the same change; if you
 fix a bug in one of those flows, add a scenario that fails against the unfixed code.
-It needs Postgres and Redis up first — [`e2e/README.md`](e2e/README.md) has the
+It needs Postgres and Redis up first — [`frontend/__test__/README.md`](frontend/__test__/README.md) has the
 prerequisites, the coverage table, and `E2E_SLOW_MO` for watching a run at human speed.
 
 The Go suite talks to a real PostgreSQL. `scripts/test.sh` points at a
@@ -291,9 +298,9 @@ apply.
   admin supplies.
 - **SCHEMA.md is locked.** Ticket-code lookups are exact matches against the
   existing index — normalize the input, never wrap the column in `UPPER()`.
-- **`e2e/` covers all of the above, and expects to be updated with them.** The
+- **The acceptance suite covers all of the above, and expects to be updated with them.** The
   purchase journey, the admin console, and the cache are under acceptance test. A
-  change to any of them ships with its `e2e/specs/` change; a bugfix in any of them
+  change to any of them ships with its `frontend/__test__/specs/` change; a bugfix in any of them
   ships with a scenario that was red before the fix. See Constitution Principle VIII.
 
 ## Payment configuration
@@ -316,7 +323,7 @@ something.
 ## Local end-to-end runs
 
 This section is about driving the flow *by hand*. For the automated version, see
-[`e2e/`](e2e/README.md) — it does all of the below without you clicking anything.
+[`frontend/__test__/`](frontend/__test__/README.md) — it does all of the below without you clicking anything.
 
 Pointing `PG_BASE_URL` at a stub is the ordinary way to run this system offline, not a
 special test mode: the whole purchase flow — checkout, callback, ticket generation,
