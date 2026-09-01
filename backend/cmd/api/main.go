@@ -386,7 +386,6 @@ func run(log *logger.Logger) error {
 		e.IPExtractor = echo.ExtractIPFromXFFHeader(trust...)
 		log.Info("trusting X-Forwarded-For from configured proxies", "cidrs", cfg.TrustedProxyCIDRs)
 	}
-
 	e.Use(middleware.Recover())
 	e.Use(middleware.RequestID())
 

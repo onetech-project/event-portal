@@ -1,0 +1,12 @@
+{
+  "comment": "The measured global floor (frontend-architecture-refactor FR-059). Raise deliberately; never lower. Derived from coverage/lcov.info, which is what scripts/check-coverage.mjs reads — NOT from the runner's text table, which computes different figures over the same 163 files.",
+  "measuredAt": "8daa9aa",
+  "measuredOn": "2026-08-28",
+  "observed": {
+    "lines": "94.06% across three runs, stable",
+    "functions": "87.18 / 87.03 / 86.88% across three runs — drifts ~0.3pt with parallel worker scheduling"
+  },
+  "note": "Floors sit just below the lowest observed run. A floor set at the exact measurement would fail intermittently on the function metric, which is a flaky gate rather than a strict one.",
+  "lines": 0.93,
+  "functions": 0.86
+}

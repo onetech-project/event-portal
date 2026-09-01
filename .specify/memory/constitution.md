@@ -1,5 +1,224 @@
 <!--
 Sync Impact Report
+Version change: 6.6.0 -> 6.7.0 (MINOR - a named tool becomes a named ROLE. Nothing is
+removed and nothing is reversed: the tier that was required is still required, the
+colocation rule still binds, and no principle is withdrawn. This is the same MINOR branch
+the 6.5.0 -> 6.6.0 report took for a comparable tightening.)
+
+Trigger: specification 026 (Frontend Architecture Refactor), 2026-08-28 session. The
+frontend's unit and component tier moved from Vitest to Bun's test runner
+(frontend-architecture-refactor FR-063). This document named Vitest by product in two places
+of BINDING text, so landing that change without this amendment would leave the Constitution
+describing a suite that does not exist.
+
+Modified sections:
+- Principle VIII, "Not a substitute for the lower tiers" - the frontend tier is now
+  identified by its ROLE rather than by the product implementing it.
+- Technology Stack Requirements, Testing - the same change, and for the same reason.
+
+TOOL-INDEPENDENT BY DESIGN, which is the point of the amendment rather than a side effect.
+Substituting one product name for another would buy a single migration's accuracy and
+re-arm the identical trap for the next one. Principle VIII was already made
+PATH-independent in an earlier amendment so that relocating the acceptance suite would need
+no amendment at all; this applies that lesson to the tool axis. A future change of runner
+now requires no constitutional amendment, because the Constitution no longer has an opinion
+about which runner it is - only that the tier exists, is colocated, and is not a substitute
+for the others.
+
+Governance propagation: PRD.md carried the same product name in its Testing line and moves
+in this change. ARCHITECTURE.md and SCHEMA.md were checked and carry no such reference
+(frontend-architecture-refactor FR-042b).
+-->
+
+<!--
+Sync Impact Report
+Version change: 6.5.0 -> 6.6.0 (MINOR - an existing requirement is TIGHTENED, not redefined
+and not removed. A derived sold-count that was already required to be derived is now also
+required to be attributed. Nothing compliant under 6.5.0's other rules becomes
+non-compliant, and no principle is withdrawn — which is the MINOR branch of the versioning
+policy, the same branch the 6.1.0 -> 6.2.0 report took for a comparable narrowing.)
+
+Trigger: spec 025 (Sold Status Breakdown). A single "N sold" figure on the admin surfaces
+was derived without any order-status filter, so it counted unpaid holds, expiries and
+cancellations alongside settled sales. It only ever rose, and it told an operator money had
+arrived when it had not.
+
+Modified sections:
+- Critical Data Flow Rules, the `ticket_types.quota` clause: a sold-count shown beside
+  remaining quota MUST now be attributed by the status of the order each counted line
+  belongs to, reported per status and never merged into a single figure.
+
+RECORDED LATE, AND DELIBERATELY SO. The rule text above landed on `main` in commit 8aac975
+with the version left at 6.2.0 and no report of its own. `ARCHITECTURE.md`, `PRD.md` and
+`SCHEMA.md` were all updated in that same commit, so the Governance clause's propagation
+requirement was met; only the version and this report were missing. They are added here,
+during the rebase that brought the rule onto this branch, because an amendment no version
+covers cannot be dated — a later contributor has no way to tell when the rule changed or
+why. The rule itself is adopted exactly as spec 025 wrote it and is neither restated nor
+reinterpreted by the specification that is recording it
+(frontend-architecture-refactor FR-042a).
+-->
+
+<!--
+Sync Impact Report
+Version change: 6.4.0 -> 6.5.0 (MINOR - guidance narrowed at the maintainer's direction).
+The Technology Stack's structural-enforcement clause no longer requires continuous
+integration: this project does not use GitHub workflows, and the workflow file is deleted.
+Recorded rather than quietly dropped, because the clause was right about the cost — a
+commit hook is bypassable and absent for anyone who has not installed it, so the six
+structural rules, the unit suite and the acceptance gate now rest on a mechanism a
+contributor can skip. Accepted, not solved.
+-->
+
+<!--
+Sync Impact Report
+Version change: 6.2.0 -> 6.3.0 (MINOR - a new principle is added and existing guidance is
+materially expanded. Deliberately NOT a MAJOR bump, and the reasoning is worth stating
+because it is closer to the line than previous MINOR bumps have been.
+
+The new Principle X binds the running system, and the frontend does not currently satisfy
+it: the browser calls the API directly, the admin token lives in localStorage, and 14 of 21
+route files are client components. That looks like "previously-correct behavior is now
+wrong", which is the MAJOR criterion. It is not, and the distinction is the same one 3.2.0
+drew when it added Principle VIII: MAJOR is reserved for a *reversal* - a rule this document
+previously mandated being redefined in the opposite direction, as happened to the delivery
+mandate at 2.0.0 and 3.0.0, and to fee presentation at 4.0.0. Nothing in 6.0.0 mandated the
+current frontend arrangement. This document simply had nothing to say about where the
+frontend fetches data or where it holds a credential, and silence is not a mandate. Adding
+a principle over previously-unaddressed ground is the versioning policy's "new principle
+added" case, which is MINOR.
+
+Version change: 6.3.0 -> 6.4.0 (MINOR - materially expanded guidance within existing
+principles. No principle is removed, renamed, or reversed.)
+
+Trigger: frontend-architecture-refactor (Frontend Architecture Refactor), completing what 4.2.0 opened. 4.2.0 was
+written before the refactor was implemented; three rules that only became visible during
+implementation are recorded here, because each is a decision a later contributor would
+otherwise re-make differently and reasonably.
+
+Modified principles:
+- IX. Frontend Rendering and Data Boundary - two bullets added, one expanded.
+  4.2.0 said "exactly one server-side module may call the API" but never said who may call
+  THAT module, which left the important question open: a single general-purpose "call the
+  API" function satisfies the letter of that rule and re-creates in one place everything the
+  principle distributes. The caller taxonomy now names all three permitted callers, makes
+  route handlers read-only, and states that a read never travels through an action. The
+  action bullet gains its re-validation and field-naming obligations, which were being
+  treated as implementation detail and are not.
+
+Modified sections:
+  - Principle VIII - made path-independent. The suite is identified by its role rather than
+    by `e2e/`, and its location moves to the Technology Stack bullet where paths belong. No
+    rule is added, removed or weakened.
+  - Technology Stack Requirements, Frontend bullet - expanded to carry the Principle X
+    consequences that are stack rather than principle: the directory contract, the
+    colocated-unit-test rule, the file-separation rule, and the commit-time gate with its
+    corresponding CI enforcement. The existing no-store requirement for event and quota reads
+    is RETAINED and restated as applying to the server-side fetch, since after spec 018 the
+    browser is no longer the fetcher.
+  - Technology Stack Requirements, Testing bullet - names the suite's location and records
+    that it relocates to `frontend/__test__/` under spec 018.
+  - Technology Stack Requirements, Frontend bullet - adds the standing rule for a future
+    client state-management library. NOTE a premise correction: spec 018 originally recorded
+    this as a Principle VI amendment. That was wrong. Principle VI's out-of-scope enumeration
+    lists deployment and product-scope concerns and does not constrain frontend libraries at
+    all; the binding enumeration is this bullet. The rule is therefore recorded here, and the
+    correction is noted so the next reader does not go looking in the wrong place.
+  - Governance - the pre-merge check no longer names the suite by path.
+
+- Technology Stack Requirements > Frontend - records that React Hook Form owns form state
+  and that a server action is called from its submit handler as a typed function. This is
+  recorded specifically because the opposite was tried and reversed during frontend-architecture-refactor: a
+  contributor reading the framework's own documentation would reasonably "correct" it back,
+  and the reversal's reasoning would be lost.
+- Technology Stack Requirements > Frontend structure - adds the server/client
+  unreachability rule and the two-audience import rule, and states that where no available
+  lint rule expresses a constraint one MUST be written rather than the constraint being
+  downgraded to documentation. The client boundary is named as the case in point: it is a
+  directive rather than a directory, so no path-based rule can express it, and the tempting
+  approximation (a rule counting component declarations rather than exports) was measured
+  at 84 false positives against roughly a dozen real ones.
+
+Added sections: none.
+Removed sections: none.
+
+Governance-document sync (ARCHITECTURE.md, PRD.md, SCHEMA.md):
+  - ARCHITECTURE.md - UPDATED WITH THIS CHANGE: a Controls entry for throttling mirroring
+    the cache's, and SS3.7's flat assertion that the ticket lookup "is rate limited per IP"
+    corrected - it is now configurable and disableable, and the per-IP keying itself is
+    only true once Principle IX's client-identity rule is satisfied.
+  - PRD.md - UPDATED WITH THIS CHANGE: SS1.6 records that throttle state stays in process
+    memory and does not extend Redis's admitted scope.
+  - SCHEMA.md - no impact, verified rather than assumed: spec 018 adds no column, table,
+    or migration. Throttle state is process memory and is never persisted, which is itself
+    one of Principle IX's rules.
+
+Templates requiring follow-up: none. The plan template's Constitution Check reads the
+constitution at runtime and already carries the Principle VIII rows this exercises.
+
+Follow-up TODOs:
+  - Principle IX's client-identity rule is NOT satisfied by current code, and this is
+    stated rather than glossed: no first-party file sets echo's IPExtractor, so RealIP()
+    returns a caller-supplied X-Forwarded-For and five throttled surfaces are bypassable
+    with one header. ARCHITECTURE.md and api/openapi.yml have both described that lookup
+    limit as enforced. Spec 018 (FR-002a, FR-002b, SC-009) closes it, and its task T003
+    requires the regression be seen failing first. Until that lands, the repository is
+    knowingly non-compliant with one bullet of a NON-NEGOTIABLE principle - which is the
+    correct place to record it, rather than softening the principle to fit the code.
+- PRD.md - UPDATED WITH THIS AMENDMENT: SS1.2 Tech Stack Frontend and Testing bullets.
+  - ARCHITECTURE.md - UPDATED WITH THIS AMENDMENT: the e2e section's rule statement is made
+    path-independent to match Principle VIII. The frontend topology change (server-side data
+    access, route handlers, the gatekeeper, the deployment inversion) is follow-up in the
+    implementing change, because ARCHITECTURE.md documents the running system and the running
+    system has not changed yet.
+  - SCHEMA.md - no impact, and this was VERIFIED rather than assumed, as the 4.1.0 report
+    required of itself: spec 018 adds no migration, column or table (zero matches for
+    migration/column/CREATE TABLE/ALTER TABLE in its specification), and the most recent
+    migration on disk, 000014, belongs to spec 015.
+
+Templates requiring follow-up: `.specify/templates/plan-template.md` and
+`.specify/templates/tasks-template.md` both name `e2e/` by path in their Principle VIII
+gates. They are not updated here - this command's scope is the constitution itself - and
+spec 018 task T021 already carries them.
+
+Compliance status - stated plainly rather than left implicit: the frontend is NON-COMPLIANT
+with Principle X as of this amendment. Spec 023 is its implementation vehicle, its plan and131-task breakdown exist, and the principle is binding on that work and on everything after
+it. This mirrors 3.1.0, which amended the constitution to unblock spec 014 before that work
+was built. No other subsystem is affected: the backend, the schema and the payment flow are
+untouched.
+
+Not a MAJOR bump. MAJOR is reserved for a reversal - a rule this document previously
+mandated being redefined in the opposite direction, as at 2.0.0, 3.0.0 and 4.0.0. Nothing
+here reverses 4.2.0. The form-state entry is the closest call, since frontend-architecture-refactor's original
+rule 2 did name the framework's form-action hook - but that rule lived in a feature spec
+and was reversed there before implementation; this document never mandated it, and silence
+is not a mandate.
+
+Follow-up TODOs: none.
+
+Version change: 6.1.0 -> 6.2.0 (MINOR - materially expanded guidance within existing
+principles. No principle is removed, renamed, or reversed.)
+
+Version change: 6.0.0 -> 6.1.0 (MINOR - a new principle is added and existing guidance is
+materially expanded. Deliberately NOT a MAJOR bump, and the reasoning is worth stating
+because it is closer to the line than previous MINOR bumps have been.
+
+The new Principle X binds the running system, and the frontend does not currently satisfy
+it: the browser calls the API directly, the admin token lives in localStorage, and 14 of 21
+route files are client components. That looks like "previously-correct behavior is now
+wrong", which is the MAJOR criterion. It is not, and the distinction is the same one 3.2.0
+drew when it added Principle VIII: MAJOR is reserved for a *reversal* - a rule this document
+previously mandated being redefined in the opposite direction, as happened to the delivery
+mandate at 2.0.0 and 3.0.0, and to fee presentation at 4.0.0. Nothing in 6.0.0 mandated the
+current frontend arrangement. This document simply had nothing to say about where the
+frontend fetches data or where it holds a credential, and silence is not a mandate. Adding
+a principle over previously-unaddressed ground is the versioning policy's "new principle
+added" case, which is MINOR.
+
+-->
+
+<!--
+Sync Impact Report
 Version change: 6.1.0 -> 6.2.0 (MINOR - a surface is ADDED to a closed enumeration. Nothing
 compliant under 6.1.0 becomes non-compliant: every surface already cacheable stays cacheable on
 identical terms, no principle is removed, and no existing requirement is withdrawn. This is the
@@ -86,7 +305,7 @@ invalidation remains mandatory for every surface that has a write path. The chan
 widens what is permitted, which is the MINOR branch of the versioning policy, not the
 MAJOR one - no principle is removed and no existing requirement is withdrawn.)
 
-Trigger: spec 023 (Master Data Read Cache). The gender master list is read on the public
+Trigger: frontend-architecture-refactor (Master Data Read Cache). The gender master list is read on the public
 options endpoint, on registration prerequisites, on registration validation and on
 checkout - four request paths, none inside a transaction - and every one of them spends a
 database connection to return two rows that only a migration can change. Principle VII's
@@ -132,7 +351,7 @@ Governance-document sync (ARCHITECTURE.md, PRD.md, SCHEMA.md):
     ticket_type and order lists only, so leaving it would have contradicted the principle
     it cites. It now names the gender master list and repeats the by-name-not-by-category
     limit, so the product-level summary cannot be read as admitting master data generally.
-  - SCHEMA.md - no impact, verified rather than assumed: spec 023 adds no table, column,
+  - SCHEMA.md - no impact, verified rather than assumed: frontend-architecture-refactor adds no table, column,
     index or migration. It changes where the `genders` rows are READ FROM, never what they
     are or how they are stored, and the two projections it serves are the two queries that
     already exist. `genders` keeps every column and constraint migrations 0008 and 0013
@@ -280,32 +499,6 @@ Modified sections:
     isolation requirement the cache bullet needs no analogue of: throttle state is keyed
     per client and process-local, so one scenario draining an allowance would otherwise
     refuse an unrelated one.
-
-Removed sections: none.
-
-Governance-document sync (ARCHITECTURE.md, PRD.md, SCHEMA.md):
-  - ARCHITECTURE.md - UPDATED WITH THIS CHANGE: a Controls entry for throttling mirroring
-    the cache's, and SS3.7's flat assertion that the ticket lookup "is rate limited per IP"
-    corrected - it is now configurable and disableable, and the per-IP keying itself is
-    only true once Principle IX's client-identity rule is satisfied.
-  - PRD.md - UPDATED WITH THIS CHANGE: SS1.6 records that throttle state stays in process
-    memory and does not extend Redis's admitted scope.
-  - SCHEMA.md - no impact, verified rather than assumed: spec 018 adds no column, table,
-    or migration. Throttle state is process memory and is never persisted, which is itself
-    one of Principle IX's rules.
-
-Templates requiring follow-up: none. The plan template's Constitution Check reads the
-constitution at runtime and already carries the Principle VIII rows this exercises.
-
-Follow-up TODOs:
-  - Principle IX's client-identity rule is NOT satisfied by current code, and this is
-    stated rather than glossed: no first-party file sets echo's IPExtractor, so RealIP()
-    returns a caller-supplied X-Forwarded-For and five throttled surfaces are bypassable
-    with one header. ARCHITECTURE.md and api/openapi.yml have both described that lookup
-    limit as enforced. Spec 018 (FR-002a, FR-002b, SC-009) closes it, and its task T003
-    requires the regression be seen failing first. Until that lands, the repository is
-    knowingly non-compliant with one bullet of a NON-NEGOTIABLE principle - which is the
-    correct place to record it, rather than softening the principle to fit the code.
 -->
 
 <!--
@@ -991,11 +1184,13 @@ than a second system of record — the failure mode that would make the modular 
 harder, not easier, to decompose later.
 
 ### VIII. End-to-End Acceptance Coverage (NON-NEGOTIABLE)
-The Playwright suite in `e2e/` is this project's acceptance gate. It drives a real
-browser against the real Next.js app, the real Go API, and real PostgreSQL and Redis;
-the payment provider is the only substitution permitted, and it is replaced at the
-network boundary so the API still speaks the gateway protocol and settlement still
-arrives as a correctly signed webhook. Every rule below is a MUST.
+This project has exactly one **acceptance suite**: the Playwright suite that drives a real
+browser against the real Next.js app, the real Go API, and real PostgreSQL and Redis. The
+payment provider is the only substitution permitted, and it is replaced at the network
+boundary so the API still speaks the gateway protocol and settlement still arrives as a
+correctly signed webhook. Its location is recorded in Technology Stack Requirements, not
+here: this principle binds what the suite is and what it demands, and moving a directory
+must never read as weakening a gate. Every rule below is a MUST.
 
 * **Green before merge.** No change merges with the suite failing. "Unrelated failure"
   is not an exemption — it is either a real regression or a broken test, and both are
@@ -1017,7 +1212,14 @@ arrives as a correctly signed webhook. Every rule below is a MUST.
 * **No shortcuts through the back door.** Specs MUST NOT write order status, issue
   tickets, or mutate payment state directly in the database, and MUST NOT reach past the
   UI for anything the UI can do. Arrangement goes through the real API — those writes are
-  also what invalidate the cache, so arranging through them keeps the setup honest.
+  also what invalidate the cache, so arranging through them keeps the setup honest. This
+  permits the suite's own process to call the API directly, and any rule elsewhere in this
+  document restricting who may call the API is a rule about the *browser*, never about the
+  suite's arrangement path.
+* **The suite stays separable from what it tests.** Wherever it lives, its dependencies,
+  its type-checking and its artefacts MUST NOT enter the application's production build or
+  deployed image, and the application's own test runner MUST NOT collect its specs. A gate
+  that ships inside the thing it is gating is a gate that changes what it measures.
 * **Both cache modes.** The suite MUST pass with the Principle VII cache enabled and
   disabled (`E2E_CACHE_ENABLED`), which is how that principle's kill-switch requirement
   is actually verified rather than merely asserted.
@@ -1028,9 +1230,11 @@ arrives as a correctly signed webhook. Every rule below is a MUST.
   process-local, the suite MUST also isolate throttle scenarios so that draining one
   scenario's allowance cannot refuse an unrelated one.
 * **Not a substitute for the lower tiers.** Go unit and database-backed tests and the
-  frontend Vitest suite remain required where they already apply; `e2e/` proves the
+  frontend unit and component suite remain required where they already apply; this suite proves the
   assembled system, not each part. Correspondingly, a defect reachable only through the
-  assembled system MUST be pinned here, not approximated in a unit test.
+  assembled system MUST be pinned here, not approximated in a unit test. The converse binds
+  equally: coverage that belongs to a lower tier MUST NOT be relocated up into this one to
+  avoid rewriting it.
 
 Rationale: every earlier principle in this document constrains a boundary — domain,
 DTO, transaction, gateway, cache. None of them observes the system as a buyer does, and
@@ -1093,13 +1297,105 @@ rebuilding is a threshold nobody will change in time. The constraints above exis
 tuning is fast and safe, so that "off" is a real state rather than a claim, and so that a
 limit which cannot actually be enforced is never documented as though it can.
 
+### X. Frontend Rendering and Data Boundary (NON-NEGOTIABLE)
+Principles I–III draw boundaries inside the backend. This one draws the equivalent
+boundary in the frontend: what runs on the server, what runs in the browser, and what may
+cross between them. Every rule below is a MUST.
+
+* **The browser does not address the ticketing API.** Every read and every write is issued
+  by the application server. The API's address and any credential MUST NOT be embedded in
+  the JavaScript delivered to the browser, and exactly one server-side module may call the
+  API. Browser-initiated fetching remains permitted, but only against this application's
+  own endpoints. This is a rule about the *browser*, not about the acceptance suite, whose
+  direct API arrangement Principle VIII requires.
+* **The application server MUST identify the visitor to the API.** Once it is the only
+  caller, every visitor otherwise arrives at the API from a single address, and per-address
+  protections stop distinguishing anyone. The originating address MUST be forwarded, and
+  the API MUST accept that assertion only from the application server. Rationale: without
+  the first half, a guest is refused checkout because *other* guests are mid-payment;
+  without the second half, the same change that makes the limits necessary makes them
+  trivially evadable.
+* **Mutations are server actions.** Every create, update and delete travels as a declared,
+  server-executed action that validates its input against a shared schema and returns
+  field-level errors. No other write path may exist.
+* **Every action authorizes itself.** An action is a reachable endpoint; being rendered
+  onto an authenticated page authorizes nothing. Render-time gating is not a security
+  boundary.
+* **The session is held where page script cannot read it, and the trade is completed.**
+  The admin credential MUST live in a cookie unreadable by scripts, never in browser
+  storage. That change removes a script-reading exposure and creates a request-forgery one,
+  so it MUST arrive with its counterpart: a same-site policy that withholds the credential
+  from cross-site writes, and origin verification on every write. Adopting the first half
+  alone is prohibited, because it presents as a security improvement while being a lateral
+  move at best.
+* **Route protection is decided before rendering.** No markup, data, or code belonging to a
+  protected route may be transmitted to an unauthenticated requester. The request-time
+  gatekeeper owns *authentication* redirects only; redirects that depend on domain data
+  belong with the code that already holds that data. The gatekeeper MUST NOT evaluate a
+  session for public routes at all — the guest journey is guest-first by Principle VI, and
+  the correct cost of checking a credential it does not have is zero.
+* **Route entry points are server-rendered**, with a streamed shell or loading boundary
+  rather than a client-side spinner. A prerendered shell MUST NOT contain live inventory,
+  price, order status or ticket state — Principle VII forbids a cached availability figure
+  from gating a sale, and a reusable shell holding one is exactly that.
+* **Server-side failures MUST be observable.** Once calls move off the browser they fail
+  where nobody is watching, so the server MUST emit structured records carrying the route,
+  the outcome and correlation identifiers matching those the API already emits. Those
+  records MUST NOT carry personal data — no buyer or holder names, addresses, phone
+  numbers, payment credentials or session tokens.
+
+Rationale: every earlier principle constrains a boundary the *backend* owns. The frontend
+had none, and what grew in that vacuum was not the result of a decision anyone made: data
+fetched from the least trusted place available, a credential parked where any script could
+read it, and an access check performed after the protected page had already been
+delivered. None of it violated this document, because this document had nothing to say.
+The rules above are deliberately paired with their consequences — forwarding the address
+with narrowing who may assert it, the cookie with the forgery defence — because each half
+alone is worse than doing nothing: it produces the appearance of a boundary without the
+boundary.
+
 ## Technology Stack Requirements
 
 * **Frontend**: Next.js (App Router), TypeScript, TailwindCSS, TanStack Query, React
   Hook Form, Zod. Fetches for Event Lists and Quotas MUST disable aggressive caching
   (e.g., `cache: 'no-store'`) since quota data is live inventory. The server-side cache
-  admitted by Principle VII does NOT relax this: the browser must still ask the API every
-  time, and the API answers from a cache that the last committed write already refreshed.
+  admitted by Principle VII does NOT relax this, and Principle X does not either: after
+  the data boundary moves, the *application server* must still ask the API every time, and
+  the API answers from a cache that the last committed write already refreshed. What
+  changes is who asks, never whether.
+  This bullet is the binding enumeration of the frontend's runtime dependencies. A client
+  state-management library is NOT currently among them and MUST NOT be added until state
+  exists that genuinely requires one: state shared across components with no common parent,
+  or required to outlive a navigation, and not derivable from the URL or from
+  server-rendered props. When such state appears, a library MAY be adopted under that test
+  without a further amendment; it MUST NOT hold the session credential, and it MUST NOT be
+  used to keep a route entry point from being server-rendered. Development-only tooling —
+  formatters, commit hooks, test runners — is not constrained by this bullet, since it
+  reaches no user.
+* **Frontend structure**: the layout is a published contract, not a convention. Route
+  groups separate the admin and public surfaces; components, helpers, types, schemas and
+  server actions are grouped by domain, using the same domain vocabulary Principle I fixes
+  for the backend, so one set of names describes both halves of the system. Unit tests sit
+  beside the file they target. A file declares at most one exported component and MUST NOT
+  exceed 500 lines, with exemptions declared in configuration rather than left to
+  judgement.
+
+  Server-only code MUST be unreachable from any component that runs in the browser, and the
+  two audiences' component trees MUST NOT import from one another; anything genuinely
+  shared belongs to neither audience and is filed accordingly.
+
+  These rules MUST be enforced mechanically — by the linter and by a commit-time
+  gate. Continuous integration re-running the same checks is NO LONGER REQUIRED
+  (amended 2026-08-18): this project does not use GitHub workflows. The trade-off the
+  earlier wording named still holds and is accepted rather than solved — a commit hook is
+  bypassable and absent for anyone who has not installed it, so these rules now rest on a
+  mechanism a contributor can skip. A structural rule that depends
+  on a reviewer noticing is a rule that decays. Where no available rule expresses a
+  constraint, one MUST be written rather than the constraint being downgraded to
+  documentation. The client boundary is the case in point: it is a **directive, not a
+  directory** — the marker that makes a file run in the browser may appear anywhere in the
+  tree — so no path-based rule can express it, and an approximate rule is worse than none,
+  because it reports violations nobody committed while missing the ones they did.
 * **Backend**: Golang 1.24+, Echo v4, PostgreSQL, `sqlc` for type-safe SQL queries.
 * **Infrastructure**: Docker and Docker Compose (PostgreSQL and Redis) only — no
   orchestration platforms per Principle VI. Redis is a single node used solely as the
@@ -1121,12 +1417,31 @@ limit which cannot actually be enforced is never documented as though it can.
   and MUST match what `sqlc` generates from `migrations/`. Any schema change MUST
   update `SCHEMA.md` in the same change.
 * **Testing**: three tiers, none of which replaces another. Go unit and database-backed
-  tests (`backend/scripts/test.sh`) cover domain logic and SQL; the frontend Vitest suite
-  covers component and client logic; the Playwright suite in `e2e/` is the whole-system
-  acceptance gate governed by Principle VIII. The e2e suite owns its own dependencies
-  (`e2e/package.json`) and runs the API from source via `go run`, so it always tests the
+  tests (`backend/scripts/test.sh`) cover domain logic and SQL; the frontend unit and
+  component suite covers component and client logic, colocated beside the files it targets; the Playwright
+  acceptance suite is the whole-system gate governed by Principle VIII. That suite owns its
+  own dependency manifest and runs the API from source via `go run`, so it always tests the
   working tree rather than a built artifact. Its ports are offset from the dev ones so a
   run never collides with a stack already open.
+  Its location is `frontend/__test__/`, relocated from the repository root by frontend-architecture-refactor;
+  Principle VIII is written to be indifferent to location, so that move updated this bullet
+  and nothing else. Its **configuration** lives one level up, at the frontend root: a tool's
+  configuration belongs where the tool is invoked from, and the suite is invoked from
+  `frontend/` (frontend-architecture-refactor FR-028g). Both Playwright configs, `tsconfig.e2e.json` and the
+  `.env.e2e*` files sit there; `__test__/` holds specs, support modules, the UAT profile and
+  generated output — including the suite's own production build, in `__test__/.next-e2e/`.
+  A configuration file appearing under `__test__/` is a contract
+  violation, not a preference. The suite drives a **production build of the frontend, which
+  it makes on every run** (frontend-architecture-refactor FR-005k, FR-038g): it served a development server
+  only while the API address was compiled into the bundle, and a gate that exercises a
+  development server is not exercising what ships. A development-server run stays available
+  as a named opt-in for iteration; it is never a default and never evidence for the gate. Where the two suites share a directory they MUST have
+  distinctly named invocations — an ambiguous `test` script that silently runs only the
+  unit tier leaves the acceptance gate looking co-located and never invoked.
+  A change that moves a subject MUST move or replace its tests. Deleting a test because the
+  code it covered became a server component is how coverage disappears while every suite
+  stays green, and Principle VIII's "not a substitute for the lower tiers" clause forbids
+  answering that by migrating the assertion upward into the acceptance suite.
 
 ## Critical Data Flow Rules
 
@@ -1230,9 +1545,9 @@ below, (3) updating this file's Sync Impact Report. All specs, plans, and PRs MU
 checked against this constitution before merge; any deviation MUST be explicitly
 justified in the PR/spec or rejected.
 
-That pre-merge check includes Principle VIII: the `e2e/` suite MUST be green, and a
-change that altered a covered flow MUST show the spec updates that prove it. A PR
-touching a covered flow with no `e2e/` diff and no justification is incomplete, whatever
+That pre-merge check includes Principle VIII: the acceptance suite MUST be green, and a
+change that altered a covered flow MUST show the spec updates that prove it. A PR touching
+a covered flow with no acceptance-suite diff and no justification is incomplete, whatever
 its unit tests say.
 
 Versioning policy (semantic versioning for governance):
@@ -1241,4 +1556,4 @@ Versioning policy (semantic versioning for governance):
 - MINOR: New principle or materially expanded guidance added.
 - PATCH: Wording clarifications and non-semantic fixes.
 
-**Version**: 6.2.0 | **Ratified**: 2026-07-31 | **Last Amended**: 2026-08-26
+**Version**: 6.7.0 | **Ratified**: 2026-07-31 | **Last Amended**: 2026-08-28

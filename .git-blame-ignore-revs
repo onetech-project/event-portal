@@ -1,0 +1,13 @@
+# Revisions to skip when assigning line authorship.
+#
+# Use with:
+#     git config blame.ignoreRevsFile .git-blame-ignore-revs
+#
+# GitHub and GitLab both honour this file automatically.
+#
+# Only bulk mechanical rewrites belong here: commits that changed how code is
+# written without changing what it does. A commit listed here must contain
+# nothing else, or real authorship gets hidden along with the whitespace.
+
+# style(frontend): apply Prettier baseline (spec 018 T004)
+6ebe8543fca8f2632a036d494d86a03e26bd023e

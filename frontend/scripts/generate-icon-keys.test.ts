@@ -2,10 +2,10 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { dynamicIconImports } from "lucide-react/dynamic";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 
-import { BRAND_ICONS } from "../components/ui/brand-icons";
-import { brandIconsData } from "../components/ui/brand-icons-data";
+import { BRAND_ICONS } from "../lib/icons/brand-icons";
+import { brandIconsData } from "../lib/icons/brand-icons-data";
 
 const catalogDir = resolve(__dirname, "../../backend/internal/event/iconkeys");
 
@@ -61,7 +61,9 @@ describe("brand_icon_keys.txt catalog sync", () => {
   // it — which is exactly what the legacy (unqualified) form does.
   it("shares no key with the lucide catalog", () => {
     const lucide = new Set(checkedIn("icon_keys.txt"));
-    const collisions = brandIconsData.map((i) => i.name).filter((k) => lucide.has(k));
+    const collisions = brandIconsData
+      .map((i) => i.name)
+      .filter((k) => lucide.has(k));
 
     expect(collisions).toEqual([]);
   });

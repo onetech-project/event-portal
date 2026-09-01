@@ -10,7 +10,7 @@
 //
 //   cd frontend && bun scripts/generate-icon-keys.mjs   (or: node scripts/...)
 //
-// The catalog-sync vitest test (generate-icon-keys.test.ts) fails until the
+// The catalog-sync unit test (generate-icon-keys.test.ts) fails until the
 // checked-in file matches the installed package again.
 //
 // SPEC 024 adds a SECOND catalog, and the lucide file above stays BYTE-IDENTICAL.
@@ -22,7 +22,7 @@
 // The brand catalog is not derived from its package the way lucide is, because
 // it cannot be: react-icons ships no dynamic import map, so every renderable
 // brand key must be a static import and therefore real bundle weight. It is
-// derived instead from the curated `components/ui/brand-icons-data.ts`, which is
+// derived instead from the curated `lib/icons/brand-icons-data.ts`, which is
 // the single source for which brand keys exist. See that file for the reasoning.
 
 import { writeFileSync, mkdirSync, readFileSync } from "node:fs";
@@ -32,15 +32,23 @@ import { fileURLToPath } from "node:url";
 import { dynamicIconImports } from "lucide-react/dynamic";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const outFile = resolve(here, "../../backend/internal/event/iconkeys/icon_keys.txt");
-const brandOutFile = resolve(here, "../../backend/internal/event/iconkeys/brand_icon_keys.txt");
+const outFile = resolve(
+  here,
+  "../../backend/internal/event/iconkeys/icon_keys.txt",
+);
+const brandOutFile = resolve(
+  here,
+  "../../backend/internal/event/iconkeys/brand_icon_keys.txt",
+);
 
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 function assertSlugs(keys, label) {
   const malformed = keys.filter((k) => !SLUG.test(k));
   if (malformed.length > 0) {
-    throw new Error(`${label} keys violating the contract's slug format: ${malformed.join(", ")}`);
+    throw new Error(
+      `${label} keys violating the contract's slug format: ${malformed.join(", ")}`,
+    );
   }
 }
 
@@ -57,15 +65,22 @@ console.log(`wrote ${keys.length} icon keys to ${outFile}`);
 //
 // brand-icons-data.ts is plain data, so it is read as text and its `name:`
 // entries extracted rather than imported — this script is plain ESM and cannot
-// load TypeScript. The vitest drift test imports the module properly and asserts
+// load TypeScript. The unit drift test imports the module properly and asserts
 // the generated file matches, so a regex that silently under-matched here would
 // be caught there rather than shipping a short catalog.
 
-const brandSource = readFileSync(resolve(here, "../components/ui/brand-icons-data.ts"), "utf8");
-const brandKeys = [...brandSource.matchAll(/\{\s*name:\s*"([^"]+)"/g)].map((m) => m[1]).sort();
+const brandSource = readFileSync(
+  resolve(here, "../lib/icons/brand-icons-data.ts"),
+  "utf8",
+);
+const brandKeys = [...brandSource.matchAll(/\{\s*name:\s*"([^"]+)"/g)]
+  .map((m) => m[1])
+  .sort();
 
 if (brandKeys.length === 0) {
-  throw new Error("no brand keys parsed from brand-icons-data.ts — the file shape changed");
+  throw new Error(
+    "no brand keys parsed from brand-icons-data.ts — the file shape changed",
+  );
 }
 assertSlugs(brandKeys, "brand");
 

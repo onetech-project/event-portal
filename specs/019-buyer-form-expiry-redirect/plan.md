@@ -215,7 +215,7 @@ did not have before the research, and one correction was made.*
 **One correction made during Phase 1**, recorded because it would otherwise mislead whoever
 runs the verification: the acceptance suite on this branch lives in `e2e/` and is driven
 with `cd e2e && npm test`. The `AGENTS.md` text describing `frontend/__test__/` and
-`npm run test:e2e` belongs to a parallel refactor branch (`refractor/fe`, spec 019) that is
+`npm run test:e2e` belongs to a parallel refactor branch (`refractor/fe`, frontend-architecture-refactor) that is
 not merged here. Quickstart uses the commands that actually work on `fix/buyer` and says so.
 
 **Gate result: PASS.** No violation, so the Complexity Tracking table stays empty.

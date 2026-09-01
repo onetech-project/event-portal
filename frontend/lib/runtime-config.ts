@@ -21,23 +21,38 @@
 /** The global the server writes and the browser reads. */
 export const RUNTIME_CONFIG_KEY = "__TICKETING_RUNTIME_CONFIG__";
 
+// The emptiness is the point, and it is documented below. `object` and
+// `unknown` would both accept values this must never hold, and
+// `Record<string, never>` cannot be produced by the resolver. The braces are
+// where the next per-environment field goes.
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
 export type RuntimeConfig = {
-  /** Base URL of the Go API, including the `/api/v1` prefix. */
-  apiBaseUrl: string;
+  /**
+   * NOTE: the API's base URL is deliberately NOT here.
+   *
+   * Everything in this type is written into the document and read back by the
+   * browser, and the browser must never learn where the ticketing API lives
+   * (frontend-architecture-refactor FR-001, Constitution Principle X). It is read on the server only,
+   * from `lib/server/env.ts`. Adding it back would undo US1 — the rule the
+   * other six depend on — while looking like a configuration tidy-up.
+   */
+  /**
+   * NOTHING ELSE, for now — and that is a state, not an oversight.
+   *
+   * The five QRIS frame values that were the rest of this type were retired
+   * with the frame text they fed (spec 020); the API address that preceded them
+   * moved to the server (FR-001). Between them the browser is left with no
+   * per-environment configuration at all, so the injected payload is empty and
+   * a deployment still exporting `QRIS_MERCHANT_NAME` and friends is simply not
+   * consulted — no warning, no failure.
+   *
+   * The mechanism is kept rather than deleted with its last field: the injection
+   * point, the `<` escaping below and the resolution order above are what a
+   * promotable image needs the moment a browser-visible per-environment value
+   * exists again, and the test that this payload never carries the API's address
+   * is a regression pin for the rule the rest of the frontend rests on.
+   */
 };
-
-/*
- * One field, for now. The five QRIS frame values that used to live here were
- * retired with the frame text they fed (spec 020). Nothing reads them any more,
- * so a deployment still exporting `QRIS_MERCHANT_NAME` and friends is simply
- * not consulted for them — no warning, no failure.
- *
- * The type is kept rather than collapsed to a bare string: the injection
- * mechanism, the `<` escaping below, and the resolution order above are all
- * still needed, and this is where the next per-environment value belongs.
- */
-
-const FALLBACK_API_BASE_URL = "http://localhost:8080/api/v1";
 
 declare global {
   interface Window {
@@ -48,25 +63,17 @@ declare global {
 /**
  * Resolves the config from the process environment.
  *
- * The bare name is the runtime knob and wins. The `NEXT_PUBLIC_`-prefixed name
- * is kept as a fallback so `next dev`, the unit suite and any image already
- * built with a build arg behave exactly as they did before — but it is the
- * legacy path, and it cannot be changed without a rebuild.
+ * There is nothing left to read (see the note on `RuntimeConfig`), so this is an
+ * empty object today. It is still the seam: when a browser-visible
+ * per-environment value exists again it is read here, from the bare name rather
+ * than a `NEXT_PUBLIC_` one, so the image stays promotable.
  *
- * Only meaningful on the server. In the browser bundle the bare names are not
- * inlined by Next, which is precisely why the values have to travel through the
- * document instead.
+ * Only ever meaningful on the server. In the browser bundle the bare names are
+ * not inlined by Next, which is precisely why such values have to travel
+ * through the document instead.
  */
 export function runtimeConfigFromEnv(): RuntimeConfig {
-  const env = typeof process === "undefined" ? undefined : process.env;
-
-  /** Runtime name first, legacy build-time name second, caller's default last. */
-  const read = (name: string, fallback = ""): string =>
-    env?.[name] || env?.[`NEXT_PUBLIC_${name}`] || fallback;
-
-  return {
-    apiBaseUrl: read("API_BASE_URL", FALLBACK_API_BASE_URL),
-  };
+  return {};
 }
 
 /**
@@ -83,10 +90,11 @@ export function runtimeConfig(): RuntimeConfig {
   if (typeof window !== "undefined") {
     const injected = window[RUNTIME_CONFIG_KEY];
 
-    // apiBaseUrl is the one field with no meaningful empty value, so it doubles
-    // as the marker for "the server really did inject this".
-    if (injected?.apiBaseUrl) {
-      return { ...runtimeConfigFromEnv(), ...injected, apiBaseUrl: injected.apiBaseUrl };
+    // Presence of the object is the marker now. It used to be `apiBaseUrl`,
+    // the one field with no meaningful empty value — but that field is gone
+    // (see the note on RuntimeConfig).
+    if (injected) {
+      return { ...runtimeConfigFromEnv(), ...injected };
     }
   }
 

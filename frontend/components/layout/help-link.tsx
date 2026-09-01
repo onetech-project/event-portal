@@ -2,8 +2,8 @@
 
 import { FaWhatsapp } from "react-icons/fa6";
 
-import { useCurrentEventSlug } from "@/lib/use-current-event-slug";
-import { useEventBySlug } from "@/lib/queries";
+import { useCurrentEventSlug } from "@/hooks/event/useCurrentEventSlug";
+import { useEventSocialLinks } from "@/hooks/event/useEventSocialLinks";
 import { resolveHelpHref } from "@/lib/social";
 
 /**
@@ -18,7 +18,7 @@ import { resolveHelpHref } from "@/lib/social";
  * whenever the event has no WhatsApp or an unusable one, at the operator's
  * number.
  *
- * NOTE the deliberate absence of a loading branch. `useEventBySlug("")` is
+ * NOTE the deliberate absence of a loading branch. `useEventSocialLinks("")` is
  * `enabled: false` on every non-event page, and a disabled query in TanStack
  * Query v5 sits at `status: "pending"` forever — so a component that rendered a
  * spinner or a disabled link while `isPending` would break the Help link on the
@@ -29,11 +29,11 @@ import { resolveHelpHref } from "@/lib/social";
  */
 export function HelpLink() {
   const slug = useCurrentEventSlug();
-  const { data: event } = useEventBySlug(slug);
+  const { data: links } = useEventSocialLinks(slug);
 
   return (
     <a
-      href={resolveHelpHref(event?.social_links)}
+      href={resolveHelpHref(links)}
       target="_blank"
       rel="noreferrer"
       className="flex items-center gap-2 text-base font-bold tracking-[0.4px] text-white transition-opacity hover:opacity-80"

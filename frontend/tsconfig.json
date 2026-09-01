@@ -20,7 +20,16 @@
     ],
     "paths": {
       "@/*": ["./*"]
-    }
+    },
+    // Named explicitly, not left to the ambient `@types/*` sweep. TypeScript
+    // 5.9 (the version this repo pins, and the one `bun run typecheck` runs)
+    // auto-includes every package under `node_modules/@types`, so `@types/bun`
+    // arrives on its own and `import { ... } from "bun:test"` resolves. The
+    // TypeScript that VS Code ships is 6.x, and it does NOT auto-include it —
+    // the editor then reports TS2307 "Cannot find module 'bun:test'" on every
+    // `*.test.ts` while the CLI typecheck stays green. Listing it here resolves
+    // it under both. `node` comes along via bun-types' own reference.
+    "types": ["bun"]
   },
   "include": [
     "next-env.d.ts",
@@ -28,7 +37,28 @@
     "**/*.tsx",
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts",
-    "**/*.mts"
+    "**/*.mts",
+    // Written by `next build`, not by hand: the framework appends its build
+    // directory's generated types to this list, and the acceptance suite builds
+    // to its own directory (FR-038g-iii). Landed here deliberately so it stops
+    // reappearing as an unexplained working-tree change after every suite run.
+    //
+    // Both entries are INERT: "__test__" in `exclude` below filters them, since
+    // exclude filters include. That is exactly why the suite's build directory
+    // lives under __test__/ rather than at this level — at the root these would
+    // carry the suite's route types into the program `next build` checks
+    // (FR-038b-iii, research R28/R29). Do not "tidy" them away; the next suite
+    // build writes them again.
+    "__test__/.next-e2e/types/**/*.ts",
+    "__test__/.next-e2e/dev/types/**/*.ts"
   ],
-  "exclude": ["node_modules"]
+  // `include` sweeps **/*.ts, so the two Playwright configs must be named as
+  // well as the suite's directory: they sit at this level now (frontend-architecture-refactor
+  // FR-038b-iii) and would otherwise enter the program `next build` checks.
+  "exclude": [
+    "node_modules",
+    "__test__",
+    "playwright.config.ts",
+    "playwright.uat.config.ts"
+  ]
 }

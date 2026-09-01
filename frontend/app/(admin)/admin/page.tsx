@@ -1,5 +1,5 @@
-import { redirect } from 'next/navigation'
+import { redirect } from "next/navigation";
 
 export default function AdminPage() {
-  return redirect('/admin/events')
+  return redirect("/admin/events");
 }

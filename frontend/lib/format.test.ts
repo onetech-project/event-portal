@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   formatCurrency,
   formatDateRange,
@@ -48,26 +48,32 @@ describe("formatDateTime", () => {
 describe("formatDateRange", () => {
   // Midday instants so the local zone cannot flip the calendar day.
   it("collapses a same-month range to one month and year", () => {
-    expect(formatDateRange("2026-09-26T05:00:00Z", "2026-09-27T05:00:00Z")).toMatch(
-      /^26 - 27 Sep(t)? 2026$/,
-    );
+    expect(
+      formatDateRange("2026-09-26T05:00:00Z", "2026-09-27T05:00:00Z"),
+    ).toMatch(/^26 - 27 Sep(t)? 2026$/);
   });
 
   it("shows a single date when start and end fall on the same day", () => {
-    expect(formatDateRange("2026-09-26T05:00:00Z", "2026-09-26T10:00:00Z")).toMatch(
-      /^26 Sept? 2026$/,
-    );
+    expect(
+      formatDateRange("2026-09-26T05:00:00Z", "2026-09-26T10:00:00Z"),
+    ).toMatch(/^26 Sept? 2026$/);
   });
 
   it("spells the month on both sides when the range crosses one", () => {
-    const formatted = formatDateRange("2026-09-28T05:00:00Z", "2026-10-02T05:00:00Z");
+    const formatted = formatDateRange(
+      "2026-09-28T05:00:00Z",
+      "2026-10-02T05:00:00Z",
+    );
 
     expect(formatted).toMatch(/Sep/);
     expect(formatted).toMatch(/Oct/);
   });
 
   it("spells the year on both sides when the range crosses one", () => {
-    const formatted = formatDateRange("2026-12-30T05:00:00Z", "2027-01-02T05:00:00Z");
+    const formatted = formatDateRange(
+      "2026-12-30T05:00:00Z",
+      "2027-01-02T05:00:00Z",
+    );
 
     expect(formatted).toContain("2026");
     expect(formatted).toContain("2027");

@@ -2,6 +2,23 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
+/*
+  The acceptance suite now lives at frontend/__test__ (spec 018 T017). Its specs
+  are tracked files, so automatic source detection would scan roughly 3,500 lines
+  of Playwright selector strings and class assertions, which can mint utilities
+  into the stylesheet that ships to visitors.
+
+  Excluded rather than switching detection off wholesale: `source(none)` would
+  require enumerating every real source directory by hand, and omitting one is a
+  silent styling regression — the worst possible failure in a refactor whose
+  whole promise is that nothing visible changes.
+
+  Its node_modules is already skipped, since detection honours .gitignore.
+*/
+@source not "../__test__";
+@source not "../playwright.config.ts";
+@source not "../playwright.uat.config.ts";
+
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {

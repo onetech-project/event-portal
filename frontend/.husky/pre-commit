@@ -1,0 +1,29 @@
+#!/usr/bin/env sh
+#
+# The frontend commit gate (frontend-architecture-refactor FR-043..FR-050, FR-044a).
+#
+# Two commands, because there are two jobs and only one of them is formatting.
+# `lint-staged` fixes what it can on the files being committed; the unit suite
+# proves the change did not break anything, and with continuous integration
+# removed (FR-052, withdrawn 2026-08-18) this is now the ONLY thing that runs
+# that suite on its own. Dropping the second line would leave 600+ tests with no
+# automatic trigger at all.
+#
+# Invoked through Bun (FR-062, T330). `npx` does not exist in this environment
+# and `bunx` does; more to the point, the project has one package manager now,
+# and a hook reaching for a second one is how two lockfiles happened.
+#
+# It runs the NAMED SCRIPT rather than a bare runner invocation, so the flags
+# live in one place. Two of them are load-bearing and must not be dropped:
+# `--isolate` (module mocks are process-global without it, and the suite's result
+# then depends on file order — research R42) and `--parallel` (131s → 24s, and it
+# implies --isolate anyway).
+#
+# The test line becomes the COVERAGE-INSTRUMENTED invocation at landing 37
+# (FR-044a, FR-056) — one run, not two, because instrumenting does not change
+# which tests execute.
+
+cd frontend || exit 1
+
+bunx lint-staged || exit 1
+bun run test:unit || exit 1

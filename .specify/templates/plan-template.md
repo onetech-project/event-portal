@@ -44,10 +44,10 @@
 
 **End-to-end acceptance (Principle VIII) — always applicable, never omit this row:**
 
-- [ ] Does this feature touch a flow covered by `e2e/` (guest purchase journey, admin
+- [ ] Does this feature touch a flow covered by the acceptance suite (guest purchase journey, admin
       console, or anything the read cache serves)? If yes, name the specs in
-      `e2e/specs/` that must change.
-- [ ] If it introduces a new user-visible flow, which new `e2e/` scenarios cover it? If
+      `frontend/__test__/specs/` that must change.
+- [ ] If it introduces a new user-visible flow, which new acceptance scenarios cover it? If
       none, state the justification here — silence is not an answer.
 - [ ] If it is a bugfix in a covered flow, which scenario reproduces the bug (and has
       been confirmed to fail against the unfixed code)?

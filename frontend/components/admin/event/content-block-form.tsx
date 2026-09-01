@@ -1,0 +1,68 @@
+import { ActivitiesCard } from "@/components/admin/event/activities-card";
+import { GuestStarsCard } from "@/components/admin/event/guest-stars-card";
+import { GuidelinesCard } from "@/components/admin/event/guidelines-card";
+import { SocialLinksCard } from "@/components/admin/event/social-links-card";
+import { TermsEditorCard } from "@/components/admin/event/terms-editor-card";
+
+import type {
+  ActivityBlock,
+  GuestStarBlock,
+  GuidelineBlock,
+} from "@/types/event/content-block";
+import type { EventSocialLink, SocialPlatform } from "@/types/event/event";
+
+export type EventContent = {
+  /** Null while unauthored — a state, not a failure (the API answers 404002). */
+  terms: string | null;
+  activities: ActivityBlock[];
+  guestStars: GuestStarBlock[];
+  guidelines: GuidelineBlock[];
+  /** This event's own channels (spec 024). */
+  socialLinks: EventSocialLink[];
+  /**
+   * The shared platform master, ACTIVE entries only. Filtered where it is
+   * read rather than in the card, so the card cannot forget (FR-005).
+   */
+  socialPlatforms: SocialPlatform[];
+};
+
+/**
+ * The admin CMS content surface for one event (spec 008 US4): the T&C document
+ * and the three content-block collections shown on the guest detail page.
+ *
+ * Every collection arrives as a prop, fetched by the server component that
+ * renders this (frontend-architecture-refactor FR-005a) — there are no reads here any more. What
+ * remains is the editing, and each write is a typed server action.
+ *
+ * Icons come from the fixed documented set; a key outside it earns a 400004 from
+ * the server, so the picker only offers valid ones.
+ */
+export function EventContentManager({
+  eventId,
+  content,
+}: {
+  eventId: string;
+  content: EventContent;
+}) {
+  return (
+    <div className="space-y-6">
+      <TermsEditorCard eventId={eventId} terms={content.terms} />
+      <ActivitiesCard eventId={eventId} blocks={content.activities} />
+      <GuestStarsCard eventId={eventId} blocks={content.guestStars} />
+      <GuidelinesCard eventId={eventId} blocks={content.guidelines} />
+      <SocialLinksCard
+        eventId={eventId}
+        links={content.socialLinks}
+        platforms={content.socialPlatforms}
+      />
+    </div>
+  );
+}
+
+// --- Terms -------------------------------------------------------------------
+
+// --- Activities --------------------------------------------------------------
+
+// --- Guest stars -------------------------------------------------------------
+
+// --- Guidelines --------------------------------------------------------------

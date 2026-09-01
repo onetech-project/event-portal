@@ -14,13 +14,13 @@ Build an MVP web application that allows users to purchase event tickets as gues
 The goal of this MVP is validation, not scalability. High availability, microservices, Kafka, Kubernetes, Redis Cluster, and other enterprise components are intentionally out of scope. However, the backend must be built using a **Modular Monolith** architecture to ensure a seamless transition to microservices in the future.
 
 ### 1.2. Tech Stack
-*   **Frontend:** Next.js (App Router), TypeScript, TailwindCSS, TanStack Query, React Hook Form, Zod
+*   **Frontend:** Next.js (App Router), TypeScript, TailwindCSS, TanStack Query, React Hook Form, Zod. Data access is server-side — the browser does not address the Go API; mutations are server actions; route protection is decided before rendering; route entry points are server-rendered. The layout is a published contract grouped by the same domain names the backend uses, enforced by the linter and a commit-time gate. See Constitution Principle IX.
 *   **Backend:** Golang 1.24+, **Echo v4**, PostgreSQL, **sqlc** (for type-safe SQL queries)
 *   **Infrastructure:** Docker, Docker Compose (PostgreSQL, Redis)
 *   **Cache:** Redis (single node) — read cache for the event list, ticket_type list, order lists, the gender master list, and the social platform master list only, refreshed on every committed write. The social platform master has administrator CRUD, so it refreshes on every committed write; the gender master list has no write path and refreshes on service start instead, which the platform list also keeps as a backstop for changes arriving by migration. Both are admitted **by name** and neither puts master data as a category in scope — fee and order-status lists stay out, and the per-event social links stay out because they are read on the uncached event detail path. See Constitution Principle VII.
 *   **Payment:** Payment Gateway Abstraction (concrete: Manjo gateway over plain HTTP REST, wire shapes from the shared `cdtc` contract module — no vendor SDK)
 *   **Email & PDF:** SMTP (`go-mail/mail` or `net/smtp`), PDF Generator (`maroto` or `gofpdf`), QR Generator (`go-qrcode`).
-*   **Testing:** Go unit + database-backed tests, frontend Vitest, and a Playwright end-to-end acceptance suite in `e2e/` that drives a real browser through the whole purchase journey. The e2e suite is the acceptance gate for the §1.4 requirements below — see Constitution Principle VIII.
+*   **Testing:** Go unit + database-backed tests, a frontend unit and component suite (colocated beside the files it targets), and a Playwright end-to-end acceptance suite that drives a real browser through the whole purchase journey. That suite is the acceptance gate for the §1.4 requirements below — see Constitution Principle VIII. It lives at `frontend/__test__/`, relocated from the repository root by frontend-architecture-refactor; Principle VIII binds it by role rather than by path, so the move changed where it sits and nothing about what it demands.
 
 ### 1.3. User Roles
 *   **Guest:** Browse events, purchase tickets, checkout without login, pay, receive tickets by email.

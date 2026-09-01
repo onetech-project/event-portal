@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 
 import { API_CODES, ApiError } from "@/lib/api-client";
-import { useEventTerms } from "@/lib/queries";
+import { useEventTerms } from "@/hooks/event/useEventTerms";
 
 /**
  * The event's Terms & Conditions, plus the end-of-document signal (spec 022).
@@ -166,7 +166,9 @@ export function TermsViewer({
         <p className="text-base leading-6 text-terms-heading">
           Terms &amp; Conditions for:
         </p>
-        <p className="text-base leading-6 font-bold text-terms-heading">{eventName}</p>
+        <p className="text-base leading-6 font-bold text-terms-heading">
+          {eventName}
+        </p>
       </div>
 
       <hr className="border-t" />
@@ -211,76 +213,4 @@ export function TermsViewer({
       <hr className="border-t" />
     </div>
   );
-}
-
-/**
- * Holds whether the guest has agreed, and resets on close.
- *
- * Split out so both surfaces reset identically. The reset matters: agreement is
- * deliberately not remembered across openings, so a guest is never carried
- * onward on an acceptance they abandoned.
- *
- * Two ways in, and they are not equal. `setAgreed` is the guest's own — they may
- * tick or untick at any moment, having read nothing (FR-045). `onReachedEnd` is
- * the automatic tick, fired by TermsViewer when the reader reaches the bottom.
- *
- * The automatic one can only ever fire ONCE per opening, because TermsViewer
- * latches it in a ref and re-arms only on close. That latch is FR-045a and it is
- * load-bearing: it is the whole reason scrolling cannot re-tick a box the guest
- * deliberately cleared. Nothing here may "re-sync" this state with the scroll
- * position — an automatic action must not overwrite a deliberate one, least of
- * all one about consent.
- */
-export function useTermsAgreement(open: boolean) {
-  // `agreed` and `touched` are ONE piece of state, not two (2026-08-26).
-  //
-  // They always change together, and `touched` exists only to qualify `agreed`:
-  // it records whether the current value was the guest's own doing. Keeping it
-  // in a ref meant writing that ref DURING RENDER to stay in step with the reset
-  // below — which is what React's `react-hooks/refs` rule objects to, and it is
-  // right to. A ref write is not part of the render output, so a render that
-  // React discards or replays leaves the two halves disagreeing about the same
-  // opening: `agreed` rolled back, `touched` not. Holding them in one object
-  // makes that desynchronisation unrepresentable rather than merely unlikely.
-  const [state, setState] = useState({ agreed: false, touched: false });
-
-  // Reset DURING RENDER, not in an effect. This is React's documented
-  // "adjusting state when a prop changes" pattern: an effect would reset one
-  // render too late, briefly showing a reopened dialog as already-agreed, and it
-  // would cascade an extra render to do it.
-  const [wasOpen, setWasOpen] = useState(open);
-  if (wasOpen !== open) {
-    setWasOpen(open);
-    if (!open) setState({ agreed: false, touched: false });
-  }
-
-  // The guest's own control. Ticking OR unticking marks this opening touched,
-  // which spends the automatic tick for the rest of it (FR-045a).
-  const setAgreed = useCallback((next: boolean) => {
-    setState({ agreed: next, touched: true });
-  }, []);
-
-  // The automatic tick, and the second half of FR-045a.
-  //
-  // TermsViewer already latches this to fire once per opening, so in practice it
-  // arrives at most once. The `touched` guard here is deliberately redundant: it
-  // makes the rule a property of the STATE rather than of one caller's ref
-  // discipline, so a future refactor of the viewer — an added ResizeObserver
-  // pass, a re-sync on scroll, an observer that fires twice — cannot re-tick a
-  // box the guest deliberately cleared. An automatic action must never overwrite
-  // a deliberate one, least of all one about consent.
-  //
-  // Read `touched` through the UPDATER rather than from the enclosing render.
-  // Two things depend on that. The dependency array stays empty, so this
-  // callback's identity is stable — TermsViewer's `fire` depends on it and the
-  // observer effect depends on `fire`, so a changing identity would tear down
-  // and rebuild the IntersectionObserver every time the guest touched the box.
-  // And the guard always reads the CURRENT value rather than one captured when
-  // the closure was made. Returning `s` unchanged when touched also lets React
-  // bail out of the re-render entirely.
-  const onReachedEnd = useCallback(() => {
-    setState((s) => (s.touched ? s : { ...s, agreed: true }));
-  }, []);
-
-  return { agreed: state.agreed, setAgreed, onReachedEnd };
 }
