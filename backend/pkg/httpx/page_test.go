@@ -226,3 +226,52 @@ func TestNormalizeLeavesAValidRequestAlone(t *testing.T) {
 	assert.Equal(t, 3, p.Page)
 	assert.Equal(t, 50, p.Size)
 }
+
+// EmptyPage is the answer when a filter cannot match anything at all — an event
+// with no ticket types, say — and no query is worth running. It has to be
+// indistinguishable from what a query returning nothing would have produced, or
+// the client learns which branch the server took.
+func TestEmptyPageMatchesAPageBuiltFromNoRows(t *testing.T) {
+	req := httpx.NewPageRequest(3, 25)
+
+	empty := httpx.EmptyPage[string](req)
+
+	assert.Equal(t, httpx.NewPage([]string{}, req.ClampTo(0), 0), empty)
+	assert.NotNil(t, empty.Items, "an empty list, never a null the client has to guard")
+	assert.Empty(t, empty.Items)
+	assert.Equal(t, int64(0), empty.Total)
+	assert.Equal(t, 0, empty.TotalPages, `"page 1 of 0" is not a thing an operator is shown`)
+	assert.Equal(t, 1, empty.Page, "the out-of-range page is clamped back to the first")
+	assert.Equal(t, 25, empty.PageSize, "the requested size survives — it is what was asked")
+}
+
+// It serialises as the same object shape every other page does, so a client
+// rendering a table needs no special case for "nothing matched".
+func TestEmptyPageSerialisesLikeAnyOtherPage(t *testing.T) {
+	body, err := json.Marshal(httpx.EmptyPage[string](httpx.NewPageRequest(1, 20)))
+	require.NoError(t, err)
+
+	var decoded map[string]any
+	require.NoError(t, json.Unmarshal(body, &decoded))
+
+	assert.Equal(t, []any{}, decoded["items"])
+	assert.Equal(t, float64(0), decoded["total"])
+	assert.Equal(t, float64(0), decoded["total_pages"])
+	assert.Equal(t, float64(1), decoded["page"])
+	assert.Equal(t, float64(20), decoded["page_size"])
+}
+
+// EmptyPage does not normalise: it clamps, and clamping preserves the size it
+// was handed. Callers normalise first — AdminService.Fees does exactly that
+// before the zero-total early return — so the boundary is worth pinning, since a
+// raw zero request would otherwise produce a page reporting a size of nothing.
+func TestEmptyPageClampsButDoesNotNormalise(t *testing.T) {
+	raw := httpx.EmptyPage[int](httpx.PageRequest{})
+	assert.Equal(t, 1, raw.Page, "clamping always lands on the first page")
+	assert.Equal(t, 0, raw.PageSize, "the size is carried through untouched")
+
+	normalised := httpx.EmptyPage[int](httpx.PageRequest{}.Normalize())
+	assert.Equal(t, 1, normalised.Page)
+	assert.Equal(t, httpx.DefaultPageSize, normalised.PageSize)
+	assert.Empty(t, normalised.Items)
+}

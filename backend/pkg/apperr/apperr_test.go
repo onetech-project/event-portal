@@ -170,3 +170,26 @@ func TestWithDataRidesTheEnvelope(t *testing.T) {
 	assert.Equal(t, 409004, body.Code)
 	assert.Equal(t, payload, body.Data)
 }
+
+// BadGateway is the upstream-fault constructor: this system is fine, the
+// provider it depends on is not. It exists so a gateway failure never renders as
+// a 500, which would point an operator at the wrong system.
+func TestBadGatewayReportsAnUpstreamFault(t *testing.T) {
+	err := apperr.BadGateway(apperr.CodePaymentInitiationFailed,
+		"The payment provider could not be reached.")
+
+	assert.Equal(t, http.StatusBadGateway, err.HTTPStatus)
+	assert.Equal(t, apperr.CodePaymentInitiationFailed, err.Code)
+	assert.Equal(t, 502001, err.Response().Code,
+		"the registry gives the provider fault its own sub-code")
+	assert.Equal(t, "The payment provider could not be reached.", err.Response().Message)
+	assert.Nil(t, err.Response().Data)
+}
+
+// An unregistered code on a 502 still renders inside the scheme rather than
+// inventing a sub-code, which is what the default arm of Numeric is for.
+func TestBadGatewayWithAnUnregisteredCodeFallsBackToTheStatusBand(t *testing.T) {
+	err := apperr.BadGateway("SOMETHING_UPSTREAM", "m")
+
+	assert.Equal(t, 502000, err.Response().Code)
+}

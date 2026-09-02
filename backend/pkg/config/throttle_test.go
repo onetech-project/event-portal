@@ -294,3 +294,62 @@ func TestRegistrationBurstAdmitsAWholeGroup(t *testing.T) {
 	assert.InDelta(t, 0.2, cfg.Throttle.Register.Rate, 0.0001,
 		"the sustained ceiling stays at 12/min — only the burst was raised")
 }
+
+// FR-009 again, for the cooldown. The resend cooldown is rate-shaped
+// underneath but configured as the wait itself, and it carries its own Active —
+// so the master-switch precedence has to be proved on this type too, not
+// inferred from the rate policies sharing the rule.
+func TestCooldownSwitchPrecedence(t *testing.T) {
+	cases := []struct {
+		name         string
+		master, self bool
+		expect       bool
+	}{
+		{"both on", true, true, true},
+		{"master off wins over surface on", false, true, false},
+		{"surface off with master on", true, false, false},
+		{"both off", false, false, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := config.CooldownPolicy{Enabled: c.self, Window: time.Minute, Burst: 1}
+			assert.Equal(t, c.expect, p.Active(c.master))
+		})
+	}
+}
+
+// And for the stream cap, which is a ceiling on concurrent connections rather
+// than a rate — a separate type precisely so it can never be handed an
+// allowance, and therefore a separate Active to hold to the same precedence.
+func TestStreamSwitchPrecedence(t *testing.T) {
+	assert.True(t, config.StreamPolicy{Enabled: true, MaxConns: 4}.Active(true))
+	assert.False(t, config.StreamPolicy{Enabled: true, MaxConns: 4}.Active(false),
+		"the master switch disables the stream cap like everything else")
+	assert.False(t, config.StreamPolicy{Enabled: false, MaxConns: 4}.Active(true))
+}
+
+// The window is what an operator configures and what a refusal reports; the rate
+// is derived from it. A zero or negative window has no rate to derive, and
+// reporting 0 rather than dividing is what keeps a misconfiguration from
+// becoming an infinity.
+func TestCooldownRateIsDerivedFromTheWindow(t *testing.T) {
+	assert.InDelta(t, 1.0/60.0, config.CooldownPolicy{Window: time.Minute, Burst: 1}.Rate(), 1e-9,
+		"Window=60s, Burst=1 reproduces the previous constant exactly")
+	assert.InDelta(t, 0.1, config.CooldownPolicy{Window: 10 * time.Second}.Rate(), 1e-9)
+	assert.Equal(t, 0.0, config.CooldownPolicy{Window: 0}.Rate())
+	assert.Equal(t, 0.0, config.CooldownPolicy{Window: -time.Second}.Rate())
+}
+
+// RefillWindow is how long an emptied bucket takes to refill completely, and it
+// is the quantity the shared idle retention must exceed — evicting a key before
+// it refills silently forgives a caller who is still meant to be waiting. A
+// policy with no rate refills in no time, and answering 0 keeps that comparison
+// from dividing by zero.
+func TestRefillWindowIsBurstOverRate(t *testing.T) {
+	assert.Equal(t, 10*time.Second,
+		config.ThrottlePolicy{Rate: 1, Burst: 10}.RefillWindow())
+	assert.Equal(t, 4*time.Second,
+		config.ThrottlePolicy{Rate: 0.5, Burst: 2}.RefillWindow())
+	assert.Equal(t, time.Duration(0), config.ThrottlePolicy{Rate: 0, Burst: 10}.RefillWindow())
+	assert.Equal(t, time.Duration(0), config.ThrottlePolicy{Rate: -1, Burst: 10}.RefillWindow())
+}
