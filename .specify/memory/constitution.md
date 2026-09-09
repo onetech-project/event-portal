@@ -1,5 +1,402 @@
 <!--
 Sync Impact Report
+Version change: 8.0.0 -> 8.1.0 (MINOR - materially expanded guidance inside an existing
+principle. Nothing the previous version required is withdrawn; what is added is a rule about
+WHO EXECUTES the gate, not about whether it applies.)
+
+Trigger: 2026-09-08. A direction that an implementing agent run only the acceptance specs of
+the feature it is working on, and that the full-suite run is the maintainer's own.
+
+Modified sections:
+- Principle VIII - a new "Who runs what" bullet, placed directly after "Green before merge"
+  because it is the qualification that bullet now needs. An agent runs the specs covering the
+  feature it changed and says which; the full suite, both cache modes and both throttling
+  modes included, is run by the maintainer.
+- Governance - the pre-merge paragraph names who is expected to have run the full suite, so
+  "green before merge" cannot be read as satisfied by a scoped run.
+
+Removed sections: none.
+
+Cost recorded rather than elided. The full run stops happening automatically at the moment a
+change is made, and the failure this suite exists to catch is precisely the cross-spec one:
+a change to one feature breaking another feature's flow. That class now surfaces later and
+further from its cause, and it surfaces to a person rather than to the agent holding the
+context that would explain it. What is bought back is wall-clock — a full run is minutes per
+iteration, most of it re-proving flows the change did not touch — and the gate itself is
+unchanged, which is the only reason this is a MINOR and not a weakening.
+
+Two failure modes this amendment creates, named so they are not discovered:
+1. An agent reporting "acceptance suite passed" on the strength of one spec file. The bullet
+   forbids it explicitly; a scoped pass is evidence about that feature and nothing else.
+2. A scoped run that never exercises the cache-off and throttling-off modes, which are
+   whole-suite properties. Principles VII and IX are verified by the maintainer's run now,
+   and by nothing an agent does.
+
+Companion updates in this change:
+- AGENTS.md (repository root) - the acceptance-suite section, which instructed the opposite.
+  An amendment contradicted by the file agents actually read is inert.
+- ARCHITECTURE.md, PRD.md and SCHEMA.md are NOT updated: this amendment changes who runs a
+  test suite and touches no architectural rule, product requirement or database object. The
+  sync obligation is to keep those three consistent, and they already are.
+-->
+
+<!--
+Sync Impact Report
+Version change: 7.0.0 -> 8.0.0 (MAJOR - an existing NON-NEGOTIABLE principle's rule is
+redefined in a backward-incompatible direction for the second time. Principle XI's "the
+transaction amount ... MUST NOT be returned by any API, displayed on any surface" gains a
+single named exception. Behaviour the previous version forbade outright is now permitted.)
+
+Trigger: 2026-09-04. A direction that the tenant Overview list an event Admin opens should
+show each sale's own amount beside the points it awarded, so an amount can be checked against
+the receipt attached to it.
+
+Modified sections:
+- Principle XI - the transaction-amount bullet. Exactly ONE read path may now return and
+  display the figure: an Admin's view of one tenant's own sales, one row per sale. Aggregates
+  over amounts, other tenants' amounts, and non-Admin actors remain forbidden ON that surface
+  as well as everywhere else. Copying to the ledger and writing to any log, metric or trace
+  are restated as ABSOLUTE, and are now the only parts of the original rule never weakened.
+
+Removed sections: none.
+
+Cost recorded rather than elided, and it compounds. v7.0.0 moved "an organiser cannot see
+merchant revenue" from a property of the schema (no column) to a property of the API surface
+(no reader). v8.0.0 moves it again, to a property of one endpoint's shape: there IS a reader
+now, and what stops revenue being visible is that this reader returns per-sale rows and never
+a sum. Each step is defensible and each was asked for; the guarantee is three steps weaker
+than it was and rests on more decisions each time. THIS IS THE SECOND WEAKENING OF THIS BULLET
+IN THREE DAYS. A third proposal should be read as a pattern and answered on that basis, not
+merely on its own merits.
+
+Verification that must move with this amendment: the acceptance suite asserted no amount
+escaped the tenant overview response by matching the WHOLE response against /amount|revenue|
+spent/i, deliberately broad so a new field could not slip past a named-field check. That
+assertion MUST be narrowed to the responses that still may not carry it, and MUST keep failing
+for those.
+
+Companion updates in this change (AGENTS.md requires all three):
+- SCHEMA.md - the tenant_transactions amount comment and the file-header rule, which both say
+  the figure is never returned.
+- ARCHITECTURE.md - the note recording where the amount lives and what keeps it off the wire.
+- PRD.md - the tenant point-capture scope note.
+
+Version change: 6.13.0 -> 7.0.0 (MAJOR - an existing NON-NEGOTIABLE principle's rule is
+redefined in a backward-incompatible direction. Principle XI's "the transaction amount MUST
+NOT be persisted" is replaced by a narrower rule permitting storage on the originating row.
+Behaviour that the previous version forbade outright is now required.)
+
+Trigger: 2026-09-02. A direction to keep the transaction amount in the database while
+continuing not to show it.
+
+Modified sections:
+- Principle XI - the transaction-amount bullet. Storage is now permitted on the row recording
+  the interaction; copying to the ledger, returning from an API, displaying on a surface, and
+  writing to any log, metric or trace all remain forbidden. The logging prohibition is
+  unchanged and is stated as the half that was not weakened.
+
+Removed sections: none.
+
+Cost recorded rather than elided: "the organiser cannot see merchant revenue" was enforced by
+the absence of a column and is now enforced by the absence of a reader. Any change widening a
+transaction or ledger DTO must re-check it.
+
+Companion updates in this change (AGENTS.md requires all three):
+- SCHEMA.md - section 26 rewritten; tenant_transactions gains `amount NUMERIC(20,2) NOT NULL
+  CHECK (amount >= 0)`; the file-header rule restated; section 27 says why the ledger still
+  has none.
+- ARCHITECTURE.md - the points subsystem note records where the amount lives and what now
+  keeps it off the wire.
+- PRD.md - the tenant point-capture scope note restated.
+
+Version change: 6.12.0 -> 6.13.0 (MINOR - materially expanded guidance. One existing
+principle gains a bullet that assigns tier ownership for a category of module that had none
+stated. No principle is added, withdrawn or redefined.)
+
+Trigger: 2026-09-01. A direction that server components should not carry unit tests, and the
+measurement taken while carrying it out, which produced a governance rule worth more than the
+exemption itself.
+
+Modified sections:
+- Principle VIII - a new bullet, **Server components belong to this tier; client components
+  do not**. It states which side of the frontend boundary each testing tier owns, names the
+  `"use client"` directive as the discriminator, and excludes route handlers explicitly. It
+  is scoped to the ROUTE TREE (`app/`): a first draft of this bullet said "in the frontend"
+  with no scope, which would have exempted shared server components under `components/` that
+  the lint rule still requires tests for - a document contradicting the tool that enforces
+  it. Scope corrected the same day, before anything relied on the wider reading.
+- Principle VIII - the same bullet adds an **honesty requirement on coverage figures** when
+  any test is withdrawn.
+
+WHY THIS IS NOT THE "RELOCATING COVERAGE UP" THAT THE SAME PRINCIPLE ALREADY FORBIDS.
+Principle VIII already says coverage belonging to a lower tier MUST NOT be moved into the
+acceptance suite to avoid rewriting it. That clause is about work avoidance, and it still
+binds. This bullet is a different claim: a unit test of a server component cannot express the
+coverage in the first place. Such a component renders on the server, reads through the single
+server-side module Principle X admits, and returns markup. A unit test of one either mocks
+that data layer - and then asserts that the mock returns what the mock was told to return - or
+renders a tree whose every interesting behaviour lives in the client components below it.
+There is no coverage being relocated because there was none to relocate; the acceptance suite
+is not a cheaper home for this work, it is the only tier where the work exists.
+
+WHY THE COVERAGE-HONESTY CLAUSE IS HERE AND NOT LEFT TO TOOLING. Carrying out this exemption
+deleted seven server-component page tests, 67 assertions. Measured LINE coverage went UP,
+93.39% -> 94.21%, because a module with no test at all leaves the coverage report entirely
+rather than counting as zero. Measured FUNCTION coverage went DOWN, 86.83% -> 84.85%, because
+those tests reached past their own subjects into modules that remain in the report. The line
+figure improving is an artefact that would, unchecked, let any future exemption present
+deleted tests as progress and ratchet a floor upward on the strength of it. A rule that only
+this document can impose is that the figures be reported both ways and the floor not be
+raised on the back of a withdrawal.
+
+Propagation:
+- PRD.md - updated. Its testing paragraph described the frontend unit suite as "colocated
+  beside the files it targets", which this amendment makes true of client components only.
+- ARCHITECTURE.md - deliberately untouched, and this was checked rather than assumed: it
+  states no testing tiers at all. The tiers live in PRD.md and in this document.
+- SCHEMA.md - deliberately untouched. It is the database record and this amendment defines no
+  table, per the standing rule that SCHEMA.md moves with the migration that realises one.
+
+Follow-up TODOs: none.
+-->
+
+<!--
+Sync Impact Report
+Version change: 6.10.0 -> 6.11.0 (MINOR - a new principle is added, one domain is renamed, one
+cacheable surface is added, and one Technology Stack prohibition is bounded rather than removed.
+Nothing is withdrawn; nothing compliant under 6.10.0 becomes non-compliant. The public-read
+relaxation is the largest single change and it arrives with four MUSTs constraining it, which is
+the same shape as 6.8.0 and 6.9.0.)
+
+Trigger: specification 027, 2026-08-31 session, immediately before implementation. Four
+decisions were taken that the constitution as written forbade: sessions replacing the JWT epoch
+scheme (with Redis caching them), event banner and logo moving into object storage, the `auth`
+domain absorbing `identity`, and a public-read prefix for brand assets.
+
+Modified sections:
+- Principle I, domain list - `identity` is RENAMED to `auth`, and the entry records the decision
+  that it stays ONE domain rather than splitting authentication out. The reason is mechanical:
+  the per-request resolve query touches users, roles, permissions, assignments, sessions AND the
+  operator organisations, so splitting any of them off would put a cross-domain read on the
+  hottest path in the product, which Principle II forbids joining across. Two round trips per
+  protected request was judged a worse price than a domain whose name is broader than it reads.
+- Principle VI, Redis sentence - admits sessions as a Principle VII CACHE, never a store.
+- Principle VII, forbidden-uses bullet - "sessions" leaves the flat prohibition and becomes
+  "forbidden as a STORE, admitted only as a CACHE", with the two reasons stated inline: a
+  session existing only in Redis is a datum this bullet forbids, and a flush that logged
+  everyone out is a cost this bullet says a flush may not have.
+- Principle VII, cacheable-surfaces bullet - the session record is added, and it is the FIRST
+  single-record read this principle has ever admitted. That exception is stated plainly rather
+  than smuggled in, since the same bullet bars single-record detail reads by name. Three MUSTs
+  bound it: PostgreSQL authoritative, every revocation deleting the cached entry with the row,
+  and nothing but existence and expiry cached - roles and permissions read fresh, every time.
+- Technology Stack Requirements, object storage - widens from ONE purpose to TWO: evidence, and
+  event brand assets. The brand-asset prefix is the only public-read content admitted, bounded
+  by four MUSTs (read-only, prefix-scoped, LISTING DISABLED, unguessable keys, pinned content
+  type). `events.banner_url` survives as a fallback rather than as the only path. The guest rule
+  moves from "no guest-facing path may depend on it" to the precise version: a guest page MAY
+  reference a brand asset but MUST NOT FAIL without it.
+
+Added sections:
+- Principle XIII, The Session Is the Authority (NON-NEGOTIABLE).
+
+Removed sections: none.
+
+THE LISTING RULE IS THE LOAD-BEARING ONE, and it is why the public-read grant is safe. A
+public-read policy that is bucket-wide, or that grants list, would expose every payment proof in
+the store. FR-086 restricts proofs to staff of the owning event; a listable bucket would make
+that restriction decorative. Prefix-scoped, read-only, no-list is the whole of the safety
+argument, and it is stated as four MUSTs rather than as guidance.
+
+WHY PRINCIPLE XIII EXISTS. Putting sessions in PostgreSQL bought one thing: revocation taking
+effect on the next request with no window. Each of XIII's rules is a way that could be quietly
+lost - a cache outliving its row, a token trusted on its signature alone, a second revocation
+mechanism one code path forgets, or an error handler that admits a request because the database
+blinked. The principle also states that authorization fails CLOSED, precisely because Principle
+VII's fail-OPEN rule sits a few paragraphs away and applies to the cache rather than to this. A
+codebase holding two opposite defaults must say which is which where a reader will look.
+
+Governance propagation: PRD.md and ARCHITECTURE.md both carry the domain vocabulary and move in
+this change. SCHEMA.md is untouched: this amendment defines no table, and the repository rule is
+that SCHEMA.md moves with the migration that realises one.
+-->
+
+<!--
+Sync Impact Report
+Version change: 6.9.0 -> 6.10.0 (MINOR - a new principle is added and two existing ones are
+widened. Principle VI's carve-out grows, Principle XI's closed set goes from three sources to
+four, and new Principle XII bounds what was admitted. Nothing is withdrawn and nothing compliant
+under 6.9.0 becomes non-compliant: every rule that bound the staff-driven sources still binds
+them unchanged. Same MINOR branch as 6.8.0, which likewise relaxed a scope list while adding a
+principle to constrain exactly what it admitted.)
+
+Trigger: a proposed visitor-facing leaderboard, 2026-08-31 session. Visitors sign in by email,
+set a public display name, and earn points by uploading Instagram screenshots. Three rules
+blocked it: Principle VI barred "a visitor-facing account of any kind", Principle XI fixed the
+point sources at three, and Principle XI required every ledger entry to name the STAFF USER who
+created it - which a visitor-initiated entry can never satisfy.
+
+Modified sections:
+- Principle VI - admits a visitor-facing surface (public ranking, visitor-set display name,
+  self-service earning) as an ASSERTED IDENTITY, explicitly not as an account. The still-barred
+  list keeps spendable/redeemable points and monetary value, and gains a new entry: a visitor
+  identity trusted for anything beyond the points subsystem.
+- Principle XI, source set - three becomes FOUR, the fourth being a visitor's own self-service
+  submission. It is the only source a non-staff party can trigger, and Principle XII bounds it.
+- Principle XI, attribution - was "every entry names the staff user who created it", which had no
+  answer for a visitor-initiated entry. Now: every entry names its AUTHOR and none is
+  unattributed; a self-service entry names the visitor identity and MUST be distinguishable by
+  source. The new sentence "an entry that attributes a visitor's action to a member of staff is
+  worse than none" exists because the obvious shortcut - reuse a system staff user - would have
+  put a falsehood in the audit trail.
+- Technology Stack Requirements, object storage - the admitted purpose widens from
+  operator-uploaded evidence to evidence uploaded by an operator OR by a visitor under XII. The
+  narrowness is otherwise unchanged: still one node, still server-minted single-object
+  credentials, still no public bucket and no CDN.
+
+Added sections:
+- Principle XII, The Visitor Identity Is an Assertion, Not an Account (NON-NEGOTIABLE).
+
+Removed sections: none.
+
+WHY XII IS WRITTEN THE WAY IT IS. The visitor identity has no proof of possession: anyone who
+knows an attendee's email can act as them. That was weighed and accepted for the friction it
+removes, with two cheap remedies identified and declined (the ticket code as a shared secret, a
+one-time code to the address). The principle therefore does three things a weaker version would
+not. It FORBIDS calling this authentication, a login or an account anywhere in the codebase or
+its documents - the same honesty Principle IX demands about throttles. It RECORDS the exposure
+concretely (rename another visitor on the public board; exhaust their submission allowance) so
+it is never rediscovered as a surprise. And it NAMES THE TRIGGER that voids it: points carry no
+value today, and if a point ever acquires value this principle must be reopened before that
+change ships. Waiving proof of possession does not waive credential hygiene - Principle X's
+script-unreadable cookie, same-site policy and origin verification all still apply.
+
+One consequence worth stating because it sits at the intersection of two decisions rather than
+inside either: submissions are unverified AND the identity is weak, so the per-visitor submission
+cap is the ONLY control on the fourth source. XII therefore requires it to be enforced on the
+server, atomically, by the database. A cap that can be raced is not a cap.
+
+Governance propagation: PRD.md owns product scope and moves in this change. ARCHITECTURE.md's
+domain vocabulary is unchanged (the visitor surface lives in the already-admitted `points` and
+`identity` domains). SCHEMA.md is untouched: this amendment defines no table, and the repository
+rule is that SCHEMA.md moves with the migration that realises one.
+-->
+
+<!--
+Sync Impact Report
+Version change: 6.8.0 -> 6.9.0 (MINOR - one surface is added to Principle VII's enumerated
+cacheable list and one update mechanism is admitted for it alone. Nothing is withdrawn,
+nothing compliant under 6.8.0 becomes non-compliant, and the authority question is settled
+the same way it was before: the ledger is the record. Same MINOR branch as the 6.6.0 ->
+6.7.0 amendment that added `master_social_media` to the same enumeration.)
+
+Trigger: specification 027, 2026-08-31 session, immediately after 6.8.0. That amendment
+wrote "Sorted-set scoring, were it ever wanted as an accelerator, needs its own amendment."
+This is that amendment, and it arrives one clarification later because the leaderboard's
+read cost was described more precisely: per-email totals updated on every interaction.
+
+Modified sections:
+- Principle VII, cacheable-surfaces bullet - the per-email point totals of Principle XI and
+  the ranking over them are added to the closed enumeration BY NAME. The rationale is
+  recorded as DIFFERENT from every other entry, which is the point: the others are lists the
+  database re-reads cheaply, while a ranking is an aggregate over an append-only ledger whose
+  cost grows for the life of the event.
+- Principle VII, NEW bullet "Incremental update is admitted for the point-total surface, and
+  for no other" - placed before the invalidation bullet it qualifies. Four MUSTs bound it:
+  the adjustment runs after commit and outside the transaction; every total stays rebuildable
+  from the ledger on demand and at start; a reconciliation MUST exist that recomputes and
+  reports drift; and where the two disagree the ledger wins.
+- Principle VI - the "needs its own amendment" sentence is discharged. The accelerator is
+  granted as a Principle VII cache, NOT as a second store, so Redis remains the one admitted
+  use rather than becoming two.
+- Principle XI, "Rankings derive from the ledger" - points at the new admission and states
+  that it changes nothing about authority.
+- Principle XI, NEW bullet "Awarding points MUST NOT depend on the cache" - a cache outage
+  degrades the ranking read and nothing else; the three write paths still commit.
+
+Added sections: none (two bullets added within existing principles).
+
+Removed sections: none.
+
+WHY THIS IS A CACHE AND NOT A SECOND SOURCE OF TRUTH, stated plainly because the
+distinction is the whole amendment: a running counter updated in place LOOKS like storage,
+and the failure mode of treating it as such - a flush that loses balances - is exactly what
+Principle VII exists to prevent. The four constraints above are what keep it a cache. If a
+future change makes a total unrebuildable, or removes the reconciliation, this admission is
+void and the surface leaves the list.
+
+Governance propagation: PRD.md carries the Redis scope sentence and moves in this change.
+ARCHITECTURE.md and SCHEMA.md were checked and carry no affected text - the cache is not a
+schema object and the domain vocabulary is unchanged since 6.8.0.
+-->
+
+<!--
+Sync Impact Report
+Version change: 6.7.0 -> 6.8.0 (MINOR - a new principle is added and existing principles
+receive materially expanded guidance. Three entries leave Principle VI's out-of-scope list
+and one Technology Stack prohibition is relaxed, but nothing compliant under 6.7.0 becomes
+non-compliant and no principle is withdrawn or redefined. A relaxation that arrives with a
+new principle constraining exactly what it admits is the MINOR branch of the versioning
+policy, not the MAJOR one, which is reserved for abandoning a principle outright.)
+
+Trigger: specification 027 (Event-Scoped RBAC, Tenant & Booth Point Capture), 2026-08-31
+session. That specification could not be planned under 6.7.0: four separate rules forbade
+it outright. Rather than granting four exemptions, this amendment admits the feature and
+adds Principle XI to bind it more tightly than the blanket bans did.
+
+Modified sections:
+- Principle I, domain list - gains `identity` and `points`. The list stays CLOSED; the
+  placement of the Tenant and Booth organisations is explicitly left to architecture, since
+  Principle II governs the boundary whichever domain owns them.
+- Principle VI - `loyalty points`, `leaderboards` and `multi-organizer` leave the
+  out-of-scope list as a BOUNDED carve-out. What stays barred is now enumerated: spendable,
+  redeemable, transferable or expiring points; monetary value attaching to a point; a
+  visitor-facing account; and a second organiser tenancy. The Redis restriction is
+  unchanged and explicitly does NOT stretch to the leaderboard, whose ranking Principle XI
+  requires to derive from PostgreSQL.
+- Principle X, browser boundary - admits ONE further destination for browser traffic: a
+  direct object transfer under a server-minted, time-limited, single-purpose credential
+  scoped to one key, type and size. The ticketing API's boundary is unchanged.
+- Principle X, "Mutations are server actions" - states why the transfer is not a hole: the
+  browser writes bytes to a location the server chose, changing no application state, and
+  the row that gives them meaning is still written by a server action. An unreferenced
+  object must be unreachable and swept.
+- Technology Stack Requirements, Infrastructure - the object store joins the compose stack
+  as a single node under the soft-dependency rule, with the honest difference recorded: it
+  degrades a staff feature, not merely latency. No guest path may depend on it.
+- Technology Stack Requirements, "No object storage" -> "Object storage, admitted
+  narrowly". Everything the old bullet protected is restated and NOT relaxed: on-demand QR
+  generation, empty `tickets.qr_code_url`, `events.banner_url` as a plain string with no
+  upload endpoint.
+
+Added sections:
+- Principle XI, Points as an Append-Only Ledger (NON-NEGOTIABLE). The ledger is the record
+  and a balance is its sum; entries are never edited; exactly three sources may move points;
+  the purchase journey may move none; every entry names its author; rankings derive from the
+  ledger; the transaction amount is never persisted anywhere; Principle IV's and VII's bans
+  on network and cache calls inside a write transaction extend to it; and concurrency is
+  enforced by the database rather than by application read-then-write.
+
+Removed sections: none.
+
+Checked and deliberately UNCHANGED:
+- Principle VII (cache) needs no amendment. The leaderboard adds no cacheable surface and no
+  second Redis use. The new `events` brand-colour column is a new WRITE PATH to a surface
+  already on the enumerated list, so the existing invalidation duty already covers it.
+- Principle VIII (acceptance coverage) needs no amendment: specification 027 accepts the
+  obligation in full rather than seeking relief from it.
+- Principle IX (throttling) needs no amendment: the new staff sign-in surfaces are ordinary
+  throttled surfaces under the rules as written.
+
+Governance propagation: PRD.md owns product scope and ARCHITECTURE.md owns architectural
+rules; both carry the superseded prohibitions and move in this change. SCHEMA.md is
+deliberately NOT touched here - this amendment defines no table, and the repository rule is
+that SCHEMA.md changes in the same commit as the migration that realises them, which lands
+with the implementation.
+-->
+
+<!--
+Sync Impact Report
 Version change: 6.6.0 -> 6.7.0 (MINOR - a named tool becomes a named ROLE. Nothing is
 removed and nothing is reversed: the tier that was required is still required, the
 colocation rule still binds, and no principle is withdrawn. This is the same MINOR branch
@@ -967,9 +1364,19 @@ rule below before this amendment was written.
 ### I. Modular Monolith (NON-NEGOTIABLE)
 The backend MUST be structured as a domain-driven Modular Monolith, not a layer-first
 (MVC) monolith. Business logic MUST live under `internal/<domain>/` with domains limited
-to: `admin`, `event`, `order`, `payment`, `ticket`, `notification`. Shared, non-domain
-utilities (DB connection, config, logger) belong in `pkg/`. SQL schema sources live in
-`migrations/` and are the basis for `sqlc` generation.
+to: `admin`, `event`, `order`, `payment`, `ticket`, `notification`, `auth`, `points`.
+Shared, non-domain utilities (DB connection, config, logger) belong in `pkg/`. SQL schema
+sources live in `migrations/` and are the basis for `sqlc` generation.
+`auth` owns authentication, sessions, users, roles, permissions and role assignments —
+renamed from `identity` by amendment 6.11.0, which also settled that it stays ONE domain
+rather than splitting authentication from identity: the per-request resolve query touches
+every one of those tables, and splitting them would put a cross-domain read on the hottest
+path in the product, which the bullet above forbids joining across. `points`
+owns visitor balances, the append-only ledger of Principle XI, and any ranking derived from
+it. The list remains CLOSED: these two are added by amendment, as any further domain must
+be. Where the Tenant and Booth organisations live is deliberately NOT settled here — it is
+an architectural placement question, and Principle II already governs the boundary
+whichever domain owns them.
 Rationale: The MVP intentionally avoids microservices, but the codebase must remain
 cleanly decomposable into services later without a rewrite.
 
@@ -1080,13 +1487,39 @@ referenced by an `order_items` row OR an `attendees` row, since SCHEMA.md declar
 `ON DELETE RESTRICT` on both foreign keys and guarding only one of them surfaces a raw
 constraint violation instead of the required `400`. Features explicitly out of
 scope for this MVP (microservices deployment, Kafka/RabbitMQ, Kubernetes, CQRS,
-Event Sourcing, loyalty points, leaderboards, multi-organizer, refunds, coupons,
-promotions, waiting rooms, queue systems, seat selection, multi-currency,
-multi-language) MUST NOT be implemented unless this constitution is amended.
+Event Sourcing, refunds, coupons, promotions, waiting rooms, queue systems, seat
+selection, multi-currency, multi-language) MUST NOT be implemented unless this
+constitution is amended.
+`loyalty points`, `leaderboards` and `multi-organizer` were on that list and are removed
+from it by amendment 6.8.0, admitted as a bounded carve-out and not as an open door. What
+is admitted: visitor point balances, an operator population scoped per event, and a ranking
+over those balances — all governed by Principle XI, which binds them more tightly than this
+list ever did.
+Amendment 6.10.0 additionally admits a **visitor-facing surface**: a public ranking, a
+visitor-set display name, and a visitor's own self-service point earning. It is admitted as
+an ASSERTED IDENTITY and explicitly NOT as an account — see Principle XII, which defines
+what that identity may and may not do, and records the authentication weakness the product
+accepted deliberately rather than pretending it away.
+What is NOT admitted, and still requires a further amendment: points that can be spent,
+redeemed, transferred or expired; any monetary or monetary-equivalent value attaching to a
+point; a visitor identity that is trusted for anything beyond the points subsystem; and a
+second organiser TENANCY — "multi-organizer" here means many operator populations inside one
+deployment, never many isolated customers sharing one.
+The guest-first rule above is unaffected and is load-bearing in the carve-out's design:
+Principle XI forbids the purchase journey from moving points at all, so nothing a buyer
+does can be made to depend on this subsystem.
 Redis is admitted for exactly one purpose — the read cache defined in Principle VII —
 and every other Redis use (primary or sole store, job queue, session store, distributed
 lock, pub/sub, Redis Cluster or any multi-node topology) remains out of scope under this
-principle.
+principle, with one addition: amendment 6.11.0 admits **sessions as a Principle VII cache**,
+never as a store — PostgreSQL still owns every session, and a Redis flush signs nobody out.
+The leaderboard admitted above does NOT relax this: Principle XI requires its
+ranking to derive from the ledger in PostgreSQL, and that is unchanged. Amendment 6.9.0
+grants the accelerator that 6.8.0 said would need its own amendment — per-email point totals
+held in Redis and updated as interactions commit — and grants it as a Principle VII CACHE,
+not as a second store. It is therefore still the one admitted Redis use, not a second one:
+the totals are derived, rebuildable, and disposable, and a flush costs only latency. A total
+that existed only in Redis, or that the ledger could not reproduce, remains forbidden.
 Rationale: The MVP's goal is validation within a 5-day delivery window; scope creep
 into enterprise/scale concerns directly threatens that timeline. The cache carve-out is
 granted because it is additive and removable — it changes no schema, no wire contract,
@@ -1100,7 +1533,10 @@ subject to all of the following rules. Every rule is a MUST.
 * **PostgreSQL remains the single source of truth.** No datum may exist only in Redis.
   Flushing Redis entirely MUST leave the system fully correct and MUST cost nothing but
   latency on the next read. Redis MUST NOT be used for writes, write-behind, deferred
-  persistence, sessions, locks, queues, or pub/sub.
+  persistence, locks, queues, or pub/sub. **Sessions remain forbidden as a STORE and are
+  admitted only as a CACHE by amendment 6.11.0**, under the surface rule below: a session may
+  be cached, but one that exists only in Redis would be a datum this bullet forbids, and a
+  flush that logged everyone out would be a cost this bullet says a flush may not have.
 * **The cacheable surfaces are closed and enumerated.** Only *list* reads over these
   entity families may be cached, in both their public and their admin projections, and
   including filtered variants: `events`, `ticket_types`, ticket packages, `orders`,
@@ -1131,6 +1567,37 @@ subject to all of the following rules. Every rule is a MUST.
   may be cached: not single-record detail reads, not ticket lookup by `ticket_code`, not
   payment or checkout status, not the QRIS image. Adding a surface to this list requires
   amending this constitution.
+  A SECOND further surface is admitted by amendment 6.11.0: the **session record** of
+  Principle XIII. It is the first **single-record** read this principle has ever admitted, and
+  that exception is stated plainly rather than smuggled in — the sentence above bars
+  single-record detail reads, and this is one. It is admitted because a session is read on
+  every protected staff request, is a single indexed row, and is never authored anywhere but
+  PostgreSQL. Three constraints bound it and all are MUSTs: PostgreSQL remains authoritative,
+  so a miss falls through and succeeds and a flush signs nobody out; **every revocation deletes
+  the cached entry in the same operation as the row**, because a cached session outliving its
+  row would reopen precisely the zero-window revocation guarantee Principle XIII exists to
+  give; and the cache is never consulted for authorization data beyond the session's own
+  existence and expiry — roles and permissions are read fresh, every time, forever.
+  ONE further surface is admitted by amendment 6.9.0: the **per-email point totals of
+  Principle XI, and the ranking read over them**. It is admitted on a rationale unlike any
+  above and the difference is the point — every other entry is a list the database can
+  re-read cheaply, whereas a ranking is an aggregate over an append-only ledger that only
+  grows, so the cost of recomputing it rises for the life of the event while the answer
+  changes on every scan. It is admitted subject to the incremental-update rule below and to
+  Principle XI, which keeps the ledger authoritative. What is NOT admitted: a total that
+  exists only here, or a ranking the ledger cannot reproduce.
+* **Incremental update is admitted for the point-total surface, and for no other.** Every
+  other cached surface is DISCARDED and refilled on the write that changes it. The point
+  totals admitted above MAY instead be adjusted in place as each interaction commits, because
+  discarding a total whose only recovery is a full ledger aggregate turns every write into the
+  expensive read it was meant to avoid. Four constraints make this an addition to the
+  invalidation rule rather than an escape from it, and all four are MUSTs. The adjustment
+  happens AFTER the transaction commits and outside it, per Principle XI. Every total MUST
+  remain rebuildable from the ledger alone, on demand and at service start. A lost adjustment
+  is a foreseeable drift rather than an impossibility, so the system MUST provide a
+  reconciliation that recomputes from the ledger and reports what differed — an incremental
+  counter with no way to check it is a number nobody can defend. And where the two disagree,
+  the ledger is right and the cached value is replaced, never the reverse.
 * **Invalidation is triggered by an event, not by time.** Every committed write that
   changes cached data MUST invalidate the affected entries so the next read returns
   post-write content; a transaction that rolls back MUST NOT invalidate. This covers
@@ -1195,6 +1662,20 @@ must never read as weakening a gate. Every rule below is a MUST.
 * **Green before merge.** No change merges with the suite failing. "Unrelated failure"
   is not an exemption — it is either a real regression or a broken test, and both are
   fixed before the merge, not after.
+* **Who runs what.** An implementing agent runs ONLY the specs covering the feature it is
+  working on — the file or files whose flows its change touched. The FULL suite, including
+  the both-cache-modes and both-throttling-modes runs below, is executed by the MAINTAINER.
+  This is a rule about who pulls the trigger and never about whether the gate applies: "green
+  before merge" still means the WHOLE suite green. An agent MUST name the specs it ran, and
+  MUST NOT report the acceptance gate as passed on the strength of a scoped run — a scoped
+  pass is evidence about that feature and nothing else.
+
+  The cost is stated rather than elided, because it is real: the failure this suite exists to
+  catch is disproportionately the CROSS-SPEC one, where a change to one feature breaks
+  another's flow. Nothing an agent runs will see that any more. It surfaces later, further
+  from its cause, and to a person rather than to the agent still holding the context that
+  would explain it. What is bought back is wall-clock — minutes per iteration, most of it
+  re-proving flows the change did not touch.
 * **Behavior change means suite change, in the same commit.** Any change to a covered
   flow that alters what a user can see or do MUST update the affected specs in that same
   change. Covered flows are: the guest purchase journey end to end (browse → select →
@@ -1229,6 +1710,30 @@ must never read as weakening a gate. Every rule below is a MUST.
   run; every other scenario MUST run in both. Because throttle state is per-client and
   process-local, the suite MUST also isolate throttle scenarios so that draining one
   scenario's allowance cannot refuse an unrelated one.
+* **Server components belong to this tier; client components do not.** In the frontend's
+  **route tree** (`app/`), a **server component MUST NOT carry a unit test**, and a **client
+  component MUST**. Outside the route tree the ordinary rule applies unchanged: a shared
+  component is a unit whatever it renders on, and the tier split here is about PAGES —
+  assembled from data, reached by a URL, and meaningless without both. The
+  discriminator is the `"use client"` directive that Principle X's boundary already turns
+  on — never a filename pattern. Not because a filename list is wrong today (measured
+  2026-09-01: no `page.tsx` in the tree is a client component, so a glob would behave
+  identically), but because the directive stays correct on the day one becomes a client
+  component, and covers a server component colocated under the route tree under any other
+  name.
+  **Route handlers are not components and are excluded from this exemption: they keep their
+  unit tests.** They are the application's own HTTP surface, holding query parsing, paging
+  limits and session refusal — branching this suite walks only along its happy paths.
+  This is NOT the relocation the bullet below forbids. That bullet is about avoiding work;
+  this is about work that does not exist at the lower tier. A unit test of a server component
+  either mocks the data layer, and then asserts that the mock returns what the mock was told
+  to return, or renders a tree whose every interesting behaviour lives in the client
+  components beneath it. There is no coverage to relocate.
+  **Withdrawing tests MUST be reported honestly.** A module with no test leaves a coverage
+  report entirely rather than counting as zero, so deleting tests can RAISE a reported
+  percentage. Any change that withdraws tests under this bullet MUST record the measured
+  before-and-after for every metric the gate tracks, and MUST NOT raise a coverage floor on
+  the strength of a figure that moved because modules left the denominator.
 * **Not a substitute for the lower tiers.** Go unit and database-backed tests and the
   frontend unit and component suite remain required where they already apply; this suite proves the
   assembled system, not each part. Correspondingly, a defect reachable only through the
@@ -1308,6 +1813,18 @@ cross between them. Every rule below is a MUST.
   API. Browser-initiated fetching remains permitted, but only against this application's
   own endpoints. This is a rule about the *browser*, not about the acceptance suite, whose
   direct API arrangement Principle VIII requires.
+  ONE further destination is admitted, added by amendment 6.8.0 and bounded to it: the
+  browser MAY transfer a file directly to and from the object store admitted in Technology
+  Stack Requirements, using a credential the application server mints per operation. That
+  credential MUST be time-limited, single-purpose, and constrained to one object key, one
+  content type and one maximum size; the application server MUST NOT hand the browser a
+  standing credential, a bucket-wide one, or the store's own keys. This admits a byte
+  transfer, never an API: the object store MUST NOT be reachable from the browser for
+  anything but the specific object that credential names, and the ticketing API's address
+  and credentials remain unembeddable in delivered JavaScript exactly as above. Rationale:
+  the alternative is relaying a multi-megabyte upload through the API process, which buys
+  no boundary — the same bytes from the same browser reach the same store — and costs the
+  API's memory and connection budget at exactly the moment operators are busiest.
 * **The application server MUST identify the visitor to the API.** Once it is the only
   caller, every visitor otherwise arrives at the API from a single address, and per-address
   protections stop distinguishing anyone. The originating address MUST be forwarded, and
@@ -1317,7 +1834,13 @@ cross between them. Every rule below is a MUST.
   trivially evadable.
 * **Mutations are server actions.** Every create, update and delete travels as a declared,
   server-executed action that validates its input against a shared schema and returns
-  field-level errors. No other write path may exist.
+  field-level errors. No other write path may exist. The direct object transfer admitted
+  above is the single exception, and it is narrower than it looks: the browser writes
+  BYTES to a location the server chose, under a credential the server minted, and that
+  write changes no application state. The record that gives those bytes meaning — the row
+  referencing them — is still created by a server action, and until it exists the object
+  MUST be unreachable from every application surface and MUST be swept. An object nothing
+  references is not a mutation that escaped review; it is litter.
 * **Every action authorizes itself.** An action is a reachable endpoint; being rendered
   onto an authenticated page authorizes nothing. Render-time gating is not a security
   boundary.
@@ -1354,10 +1877,176 @@ with narrowing who may assert it, the cookie with the forgery defence — becaus
 alone is worse than doing nothing: it produces the appearance of a boundary without the
 boundary.
 
+### XI. Points as an Append-Only Ledger (NON-NEGOTIABLE)
+Principle VI admits visitor points, an event-scoped operator population, and a ranking over
+them. This principle is the price of that admission and binds everything the carve-out
+covers. Every rule below is a MUST.
+
+* **PostgreSQL is the source of truth, and the ledger is the record.** Every change to a
+  visitor's balance MUST be an append-only ledger entry. A balance MUST always equal the sum
+  of that visitor's entries for that event and MUST be reconstructible from them alone. A
+  stored balance is a derived convenience, never a second authority: if it ever disagrees
+  with the ledger, the ledger is right.
+* **Entries are never updated and never deleted.** A correction MUST be a new, compensating
+  entry. No administrative action, migration, or cleanup may edit history in place.
+* **Exactly four things may move points**, and the set is closed: a tenant sale, a booth
+  award, an admin adjustment, and a visitor's own self-service submission. Adding a fifth
+  requires amending this principle. The fourth was added by amendment 6.10.0 and is the only
+  one a non-staff party can trigger; Principle XII bounds it.
+* **The purchase journey MUST NOT move points.** No booking, free registration, payment
+  settlement, hold expiry, cancellation, or gate admission may write a ledger entry or change
+  a balance. Rationale: this is what keeps Principle VI's guest-first guarantee intact and
+  keeps a loyalty write out of the quota-deducting transaction Principle IV protects. It also
+  means the subsystem can be removed entirely without touching a single line of the flow that
+  takes money.
+* **Every entry names its author, and no entry is unattributed.** For the three staff-driven
+  sources that is the staff user who created it. For a visitor's self-service submission there
+  is no staff user, and inventing one would be a lie in the audit trail: such an entry MUST
+  instead name the visitor identity that produced it, and MUST be distinguishable from a
+  staff-created entry by its source alone. An entry that cannot be attributed to *someone* is
+  not an audit trail; an entry that attributes a visitor's action to a member of staff is
+  worse than none.
+* **Rankings derive from the ledger.** No second store may hold an authoritative ranking, and
+  no ranking may be presented that the ledger cannot reproduce. A cache in front of a ranking
+  read is governed by Principle VII and its enumerated-surface rule, which admits exactly one
+  as of amendment 6.9.0: the per-email totals and the ranking over them, held as a derived,
+  rebuildable copy. That admission changes nothing in this principle — the ledger remains the
+  record, the cached total is a convenience, and where they disagree the ledger is right.
+* **Awarding points MUST NOT depend on the cache.** A tenant sale, a booth award and an admin
+  adjustment MUST all commit and appear in the ledger while the cache is unreachable. Only the
+  ranking read may degrade, per Principle VII's fail-open rule.
+* **The transaction amount MUST NOT leave the transaction that produced it, except through
+  one named reader.** Where points are computed from a monetary figure, that figure MAY be
+  stored on the row recording the interaction.
+
+  **Two prohibitions are ABSOLUTE and admit no exception.** The figure MUST NOT be copied onto
+  a ledger entry, which is a points record. And it MUST NOT be written to a structured log, a
+  metric, or a trace. These are the only parts of this bullet never weakened, and the reason
+  is asymmetry of control: a database column is access-controlled, auditable and deletable,
+  while a log line is copied to wherever logs ship and readable by anyone with a dashboard.
+
+  **Exactly ONE read path MAY return and display it** *(added v8.0.0)*: an event Admin's view
+  of a single tenant's own sales, listing one row per sale and showing that sale's own amount.
+  It exists so an amount can be checked against the receipt attached to it. A second reader
+  requires amending this principle.
+
+  Forbidden on that surface as firmly as on every other: any AGGREGATE over amounts — a
+  revenue figure, a total, a sum, an average, a per-tenant or per-period roll-up; an amount
+  belonging to a tenant other than the one being viewed; and an amount returned to any actor
+  who is not an Admin of that event. The permitted thing is a row's own figure, nothing
+  computed across rows.
+
+  *The cost of this bullet's two weakenings, stated because it compounds.* Until v7.0.0 the
+  rule was "MUST NOT be persisted", which made "an organiser cannot see merchant revenue" a
+  property of the SCHEMA: there was no column, so no query could select one and no future
+  screen could surface it by accident. v7.0.0 made it a property of the API SURFACE, held by
+  the absence of any reader. v8.0.0 makes it a property of ONE ENDPOINT'S SHAPE: a reader now
+  exists, and what still keeps revenue invisible is only that it returns per-sale rows and
+  never a sum. Each step was asked for and each is defensible; the guarantee is nonetheless
+  weaker at every step and rests on more decisions. It MUST be re-verified whenever a
+  transaction or ledger DTO grows a field, and whenever that endpoint's shape changes.
+* **The rules that protect the order-writing transaction protect this one.** No external
+  network call and no cache call may sit between `BEGIN` and `COMMIT` of a points-writing
+  transaction, for the reason Principles IV and VII already give: a lock held across a network
+  round trip serializes every concurrent writer behind it.
+* **Concurrency is the subsystem's correctness problem, not its performance problem.**
+  Concurrent credits to one visitor MUST all land, and a configured award limit MUST NOT be
+  exceeded by concurrent attempts. Both MUST be enforced by the database, never by a
+  read-then-write in application code.
+
+Rationale: a points balance is the one number in this system that users will argue about and
+that staff can change at will. Every rule above exists so that the answer to "how did this
+number get here?" is always a complete, ordered, attributed list — and so that the subsystem
+stays severable: delete the two domains and the tables, and the ticketing product this
+constitution was written for is exactly what it was before.
+
+### XII. The Visitor Identity Is an Assertion, Not an Account (NON-NEGOTIABLE)
+Principle VI admits a visitor-facing surface. This principle bounds it, and states the weakness
+the product accepted rather than leaving it to be discovered. Every rule below is a MUST.
+
+* **It is an assertion and MUST be described as one.** A visitor identifies themselves by
+  supplying an email address that already holds a ticket on the event. There is no password, no
+  emailed code, and no proof of possession of any kind. **Anyone who knows an attendee's address
+  can act as that attendee.** No specification, contract, architecture document or code comment
+  may call this authentication, a login, or an account — Principle IX already forbids describing
+  a protection the system cannot enforce, and the same honesty applies here.
+* **The accepted exposure, recorded so it is never rediscovered as a surprise.** A person acting
+  as another visitor can rename them on the public ranking, and can exhaust their submission
+  allowance so the real holder can no longer earn. They cannot take points, spend points, reach
+  any staff surface, or affect an order. This was weighed and accepted on 2026-08-31 for the
+  friction it removes; two cheap remedies were identified and declined — the ticket code as a
+  shared secret, and a one-time code to the address. It is revisited when this principle is next
+  touched, not silently carried forward.
+* **What bounds the damage is Principle VI, and it MUST stay true.** Points carry no monetary or
+  redeemable value, so the worst outcome is a distorted ranking and an annoyed visitor. **If a
+  point ever acquires value, this principle is void and MUST be reopened before that change
+  ships.** That is the trigger; nobody should have to infer it.
+* **Waiving proof of possession does not waive credential hygiene.** The visitor identifier MUST
+  still be held in a cookie page script cannot read, MUST still carry a same-site policy, and
+  every visitor write MUST still verify its origin — Principle X's storage and forgery rules
+  apply unchanged. What is waived is the *strength* of the assertion, never the handling of it.
+  Principle X's "every action authorizes itself" also holds without amendment: the visitor action
+  does check the identity it was given; that identity is simply weak.
+* **The identity is confined to the points subsystem.** It MUST NOT grant access to any staff
+  surface, any order, any ticket beyond confirming the email holds one, or any other visitor's
+  data. It MUST NOT be accepted as identity by any other feature, now or later.
+* **The submission allowance is the only control on the self-service source, so it MUST be real.**
+  A self-service submission is not verified — the product decided uploads are accepted on trust —
+  which means the per-visitor cap is the sole thing bounding that source. It MUST be enforced on
+  the server and atomically, by the database, never by a read-then-write and never by the client.
+  A cap that can be raced is not a cap.
+* **The surface is throttled like any other unauthenticated surface**, per Principle IX, with its
+  own switch and its own env-settable thresholds.
+* **An admin adjustment is the remedy.** Because submissions are unverified and the identity is
+  weak, abuse is corrected after the fact rather than prevented: Principle XI's adjustment source
+  MUST remain able to reverse any visitor-earned points, and the ledger MUST make the original
+  entry and its correction both visible.
+
+Rationale: the temptation here was to write "visitor authentication" and move on, which would have
+put a word in this document that the system does not implement — the precise failure Principle IX
+was written to prevent for throttles. The identity is weak on purpose, the reasons are recorded,
+the blast radius is bounded by the fact that points are worth nothing outside the game, and the
+condition that would make it unacceptable is named. A future reader does not have to reconstruct
+any of that from the code.
+
+### XIII. The Session Is the Authority (NON-NEGOTIABLE)
+Principle VII admits a session cache. This principle says what a session IS, so that the cache
+can never become the thing it caches. Every rule below is a MUST.
+
+* **PostgreSQL owns every session.** A session may be cached for speed, but none may exist only
+  in the cache: a miss falls through to PostgreSQL and succeeds, and flushing the cache signs
+  **nobody** out. It costs latency, never access.
+* **Revocation deletes the row and the cached entry in one operation.** This is the rule the
+  rest of the principle exists to protect. A cached session outliving its row would reopen the
+  zero-window revocation guarantee — the request would be served by a copy of something that no
+  longer exists — and that is the single failure mode this design must not have.
+* **A token that names a session grants nothing on its own.** Where a bearer token carries a
+  session identifier, the session MUST be live for the request to proceed. The token's own
+  expiry is a **ceiling on its usefulness, never a grant of access**: a valid, unexpired,
+  correctly-signed token whose session was revoked MUST be refused. Two expiries exist and only
+  one decides.
+* **Ending a credential is one mechanism, not several.** A password change, an administrative
+  reset, a role revocation, a deactivation — each ends access by deleting sessions. No second
+  mechanism (an epoch counter, a denylist, a version column) may be introduced to do the same
+  job, because two mechanisms for one guarantee is how the guarantee gets half-implemented.
+* **Only the session's own existence and expiry may be cached.** Roles, permissions and scope
+  MUST be read fresh on every protected request. Caching them is forbidden twice over: it
+  reopens revocation, and Principle VII's enumerated surfaces do not include them.
+* **Authorization fails CLOSED.** A resolver error is a refusal — 401 or 503 — never an allow.
+  This is stated because Principle VII's fail-OPEN rule sits a few paragraphs away and applies
+  to the cache, not to this: a codebase holding two opposite defaults must say which is which
+  where a reader will look.
+
+Rationale: the whole point of putting sessions in PostgreSQL was that revocation takes effect on
+the next request with no window. Every rule above is a way that guarantee could be quietly lost —
+by a cache that outlives its row, by a token trusted on its signature, by a second revocation
+mechanism that one code path forgets, or by an error handler that lets a request through because
+the database was briefly unreachable. Naming them is cheaper than rediscovering them.
+
 ## Technology Stack Requirements
 
 * **Frontend**: Next.js (App Router), TypeScript, TailwindCSS, TanStack Query, React
-  Hook Form, Zod. Fetches for Event Lists and Quotas MUST disable aggressive caching
+  Hook Form, Zod, and **shadcn/ui** over Base UI. Fetches for Event Lists and Quotas MUST disable aggressive caching
   (e.g., `cache: 'no-store'`) since quota data is live inventory. The server-side cache
   admitted by Principle VII does NOT relax this, and Principle X does not either: after
   the data boundary moves, the *application server* must still ask the API every time, and
@@ -1372,6 +2061,31 @@ boundary.
   used to keep a route entry point from being server-rendered. Development-only tooling —
   formatters, commit hooks, test runners — is not constrained by this bullet, since it
   reaches no user.
+  **A shadcn component MUST be added with the generator, never by hand:**
+
+  ```
+  cd frontend && bunx --bun shadcn@latest add <component>
+  ```
+
+  Three rules follow, and all are MUSTs. **The generator is the only way in.** It emits more
+  than the component named — `add sidebar` also writes `hooks/use-mobile.ts` and pulls in
+  `sheet`, `separator`, `skeleton`, `tooltip` and `button` — so a hand-copied file silently
+  omits what the component needs and fails at runtime rather than at build time.
+  **Its overwrite prompt MUST be answered deliberately, and `--overwrite` MUST NOT be passed
+  blanket.** The generator rewrites files it did not create: it has twice deleted
+  `nativeButton={props.nativeButton ?? !props.render}` from `components/ui/button.tsx`, which
+  the admin event list's "Manage" link depends on to render an anchor rather than a `<button>`
+  wrapping one. Type-checking does not catch it. After any `add`, the files reported as
+  *updated* MUST be reviewed, not only those created.
+  **What the generator installs is still subject to this bullet.** `add` quietly adds runtime
+  packages — `input-otp`, `sonner` and `next-themes` arrived this way — so the enumeration
+  above can grow without anyone deciding to grow it. Those packages are dependencies like any
+  other and MUST meet the same test; the generator's convenience is not an exemption from it.
+  The generator itself is development tooling and is not.
+  `components/ui/` holds generated components and nothing else. A project component with logic
+  of its own lives elsewhere, where the frontend structure contract's rules apply to it in
+  full — being generated is what earns the exemptions, so borrowing them is not available to
+  code this project authors.
 * **Frontend structure**: the layout is a published contract, not a convention. Route
   groups separate the admin and public surfaces; components, helpers, types, schemas and
   server actions are grouped by domain, using the same domain vocabulary Principle I fixes
@@ -1397,10 +2111,14 @@ boundary.
   tree — so no path-based rule can express it, and an approximate rule is worse than none,
   because it reports violations nobody committed while missing the ones they did.
 * **Backend**: Golang 1.24+, Echo v4, PostgreSQL, `sqlc` for type-safe SQL queries.
-* **Infrastructure**: Docker and Docker Compose (PostgreSQL and Redis) only — no
-  orchestration platforms per Principle VI. Redis is a single node used solely as the
-  Principle VII read cache, and is a soft dependency: `docker compose up` and the API's
-  startup MUST both succeed when it is unavailable.
+* **Infrastructure**: Docker and Docker Compose (PostgreSQL, Redis, and the object store
+  admitted below) only — no orchestration platforms per Principle VI. Redis is a single node
+  used solely as the Principle VII read cache, and is a soft dependency: `docker compose up`
+  and the API's startup MUST both succeed when it is unavailable. The object store is a
+  single node under the same soft-dependency rule, with one difference stated plainly: an
+  operator flow that exists to capture evidence cannot complete without it, so unlike Redis
+  it degrades a staff feature rather than only latency. No guest-facing path may depend on
+  it.
 * **Payment**: Payment Gateway Abstraction per Principle V; the concrete
   implementation is the Manjo gateway, spoken over plain HTTP REST with the wire
   shapes taken from the shared `cdtc` contract module. No vendor SDK is a
@@ -1408,11 +2126,29 @@ boundary.
   replaced by spec 012.)
 * **Email & PDF**: SMTP via `go-mail/mail` or `net/smtp`; PDF via `maroto` or
   `gofpdf`; QR codes via `go-qrcode`.
-* **No object storage**: this MVP has no file storage, no CDN, and no static-asset
-  serving. QR images MUST therefore be generated on demand from `ticket_code` at
-  render time (initial delivery, resend, and any future download), and
-  `tickets.qr_code_url` MUST be left empty. `events.banner_url` is a plain URL string
-  supplied by the admin — there is no upload endpoint.
+* **Object storage, admitted narrowly**: amendment 6.8.0 replaces this MVP's blanket "no
+  object storage" rule with a bounded one. An S3-compatible object store MAY be run as a
+  single node beside PostgreSQL and Redis, for TWO purposes and no others. **First**, holding
+  evidence that the database deliberately does not hold — uploaded by an operator, or by a
+  visitor under Principle XII; this is written by and readable only through server-minted,
+  time-limited, single-purpose credentials per Principle X, on a private prefix, never a
+  standing browser credential. **Second**, added by amendment 6.11.0, holding an event's
+  **brand assets** — its banner and its logo.
+  The brand assets are the only content that may sit on a **public-read prefix**, and that
+  relaxation is bounded in four ways, all MUSTs: the grant is **read-only** and scoped to the
+  brand-asset prefix alone, never bucket-wide; **listing MUST be disabled**, because an
+  enumerable bucket would expose every payment proof and turn a branding feature into a data
+  breach; keys MUST be unguessable; and the content type MUST be pinned at upload, so the
+  prefix can never serve markup or script from the product's own origin. Uploads stay
+  server-mediated — nothing is publicly writable — and no CDN is admitted.
+  What the old rule protected and this does NOT relax: QR images MUST still be generated on
+  demand from `ticket_code` at render time, and `tickets.qr_code_url` MUST still be left empty.
+  `events.banner_url` is retained as a fallback for events whose banner is still a plain URL,
+  so nothing needs re-uploading, but it is no longer the only way a banner may arrive.
+  The store remains a soft dependency, with the guest rule now stated precisely rather than
+  absolutely: a guest-facing page MAY reference a brand asset, but MUST NOT **fail** when the
+  store is unavailable — it degrades to the placeholder it already renders when no banner is
+  authored, and the purchase journey MUST still complete end to end.
 * **Schema**: `SCHEMA.md` is the absolute source of truth for the PostgreSQL schema
   and MUST match what `sqlc` generates from `migrations/`. Any schema change MUST
   update `SCHEMA.md` in the same change.
@@ -1550,10 +2286,15 @@ change that altered a covered flow MUST show the spec updates that prove it. A P
 a covered flow with no acceptance-suite diff and no justification is incomplete, whatever
 its unit tests say.
 
+"Green" here means the FULL suite, run by the maintainer — see Principle VIII's "Who runs
+what". An implementing agent's feature-scoped run does not satisfy this paragraph and MUST
+NOT be presented as though it did. The obligation to update the specs in the same change is
+unaffected by who runs them.
+
 Versioning policy (semantic versioning for governance):
 - MAJOR: Backward-incompatible principle removal or redefinition (e.g., abandoning
   Modular Monolith or Domain Isolation).
 - MINOR: New principle or materially expanded guidance added.
 - PATCH: Wording clarifications and non-semantic fixes.
 
-**Version**: 6.7.0 | **Ratified**: 2026-07-31 | **Last Amended**: 2026-08-28
+**Version**: 8.1.0 | **Ratified**: 2026-07-31 | **Last Amended**: 2026-09-08

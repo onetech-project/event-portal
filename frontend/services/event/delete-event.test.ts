@@ -44,10 +44,10 @@ describe("deleteEvent", () => {
         queryKeys.events,
       ],
     });
-    expect(adminFetch).toHaveBeenCalledWith("/admin/events/evt-1", {
+    expect(adminFetch).toHaveBeenCalledWith("/super-admin/events/evt-1", {
       method: "DELETE",
     });
-    expect(revalidatePath).toHaveBeenCalledWith("/admin/events");
+    expect(revalidatePath).toHaveBeenCalledWith("/super-admin/events");
   });
 
   it("refuses with no identifier rather than calling DELETE on the collection", async () => {

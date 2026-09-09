@@ -105,36 +105,54 @@ SELECT count(*) FROM events;
 -- `id` last makes the ordering total. Events sharing a start_date is the normal
 -- case, not an edge one, and without a tiebreaker two OFFSET reads may order
 -- them differently — duplicating one onto page 2 and hiding another entirely.
-SELECT id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale
+SELECT id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale, brand_primary_color, logo_object_key, banner_object_key
 FROM events
 ORDER BY start_date DESC, id DESC
 LIMIT sqlc.arg(row_limit)::int OFFSET sqlc.arg(row_offset)::int;
 
 -- name: ListEventOptions :many
--- Every event as an id/name pair, for the filter dropdowns on the admin order
--- and attendee lists. Deliberately NOT paginated: a filter that could only name
--- the first page of events would be a filter that quietly lies (spec 021
--- research R6). Two columns is what keeps that affordable.
+-- Events as id/name pairs, for the pickers and filter dropdowns that name one.
+--
+-- ---------------------------------------------------------------------------
+-- SEARCHABLE AND PAGEABLE, BUT UNBOUNDED BY DEFAULT.
+--
+-- This was unpaginated outright, and the reason still holds for its original
+-- callers: a filter that could only name the first page of events would be a
+-- filter that quietly lies (spec 021 research R6), and the admin order and
+-- attendee lists render it into a plain `<select>` that shows what it is given.
+--
+-- The staff pickers need the opposite (spec 027 FR-208): they load on open and
+-- page as the reader scrolls, so they must be able to ask for a slice.
+--
+-- Both are served by making the arguments OPTIONAL. A NULL `row_limit` returns
+-- every event exactly as before — so the callers that must not be truncated are
+-- not, and the ones that want a page say so.
+-- ---------------------------------------------------------------------------
 SELECT id, name
 FROM events
-ORDER BY name, id;
+WHERE (sqlc.narg('query')::text IS NULL
+       OR name ILIKE '%' || sqlc.narg('query')::text || '%')
+ORDER BY name, id
+LIMIT CASE WHEN sqlc.narg('row_limit')::int IS NULL THEN NULL
+           ELSE sqlc.narg('row_limit')::int END
+OFFSET COALESCE(sqlc.narg('row_offset')::int, 0);
 
 -- name: GetEventByID :one
-SELECT id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale
+SELECT id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale, brand_primary_color, logo_object_key, banner_object_key
 FROM events
 WHERE id = $1;
 
 -- name: CreateEvent :one
 INSERT INTO events (name, slug, description, venue, address, start_date, end_date, banner_url, status, scale)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-RETURNING id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale;
+RETURNING id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale, brand_primary_color, logo_object_key, banner_object_key;
 
 -- name: UpdateEvent :one
 UPDATE events
 SET name = $2, slug = $3, description = $4, venue = $5, address = $6,
     start_date = $7, end_date = $8, banner_url = $9, status = $10, scale = $11, updated_at = now()
 WHERE id = $1
-RETURNING id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale;
+RETURNING id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale, brand_primary_color, logo_object_key, banner_object_key;
 
 -- name: DeleteTicketTypesByEventID :execrows
 DELETE FROM ticket_types WHERE event_id = $1;
@@ -510,3 +528,15 @@ WHERE id = $1 AND event_id = $2;
 
 -- name: DeleteEventSocialLink :execrows
 DELETE FROM event_social_media WHERE id = $1 AND event_id = $2;
+
+-- name: UpdateEventBrandColor :one
+-- The event's brand colour (spec 027 FR-057, FR-058).
+--
+-- NULL is a real value here and means "the design system's own palette", not
+-- "unset" — so an admin clearing the colour writes NULL rather than a sentinel
+-- hex that some screen would then have to recognise.
+UPDATE events
+   SET brand_primary_color = sqlc.narg('brand_primary_color')::varchar,
+       updated_at = now()
+ WHERE id = $1
+RETURNING id, brand_primary_color;

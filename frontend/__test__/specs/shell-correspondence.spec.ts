@@ -177,16 +177,13 @@ test.describe("A shell corresponds to the page it stands in for", () => {
     expect(columns).not.toBe("none");
   });
 
-  /**
-   * `/tickets` is deliberately NOT here, and the reason is worth writing down.
-   *
-   * It fetches nothing — it is a form — so it never suspends and never streams a
-   * shell on a direct load. Its `loading.tsx` exists for navigation transitions
-   * only, where the framework shows it between route changes. Asserting
-   * shell-then-content on a direct load would fail forever for a page that is
-   * behaving correctly, which is how a suite gets a permanently skipped test
-   * nobody trusts. FR-024b still requires its shell to match its width; nothing
-   * observable through a browser can check that here.
+  /*
+   * `/tickets` had a note here explaining why it was excluded: it fetched
+   * nothing, so it never suspended and never streamed a shell on a direct load.
+   * Spec 027 FR-140 deleted the page, so the exclusion no longer needs
+   * defending — but the reasoning still applies to any future form-only route,
+   * which is why the shape of it is left recorded rather than the note simply
+   * dropped.
    */
 
   test("a cold-loaded event URL is framed by the event chrome, not the listing grid", async ({

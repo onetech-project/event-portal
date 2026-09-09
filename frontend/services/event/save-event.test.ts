@@ -62,11 +62,11 @@ describe("createEvent", () => {
         queryKeys.events,
       ],
     });
-    expect(adminFetch).toHaveBeenCalledWith("/admin/events", {
+    expect(adminFetch).toHaveBeenCalledWith("/super-admin/events", {
       method: "POST",
       body: expect.objectContaining({ name: "Jazz Night", slug: "jazz-night" }),
     });
-    expect(revalidatePath).toHaveBeenCalledWith("/admin/events");
+    expect(revalidatePath).toHaveBeenCalledWith("/super-admin/events");
   });
 
   // An empty description and an empty banner are absent values, not empty
@@ -174,11 +174,11 @@ describe("updateEvent", () => {
     await updateEvent("evt-1", validEvent());
 
     expect(adminFetch).toHaveBeenCalledWith(
-      "/admin/events/evt-1",
+      "/super-admin/events/evt-1",
       expect.objectContaining({ method: "PUT" }),
     );
-    expect(revalidatePath).toHaveBeenCalledWith("/admin/events");
-    expect(revalidatePath).toHaveBeenCalledWith("/admin/events/evt-1");
+    expect(revalidatePath).toHaveBeenCalledWith("/super-admin/events");
+    expect(revalidatePath).toHaveBeenCalledWith("/super-admin/events/evt-1");
   });
 
   it("refuses with no identifier rather than creating a second event", async () => {

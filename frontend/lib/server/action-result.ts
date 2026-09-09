@@ -104,6 +104,20 @@ const SPEAKABLE_CODES = new Set<number>([
   API_CODES.paymentAlreadyStarted,
   API_CODES.paymentNotStarted,
   API_CODES.paymentSessionDuplicate,
+  API_CODES.ticketAlreadyUsed,
+  // Names the booth and the limit. A generic line here would leave an operator
+  // with a refusal they cannot explain to the visitor in front of them.
+  API_CODES.awardLimitReached,
+  // Tells the operator to send the visitor to the entrance. That instruction is
+  // the entire refusal — without it the till looks broken and the visitor is
+  // turned away rather than checked in.
+  API_CODES.ticketNotAdmitted,
+  // Says the first void already landed and the points are back. Generic copy
+  // would leave an admin unsure whether they had reversed the sale or not.
+  API_CODES.saleAlreadyVoided,
+  // Same again for a booth award: says the first removal landed and the points
+  // are already deducted, so an admin does not press again.
+  API_CODES.awardAlreadyReversed,
   API_CODES.orderExpired,
   API_CODES.rateLimited,
   API_CODES.network,

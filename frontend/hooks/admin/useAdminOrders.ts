@@ -21,7 +21,7 @@ export function useAdminOrders(query: string) {
     queryKey: queryKeys.adminOrders(query),
     queryFn: () =>
       apiFetch<Page<OrderSummary>>(
-        `/api/admin/orders${query === "" ? "" : `?${query}`}`,
+        `/api/super-admin/orders${query === "" ? "" : `?${query}`}`,
       ),
     staleTime: STALE_LIVE,
   });

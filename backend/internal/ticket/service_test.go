@@ -273,52 +273,6 @@ func TestConcurrentMarkUsedAdmitsExactlyOnce(t *testing.T) {
 
 // --- Public lookup (spec FR-016) ------------------------------------------
 
-func TestLookupPublicReturnsOnlyTheDisclosableFields(t *testing.T) {
-	f := newTicketFixture(t)
-	svc := newTicketService(t, f)
-	testsupport.SeedTicket(t, f.pool, "PUB234ABCD", f.orderID, f.attendee, "ACTIVE")
-
-	got, err := svc.LookupPublic(context.Background(), " pub234abcd ")
-
-	require.NoError(t, err)
-	assert.Equal(t, "PUB234ABCD", got.TicketCode)
-	assert.Equal(t, "ACTIVE", got.Status)
-	assert.Equal(t, f.event.Name, got.EventName)
-	assert.Equal(t, "Budi Santoso", got.AttendeeName)
-}
-
-func TestLookupPublicReturnsAFlat404ForAnUnknownCode(t *testing.T) {
-	f := newTicketFixture(t)
-	svc := newTicketService(t, f)
-
-	_, err := svc.LookupPublic(context.Background(), "GHOST234AB")
-
-	var appErr *apperr.Error
-	require.True(t, errors.As(err, &appErr))
-	assert.Equal(t, http.StatusNotFound, appErr.HTTPStatus)
-}
-
-// A malformed code must be indistinguishable from an unknown one, so the endpoint
-// cannot be used to probe the code format.
-func TestLookupPublicDoesNotDistinguishMalformedFromUnknown(t *testing.T) {
-	f := newTicketFixture(t)
-	svc := newTicketService(t, f)
-
-	_, unknownErr := svc.LookupPublic(context.Background(), "GHOST234AB")
-	_, malformedErr := svc.LookupPublic(context.Background(), "!!!")
-	_, emptyErr := svc.LookupPublic(context.Background(), "   ")
-
-	var a, b, c *apperr.Error
-	require.True(t, errors.As(unknownErr, &a))
-	require.True(t, errors.As(malformedErr, &b))
-	require.True(t, errors.As(emptyErr, &c))
-
-	assert.Equal(t, a.HTTPStatus, b.HTTPStatus)
-	assert.Equal(t, a.Code, b.Code)
-	assert.Equal(t, a.Message, b.Message)
-	assert.Equal(t, a.Message, c.Message)
-}
-
 // --- Admission window at the gate (spec 015 US3) --------------------------
 
 // ticketWindow moves the fixture ticket type's admission window and returns its

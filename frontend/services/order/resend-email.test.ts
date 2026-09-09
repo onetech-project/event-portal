@@ -43,7 +43,7 @@ describe("resendTicketEmail", () => {
       message: "Tickets sent to buyer@example.com.",
     });
     expect(adminFetch).toHaveBeenCalledWith(
-      "/admin/orders/ord-1/resend-email",
+      "/super-admin/orders/ord-1/resend-email",
       { method: "POST" },
     );
   });

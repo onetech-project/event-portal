@@ -1,3 +1,10 @@
+/// <reference types="node" />
+// Editors resolve this file through an INFERRED project, not through
+// tsconfig.e2e.json: `tsconfig.json` excludes the suite, and tsserver only
+// auto-discovers configurations named `tsconfig.json`. Without this line the
+// editor has no `@types/node` here and reports `process`, `node:path` and
+// `import.meta.dirname` as errors while `tsc -p tsconfig.e2e.json` stays green.
+
 import path from "node:path";
 
 import { defineConfig, devices } from "@playwright/test";
@@ -9,7 +16,12 @@ import { config as env, describeRun } from "./__test__/support/env";
 // launched from the frontend root — which is now also where this file sits, so
 // a bare relative path would drop the report beside the application's source
 // instead of into the suite's directory (frontend-architecture-refactor T201).
-const reportDir = path.join(__dirname, "__test__", "playwright-report");
+//
+// `import.meta.dirname` rather than `__dirname`: the shared package declares
+// `"type": "module"`, so Node loads this file as an ES module and `__dirname`
+// is not defined in that scope. Both spellings are file-relative, so the
+// property this anchoring exists for is unchanged.
+const reportDir = path.join(import.meta.dirname, "__test__", "playwright-report");
 
 /**
  * The suite brings up the whole stack itself: a Manjo stub, the Go API, and
@@ -92,7 +104,26 @@ export default defineConfig({
     video: "retain-on-failure",
     actionTimeout: scaled(15_000),
     navigationTimeout: scaled(30_000),
-    launchOptions: { slowMo },
+    // The camera is granted up front, so an operator scan surface opens on
+    // arrival rather than stopping at a permission prompt no test can answer
+    // (FR-146).
+    permissions: ["camera"],
+    launchOptions: {
+      slowMo,
+      // A FAKE camera, fed by a file a spec generates.
+      //
+      // FR-147 removed manual code entry from every operator scan surface, so
+      // there is no longer a box to type into and the suite would otherwise
+      // have lost its only way to reach the till, the booth and the gate. This
+      // replaces the LENS and nothing else: the browser opens a real camera
+      // device, the real zxing decoder reads the real QR in the frames, and the
+      // real navigation follows.
+      //
+      // `--use-file-for-fake-video-capture` is set per scenario, by
+      // `scanning()` in __test__/support/qr-video.ts — one file per ticket
+      // code, since the code is baked into the picture.
+      args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+    },
   },
 
   projects: [
@@ -109,7 +140,7 @@ export default defineConfig({
           // No `cwd`, so this resolves against the config file's directory —
           // which is frontend/ now, not __test__/ (frontend-architecture-refactor FR-038c-iv).
           command:
-            "node --experimental-strip-types __test__/support/gateway-stub.ts",
+            "bun __test__/support/gateway-stub.ts",
           url: `${env.gatewayStubURL}/__stub/health`,
           reuseExistingServer: !process.env.CI,
           timeout: 30_000,
@@ -176,12 +207,35 @@ export default defineConfig({
             TZ: "UTC",
 
             REDIS_URL: env.cacheEnabled ? env.redisURL : "",
+            // Always the rig's own server, cache on or off: with the cache off
+            // the API ignores it, and pointing it at the default port nothing
+            // listens on would only add a dial timeout to start-up.
+            REDIS_RANKING_URL: env.redisRankingURL,
             CACHE_ENABLED: String(env.cacheEnabled),
 
-            // Principle IX. The main API keeps the shipped thresholds so the
-            // guest journey is exercised against what actually ships; only the
-            // master switch follows the run's mode.
-            RATE_LIMIT_ENABLED: String(env.rateLimitEnabled),
+            // Principle IX. OFF by default — see `mainRateLimitEnabled` in
+            // support/env.ts for the trade and how to turn it back on. The
+            // run-mode flag is still ANDed in, so the kill-switch run turns
+            // everything off rather than leaving this one instance opted in.
+            RATE_LIMIT_ENABLED: String(
+              env.mainRateLimitEnabled && env.rateLimitEnabled,
+            ),
+
+            // Staff sign-in throttling and account lockout are OFF here, and
+            // ON in the throttle rig below. They are the two controls whose
+            // subject is the SUITE ITSELF rather than a scenario: ~200 specs
+            // sign in to arrange their fixtures, and a shipped burst of five
+            // refuses the sixth — a real run then collapses into 429s that
+            // look like a broken console.
+            //
+            // Raising the shipped thresholds to suit the suite would be the
+            // wrong repair: it weakens a real control, and this tier's whole
+            // value is that it runs against what ships. Isolating them on the
+            // rig keeps both true — the controls are still exercised, and
+            // fixture arrangement stops tripping over them.
+            RATE_LIMIT_STAFF_LOGIN_ENABLED: "false",
+            AUTH_LOCKOUT_ENABLED: "false",
+
             CACHE_TTL: "10m",
             METRICS_ENABLED: "true",
 
@@ -230,6 +284,7 @@ export default defineConfig({
             PAYMENT_SWEEP_INTERVAL: "3s",
             TZ: "UTC",
             REDIS_URL: "",
+            REDIS_RANKING_URL: env.redisRankingURL,
             CACHE_ENABLED: "false",
             METRICS_ENABLED: "false",
             SMTP_HOST: process.env.E2E_SMTP_HOST ?? "localhost",
@@ -239,10 +294,15 @@ export default defineConfig({
             // The whole point of this instance. Follows the run's mode so the
             // throttling-off run exercises the disabled path on the same rig.
             RATE_LIMIT_ENABLED: String(env.rateLimitEnabled),
-            // Two lookups then refuse: small enough to trip quickly, and a
-            // retention comfortably above the 2/1 = 2s refill window.
-            RATE_LIMIT_TICKET_LOOKUP_RATE: "1",
-            RATE_LIMIT_TICKET_LOOKUP_BURST: "2",
+            // Two availability checks then refuse: small enough to trip
+            // quickly, and a retention comfortably above the 2/1 = 2s refill
+            // window.
+            //
+            // This was the ticket lookup until spec 027 FR-140 removed that
+            // route. Availability is the closest surviving per-IP surface —
+            // see the header of __test__/specs/rate-limit.spec.ts.
+            RATE_LIMIT_AVAILABILITY_RATE: "1",
+            RATE_LIMIT_AVAILABILITY_BURST: "2",
             RATE_LIMIT_IDLE_TTL: "30s",
             // The retention above must clear the LONGEST window it retains, and
             // the resend's default 60s would exceed it — startup refuses, which
@@ -267,6 +327,21 @@ export default defineConfig({
             // Switched OFF individually, to prove one surface can be relieved
             // while another stays in force.
             RATE_LIMIT_BOOK_ENABLED: "false",
+
+            // Staff sign-in (spec 027), on here and only here. Two separate
+            // controls guarding two different attacks, so both are configured:
+            // the rate limit bounds one ADDRESS, the lockout bounds one
+            // IDENTIFIER, and neither substitutes for the other.
+            //
+            // Tight enough to trip in a couple of requests, because a scenario
+            // that has to send five before it learns anything is a scenario
+            // nobody will keep.
+            RATE_LIMIT_STAFF_LOGIN_ENABLED: "true",
+            RATE_LIMIT_STAFF_LOGIN_RATE: "0.2",
+            RATE_LIMIT_STAFF_LOGIN_BURST: "2",
+            AUTH_LOCKOUT_ENABLED: "true",
+            AUTH_LOCKOUT_THRESHOLD: "2",
+            AUTH_LOCKOUT_WINDOW: "30s",
           },
         },
         {
@@ -291,8 +366,8 @@ export default defineConfig({
           // E2E_DIST_DIR keeps the output inside __test__/ rather than over the
           // application's .next (FR-038g-iii); both halves below need it.
           command: env.devServer
-            ? `npm run dev -- --port ${frontendPort}`
-            : `npm run build && npm run start -- --port ${frontendPort}`,
+            ? `bun run dev -- --port ${frontendPort}`
+            : `bun run build && bun run start -- --port ${frontendPort}`,
           cwd: frontendDir,
           url: env.frontendURL,
           reuseExistingServer: !process.env.CI,

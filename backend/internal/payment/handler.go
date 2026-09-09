@@ -191,8 +191,8 @@ func notificationNotice(err error) (notice, bool) {
 // records that a payment happened — ticket issuance has exactly one trigger, a
 // notification from the gateway (FR-022d).
 func (h *Handler) RegisterAdminRoutes(g *echo.Group) {
-	g.GET("/admin/payment/order/:order_id/notifications", h.orderNotifications)
-	g.GET("/admin/payment/order/:order_id/holds", h.orderHolds)
+	g.GET("/payment/order/:order_id/notifications", h.orderNotifications)
+	g.GET("/payment/order/:order_id/holds", h.orderHolds)
 }
 
 func (h *Handler) orderNotifications(c echo.Context) error {

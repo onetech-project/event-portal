@@ -274,7 +274,7 @@ func TestABareFilterMeansTheFirstPageNotNoRows(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, p.Items, 3)
 	assert.Equal(t, 1, p.Page)
-	assert.Equal(t, httpx.DefaultPageSize, p.PageSize)
+	assert.Equal(t, httpx.DefaultPageSize, p.Limit)
 }
 
 func TestAnOversizedPageIsCappedByTheService(t *testing.T) {
@@ -285,7 +285,7 @@ func TestAnOversizedPageIsCappedByTheService(t *testing.T) {
 		order.OrderFilter{Page: httpx.PageRequest{Page: 1, Size: 5000}})
 
 	require.NoError(t, err)
-	assert.Equal(t, httpx.MaxPageSize, p.PageSize)
+	assert.Equal(t, httpx.MaxPageSize, p.Limit)
 }
 
 // --- Attendees --------------------------------------------------------------

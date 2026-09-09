@@ -91,7 +91,7 @@ func TestNewPageReportsTheServedPositionNotTheRequestedOne(t *testing.T) {
 	page := httpx.NewPage([]string{"a", "b"}, req, 137)
 
 	assert.Equal(t, 7, page.Page)
-	assert.Equal(t, 20, page.PageSize)
+	assert.Equal(t, 20, page.Limit)
 	assert.Equal(t, int64(137), page.Total)
 	assert.Equal(t, 7, page.TotalPages)
 }
@@ -133,17 +133,17 @@ func TestPageCarriesTheContractedFieldNames(t *testing.T) {
 	var decoded map[string]any
 	require.NoError(t, json.Unmarshal(raw, &decoded))
 
-	for _, field := range []string{"items", "page", "page_size", "total", "total_pages"} {
+	for _, field := range []string{"items", "page", "limit", "total", "total_pages"} {
 		assert.Contains(t, decoded, field)
 	}
 }
 
 func TestPageNeverHoldsMoreItemsThanTheSizeAllows(t *testing.T) {
 	// SC-002 is a property of the query, but the type should not be able to
-	// misreport it: whatever rows are handed in, PageSize is what was asked for.
+	// misreport it: whatever rows are handed in, Limit is what was asked for.
 	page := httpx.NewPage([]int{1, 2, 3}, httpx.NewPageRequest(1, 20), 3)
 
-	assert.LessOrEqual(t, len(page.Items), page.PageSize)
+	assert.LessOrEqual(t, len(page.Items), page.Limit)
 }
 
 // --- BindPage ---------------------------------------------------------------
@@ -151,7 +151,7 @@ func TestPageNeverHoldsMoreItemsThanTheSizeAllows(t *testing.T) {
 // SC-007: no value a person could type into an address bar produces an error.
 
 func TestBindPageReadsAValidQuery(t *testing.T) {
-	p := bindQuery(t, "?page=3&page_size=50")
+	p := bindQuery(t, "?page=3&limit=50")
 
 	assert.Equal(t, 3, p.Page)
 	assert.Equal(t, 50, p.Size)
@@ -175,10 +175,10 @@ func TestBindPageCorrectsEveryShapeOfGarbage(t *testing.T) {
 		{query: "?page=abc", wantPage: 1, wantSize: httpx.DefaultPageSize},
 		{query: "?page=", wantPage: 1, wantSize: httpx.DefaultPageSize},
 		{query: "?page=1.5", wantPage: 1, wantSize: httpx.DefaultPageSize},
-		{query: "?page_size=0", wantPage: 1, wantSize: httpx.DefaultPageSize},
-		{query: "?page_size=abc", wantPage: 1, wantSize: httpx.DefaultPageSize},
-		{query: "?page_size=5000", wantPage: 1, wantSize: httpx.MaxPageSize},
-		{query: "?page=-1&page_size=-1", wantPage: 1, wantSize: httpx.DefaultPageSize},
+		{query: "?limit=0", wantPage: 1, wantSize: httpx.DefaultPageSize},
+		{query: "?limit=abc", wantPage: 1, wantSize: httpx.DefaultPageSize},
+		{query: "?limit=5000", wantPage: 1, wantSize: httpx.MaxPageSize},
+		{query: "?page=-1&limit=-1", wantPage: 1, wantSize: httpx.DefaultPageSize},
 		{query: "?page=99999999999999999999", wantPage: 1, wantSize: httpx.DefaultPageSize},
 	}
 	for _, c := range cases {
@@ -189,7 +189,7 @@ func TestBindPageCorrectsEveryShapeOfGarbage(t *testing.T) {
 }
 
 func TestBindPageTrimsSurroundingSpace(t *testing.T) {
-	p := bindQuery(t, "?page=%202%20&page_size=%2050%20")
+	p := bindQuery(t, "?page=%202%20&limit=%2050%20")
 
 	assert.Equal(t, 2, p.Page)
 	assert.Equal(t, 50, p.Size)
@@ -242,7 +242,7 @@ func TestEmptyPageMatchesAPageBuiltFromNoRows(t *testing.T) {
 	assert.Equal(t, int64(0), empty.Total)
 	assert.Equal(t, 0, empty.TotalPages, `"page 1 of 0" is not a thing an operator is shown`)
 	assert.Equal(t, 1, empty.Page, "the out-of-range page is clamped back to the first")
-	assert.Equal(t, 25, empty.PageSize, "the requested size survives — it is what was asked")
+	assert.Equal(t, 25, empty.Limit, "the requested size survives — it is what was asked")
 }
 
 // It serialises as the same object shape every other page does, so a client
@@ -258,7 +258,7 @@ func TestEmptyPageSerialisesLikeAnyOtherPage(t *testing.T) {
 	assert.Equal(t, float64(0), decoded["total"])
 	assert.Equal(t, float64(0), decoded["total_pages"])
 	assert.Equal(t, float64(1), decoded["page"])
-	assert.Equal(t, float64(20), decoded["page_size"])
+	assert.Equal(t, float64(20), decoded["limit"])
 }
 
 // EmptyPage does not normalise: it clamps, and clamping preserves the size it
@@ -268,10 +268,10 @@ func TestEmptyPageSerialisesLikeAnyOtherPage(t *testing.T) {
 func TestEmptyPageClampsButDoesNotNormalise(t *testing.T) {
 	raw := httpx.EmptyPage[int](httpx.PageRequest{})
 	assert.Equal(t, 1, raw.Page, "clamping always lands on the first page")
-	assert.Equal(t, 0, raw.PageSize, "the size is carried through untouched")
+	assert.Equal(t, 0, raw.Limit, "the size is carried through untouched")
 
 	normalised := httpx.EmptyPage[int](httpx.PageRequest{}.Normalize())
 	assert.Equal(t, 1, normalised.Page)
-	assert.Equal(t, httpx.DefaultPageSize, normalised.PageSize)
+	assert.Equal(t, httpx.DefaultPageSize, normalised.Limit)
 	assert.Empty(t, normalised.Items)
 }

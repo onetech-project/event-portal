@@ -20,7 +20,7 @@ export async function resendTicketEmail(
   try {
     await requireAdminSession();
     const result = await adminFetch<ResendResponse>(
-      `/admin/orders/${orderId}/resend-email`,
+      `/super-admin/orders/${orderId}/resend-email`,
       { method: "POST" },
     );
     return {

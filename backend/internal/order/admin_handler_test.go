@@ -36,14 +36,14 @@ func newAdminOrderAPI(t *testing.T) (*echo.Echo, adminOrderFixture) {
 	e.HTTPErrorHandler = httpx.ErrorHandler(testsupport.DiscardLogger())
 	// No JWT middleware here: authentication has its own coverage in the admin
 	// package, and mounting it would only add noise to what these assert.
-	order.NewAdminHandler(svc).RegisterAdminRoutes(e.Group("/api/v1"))
+	order.NewAdminHandler(svc).RegisterAdminRoutes(e.Group("/api/v1/super-admin"))
 	return e, f
 }
 
 type pageBody struct {
 	Items      []map[string]any `json:"items"`
 	Page       int              `json:"page"`
-	PageSize   int              `json:"page_size"`
+	Limit      int              `json:"limit"`
 	Total      int64            `json:"total"`
 	TotalPages int              `json:"total_pages"`
 }
@@ -66,14 +66,14 @@ func TestAdminOrdersEndpointReturnsAPageNotAnArray(t *testing.T) {
 	e, f := newAdminOrderAPI(t)
 	seedOrders(t, f, 3, "ORD-HTTP")
 
-	rec, body := getPage(t, e, "/api/v1/admin/orders?page=1&page_size=2")
+	rec, body := getPage(t, e, "/api/v1/super-admin/orders?page=1&limit=2")
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Len(t, body.Items, 2)
 	assert.EqualValues(t, 3, body.Total)
 	assert.Equal(t, 2, body.TotalPages)
 	assert.Equal(t, 1, body.Page)
-	assert.Equal(t, 2, body.PageSize)
+	assert.Equal(t, 2, body.Limit)
 }
 
 func TestAdminAttendeesEndpointReturnsAPage(t *testing.T) {
@@ -84,7 +84,7 @@ func TestAdminAttendeesEndpointReturnsAPage(t *testing.T) {
 			fmt.Sprintf("Guest %d", i), fmt.Sprintf("g%d@example.com", i))
 	}
 
-	rec, body := getPage(t, e, "/api/v1/admin/attendees?page_size=2")
+	rec, body := getPage(t, e, "/api/v1/super-admin/attendees?limit=2")
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Len(t, body.Items, 2)
@@ -97,7 +97,7 @@ func TestAdminFeesEndpointReturnsAPage(t *testing.T) {
 		testsupport.SeedFee(t, f.pool, fmt.Sprintf("Fee %d", i), "FIXED", "1000.00", i)
 	}
 
-	rec, body := getPage(t, e, "/api/v1/admin/fees?page_size=2")
+	rec, body := getPage(t, e, "/api/v1/super-admin/fees?limit=2")
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Len(t, body.Items, 2)
@@ -108,7 +108,7 @@ func TestAnEmptyAdminListSerializesItemsAsAnArray(t *testing.T) {
 	e, _ := newAdminOrderAPI(t)
 
 	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/admin/orders", nil))
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/super-admin/orders", nil))
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), `"items":[]`)
@@ -124,14 +124,14 @@ func TestEveryShapeOfPagingGarbageStillAnswersOK(t *testing.T) {
 	for _, query := range []string{
 		"?page=0", "?page=-3", "?page=abc", "?page=", "?page=1.5",
 		"?page=99999999999999999999",
-		"?page_size=0", "?page_size=abc", "?page_size=-1",
-		"?page=-1&page_size=-1", "?page=abc&page_size=abc",
+		"?limit=0", "?limit=abc", "?limit=-1",
+		"?page=-1&limit=-1", "?page=abc&limit=abc",
 	} {
-		for _, path := range []string{"/api/v1/admin/orders", "/api/v1/admin/attendees", "/api/v1/admin/fees"} {
+		for _, path := range []string{"/api/v1/super-admin/orders", "/api/v1/super-admin/attendees", "/api/v1/super-admin/fees"} {
 			rec, body := getPage(t, e, path+query)
 			require.Equal(t, http.StatusOK, rec.Code, "%s%s", path, query)
 			assert.GreaterOrEqual(t, body.Page, 1, "%s%s", path, query)
-			assert.GreaterOrEqual(t, body.PageSize, 1, "%s%s", path, query)
+			assert.GreaterOrEqual(t, body.Limit, 1, "%s%s", path, query)
 		}
 	}
 }
@@ -140,17 +140,17 @@ func TestAnOversizedPageSizeIsCappedRatherThanRefused(t *testing.T) {
 	e, f := newAdminOrderAPI(t)
 	seedOrders(t, f, 3, "ORD-CAP-HTTP")
 
-	rec, body := getPage(t, e, "/api/v1/admin/orders?page_size=5000")
+	rec, body := getPage(t, e, "/api/v1/super-admin/orders?limit=5000")
 
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Equal(t, httpx.MaxPageSize, body.PageSize)
+	assert.Equal(t, httpx.MaxPageSize, body.Limit)
 }
 
 func TestAPageBeyondTheEndIsServedAsTheLastPage(t *testing.T) {
 	e, f := newAdminOrderAPI(t)
 	seedOrders(t, f, 5, "ORD-BEYOND")
 
-	rec, body := getPage(t, e, "/api/v1/admin/orders?page=999&page_size=2")
+	rec, body := getPage(t, e, "/api/v1/super-admin/orders?page=999&limit=2")
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, 3, body.Page, "the response reports the page it actually served")
@@ -162,7 +162,7 @@ func TestAPageBeyondTheEndIsServedAsTheLastPage(t *testing.T) {
 func TestAMalformedStatusIsStillRejected(t *testing.T) {
 	e, _ := newAdminOrderAPI(t)
 
-	rec, _ := getPage(t, e, "/api/v1/admin/orders?status=NONSENSE&page=1")
+	rec, _ := getPage(t, e, "/api/v1/super-admin/orders?status=NONSENSE&page=1")
 
 	assert.Equal(t, http.StatusBadRequest, rec.Code,
 		"a filter naming something that does not exist is an error, unlike a drifted page")
@@ -171,7 +171,7 @@ func TestAMalformedStatusIsStillRejected(t *testing.T) {
 func TestAMalformedEventIdIsStillRejected(t *testing.T) {
 	e, _ := newAdminOrderAPI(t)
 
-	rec, _ := getPage(t, e, "/api/v1/admin/orders?event_id=not-a-uuid")
+	rec, _ := getPage(t, e, "/api/v1/super-admin/orders?event_id=not-a-uuid")
 
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
@@ -182,7 +182,7 @@ func TestFiltersAndPagingCombine(t *testing.T) {
 	pending := testsupport.SeedOrder(t, f.pool, "ORD-COMBO-P", "PENDING")
 	testsupport.SeedOrderItem(t, f.pool, pending.ID, f.reg.ID, 1)
 
-	rec, body := getPage(t, e, "/api/v1/admin/orders?status=PAID&page=2&page_size=3")
+	rec, body := getPage(t, e, "/api/v1/super-admin/orders?status=PAID&page=2&limit=3")
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.EqualValues(t, 4, body.Total, "the total reflects the filter, not the table")

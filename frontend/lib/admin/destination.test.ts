@@ -13,8 +13,8 @@ import { DEFAULT_ADMIN_DESTINATION, safeDestination } from "./destination";
  */
 describe("safeDestination", () => {
   it("honours a same-origin admin path", () => {
-    expect(safeDestination("/admin/orders?status=PAID")).toBe(
-      "/admin/orders?status=PAID",
+    expect(safeDestination("/super-admin/orders?status=PAID")).toBe(
+      "/super-admin/orders?status=PAID",
     );
   });
 
@@ -39,16 +39,18 @@ describe("safeDestination", () => {
   });
 
   it("folds the login route back to the default", () => {
-    expect(safeDestination("/admin/login")).toBe(DEFAULT_ADMIN_DESTINATION);
-    expect(safeDestination("/admin/login?next=/admin/fees")).toBe(
+    expect(safeDestination("/super-admin/login")).toBe(
+      DEFAULT_ADMIN_DESTINATION,
+    );
+    expect(safeDestination("/super-admin/login?next=/admin/fees")).toBe(
       DEFAULT_ADMIN_DESTINATION,
     );
   });
 
-  // "/admin" and "/administrator-tools" both fail the `/admin/` prefix, and
+  // "/super-admin" and "/administrator-tools" both fail the `/super-admin/` prefix, and
   // that is deliberate: the second is not ours, and the first has a default.
   it("requires the trailing slash on the prefix", () => {
     expect(safeDestination("/adminevil")).toBe(DEFAULT_ADMIN_DESTINATION);
-    expect(safeDestination("/admin")).toBe(DEFAULT_ADMIN_DESTINATION);
+    expect(safeDestination("/super-admin")).toBe(DEFAULT_ADMIN_DESTINATION);
   });
 });

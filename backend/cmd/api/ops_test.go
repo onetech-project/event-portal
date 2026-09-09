@@ -16,6 +16,7 @@ import (
 	"github.com/manjo/ticketing/backend/pkg/cache"
 	"github.com/manjo/ticketing/backend/pkg/httpx"
 	"github.com/manjo/ticketing/backend/pkg/logger"
+	"github.com/manjo/ticketing/backend/pkg/objectstore"
 )
 
 type stubPinger struct{ err error }
@@ -62,7 +63,7 @@ func decode(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
 func TestHealthzIsOKWhenBothDependenciesAreUp(t *testing.T) {
 	c, _ := newRedisCache(t)
 
-	rec := call(t, healthHandler(stubPinger{}, c), http.MethodGet, "/healthz")
+	rec := call(t, healthHandler(stubPinger{}, c, objectstore.NoOp{}), http.MethodGet, "/healthz")
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Equal(t, "ok", decode(t, rec)["status"])
@@ -75,7 +76,7 @@ func TestHealthzIsDegradedNotFailedWhenTheCacheIsDown(t *testing.T) {
 	c, srv := newRedisCache(t)
 	srv.Close()
 
-	rec := call(t, healthHandler(stubPinger{}, c), http.MethodGet, "/healthz")
+	rec := call(t, healthHandler(stubPinger{}, c, objectstore.NoOp{}), http.MethodGet, "/healthz")
 
 	require.Equal(t, http.StatusOK, rec.Code, "a cache outage must not fail the health check")
 	body := decode(t, rec)
@@ -86,7 +87,7 @@ func TestHealthzIsDegradedNotFailedWhenTheCacheIsDown(t *testing.T) {
 func TestHealthzFailsWhenTheDatabaseIsDown(t *testing.T) {
 	c, _ := newRedisCache(t)
 
-	rec := call(t, healthHandler(stubPinger{err: errors.New("connection refused")}, c),
+	rec := call(t, healthHandler(stubPinger{err: errors.New("connection refused")}, c, objectstore.NoOp{}),
 		http.MethodGet, "/healthz")
 
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code,
@@ -96,7 +97,7 @@ func TestHealthzFailsWhenTheDatabaseIsDown(t *testing.T) {
 // With caching switched off there is no cache to probe, so health must not
 // mention it at all.
 func TestHealthzIgnoresADisabledCache(t *testing.T) {
-	rec := call(t, healthHandler(stubPinger{}, cache.NoOp{}), http.MethodGet, "/healthz")
+	rec := call(t, healthHandler(stubPinger{}, cache.NoOp{}, objectstore.NoOp{}), http.MethodGet, "/healthz")
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	body := decode(t, rec)
@@ -106,7 +107,7 @@ func TestHealthzIgnoresADisabledCache(t *testing.T) {
 
 func TestHealthzRecoversWhenTheCacheComesBack(t *testing.T) {
 	c, srv := newRedisCache(t)
-	h := healthHandler(stubPinger{}, c)
+	h := healthHandler(stubPinger{}, c, objectstore.NoOp{})
 
 	srv.Close()
 	require.Equal(t, "degraded", decode(t, call(t, h, http.MethodGet, "/healthz"))["status"])
@@ -119,7 +120,7 @@ func TestHealthzRecoversWhenTheCacheComesBack(t *testing.T) {
 	t.Cleanup(func() { _ = c2.Close() })
 
 	require.Equal(t, "ok",
-		decode(t, call(t, healthHandler(stubPinger{}, c2), http.MethodGet, "/healthz"))["status"])
+		decode(t, call(t, healthHandler(stubPinger{}, c2, objectstore.NoOp{}), http.MethodGet, "/healthz"))["status"])
 }
 
 // --- POST /admin/cache/refresh -----------------------------------------------
@@ -134,7 +135,7 @@ func TestCacheRefreshFlushesEverything(t *testing.T) {
 	require.NotEmpty(t, srv.Keys(), "precondition: something is cached")
 
 	rec := call(t, cacheRefreshHandler(c, discardLogger()),
-		http.MethodPost, "/api/v1/admin/cache/refresh")
+		http.MethodPost, "/api/v1/super-admin/cache/refresh")
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	data := decode(t, rec)["data"].(map[string]any)
@@ -206,4 +207,63 @@ func TestCacheRefreshClearsDistrust(t *testing.T) {
 	require.Equal(t, http.StatusServiceUnavailable,
 		call(t, cacheRefreshHandler(c, discardLogger()), http.MethodPost, "/x").Code)
 	require.False(t, c.Trusted())
+}
+
+// stubProofs stands in for the object store. `enabled` and `err` are separate
+// because a DISABLED store must be skipped entirely rather than pinged and
+// found wanting — an operator who turned it off should not see their instance
+// permanently degraded for obeying them.
+type stubProofs struct {
+	objectstore.NoOp
+	enabled bool
+	err     error
+}
+
+func (s stubProofs) Enabled() bool              { return s.enabled }
+func (s stubProofs) Ping(context.Context) error { return s.err }
+
+func TestHealthzIsDegradedNotFailedWhenTheObjectStoreIsDown(t *testing.T) {
+	// A proof lost is an audit trail lost, so the store is not disposable the
+	// way the cache is. But no guest path touches it: browsing, booking, paying
+	// and collecting a ticket all work without it. Failing this instance out of
+	// rotation would take the guest journey down to protect a staff one.
+	c, _ := newRedisCache(t)
+
+	rec := call(t, healthHandler(stubPinger{}, c,
+		stubProofs{enabled: true, err: errors.New("connection refused")}),
+		http.MethodGet, "/healthz")
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := decode(t, rec)
+	require.Equal(t, "degraded", body["status"])
+	require.Equal(t, "unavailable", body["object_store"])
+}
+
+func TestHealthzReportsBothSoftDependenciesAtOnce(t *testing.T) {
+	// An operator staring at a degraded instance needs to know whether one
+	// subsystem is down or both. A handler that returned on the first failure
+	// would hide the second.
+	c, mr := newRedisCache(t)
+	mr.Close()
+
+	rec := call(t, healthHandler(stubPinger{}, c,
+		stubProofs{enabled: true, err: errors.New("connection refused")}),
+		http.MethodGet, "/healthz")
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := decode(t, rec)
+	require.Equal(t, "degraded", body["status"])
+	require.Equal(t, "unavailable", body["cache"])
+	require.Equal(t, "unavailable", body["object_store"])
+}
+
+func TestHealthzIgnoresADisabledObjectStore(t *testing.T) {
+	c, _ := newRedisCache(t)
+
+	rec := call(t, healthHandler(stubPinger{}, c,
+		stubProofs{enabled: false, err: errors.New("never pinged")}),
+		http.MethodGet, "/healthz")
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "ok", decode(t, rec)["status"])
 }

@@ -36,7 +36,7 @@ func newPackageAPI(t *testing.T) (*echo.Echo, *testsupport.Pool) {
 	e.HTTPErrorHandler = httpx.ErrorHandler(testsupport.DiscardLogger())
 	// No JWT middleware: authentication belongs to the admin domain's tests, and
 	// mounting it here would only add a token to every request below.
-	event.NewHandler(svc).RegisterPackageRoutes(e.Group("/api/v1"))
+	event.NewHandler(svc).RegisterPackageRoutes(e.Group("/api/v1/super-admin"))
 	return e, pool
 }
 
@@ -64,7 +64,7 @@ func TestPackageHandlerRoundTripsAPackage(t *testing.T) {
 	day1 := testsupport.SeedTicketType(t, pool, ev.ID, "Day 1", "30000.00", 10)
 	day2 := testsupport.SeedTicketType(t, pool, ev.ID, "Day 2", "30000.00", 6)
 
-	rec := do(t, e, http.MethodPost, "/api/v1/admin/packages",
+	rec := do(t, e, http.MethodPost, "/api/v1/super-admin/packages",
 		packageJSON(t, ev.ID, componentOf(day1.ID, 1), componentOf(day2.ID, 2)))
 	require.Equal(t, http.StatusCreated, rec.Code)
 	created := decodeObject(t, rec)
@@ -73,11 +73,11 @@ func TestPackageHandlerRoundTripsAPackage(t *testing.T) {
 	// floor(10/1)=10 against floor(6/2)=3: the scarcer constituent binds.
 	assert.EqualValues(t, 3, created["available_units"])
 
-	rec = do(t, e, http.MethodGet, "/api/v1/admin/packages/"+id, "")
+	rec = do(t, e, http.MethodGet, "/api/v1/super-admin/packages/"+id, "")
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, id, decodeObject(t, rec)["id"])
 
-	rec = do(t, e, http.MethodGet, "/api/v1/admin/packages?event_id="+ev.ID.String(), "")
+	rec = do(t, e, http.MethodGet, "/api/v1/super-admin/packages?event_id="+ev.ID.String(), "")
 	require.Equal(t, http.StatusOK, rec.Code)
 	list := decodeArray(t, rec)
 	require.Len(t, list, 1)
@@ -86,14 +86,14 @@ func TestPackageHandlerRoundTripsAPackage(t *testing.T) {
 	renamed := validPackageBody(ev.ID, componentOf(day1.ID, 1), componentOf(day2.ID, 2))
 	renamed["name"] = "Weekend pass"
 	renamed["price"] = "75000.00"
-	rec = do(t, e, http.MethodPut, "/api/v1/admin/packages/"+id, string(marshalBody(t, renamed)))
+	rec = do(t, e, http.MethodPut, "/api/v1/super-admin/packages/"+id, string(marshalBody(t, renamed)))
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "Weekend pass", decodeObject(t, rec)["name"])
 
-	rec = do(t, e, http.MethodDelete, "/api/v1/admin/packages/"+id, "")
+	rec = do(t, e, http.MethodDelete, "/api/v1/super-admin/packages/"+id, "")
 	require.Equal(t, http.StatusNoContent, rec.Code)
 
-	rec = do(t, e, http.MethodGet, "/api/v1/admin/packages/"+id, "")
+	rec = do(t, e, http.MethodGet, "/api/v1/super-admin/packages/"+id, "")
 	assert.Equal(t, http.StatusNotFound, rec.Code, "the package is gone after the delete")
 }
 
@@ -106,12 +106,12 @@ func TestPackageAvailabilityRouteNamesTheLimitingTicketType(t *testing.T) {
 	plenty := testsupport.SeedTicketType(t, pool, ev.ID, "Plenty", "30000.00", 50)
 	scarce := testsupport.SeedTicketType(t, pool, ev.ID, "Scarce", "30000.00", 4)
 
-	rec := do(t, e, http.MethodPost, "/api/v1/admin/packages",
+	rec := do(t, e, http.MethodPost, "/api/v1/super-admin/packages",
 		packageJSON(t, ev.ID, componentOf(plenty.ID, 1), componentOf(scarce.ID, 2)))
 	require.Equal(t, http.StatusCreated, rec.Code)
 	id := decodeObject(t, rec)["id"].(string)
 
-	rec = do(t, e, http.MethodGet, "/api/v1/admin/packages/"+id+"/availability", "")
+	rec = do(t, e, http.MethodGet, "/api/v1/super-admin/packages/"+id+"/availability", "")
 	require.Equal(t, http.StatusOK, rec.Code)
 
 	view := decodeObject(t, rec)
@@ -139,7 +139,7 @@ func TestPackageListRejectsAMissingOrMalformedEventID(t *testing.T) {
 		{"not a uuid", "?event_id=not-a-uuid"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rec := do(t, e, http.MethodGet, "/api/v1/admin/packages"+tc.query, "")
+			rec := do(t, e, http.MethodGet, "/api/v1/super-admin/packages"+tc.query, "")
 
 			require.Equal(t, http.StatusBadRequest, rec.Code)
 			assert.Equal(t, apperr.Numeric(rec.Code, apperr.CodeValidation), codeFromBody(t, rec))
@@ -154,10 +154,10 @@ func TestPackageIDRoutesRejectANonUUID(t *testing.T) {
 	e, _ := newPackageAPI(t)
 
 	for _, tc := range []struct{ method, path, body string }{
-		{http.MethodGet, "/api/v1/admin/packages/not-a-uuid", ""},
-		{http.MethodPut, "/api/v1/admin/packages/not-a-uuid", `{"name":"x"}`},
-		{http.MethodDelete, "/api/v1/admin/packages/not-a-uuid", ""},
-		{http.MethodGet, "/api/v1/admin/packages/not-a-uuid/availability", ""},
+		{http.MethodGet, "/api/v1/super-admin/packages/not-a-uuid", ""},
+		{http.MethodPut, "/api/v1/super-admin/packages/not-a-uuid", `{"name":"x"}`},
+		{http.MethodDelete, "/api/v1/super-admin/packages/not-a-uuid", ""},
+		{http.MethodGet, "/api/v1/super-admin/packages/not-a-uuid/availability", ""},
 	} {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
 			rec := do(t, e, tc.method, tc.path, tc.body)
@@ -178,10 +178,10 @@ func TestPackageRoutesAnswer404ForAnUnknownID(t *testing.T) {
 	missing := uuid.New().String()
 
 	for _, tc := range []struct{ method, path, body string }{
-		{http.MethodGet, "/api/v1/admin/packages/" + missing, ""},
-		{http.MethodPut, "/api/v1/admin/packages/" + missing, packageJSON(t, ev.ID, componentOf(tt.ID, 1))},
-		{http.MethodDelete, "/api/v1/admin/packages/" + missing, ""},
-		{http.MethodGet, "/api/v1/admin/packages/" + missing + "/availability", ""},
+		{http.MethodGet, "/api/v1/super-admin/packages/" + missing, ""},
+		{http.MethodPut, "/api/v1/super-admin/packages/" + missing, packageJSON(t, ev.ID, componentOf(tt.ID, 1))},
+		{http.MethodDelete, "/api/v1/super-admin/packages/" + missing, ""},
+		{http.MethodGet, "/api/v1/super-admin/packages/" + missing + "/availability", ""},
 	} {
 		t.Run(tc.method, func(t *testing.T) {
 			rec := do(t, e, tc.method, tc.path, tc.body)
@@ -203,7 +203,7 @@ func TestPackageCreateSurfacesTheQuotaRefusalAsA400(t *testing.T) {
 	body := validPackageBody(ev.ID, componentOf(tt.ID, 1))
 	body["quota"] = 100
 
-	rec := do(t, e, http.MethodPost, "/api/v1/admin/packages", string(marshalBody(t, body)))
+	rec := do(t, e, http.MethodPost, "/api/v1/super-admin/packages", string(marshalBody(t, body)))
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Equal(t, apperr.Numeric(rec.Code, apperr.CodeValidation), codeFromBody(t, rec))
@@ -219,8 +219,8 @@ func TestPackageWritesRejectMalformedJSON(t *testing.T) {
 	pkg := testsupport.SeedPackage(t, pool, ev.ID, "Existing", "50000.00", true)
 
 	for _, tc := range []struct{ method, path string }{
-		{http.MethodPost, "/api/v1/admin/packages"},
-		{http.MethodPut, "/api/v1/admin/packages/" + pkg.ID.String()},
+		{http.MethodPost, "/api/v1/super-admin/packages"},
+		{http.MethodPut, "/api/v1/super-admin/packages/" + pkg.ID.String()},
 	} {
 		t.Run(tc.method, func(t *testing.T) {
 			rec := do(t, e, tc.method, tc.path, `{"name":`)
@@ -244,7 +244,7 @@ func TestPackageWriteRefusesAnOversizedBody(t *testing.T) {
 	body := validPackageBody(ev.ID, componentOf(tt.ID, 1))
 	body["description"] = strings.Repeat("a", 1<<20+16)
 
-	rec := do(t, e, http.MethodPost, "/api/v1/admin/packages", string(marshalBody(t, body)))
+	rec := do(t, e, http.MethodPost, "/api/v1/super-admin/packages", string(marshalBody(t, body)))
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Equal(t, apperr.Numeric(rec.Code, apperr.CodeValidation), codeFromBody(t, rec))
@@ -268,7 +268,7 @@ func TestPackageUpdateSurfacesTheCompositionLockAsA409(t *testing.T) {
 	ord := testsupport.SeedOrder(t, pool, "ORD-HTTP-LOCK", "PENDING")
 	testsupport.SeedOrderItemPackage(t, pool, ord.ID, pkg.ID, 1, decimal.RequireFromString("50000.00"))
 
-	rec := do(t, e, http.MethodPut, "/api/v1/admin/packages/"+pkg.ID.String(),
+	rec := do(t, e, http.MethodPut, "/api/v1/super-admin/packages/"+pkg.ID.String(),
 		packageJSON(t, ev.ID, componentOf(day1.ID, 1), componentOf(day3.ID, 1)))
 
 	require.Equal(t, http.StatusConflict, rec.Code)
@@ -288,12 +288,12 @@ func TestPackageDeleteSurfacesTheOrderGuardAsA400(t *testing.T) {
 	ord := testsupport.SeedOrder(t, pool, "ORD-HTTP-DELPKG", "PENDING")
 	testsupport.SeedOrderItemPackage(t, pool, ord.ID, pkg.ID, 1, decimal.RequireFromString("50000.00"))
 
-	rec := do(t, e, http.MethodDelete, "/api/v1/admin/packages/"+pkg.ID.String(), "")
+	rec := do(t, e, http.MethodDelete, "/api/v1/super-admin/packages/"+pkg.ID.String(), "")
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Equal(t, apperr.Numeric(rec.Code, apperr.CodePackageHasOrders), codeFromBody(t, rec))
 
-	rec = do(t, e, http.MethodGet, "/api/v1/admin/packages/"+pkg.ID.String(), "")
+	rec = do(t, e, http.MethodGet, "/api/v1/super-admin/packages/"+pkg.ID.String(), "")
 	assert.Equal(t, http.StatusOK, rec.Code, "the package survives the rejected delete")
 }
 
@@ -306,7 +306,7 @@ func TestPackageCreateRejectsAnUnknownEvent(t *testing.T) {
 
 	body := validPackageBody(uuid.New(), componentOf(tt.ID, 1))
 
-	rec := do(t, e, http.MethodPost, "/api/v1/admin/packages", string(marshalBody(t, body)))
+	rec := do(t, e, http.MethodPost, "/api/v1/super-admin/packages", string(marshalBody(t, body)))
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Equal(t, apperr.Numeric(rec.Code, apperr.CodeEventNotFound), codeFromBody(t, rec))
@@ -322,7 +322,7 @@ func TestPackageListIsScopedToItsEvent(t *testing.T) {
 	testsupport.SeedPackage(t, pool, second.ID, "Bundle B1", "10000.00", true)
 	testsupport.SeedPackage(t, pool, second.ID, "Bundle B2", "10000.00", true)
 
-	rec := do(t, e, http.MethodGet, "/api/v1/admin/packages?event_id="+second.ID.String(), "")
+	rec := do(t, e, http.MethodGet, "/api/v1/super-admin/packages?event_id="+second.ID.String(), "")
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	names := []string{}
@@ -338,7 +338,7 @@ func TestPackageListReturnsAnEmptyArrayNotNull(t *testing.T) {
 	e, pool := newPackageAPI(t)
 	ev := testsupport.SeedEvent(t, pool, "pkg-http-empty", "PUBLISHED")
 
-	rec := do(t, e, http.MethodGet, "/api/v1/admin/packages?event_id="+ev.ID.String(), "")
+	rec := do(t, e, http.MethodGet, "/api/v1/super-admin/packages?event_id="+ev.ID.String(), "")
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.JSONEq(t, `[]`, string(testsupport.UnwrapData(t, rec.Body.Bytes())))
@@ -352,7 +352,7 @@ func TestPackageCreateRejectsAComponentFromAnotherEvent(t *testing.T) {
 	theirs := testsupport.SeedEvent(t, pool, "pkg-http-theirs", "PUBLISHED")
 	foreign := testsupport.SeedTicketType(t, pool, theirs.ID, "Their Day 1", "30000.00", 10)
 
-	rec := do(t, e, http.MethodPost, "/api/v1/admin/packages",
+	rec := do(t, e, http.MethodPost, "/api/v1/super-admin/packages",
 		packageJSON(t, mine.ID, componentOf(foreign.ID, 1)))
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
@@ -369,7 +369,7 @@ func TestPackageCreateRejectsARegistrationOnlyComponent(t *testing.T) {
 	ev := testsupport.SeedEvent(t, pool, "pkg-http-regonly", "PUBLISHED")
 	regOnly := testsupport.SeedRegistrationTicketType(t, pool, ev.ID, "Free entry", 10)
 
-	rec := do(t, e, http.MethodPost, "/api/v1/admin/packages",
+	rec := do(t, e, http.MethodPost, "/api/v1/super-admin/packages",
 		packageJSON(t, ev.ID, componentOf(regOnly.ID, 1)))
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
@@ -386,7 +386,7 @@ func TestPackageUpdateIgnoresEventIDInTheBody(t *testing.T) {
 	other := testsupport.SeedEvent(t, pool, "pkg-http-other", "PUBLISHED")
 	tt := testsupport.SeedTicketType(t, pool, home.ID, "Day 1", "30000.00", 10)
 
-	rec := do(t, e, http.MethodPost, "/api/v1/admin/packages",
+	rec := do(t, e, http.MethodPost, "/api/v1/super-admin/packages",
 		packageJSON(t, home.ID, componentOf(tt.ID, 1)))
 	require.Equal(t, http.StatusCreated, rec.Code)
 	id := decodeObject(t, rec)["id"].(string)
@@ -395,7 +395,7 @@ func TestPackageUpdateIgnoresEventIDInTheBody(t *testing.T) {
 	// event's ticket type, which is what the update must keep validating against.
 	moved := validPackageBody(other.ID, componentOf(tt.ID, 1))
 	moved["name"] = "Renamed"
-	rec = do(t, e, http.MethodPut, "/api/v1/admin/packages/"+id, string(marshalBody(t, moved)))
+	rec = do(t, e, http.MethodPut, "/api/v1/super-admin/packages/"+id, string(marshalBody(t, moved)))
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	updated := decodeObject(t, rec)
@@ -410,12 +410,12 @@ func TestPackageRoutesAreMountedOnTheDocumentedPaths(t *testing.T) {
 	e, _ := newPackageAPI(t)
 
 	want := map[string]any{
-		http.MethodGet + " /api/v1/admin/packages":                  "",
-		http.MethodPost + " /api/v1/admin/packages":                 "",
-		http.MethodGet + " /api/v1/admin/packages/:id":              "",
-		http.MethodPut + " /api/v1/admin/packages/:id":              "",
-		http.MethodDelete + " /api/v1/admin/packages/:id":           "",
-		http.MethodGet + " /api/v1/admin/packages/:id/availability": "",
+		http.MethodGet + " /api/v1/super-admin/packages":                  "",
+		http.MethodPost + " /api/v1/super-admin/packages":                 "",
+		http.MethodGet + " /api/v1/super-admin/packages/:id":              "",
+		http.MethodPut + " /api/v1/super-admin/packages/:id":              "",
+		http.MethodDelete + " /api/v1/super-admin/packages/:id":           "",
+		http.MethodGet + " /api/v1/super-admin/packages/:id/availability": "",
 	}
 
 	for _, r := range e.Routes() {

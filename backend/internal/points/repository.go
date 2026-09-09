@@ -1,0 +1,962 @@
+package points
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/shopspring/decimal"
+
+	"github.com/manjo/ticketing/backend/internal/points/pointssql"
+	"github.com/manjo/ticketing/backend/pkg/objectstore"
+)
+
+// Repository is the only place that talks to the points tables.
+type Repository struct {
+	queries *pointssql.Queries
+}
+
+// NewRepository builds a repository over a pool or any other DBTX.
+func NewRepository(dbtx pointssql.DBTX) *Repository {
+	return &Repository{queries: pointssql.New(dbtx)}
+}
+
+// WithTx returns a repository bound to a transaction, so a caller inside
+// db.InTx writes through the same connection its rollback would undo.
+func (r *Repository) WithTx(tx pgx.Tx) *Repository {
+	return &Repository{queries: pointssql.New(tx)}
+}
+
+// Settings reads an event's point configuration.
+//
+// It is seeded complete at event creation and backfilled for every pre-existing
+// event, so a miss is a bug rather than a state to handle — and it is reported
+// as one instead of being papered over with defaults, which would silently
+// award points under a rule nobody configured.
+func (r *Repository) Settings(ctx context.Context, eventID uuid.UUID) (Settings, error) {
+	row, err := r.queries.GetEventPointSettings(ctx, eventID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Settings{}, fmt.Errorf("%w: no point settings for event %s", ErrNotFound, eventID)
+	}
+	if err != nil {
+		return Settings{}, fmt.Errorf("get point settings: %w", err)
+	}
+	return Settings{
+		EventID:              row.EventID,
+		StepAmount:           row.StepAmount,
+		PointsPerStep:        row.PointsPerStep,
+		MinTransactionAmount: row.MinTransactionAmount,
+		DefaultBoothAward:    row.DefaultBoothAward,
+		DefaultAwardLimit:    row.DefaultAwardLimit,
+		DefaultAwardPeriod:   row.DefaultAwardPeriod,
+		UsernamePrefix:       row.UsernamePrefix,
+		LeaderboardFrom:      row.LeaderboardFrom,
+		LeaderboardTo:        row.LeaderboardTo,
+	}, nil
+}
+
+// RecordTenantSale writes the transaction row.
+//
+// Note the parameter list: no amount. The figure was validated and converted by
+// the caller and does not travel this far — see config.go for why that is a
+// storage guarantee rather than an oversight.
+func (r *Repository) RecordTenantSale(ctx context.Context, eventID, tenantID, ticketID, cashierID uuid.UUID, amount, points decimal.Decimal) (uuid.UUID, error) {
+	row, err := r.queries.RecordTenantTransaction(ctx, pointssql.RecordTenantTransactionParams{
+		EventID:       eventID,
+		TenantID:      tenantID,
+		TicketID:      ticketID,
+		RecordedBy:    cashierID,
+		Amount:        amount,
+		PointsAwarded: points,
+	})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("record tenant transaction: %w", err)
+	}
+	return row.ID, nil
+}
+
+// Credit moves a visitor's balance and appends the ledger entry that explains
+// it, in that order and in one transaction.
+//
+// The balance is upserted FIRST so its returned value is the authoritative
+// running total under the row lock, and that value is what the ledger records
+// as `balance_after`. Computing it the other way round — reading a balance,
+// appending, then writing the sum back — is the read-then-write Principle XI
+// forbids, and two concurrent credits would lose one of each other.
+func (r *Repository) Credit(ctx context.Context, entry Entry, visitorName string) (Entry, error) {
+	balance, err := r.queries.UpsertVisitorBalance(ctx, pointssql.UpsertVisitorBalanceParams{
+		EventID:     entry.EventID,
+		Email:       entry.Email,
+		VisitorName: optional(visitorName),
+		Balance:     entry.Delta,
+	})
+	if err != nil {
+		return Entry{}, fmt.Errorf("move visitor balance: %w", err)
+	}
+
+	row, err := r.queries.AppendLedgerEntry(ctx, pointssql.AppendLedgerEntryParams{
+		EventID:              entry.EventID,
+		Email:                entry.Email,
+		TicketID:             nullUUID(entry.TicketID),
+		Source:               entry.Source,
+		TenantID:             nullUUID(entry.TenantID),
+		BoothID:              nullUUID(entry.BoothID),
+		Delta:                entry.Delta,
+		BalanceAfter:         balance,
+		CreatedBy:            entry.CreatedBy,
+		TransactionID:        nullUUID(entry.TransactionID),
+		AppliedStepAmount:    nullDecimal(entry.AppliedStepAmount),
+		AppliedPointsPerStep: nullDecimal(entry.AppliedPointsPerStep),
+		Reason:               optional(entry.Reason),
+		// NULL on every path but a reversal. When it is set, the partial unique
+		// index is what decides whether this INSERT is allowed to happen at all.
+		ReversesLedgerEntryID: nullUUID(entry.Reverses),
+	})
+	if err != nil {
+		// A 23505 here is NOT a fault: it is the answer to "may this award be
+		// reversed again?", asked by writing rather than by looking first
+		// (FR-186, Principle XI). The caller translates it; wrapping would hide
+		// the code errors.As needs.
+		if isUniqueViolation(err) {
+			return Entry{}, err
+		}
+		return Entry{}, fmt.Errorf("append ledger entry: %w", err)
+	}
+
+	entry.ID = row.ID
+	entry.CreatedAt = row.CreatedAt
+	entry.BalanceAfter = row.BalanceAfter
+	return entry, nil
+}
+
+// ConsumeProofs attaches uploads to the sale that justifies them.
+//
+// Until this runs they are orphans: invisible to every surface and eligible for
+// the sweeper. It returns how many were actually claimed, which is how a caller
+// notices it was handed an id belonging to somebody else's upload — the WHERE
+// clause simply matches nothing rather than raising.
+//
+// The claim is scoped to TENANT_PROOF as well as to the ids. Without that, an id
+// belonging to a brand asset could be claimed by a sale: the ids are opaque
+// UUIDs, and nothing else in the statement would notice.
+func (r *Repository) ConsumeProofs(ctx context.Context, transactionID uuid.UUID, uploadIDs []uuid.UUID, sizeBytes *int64) (int64, error) {
+	if len(uploadIDs) == 0 {
+		return 0, nil
+	}
+	n, err := r.queries.ClaimUploads(ctx, pointssql.ClaimUploadsParams{
+		RefID:         uuid.NullUUID{UUID: transactionID, Valid: true},
+		FileSizeBytes: sizeBytes,
+		Column3:       uploadIDs,
+		TypeID:        int16(objectstore.TypeTenantProof),
+	})
+	if err != nil {
+		return 0, fmt.Errorf("claim proof uploads: %w", err)
+	}
+	return n, nil
+}
+
+// CreateUpload records the intent to upload, before the object exists.
+//
+// It takes NO event and NO tenant, and that is the change rather than an
+// oversight: both are still needed to build the object key and both live there,
+// but neither is a column any more. `ref_id` is left NULL — the row is not
+// claimed by anything yet, and that NULL is the whole orphan test.
+func (r *Repository) CreateUpload(ctx context.Context, objectKey string, uploadType objectstore.Type, createdBy uuid.UUID, contentType string) (uuid.UUID, error) {
+	row, err := r.queries.CreateUpload(ctx, pointssql.CreateUploadParams{
+		ObjectKey:   objectKey,
+		TypeID:      int16(uploadType),
+		CreatedBy:   createdBy,
+		ContentType: contentType,
+	})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("create upload: %w", err)
+	}
+	return row.ID, nil
+}
+
+// DeleteOrphanUploads removes every intent row still unclaimed at `before`,
+// returning the object keys so the objects can follow.
+//
+// The rows go FIRST and the objects after, never the reverse. A key removed
+// from the store while its row survives is an upload that resolves to a 404 for
+// the rest of its life; a row removed while its object survives is a byte of
+// rubbish the next sweep cannot see — which is the failure worth having, and
+// the one T118's "listing disabled" bucket policy keeps from being enumerable.
+func (r *Repository) DeleteOrphanUploads(ctx context.Context, before time.Time) ([]string, error) {
+	keys, err := r.queries.DeleteOrphanUploads(ctx, before)
+	if err != nil {
+		return nil, fmt.Errorf("delete orphan uploads: %w", err)
+	}
+	return keys, nil
+}
+
+// EventOwning resolves which event an upload belongs to, for FR-093/FR-094's
+// "staff of the owning event" check.
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// RESOLVED, NOT READ, AND NEVER PARSED OUT OF THE KEY.
+//
+// `uploads` deliberately carries no event_id: three id columns was one too many
+// and `ref_id` means what CLAIMED the upload, not who owns it. So the event is
+// derived from the type — for a brand asset `ref_id` IS the event, for a proof
+// it is reached through the transaction.
+//
+// The object key does contain the event id, and using it would be quicker. It is
+// not used, on purpose: a key is chosen to be unguessable and to select a
+// storage prefix, and treating it as a parseable authorization record would turn
+// any future change to the key format into a privilege change.
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// An unclaimed upload belongs to nobody yet and resolves to ErrNotFound, which
+// is the correct answer: there is no owner to check a reader against.
+func (r *Repository) EventOwning(ctx context.Context, upload Upload) (uuid.UUID, error) {
+	if upload.RefID == nil {
+		return uuid.Nil, fmt.Errorf("%w: upload %s is unclaimed", ErrNotFound, upload.ID)
+	}
+
+	switch upload.Type {
+	case objectstore.TypeEventBanner, objectstore.TypeEventLogo:
+		return *upload.RefID, nil
+	case objectstore.TypeTenantProof:
+		eventID, err := r.queries.EventOfTransaction(ctx, *upload.RefID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return uuid.Nil, fmt.Errorf("%w: no transaction %s", ErrNotFound, *upload.RefID)
+		}
+		if err != nil {
+			return uuid.Nil, fmt.Errorf("resolve event of transaction: %w", err)
+		}
+		return eventID, nil
+	default:
+		// A type added to master_upload_type without a case here fails loudly
+		// rather than defaulting to some event, which would be an authorization
+		// answer nobody chose.
+		return uuid.Nil, fmt.Errorf("%w: %d", objectstore.ErrUnknownType, upload.Type)
+	}
+}
+
+// Upload reads one upload row.
+func (r *Repository) Upload(ctx context.Context, id uuid.UUID) (Upload, error) {
+	row, err := r.queries.GetUpload(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Upload{}, fmt.Errorf("%w: no upload %s", ErrNotFound, id)
+	}
+	if err != nil {
+		return Upload{}, fmt.Errorf("get upload: %w", err)
+	}
+	return Upload{
+		ID:            row.ID,
+		ObjectKey:     row.ObjectKey,
+		Type:          objectstore.Type(row.TypeID),
+		RefID:         refOf(row.RefID),
+		ContentType:   row.ContentType,
+		FileSizeBytes: row.FileSizeBytes,
+		CreatedAt:     row.CreatedAt,
+	}, nil
+}
+
+// SupersedeBrandAsset removes the row a replacement supersedes and returns its
+// object key, so the object can be deleted after the transaction commits.
+//
+// Runs BEFORE the replacement is claimed: `uploads_one_live_brand_asset` would
+// otherwise refuse the claim, which is the constraint working rather than an
+// obstacle to route around.
+func (r *Repository) SupersedeBrandAsset(ctx context.Context, uploadType objectstore.Type, eventID uuid.UUID) ([]string, error) {
+	keys, err := r.queries.SupersedeBrandAsset(ctx, pointssql.SupersedeBrandAssetParams{
+		TypeID: int16(uploadType),
+		RefID:  uuid.NullUUID{UUID: eventID, Valid: true},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("supersede brand asset: %w", err)
+	}
+	return keys, nil
+}
+
+func refOf(v uuid.NullUUID) *uuid.UUID {
+	if !v.Valid {
+		return nil
+	}
+	id := v.UUID
+	return &id
+}
+
+// BoothConfig reads what one booth awards and how often it may award it.
+//
+// The two nullables in that row mean OPPOSITE things and the query already
+// treats them differently, so this method must not flatten them: `award_points`
+// arrives resolved against the event default (a booth that overrides nothing
+// still awards something), while `Limit` stays nil-for-unlimited. Collapsing
+// the second to a number would invent a limit that does not exist.
+func (r *Repository) BoothConfig(ctx context.Context, boothID uuid.UUID) (BoothAward, error) {
+	row, err := r.queries.GetBoothAwardConfig(ctx, boothID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return BoothAward{}, fmt.Errorf("%w: no booth %s", ErrNotFound, boothID)
+	}
+	if err != nil {
+		return BoothAward{}, fmt.Errorf("get booth award config: %w", err)
+	}
+	limit, err := resolveLimit(row.AwardLimitMode, row.BoothAwardLimit, row.DefaultAwardLimit)
+	if err != nil {
+		return BoothAward{}, err
+	}
+	return BoothAward{
+		BoothID:  row.ID,
+		EventID:  row.EventID,
+		Name:     row.Name,
+		IsActive: row.IsActive,
+		Points:   row.AwardPoints,
+		Limit:    limit,
+		Period:   row.AwardPeriod,
+	}, nil
+}
+
+// resolveLimit applies FR-070's inheritance to a booth's award limit.
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// THE ONE PLACE THIS RULE EXISTS, AND IT HAS TO STAY THAT WAY.
+//
+// The admin screen shows what a booth grants and the till enforces it. If those
+// two ever computed it separately they would eventually disagree, and the
+// symptom is the worst kind: a screen that confidently states an allowance the
+// booth does not actually honour. So the `auth` domain does not compute this —
+// it asks this domain through an interface, exactly as it does for point
+// totals.
+//
+// Note that nil is returned for UNLIMITED and for nothing else. INHERIT with an
+// event limit of nil is also unlimited, because that is what the event said.
+// ─────────────────────────────────────────────────────────────────────────────
+func resolveLimit(mode string, boothLimit, eventLimit *int32) (*int32, error) {
+	switch mode {
+	case LimitInherit:
+		return eventLimit, nil
+	case LimitUnlimited:
+		return nil, nil
+	case LimitFixed:
+		// A FIXED mode with no number is a limit nobody set. The table
+		// constraint refuses it, so reaching here means the constraint was
+		// dropped — report it rather than silently treating it as unlimited,
+		// which is the most permissive reading of a broken row.
+		if boothLimit == nil {
+			return nil, fmt.Errorf("%w: booth limit is FIXED with no value", ErrNotFound)
+		}
+		return boothLimit, nil
+	default:
+		return nil, fmt.Errorf("%w: unknown award limit mode %q", ErrNotFound, mode)
+	}
+}
+
+// BoothAwardConfigs is every booth's resolved configuration for one event.
+//
+// Serves the admin's booth list. Same resolution as the single-booth read, by
+// construction rather than by convention — see resolveLimit.
+func (r *Repository) BoothAwardConfigs(ctx context.Context, eventID uuid.UUID) ([]BoothAward, error) {
+	rows, err := r.queries.ListBoothAwardConfigs(ctx, eventID)
+	if err != nil {
+		return nil, fmt.Errorf("list booth award configs: %w", err)
+	}
+
+	out := make([]BoothAward, 0, len(rows))
+	for _, row := range rows {
+		limit, err := resolveLimit(row.AwardLimitMode, row.BoothAwardLimit, row.DefaultAwardLimit)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, BoothAward{
+			BoothID: row.ID, EventID: row.EventID, Name: row.Name,
+			IsActive: row.IsActive, Points: row.AwardPoints,
+			Override: nullableDecimal(row.AwardOverride),
+			Limit:    limit, LimitMode: row.AwardLimitMode, Period: row.AwardPeriod,
+		})
+	}
+	return out, nil
+}
+
+// AwardedAtBooth is how many times this booth has already awarded this ticket.
+//
+// FOR DISPLAY ONLY. Nothing may decide from it whether another award is
+// permitted — that is ClaimBoothAward's job and the database's alone. Deciding
+// here would be exactly the read-then-write the guard exists to replace, and it
+// would look correct in every sequential test.
+func (r *Repository) AwardedAtBooth(ctx context.Context, boothID, ticketID uuid.UUID, periodStart time.Time) (int32, error) {
+	n, err := r.queries.CountBoothTicketAwards(ctx, pointssql.CountBoothTicketAwardsParams{
+		BoothID: boothID, TicketID: ticketID, PeriodStart: dateOf(periodStart),
+	})
+	if err != nil {
+		return 0, fmt.Errorf("count booth ticket awards: %w", err)
+	}
+	return n, nil
+}
+
+// ClaimBoothAward takes one award against this (booth, ticket) pair, or reports
+// that the booth's limit is spent.
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// THE VERDICT IS THE ROW COUNT, AND THAT IS THE WHOLE DESIGN.
+//
+// No count is read into Go first. A read-then-write would let two concurrent
+// scans of the same ticket both observe "1 of 2 used" and both proceed — the
+// farming hole the per-ticket limit exists to close. Instead one statement
+// inserts-or-increments under a guard, and `pgx.ErrNoRows` means the guard
+// refused. The shape mirrors event.CheckAndDeductQuota, which resists
+// overselling the same way.
+//
+// `limit` nil is unlimited and is passed through as SQL NULL, which the guard
+// reads as "always permitted" — so N=1, N>1 and unlimited are one statement
+// rather than three branches that could disagree.
+//
+// The returned count is the ticket's tally AT THIS BOOTH after the claim, which
+// is what a refusal message and a receipt both need.
+// ─────────────────────────────────────────────────────────────────────────────
+func (r *Repository) ClaimBoothAward(ctx context.Context, boothID, ticketID uuid.UUID, periodStart time.Time, limit *int32) (int32, error) {
+	count, err := r.queries.ClaimBoothAward(ctx, pointssql.ClaimBoothAwardParams{
+		BoothID:     boothID,
+		TicketID:    ticketID,
+		PeriodStart: dateOf(periodStart),
+		AwardLimit:  limit,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrAwardLimitReached
+	}
+	if err != nil {
+		return 0, fmt.Errorf("claim booth award: %w", err)
+	}
+	return count, nil
+}
+
+// GamesPlayed is a ticket's award total across EVERY booth (FR-097).
+//
+// Derived, never stored. A `tickets.game_count` column would be wrong twice
+// over: it would put one counter per ticket where the limit needs one per
+// (booth, ticket), so a visitor who played one activity would be refused at
+// every other booth — and it would have this domain writing into a `ticket`
+// domain table, which Principle II forbids. Deriving it means the number shown
+// and the limit enforced read the same rows and cannot drift.
+func (r *Repository) GamesPlayed(ctx context.Context, ticketID uuid.UUID) (int64, error) {
+	n, err := r.queries.CountTicketAwards(ctx, ticketID)
+	if err != nil {
+		return 0, fmt.Errorf("count ticket awards: %w", err)
+	}
+	return n, nil
+}
+
+// TotalsByEmail sums the ledger per address, which is what rebuilds a cached
+// ranking and what a reconciliation checks it against. The ledger is the
+// authority; nothing here reads the cache to answer.
+// A nil bound is unbounded on that side, which is how the all-time ranking asks
+// for everything without a sentinel date nobody can read.
+func (r *Repository) TotalsByEmail(ctx context.Context, eventID uuid.UUID, from, to *time.Time) ([]Balance, error) {
+	// pgtype rather than *time.Time: the query casts these to timestamptz, and
+	// sqlc's nullable-timestamptz override does not reach a cast expression. The
+	// conversion is here rather than in the query so the domain keeps a signature
+	// a caller can read.
+	rows, err := r.queries.SumLedgerByEmail(ctx, pointssql.SumLedgerByEmailParams{
+		EventID: eventID,
+		From:    timestamptz(from),
+		To:      timestamptz(to),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("sum ledger by email: %w", err)
+	}
+
+	out := make([]Balance, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, Balance{EventID: eventID, Email: row.Email, Points: row.Total})
+	}
+	return out, nil
+}
+
+// timestamptz converts an optional bound; a nil one is SQL NULL, which the
+// query reads as "do not filter on this side".
+func timestamptz(t *time.Time) pgtype.Timestamptz {
+	if t == nil {
+		return pgtype.Timestamptz{}
+	}
+	return pgtype.Timestamptz{Time: *t, Valid: true}
+}
+
+func nullUUID(v *uuid.UUID) uuid.NullUUID {
+	if v == nil {
+		return uuid.NullUUID{}
+	}
+	return uuid.NullUUID{UUID: *v, Valid: true}
+}
+
+func nullDecimal(v *decimal.Decimal) decimal.NullDecimal {
+	if v == nil {
+		return decimal.NullDecimal{}
+	}
+	return decimal.NullDecimal{Decimal: *v, Valid: true}
+}
+
+func optional(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// dateOf carries a period label into a DATE column.
+//
+// The value is a calendar date, not an instant — PeriodStart computed it from
+// the Jakarta calendar and returned it zoneless on purpose, so nothing here
+// re-interprets it into a different day.
+func dateOf(t time.Time) pgtype.Date {
+	return pgtype.Date{Time: t, Valid: true}
+}
+
+// nullableDecimal unwraps an optional numeric column.
+func nullableDecimal(v decimal.NullDecimal) *decimal.Decimal {
+	if !v.Valid {
+		return nil
+	}
+	d := v.Decimal
+	return &d
+}
+
+// TotalsByEmailWithTimes sums the ledger per address inside a window, carrying
+// each email's LAST scoring instant.
+//
+// The instant is the tie-break (FR-129) and cannot be recovered from a total, so
+// it is aggregated alongside rather than looked up afterwards — a second query
+// would see a different set of rows if an award landed in between.
+func (r *Repository) TotalsByEmailWithTimes(ctx context.Context, eventID uuid.UUID, from, to *time.Time) ([]RankedEmail, error) {
+	rows, err := r.queries.SumLedgerByEmail(ctx, pointssql.SumLedgerByEmailParams{
+		EventID: eventID,
+		From:    timestamptz(from),
+		To:      timestamptz(to),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("sum ledger by email: %w", err)
+	}
+
+	out := make([]RankedEmail, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, RankedEmail{Email: row.Email, Points: row.Total, LastAt: row.LastAt.Time})
+	}
+	return out, nil
+}
+
+// LeaderboardQuery is one page of a searched ranking.
+//
+// Skip is how many top positions the podium already holds — 3 in practice
+// (FR-172), and a field rather than a constant because the query has no opinion
+// about how many the screen shows.
+type LeaderboardQuery struct {
+	From, To *time.Time
+	Query    string
+	Skip     int
+	Limit    int
+	Offset   int
+}
+
+// RankedPage is a page of standings plus how many rows the filter matched.
+//
+// Matched is the count AFTER the search and AFTER the skip, because that is
+// what a pager divides into pages. Reporting the unfiltered total would draw a
+// pager whose last pages are empty.
+type RankedPage struct {
+	Rows    []RankedStanding
+	Matched int64
+}
+
+// RankedStanding is one competitor's row. Position IS the rank: the ranking's
+// order is strictly total, so no two competitors ever share a number. See the
+// query's own comment.
+type RankedStanding struct {
+	Email    string
+	Username string
+	Points   decimal.Decimal
+	LastAt   time.Time
+	Position int
+}
+
+// RankLedgerPage answers the leaderboard from the LEDGER, which is the
+// authority. The sorted-set accelerator cannot serve this: it is ordered by
+// score and holds no text to match (FR-171).
+func (r *Repository) RankLedgerPage(ctx context.Context, eventID uuid.UUID, q LeaderboardQuery) (RankedPage, error) {
+	needle := searchNeedle(q.Query)
+
+	rows, err := r.queries.RankLedgerPage(ctx, pointssql.RankLedgerPageParams{
+		EventID:   eventID,
+		From:      timestamptz(q.From),
+		To:        timestamptz(q.To),
+		Query:     needle,
+		Skip:      int32(q.Skip),
+		RowLimit:  int32(q.Limit),
+		RowOffset: int32(q.Offset),
+	})
+	if err != nil {
+		return RankedPage{}, fmt.Errorf("rank ledger page: %w", err)
+	}
+
+	out := RankedPage{Rows: make([]RankedStanding, 0, len(rows))}
+	for _, row := range rows {
+		// Every row carries the same window count; taking it from the first is
+		// how COUNT(*) OVER () is read back.
+		out.Matched = row.Matched
+		out.Rows = append(out.Rows, RankedStanding{
+			Email: row.Email, Username: row.Username, Points: row.Total,
+			LastAt: row.LastAt.Time, Position: int(row.Position),
+		})
+	}
+	return out, nil
+}
+
+// HandlesForEmails resolves display handles for a page of addresses.
+//
+// Returns a map so the caller can fill rows in place. An address with no
+// attendee row at this event is simply absent — which happens for a placeholder
+// key, derived from a ticket id and never anybody's address.
+func (r *Repository) HandlesForEmails(ctx context.Context, eventID uuid.UUID, emails []string) (map[string]string, error) {
+	if len(emails) == 0 {
+		return map[string]string{}, nil
+	}
+
+	// Canonicalised here, because the ledger's keys already are and the query
+	// matches on lower(email). Doing it at the call sites would be one more
+	// place to forget.
+	keys := make([]string, 0, len(emails))
+	for _, email := range emails {
+		keys = append(keys, CanonicalEmail(email))
+	}
+
+	rows, err := r.queries.HandlesForEmails(ctx, pointssql.HandlesForEmailsParams{
+		EventID: eventID, Emails: keys,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("handles for emails: %w", err)
+	}
+
+	out := make(map[string]string, len(rows))
+	for _, row := range rows {
+		out[row.Email] = row.Username
+	}
+	return out, nil
+}
+
+// TenantVisitor is one competitor's activity at one tenant (FR-180).
+//
+// Points and NO money. The amount lives on `tenant_transactions` and FR-090
+// forbids returning it; this aggregate reads the ledger, which has no amount
+// column to return.
+type TenantVisitor struct {
+	Email    string
+	Username string
+	Points   decimal.Decimal
+}
+
+// TenantVisitors reads one page of the visitors who earned points at a tenant.
+func (r *Repository) TenantVisitors(ctx context.Context, eventID, tenantID uuid.UUID, q LeaderboardQuery) ([]TenantVisitor, int64, error) {
+	rows, err := r.queries.TenantVisitors(ctx, pointssql.TenantVisitorsParams{
+		EventID:   eventID,
+		TenantID:  uuid.NullUUID{UUID: tenantID, Valid: true},
+		Query:     searchNeedle(q.Query),
+		RowLimit:  int32(q.Limit),
+		RowOffset: int32(q.Offset),
+	})
+	if err != nil {
+		return nil, 0, fmt.Errorf("tenant visitors: %w", err)
+	}
+
+	out := make([]TenantVisitor, 0, len(rows))
+	var matched int64
+	for _, row := range rows {
+		matched = row.Matched
+		out = append(out, TenantVisitor{
+			Email: row.Email, Username: row.Username, Points: row.Points,
+		})
+	}
+	return out, matched, nil
+}
+
+// TenantTransactions reads one tenant's live sales (spec 027 FR-180).
+//
+// The AMOUNT comes back, which no other read in this repository does. See
+// `TenantSale` for why that is permitted and what still bounds it.
+func (r *Repository) TenantTransactions(ctx context.Context, eventID, tenantID uuid.UUID, q LeaderboardQuery) ([]TenantSale, int64, error) {
+	rows, err := r.queries.TenantTransactionsPage(ctx, pointssql.TenantTransactionsPageParams{
+		EventID:   eventID,
+		TenantID:  tenantID,
+		Query:     searchNeedle(q.Query),
+		RowLimit:  int32(q.Limit),
+		RowOffset: int32(q.Offset),
+	})
+	if err != nil {
+		return nil, 0, fmt.Errorf("tenant transactions: %w", err)
+	}
+
+	out := make([]TenantSale, 0, len(rows))
+	var matched int64
+	for _, row := range rows {
+		matched = row.Matched
+		out = append(out, TenantSale{
+			ID:         row.ID,
+			EntryID:    row.EntryID,
+			CreatedAt:  row.CreatedAt,
+			Amount:     row.Amount,
+			Points:     row.PointsAwarded,
+			Email:      row.Email,
+			Username:   row.Username,
+			HasReceipt: row.HasReceipt,
+		})
+	}
+	return out, matched, nil
+}
+
+// SaleUnderVoid is one sale, locked, with what a void needs to reverse it.
+type SaleUnderVoid struct {
+	ID            uuid.UUID
+	Points        decimal.Decimal
+	TicketID      uuid.UUID
+	Email         string
+	AlreadyVoided bool
+}
+
+// LockSaleForVoid reads and LOCKS the sale an admin is voiding (FR-184).
+//
+// MUST be called inside the same transaction as the compensating write. The
+// lock is what makes a double void impossible rather than unlikely: two admins
+// pressing the button together would otherwise both read "not voided" and both
+// append an entry, deducting twice what the sale ever awarded.
+func (r *Repository) LockSaleForVoid(ctx context.Context, eventID, tenantID, saleID uuid.UUID) (SaleUnderVoid, error) {
+	row, err := r.queries.SaleForVoid(ctx, pointssql.SaleForVoidParams{
+		ID:       saleID,
+		EventID:  eventID,
+		TenantID: tenantID,
+	})
+	if err != nil {
+		return SaleUnderVoid{}, fmt.Errorf("lock sale for void: %w", err)
+	}
+	return SaleUnderVoid{
+		ID:            row.ID,
+		Points:        row.PointsAwarded,
+		TicketID:      row.TicketID,
+		Email:         row.Email,
+		AlreadyVoided: row.AlreadyVoided,
+	}, nil
+}
+
+// MarkVoided stamps the void, and reports whether it was THIS call that did it.
+//
+// Zero rows means the sale was already voided — the statement carries
+// `voided_at IS NULL` itself, so the refusal is a property of the write rather
+// than of the caller having looked first.
+func (r *Repository) MarkVoided(ctx context.Context, eventID, tenantID, saleID, admin uuid.UUID) (int64, error) {
+	n, err := r.queries.MarkTransactionVoided(ctx, pointssql.MarkTransactionVoidedParams{
+		ID:       saleID,
+		EventID:  eventID,
+		TenantID: tenantID,
+		VoidedBy: uuid.NullUUID{UUID: admin, Valid: true},
+	})
+	if err != nil {
+		return 0, fmt.Errorf("mark transaction voided: %w", err)
+	}
+	return n, nil
+}
+
+// searchNeedle turns a raw search box into an ILIKE argument, or nothing.
+//
+// Blank means ABSENT rather than "match the empty string", which would match
+// every row and read as a filter that silently did nothing.
+//
+// The wildcards are ESCAPED. ILIKE reads `%` and `_` as patterns, so an
+// operator searching for "a_b" means those three characters and would otherwise
+// match "axb" — a filter returning the WRONG rows is worse than one returning
+// none.
+func searchNeedle(raw string) *string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	escaped := likeEscaper.Replace(trimmed)
+	return &escaped
+}
+
+// likeEscaper neutralises the two ILIKE wildcards and the escape character
+// itself. The backslash goes FIRST: escaping it after the others would double
+// the backslashes this replacer had just inserted.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
+
+// Scan states, mirroring migration 000023's CHECK. Named here rather than left
+// as bare integers at the call sites, because `scan_state = 3` in a service
+// method is a magic number whose meaning lives in a SQL file.
+const (
+	scanAwaiting int16 = 0
+	scanPending  int16 = 1
+	scanVerified int16 = 2
+	scanRejected int16 = 3
+)
+
+// MarkUploadLanded records that the store reported an object, enqueuing it for
+// verification. Reports whether a row was actually moved.
+//
+// A false return is the ordinary case, not an error: a notification for a key
+// we never minted, or a redelivery of one already scanned, matches nothing.
+func (r *Repository) MarkUploadLanded(
+	ctx context.Context, key string, at time.Time, size *int64,
+) (bool, error) {
+	rows, err := r.queries.MarkUploadLanded(ctx, pointssql.MarkUploadLandedParams{
+		ObjectKey:     key,
+		LandedAt:      &at,
+		FileSizeBytes: size,
+	})
+	if err != nil {
+		return false, fmt.Errorf("points: mark upload landed: %w", err)
+	}
+	return rows > 0, nil
+}
+
+// PendingScan is one upload waiting to have its real type checked.
+type PendingScan struct {
+	ID          uuid.UUID
+	ObjectKey   string
+	ContentType string
+}
+
+// UploadsPendingScan reads a bounded batch of the verification queue.
+func (r *Repository) UploadsPendingScan(ctx context.Context, limit int32) ([]PendingScan, error) {
+	rows, err := r.queries.UploadsPendingScan(ctx, limit)
+	if err != nil {
+		return nil, fmt.Errorf("points: uploads pending scan: %w", err)
+	}
+	out := make([]PendingScan, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, PendingScan{
+			ID:          row.ID,
+			ObjectKey:   row.ObjectKey,
+			ContentType: row.ContentType,
+		})
+	}
+	return out, nil
+}
+
+// MarkUploadVerified records that an upload's bytes matched its declared type.
+func (r *Repository) MarkUploadVerified(ctx context.Context, id uuid.UUID, at time.Time) error {
+	return r.markScanned(ctx, id, scanVerified, at, nil)
+}
+
+// MarkUploadRejected records why an upload's bytes were refused.
+func (r *Repository) MarkUploadRejected(
+	ctx context.Context, id uuid.UUID, at time.Time, reason string,
+) error {
+	return r.markScanned(ctx, id, scanRejected, at, &reason)
+}
+
+func (r *Repository) markScanned(
+	ctx context.Context, id uuid.UUID, state int16, at time.Time, reason *string,
+) error {
+	if err := r.queries.MarkUploadScanned(ctx, pointssql.MarkUploadScannedParams{
+		ID:          id,
+		ScanState:   state,
+		ScannedAt:   &at,
+		ScanFailure: reason,
+	}); err != nil {
+		return fmt.Errorf("points: mark upload scanned: %w", err)
+	}
+	return nil
+}
+
+// isUniqueViolation reports a duplicate-key error.
+//
+// Duplicated from `internal/auth`, `internal/event`, `internal/order` and
+// `internal/ticket` rather than shared, and that is Principle II working as
+// intended: domains do not import one another, and a three-line predicate over
+// a driver error code is a poorer reason than most to open a shared package
+// between them. Five copies is a real argument for one in `pkg/db`; making that
+// move is its own change, not a passenger on this one.
+//
+// It matters more here than elsewhere. In the other four domains a 23505 is a
+// collision to retry. Here it is the ANSWER: the partial unique index on
+// `reverses_ledger_entry_id` is what refuses a second reversal, so this
+// predicate is the difference between "already reversed" and "500".
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
+
+// GrantedAward is one award a booth granted, as the Activity list shows it
+// (spec 027 FR-188).
+//
+// Named for the grant rather than for the booth because `BoothAward` is already
+// this domain's word for a booth's CONFIGURATION — what it awards and how often
+// (dto.go). One is a rule, this is an event that happened under it.
+//
+// Points and no money — a booth award has no monetary figure at all, so unlike
+// `TenantSale` there is nothing here for Principle XI to bound.
+type GrantedAward struct {
+	ID        uuid.UUID
+	CreatedAt time.Time
+	Points    decimal.Decimal
+	Email     string
+	Username  string
+}
+
+// BoothAwards reads one page of a booth's awards, newest first, excluding any
+// that have been reversed (spec 027 FR-186).
+func (r *Repository) BoothAwards(
+	ctx context.Context, eventID, boothID uuid.UUID, q LeaderboardQuery,
+) ([]GrantedAward, int64, error) {
+	rows, err := r.queries.BoothAwardsPage(ctx, pointssql.BoothAwardsPageParams{
+		EventID:   eventID,
+		BoothID:   uuid.NullUUID{UUID: boothID, Valid: true},
+		Query:     searchNeedle(q.Query),
+		RowLimit:  int32(q.Limit),
+		RowOffset: int32(q.Offset),
+	})
+	if err != nil {
+		return nil, 0, fmt.Errorf("booth awards: %w", err)
+	}
+
+	out := make([]GrantedAward, 0, len(rows))
+	var matched int64
+	for _, row := range rows {
+		matched = row.Matched
+		out = append(out, GrantedAward{
+			ID:        row.ID,
+			CreatedAt: row.CreatedAt,
+			Points:    row.Delta,
+			Email:     row.Email,
+			Username:  row.Username,
+		})
+	}
+	return out, matched, nil
+}
+
+// AwardUnderReversal is one booth award, with what a reversal needs to cancel it.
+//
+// Deliberately WITHOUT an `AlreadyReversed` flag, unlike `SaleUnderVoid`. Asking
+// that question here and acting on the answer is the read-then-write Principle
+// XI forbids; the unique index answers it at INSERT time instead.
+type AwardUnderReversal struct {
+	ID       uuid.UUID
+	Email    string
+	Points   decimal.Decimal
+	TicketID *uuid.UUID
+}
+
+// BoothAwardForReversal resolves the award an admin is removing, scoped to the
+// booth and the event so an id from elsewhere finds nothing.
+func (r *Repository) BoothAwardForReversal(
+	ctx context.Context, eventID, boothID, entryID uuid.UUID,
+) (AwardUnderReversal, error) {
+	row, err := r.queries.BoothAwardForReversal(ctx, pointssql.BoothAwardForReversalParams{
+		EntryID: entryID,
+		EventID: eventID,
+		BoothID: uuid.NullUUID{UUID: boothID, Valid: true},
+	})
+	if err != nil {
+		return AwardUnderReversal{}, err
+	}
+
+	award := AwardUnderReversal{ID: row.ID, Email: row.Email, Points: row.Delta}
+	if row.TicketID.Valid {
+		id := row.TicketID.UUID
+		award.TicketID = &id
+	}
+	return award, nil
+}

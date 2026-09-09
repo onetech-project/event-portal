@@ -9,15 +9,20 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/labstack/echo/v4"
 	"github.com/shopspring/decimal"
 
+	"github.com/manjo/ticketing/backend/internal/auth"
 	"github.com/manjo/ticketing/backend/internal/event"
 	"github.com/manjo/ticketing/backend/internal/notification"
 	"github.com/manjo/ticketing/backend/internal/order"
 	"github.com/manjo/ticketing/backend/internal/payment"
+	"github.com/manjo/ticketing/backend/internal/points"
 	"github.com/manjo/ticketing/backend/internal/ticket"
 	"github.com/manjo/ticketing/backend/pkg/apperr"
+	"github.com/manjo/ticketing/backend/pkg/cache"
 	"github.com/manjo/ticketing/backend/pkg/logger"
+	"github.com/manjo/ticketing/backend/pkg/objectstore"
 )
 
 // This file is the only place where two domains meet.
@@ -26,6 +31,196 @@ import (
 // §3.2), and the adapters below translate one domain's types into another's. No
 // internal/<domain> package imports another, so any of them can be lifted into its
 // own service later without untangling an import graph (Constitution Principle II).
+
+// --- points.Ranking: the domain reaching the cached leaderboard ------------
+
+// The points domain must not see a Redis client, and `cache.Ranking` speaks in
+// windows while the domain speaks in one event and one moment. This is the hop.
+//
+// It writes to the ALL-TIME window only. A windowed ranking's bounds are in its
+// key, so a delta belongs to every window containing its timestamp — and this
+// process cannot know which windows an admin has configured without reading
+// them, which is a database call on the sale path. Materialising a window on
+// demand from the ledger is what fills the others; this keeps the common one
+// warm without putting a lookup between a cashier and their receipt.
+
+type pointsRankingAdapter struct{ ranking cache.Ranking }
+
+func (a pointsRankingAdapter) Apply(
+	ctx context.Context,
+	eventID uuid.UUID,
+	email string,
+	delta decimal.Decimal,
+	occurredAt interface{ UnixMicro() int64 },
+) error {
+	at, ok := occurredAt.(time.Time)
+	if !ok {
+		// The domain hands its ledger entry's own timestamp, which is a
+		// time.Time. Anything else means the interface changed underneath this
+		// adapter, and using time.Now() instead would silently file the entry
+		// under the wrong window.
+		return fmt.Errorf("points ranking: expected a time.Time, got %T", occurredAt)
+	}
+	// The ALL-TIME window, always. An award is applied to the window the event
+	// is currently configured with elsewhere; this adapter deliberately does
+	// not read that configuration, because doing so would put a settings read
+	// on the hot path of every credit.
+	//
+	// A configured window that is not materialised is left alone by Apply, and
+	// its first read rebuilds it from the ledger — which is why an award landing
+	// before anyone has opened the leaderboard is never lost.
+	return a.ranking.Apply(ctx, cache.Window{EventID: eventID}, email, delta, at)
+}
+
+// windowOf builds the cache key's window from the domain's bounds. A nil bound
+// is the zero time, which `cache.Window` already reads as unbounded.
+func windowOf(eventID uuid.UUID, from, to *time.Time) cache.Window {
+	w := cache.Window{EventID: eventID}
+	if from != nil {
+		w.From = *from
+	}
+	if to != nil {
+		w.To = *to
+	}
+	return w
+}
+
+func (a pointsRankingAdapter) Materialised(ctx context.Context, eventID uuid.UUID, from, to *time.Time) (bool, error) {
+	return a.ranking.Materialised(ctx, windowOf(eventID, from, to))
+}
+
+func (a pointsRankingAdapter) Materialise(ctx context.Context, eventID uuid.UUID, from, to *time.Time, entries []points.RankedEmail) error {
+	rows := make([]cache.RankEntry, 0, len(entries))
+	for _, entry := range entries {
+		rows = append(rows, cache.RankEntry{
+			Email: entry.Email, Points: entry.Points, LastAt: entry.LastAt,
+		})
+	}
+	return a.ranking.Materialise(ctx, windowOf(eventID, from, to), rows)
+}
+
+func (a pointsRankingAdapter) Top(ctx context.Context, eventID uuid.UUID, from, to *time.Time, limit int) ([]points.RankedEmail, error) {
+	entries, err := a.ranking.Top(ctx, windowOf(eventID, from, to), limit)
+	if err != nil {
+		return nil, err
+	}
+	return rankedEmails(entries), nil
+}
+
+func (a pointsRankingAdapter) Page(ctx context.Context, eventID uuid.UUID, from, to *time.Time, offset, limit int) ([]points.RankedEmail, error) {
+	entries, err := a.ranking.Page(ctx, windowOf(eventID, from, to), offset, limit)
+	if err != nil {
+		return nil, err
+	}
+	return rankedEmails(entries), nil
+}
+
+func (a pointsRankingAdapter) Count(ctx context.Context, eventID uuid.UUID, from, to *time.Time) (int64, error) {
+	return a.ranking.Count(ctx, windowOf(eventID, from, to))
+}
+
+// rankedEmails translates the cache's entries into the points domain's.
+//
+// Shared by Top and Page rather than written twice: they return the same shape
+// and a second copy is a second place the translation can drift.
+func rankedEmails(entries []cache.RankEntry) []points.RankedEmail {
+	out := make([]points.RankedEmail, 0, len(entries))
+	for _, entry := range entries {
+		out = append(out, points.RankedEmail{
+			Email: entry.Email, Points: entry.Points, LastAt: entry.LastAt,
+		})
+	}
+	return out
+}
+
+func (a pointsRankingAdapter) Rank(ctx context.Context, eventID uuid.UUID, from, to *time.Time, email string) (points.RankedEmail, bool, error) {
+	entry, found, err := a.ranking.Rank(ctx, windowOf(eventID, from, to), email)
+	if err != nil || !found {
+		return points.RankedEmail{}, found, err
+	}
+	return points.RankedEmail{
+		Email: entry.Email, Points: entry.Points, LastAt: entry.LastAt,
+	}, true, nil
+}
+
+// --- points.ActorResolver: the till learning who is at it ------------------
+
+// The acting tenant lives on the `auth` actor, which `points` may not import.
+// Narrowed to the four ids it needs — no display name, no role.
+func pointsActor(c echo.Context) (points.Acting, bool) {
+	actor, ok := auth.ActorFrom(c)
+	if !ok {
+		return points.Acting{}, false
+	}
+	acting := points.Acting{UserID: actor.UserID}
+	if actor.EventID != nil {
+		acting.EventID = *actor.EventID
+	}
+	if actor.TenantID != nil {
+		acting.TenantID = *actor.TenantID
+	}
+	if actor.BoothID != nil {
+		acting.BoothID = *actor.BoothID
+	}
+	return acting, true
+}
+
+// --- points.Tickets: a booth or a till reaching the ticket domain ----------
+
+// The points domain must know who a scanned ticket belongs to, and Principle II
+// does not let it import internal/ticket to find out. This is the hop, in the
+// one package allowed to see both — the same shape order reaches event through.
+//
+// Note what it does NOT forward: the ticket's admission status. Points asks
+// whether this is a real ticket at this event, not whether its holder may come
+// through the gate; a used ticket still earns at a booth, and a scanner that
+// refused one would be enforcing the door's rules where they do not apply.
+
+type pointsTicketsAdapter struct{ tickets *ticket.Service }
+
+func (a pointsTicketsAdapter) HolderOf(ctx context.Context, rawCode string) (points.TicketHolder, error) {
+	h, err := a.tickets.Holder(ctx, rawCode)
+	return pointsHolder(h, err)
+}
+
+func (a pointsTicketsAdapter) HolderByID(ctx context.Context, id uuid.UUID) (points.TicketHolder, error) {
+	h, err := a.tickets.HolderByID(ctx, id)
+	return pointsHolder(h, err)
+}
+
+func (a pointsTicketsAdapter) HoldsTicketAt(ctx context.Context, eventID uuid.UUID, email string) (bool, error) {
+	return a.tickets.EmailHoldsTicketAt(ctx, eventID, email)
+}
+
+// pointsHolder translates one domain's holder into the other's.
+//
+// Shared by both lookups deliberately: they answer the same question with
+// different keys, and a translation written twice is a canonicalisation applied
+// once. That would split one visitor's points across two balances with nothing
+// reporting an error.
+func pointsHolder(h ticket.Holder, err error) (points.TicketHolder, error) {
+	if errors.Is(err, ticket.ErrNotFound) {
+		return points.TicketHolder{}, points.ErrTicketNotFound
+	}
+	if err != nil {
+		return points.TicketHolder{}, err
+	}
+	return points.TicketHolder{
+		TicketID:   h.TicketID,
+		TicketCode: h.TicketCode,
+		EventID:    h.EventID,
+		// Canonicalised at the boundary rather than left to each caller: two
+		// spellings of one address must be one competitor, and the balance is
+		// keyed on the address itself.
+		Email: points.CanonicalEmail(h.AttendeeEmail),
+		Name:  h.AttendeeName,
+		// The status NAME crosses no boundary. This package is the one allowed
+		// to see both domains, so it is the one that decides what USED means to
+		// points — a boolean the points domain cannot misread and cannot grow a
+		// second branch on (spec 027, migration 000026).
+		Admitted: h.Status == ticket.StatusUsed,
+	}, nil
+}
 
 // --- order.EventProvider: checkout's view of the event domain --------------
 
@@ -628,4 +823,71 @@ func (a orderEventLookupAdapter) PackageDisplays(ctx context.Context, ids []uuid
 		}
 	}
 	return displays, nil
+}
+
+// --- auth.OrgPoints: the admin console's view of the points domain ---------
+
+// orgPointsAdapter lets `auth` display what `points` owns.
+//
+// The totals and the award configuration both travel this way for the same
+// reason: the rule belongs where it is enforced. `auth` reads no points table
+// at all — it asks, here, in the one package permitted to see both domains
+// (Principle II).
+type orgPointsAdapter struct{ points *points.Service }
+
+func (a orgPointsAdapter) TotalsByTenant(ctx context.Context, eventID uuid.UUID) (map[uuid.UUID]decimal.Decimal, error) {
+	return a.points.TotalsByTenant(ctx, eventID)
+}
+
+func (a orgPointsAdapter) AwardConfigs(ctx context.Context, eventID uuid.UUID) (map[uuid.UUID]auth.BoothAwardConfig, error) {
+	configs, err := a.points.BoothAwardConfigs(ctx, eventID)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make(map[uuid.UUID]auth.BoothAwardConfig, len(configs))
+	for _, cfg := range configs {
+		out[cfg.BoothID] = auth.BoothAwardConfig{
+			Award:     cfg.Points,
+			Override:  cfg.Override,
+			Limit:     cfg.Limit,
+			LimitMode: cfg.LimitMode,
+			Period:    cfg.Period,
+		}
+	}
+	return out, nil
+}
+
+// eventBrandAssetsAdapter satisfies event.BrandAssets over the points domain,
+// which owns the `uploads` table.
+//
+// The event's banner and logo are event branding by every product measure, but
+// their metadata lives in `uploads` alongside payment proofs — one table, one
+// lifecycle, one sweeper. Principle II forbids `event` from importing the points
+// repository, so the hop is declared there as an interface and closed here, in
+// the one package allowed to see both domains.
+//
+// Deliberately thin. The supersede-then-claim ordering and the after-commit
+// object removal are real invariants and live in `points`, where tests reach
+// them; an adapter is the wrong place for logic because nothing here is tested
+// directly.
+type eventBrandAssetsAdapter struct {
+	repo *points.Repository
+	svc  *points.Service
+}
+
+func (a eventBrandAssetsAdapter) Record(ctx context.Context, objectKey string, kind objectstore.Type, createdBy uuid.UUID, contentType string) (uuid.UUID, error) {
+	return a.repo.CreateUpload(ctx, objectKey, kind, createdBy, contentType)
+}
+
+func (a eventBrandAssetsAdapter) Replace(ctx context.Context, kind objectstore.Type, eventID, uploadID uuid.UUID, sizeBytes *int64) error {
+	return a.svc.ReplaceBrandAsset(ctx, kind, eventID, uploadID, sizeBytes)
+}
+
+func (a eventBrandAssetsAdapter) Current(ctx context.Context, kind objectstore.Type, eventID uuid.UUID) (string, bool, error) {
+	upload, ok, err := a.repo.BrandAssetFor(ctx, kind, eventID)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	return upload.ObjectKey, true, nil
 }

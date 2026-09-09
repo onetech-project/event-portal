@@ -15,16 +15,15 @@ const LINKS = [
     label: "Events",
     match: (path: string) => path.startsWith("/events"),
   },
-  {
-    href: "/tickets",
-    label: "Validate ticket",
-    match: (path: string) => path.startsWith("/tickets"),
-  },
 ];
 
 /**
- * The guest navigation inside SiteHeader — the two places a visitor can go
- * without an event in hand: the event list and ticket validation.
+ * The guest navigation inside SiteHeader — where a visitor can go without an
+ * event in hand.
+ *
+ * Ticket validation used to sit here. It was removed with the public ticket
+ * page (FR-140): a visitor cannot validate their own ticket, and the gate
+ * keeper does it on their behalf at the gate.
  *
  * Client-side because the active link is read from the pathname; SiteHeader
  * itself stays a server component.

@@ -124,21 +124,23 @@ describe("fetchOrderDocument", () => {
     const [url, init] = fetchMock.mock.calls[0];
     // A relative path: the origin is this app's, so the HttpOnly session cookie
     // is attached and the bearer token stays server-side (FR-006, FR-016).
-    expect(url).toBe("/api/admin/orders/ord-1/tickets");
+    expect(url).toBe("/api/super-admin/orders/ord-1/tickets");
     expect(init).toEqual({ credentials: "same-origin" });
   });
 
   it("fetches the document the caller named", async () => {
     await fetchOrderDocument("ord-1", "receipt");
 
-    expect(fetchMock.mock.calls[0][0]).toBe("/api/admin/orders/ord-1/receipt");
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "/api/super-admin/orders/ord-1/receipt",
+    );
   });
 
   it("encodes the order id", async () => {
     await fetchOrderDocument("ord 1/x", "tickets");
 
     expect(fetchMock.mock.calls[0][0]).toBe(
-      "/api/admin/orders/ord%201%2Fx/tickets",
+      "/api/super-admin/orders/ord%201%2Fx/tickets",
     );
   });
 

@@ -23,14 +23,14 @@ export async function deleteEvent(id: string): Promise<ActionResult> {
 
   try {
     await requireAdminSession();
-    await adminFetch<void>(`/admin/events/${id}`, { method: "DELETE" });
+    await adminFetch<void>(`/super-admin/events/${id}`, { method: "DELETE" });
   } catch (error) {
     return actionFailure(error);
   }
 
   // The FRAMEWORK's cache, never the browser's. What reaches a query cache is
   // the `invalidates` this action returns (FR-005b-i).
-  revalidatePath("/admin/events");
+  revalidatePath("/super-admin/events");
   return {
     status: "success",
     invalidates: [

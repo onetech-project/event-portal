@@ -71,17 +71,17 @@ func TestLoadDotEnvFeedsLoad(t *testing.T) {
 		"JWT_SECRET=a-secret-that-is-long-enough-ok\n"+
 		"PG_BASE_URL=http://localhost:10327\n"+
 		"PG_CALLBACK_TOKEN=a-callback-token\n"+
-		"TICKET_LOOKUP_RATE_LIMIT=3\n")
+		"RATE_LIMIT_AVAILABILITY_RATE=3\n")
 	t.Setenv("DATABASE_URL", "")
 	t.Setenv("JWT_SECRET", "")
 	t.Setenv("PG_BASE_URL", "")
 	t.Setenv("PG_CALLBACK_TOKEN", "")
-	t.Setenv("TICKET_LOOKUP_RATE_LIMIT", "")
+	t.Setenv("RATE_LIMIT_AVAILABILITY_RATE", "")
 
 	require.NoError(t, config.LoadDotEnv())
 	cfg, err := config.Load()
 
 	require.NoError(t, err)
 	assert.Equal(t, "postgres://u:p@localhost:5433/db", cfg.DatabaseURL)
-	assert.InDelta(t, 3.0, cfg.Throttle.TicketLookup.Rate, 0.001)
+	assert.InDelta(t, 3.0, cfg.Throttle.Availability.Rate, 0.001)
 }

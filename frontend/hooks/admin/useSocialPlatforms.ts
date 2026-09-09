@@ -17,7 +17,7 @@ import type { SocialPlatform } from "@/types/event/event";
 export function useSocialPlatforms() {
   return useQuery({
     queryKey: queryKeys.socialPlatforms,
-    queryFn: () => apiFetch<SocialPlatform[]>("/api/admin/social-media"),
+    queryFn: () => apiFetch<SocialPlatform[]>("/api/super-admin/social-media"),
     staleTime: STALE_LIVE,
   });
 }

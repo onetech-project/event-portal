@@ -75,3 +75,6 @@ playwright-report-uat/
 blob-report/
 .playwright/
 *.log
+
+# Generated QR videos for the acceptance suite's fake camera.
+.qr-video/

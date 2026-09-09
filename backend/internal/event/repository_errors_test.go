@@ -91,7 +91,7 @@ func TestEventReadsNameTheirOperationWhenStorageIsGone(t *testing.T) {
 			return err
 		}},
 		{"list event options", "list event options", func() error {
-			_, err := repo.ListEventOptions(ctx)
+			_, err := repo.ListEventOptions(ctx, nil, nil, nil)
 			return err
 		}},
 		{"get event", "get event", func() error {

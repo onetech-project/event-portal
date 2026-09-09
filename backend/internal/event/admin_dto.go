@@ -371,8 +371,8 @@ type PackageAdminDTO struct {
 	// SoldByStatus mirrors the ticket-type breakdown: same buckets, same labels,
 	// same grouped-not-filtered derivation (FR-005).
 	SoldByStatus []SoldBucket `json:"sold_by_status"`
-	CreatedAt      *time.Time            `json:"created_at"`
-	UpdatedAt      *time.Time            `json:"updated_at"`
+	CreatedAt    *time.Time   `json:"created_at"`
+	UpdatedAt    *time.Time   `json:"updated_at"`
 }
 
 // PackageAvailabilityView is the diagnostic response for a single package

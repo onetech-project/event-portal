@@ -24,7 +24,7 @@ export function useAdminEvents(query: string) {
     // session travels as the cookie the browser cannot read.
     queryFn: () =>
       apiFetch<Page<EventAdminView>>(
-        `/api/admin/events${query === "" ? "" : `?${query}`}`,
+        `/api/super-admin/events${query === "" ? "" : `?${query}`}`,
       ),
     staleTime: STALE_LIVE,
   });

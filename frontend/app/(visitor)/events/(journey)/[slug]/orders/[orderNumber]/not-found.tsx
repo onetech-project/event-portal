@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { ReceiptText } from "lucide-react";
 
 import { buttonVariants } from "@/components/ui/button";
-import { StatusPage } from "@/components/ui/status-page";
+import { StatusPage } from "@/components/layout/status-page";
 
 /**
  * The 404 for an order that does not exist, or that belongs to another event

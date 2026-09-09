@@ -2,7 +2,7 @@ import Link from "next/link";
 import { TicketX } from "lucide-react";
 
 import { buttonVariants } from "@/components/ui/button";
-import { StatusPage } from "@/components/ui/status-page";
+import { StatusPage } from "@/components/layout/status-page";
 
 /**
  * The 404 for a visitor segment that resolved to nothing — an event slug the API
@@ -32,12 +32,6 @@ export default function VisitorNotFound() {
     >
       <Link href="/events" className={buttonVariants({ size: "lg" })}>
         Browse events
-      </Link>
-      <Link
-        href="/tickets"
-        className={buttonVariants({ size: "lg", variant: "outline" })}
-      >
-        Validate a ticket
       </Link>
     </StatusPage>
   );

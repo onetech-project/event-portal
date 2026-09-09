@@ -67,7 +67,9 @@ func TestCreateTicketStoresTheCodeAndLeavesTheQRURLNull(t *testing.T) {
 	var status string
 	var qrCodeURL *string
 	require.NoError(t, f.pool.QueryRow(ctx,
-		`SELECT status, qr_code_url FROM tickets WHERE ticket_code = $1`, "ABC234DEFG").
+		`SELECT ms.name, t.qr_code_url FROM tickets t
+		   JOIN master_ticket_status ms ON ms.id = t.status_id
+		  WHERE t.ticket_code = $1`, "ABC234DEFG").
 		Scan(&status, &qrCodeURL))
 
 	assert.Equal(t, "ACTIVE", status)

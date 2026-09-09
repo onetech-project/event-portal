@@ -303,7 +303,10 @@ func TestAdminPaymentRoutesAreReadsOnly(t *testing.T) {
 
 	e := echo.New()
 	e.HTTPErrorHandler = httpx.ErrorHandler(testsupport.DiscardLogger())
-	api := e.Group("/api/v1")
+	// The prefix production mounts these on (spec 027 FR-038). Mounting them
+	// anywhere else would make the test pass against a path the API does not
+	// serve.
+	api := e.Group("/api/v1/super-admin")
 	payment.NewHandler(f.svc, testsupport.DiscardLogger()).RegisterAdminRoutes(api)
 
 	orderID := f.orderID.String()
@@ -311,10 +314,10 @@ func TestAdminPaymentRoutesAreReadsOnly(t *testing.T) {
 		name, method, path string
 		want               int
 	}{
-		{"notification history", http.MethodGet, "/api/v1/admin/payment/order/" + orderID + "/notifications", http.StatusOK},
-		{"holds versus remaining", http.MethodGet, "/api/v1/admin/payment/order/" + orderID + "/holds", http.StatusOK},
-		{"withdrawn worklist", http.MethodGet, "/api/v1/admin/payment/reconciliation", http.StatusNotFound},
-		{"withdrawn manual confirmation", http.MethodPost, "/api/v1/admin/payment/reconciliation/" + orderID + "/confirm", http.StatusNotFound},
+		{"notification history", http.MethodGet, "/api/v1/super-admin/payment/order/" + orderID + "/notifications", http.StatusOK},
+		{"holds versus remaining", http.MethodGet, "/api/v1/super-admin/payment/order/" + orderID + "/holds", http.StatusOK},
+		{"withdrawn worklist", http.MethodGet, "/api/v1/super-admin/payment/reconciliation", http.StatusNotFound},
+		{"withdrawn manual confirmation", http.MethodPost, "/api/v1/super-admin/payment/reconciliation/" + orderID + "/confirm", http.StatusNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(tc.method, tc.path, nil)

@@ -244,9 +244,13 @@ test.describe("Non-event pages advertise nothing", () => {
   // The event LIST shares the /events prefix with every event page but
   // identifies no event. A prefix-matching implementation would leak one
   // event's marks onto the listing; this is the scenario that catches it.
-  test("the ticket lookup page shows no social marks", async ({ page }) => {
+  // Was `/tickets` until spec 027 FR-140 deleted that page. The homepage serves
+  // the same purpose here and is arguably the better subject: it is the one
+  // guest page furthest from any event, so a mark appearing on it means the
+  // resolution leaked rather than merely over-matched a prefix.
+  test("the homepage shows no social marks", async ({ page }) => {
     const guest = new GuestJourney(page);
-    await page.goto("/tickets");
+    await page.goto("/");
 
     await expect(guest.socialMarks()).toHaveCount(0);
   });
@@ -310,7 +314,10 @@ test.describe("The Help link always reaches somewhere", () => {
     await page.goto("/");
     await expect(guest.helpLink()).toHaveAttribute("href", /wa\.me\//);
 
-    await page.goto("/tickets");
+    // Two different non-event pages, not one twice: the second was `/tickets`
+    // until FR-140 removed it, and the listing is the remaining guest page that
+    // carries no event context.
+    await page.goto("/events");
     await expect(guest.helpLink()).toHaveAttribute("href", /wa\.me\//);
   });
 

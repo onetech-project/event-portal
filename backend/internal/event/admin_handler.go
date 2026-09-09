@@ -18,20 +18,20 @@ import (
 // body), matching PRD.md §1.5, which is LOCKED. No nested
 // /admin/events/:id/ticket-types route exists.
 func (h *Handler) RegisterAdminRoutes(g *echo.Group) {
-	g.GET("/admin/events", h.adminListEvents)
+	g.GET("/events", h.adminListEvents)
 	// Before the /:id route, or Echo matches "options" as an event id and the
 	// selector read answers 400 for a malformed UUID instead of listing events.
-	g.GET("/admin/events/options", h.adminListEventOptions)
-	g.POST("/admin/events", h.adminCreateEvent)
-	g.GET("/admin/events/:id", h.adminGetEvent)
-	g.PUT("/admin/events/:id", h.adminUpdateEvent)
-	g.DELETE("/admin/events/:id", h.adminDeleteEvent)
+	g.GET("/events/options", h.adminListEventOptions)
+	g.POST("/events", h.adminCreateEvent)
+	g.GET("/events/:id", h.adminGetEvent)
+	g.PUT("/events/:id", h.adminUpdateEvent)
+	g.DELETE("/events/:id", h.adminDeleteEvent)
 
-	g.GET("/admin/ticket-types", h.adminListTicketTypes)
-	g.POST("/admin/ticket-types", h.adminCreateTicketType)
-	g.GET("/admin/ticket-types/:id", h.adminGetTicketType)
-	g.PUT("/admin/ticket-types/:id", h.adminUpdateTicketType)
-	g.DELETE("/admin/ticket-types/:id", h.adminDeleteTicketType)
+	g.GET("/ticket-types", h.adminListTicketTypes)
+	g.POST("/ticket-types", h.adminCreateTicketType)
+	g.GET("/ticket-types/:id", h.adminGetTicketType)
+	g.PUT("/ticket-types/:id", h.adminUpdateTicketType)
+	g.DELETE("/ticket-types/:id", h.adminDeleteTicketType)
 }
 
 // --- Events ---------------------------------------------------------------
@@ -44,10 +44,38 @@ func (h *Handler) adminListEvents(c echo.Context) error {
 	return httpx.Respond(c, http.StatusOK, events)
 }
 
-// adminListEventOptions answers the filter dropdowns on the admin order and
-// attendee lists. Unpaginated on purpose: see EventOption.
+// adminListEventOptions answers the pickers and filter dropdowns that name an
+// event.
+//
+// ---------------------------------------------------------------------------
+// `limit` DECIDES WHETHER THIS IS A PAGE OR THE WHOLE CATALOGUE.
+//
+// Absent, it returns every event — which is what the admin order and attendee
+// filters need, because they render it into a plain select and a truncated one
+// would be a filter that quietly lies (see EventOption).
+//
+// Present, it returns that slice, which is what the staff pickers need: they
+// load on open and fetch the next page as the reader scrolls (spec 027 FR-208).
+// `query` and `page` come with it.
+//
+// The distinction is the RAW parameter, not `BindPage`, which cannot express it:
+// it defaults a missing size, so every caller would look like it asked for one.
+// ---------------------------------------------------------------------------
 func (h *Handler) adminListEventOptions(c echo.Context) error {
-	options, err := h.svc.ListEventOptions(c.Request().Context())
+	var offset, limit *int32
+	if c.QueryParam("limit") != "" {
+		page := httpx.BindPage(c)
+		size := int32(page.Size)
+		start := int32(page.Offset())
+		offset, limit = &start, &size
+	}
+
+	var query *string
+	if needle := httpx.BindSearch(c); needle != "" {
+		query = &needle
+	}
+
+	options, err := h.svc.ListEventOptions(c.Request().Context(), query, offset, limit)
 	if err != nil {
 		return err
 	}

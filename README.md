@@ -54,7 +54,8 @@ context and the compile switches to vendor mode.
 Everything in containers:
 
 ```bash
-docker compose up -d          # Postgres, API (:8080), frontend (:3000), Mailpit (:8025)
+docker compose up -d          # Postgres, Redis, API (:8080), frontend (:3000),
+                              # Mailpit (:8025), object store (:9100)
 docker compose exec api /app/seedadmin -email admin@example.com -password 'a-strong-password'
 ```
 
@@ -62,6 +63,7 @@ Or the app locally against a containerised database:
 
 ```bash
 docker compose up -d postgres migrate     # migrate exits once the schema is current
+docker compose up -d objectstore objectstore-init   # payment proofs and brand images
 cp backend/.env.example backend/.env      # loaded automatically by godotenv
 cd backend
 go run ./cmd/seedadmin -email admin@example.com -password 'a-strong-password'
@@ -212,6 +214,28 @@ cd backend && ./scripts/setup-test-db.sh   # recreates it and applies every migr
 are recorded in a `schema_migrations` table, so a migration is applied exactly once
 and the database can say which version it is on.
 
+### The object store
+
+Payment proofs and event brand images live in an S3-compatible store (MinIO in
+Compose, `:9100`). It is **optional at runtime**: an unset `OBJECTSTORE_ENDPOINT`
+disables it, uploads are refused with a message saying so, and nothing else
+degrades — no guest path, no sale, no award depends on it.
+
+`objectstore-init` is not optional if you enable the store. It creates the bucket
+and applies the policy that makes `brand/*` publicly readable while leaving
+`proofs/*` private, and that policy is the entire safety argument for serving
+brand images without a credential:
+
+- **`s3:GetObject` on `brand/*` only** — never bucket-wide.
+- **No `s3:ListBucket`.** An enumerable bucket would expose every payment proof
+  under `proofs/*`, turning a branding feature into a data breach. Object keys
+  end in a UUID for the same reason: a public address must not be guessable from
+  an event id.
+- **No public write anywhere.**
+
+Verify it rather than trusting it — with the store up, `brand/` should answer 200
+anonymously while a proof, a bucket listing and any write all answer 403.
+
 `docker compose up` runs them: a one-shot `migrate` service that the API
 `depends_on` with `service_completed_successfully`, so the API never starts against
 a stale schema. Nothing else applies migrations — the API binary does not, and the
@@ -319,6 +343,44 @@ still means what it did — the first is no longer sent, the second is no longer
 decide, the third has nothing to drive — and a check comparing values that lost their
 old meaning is worse than no check, because it still looks like it is protecting
 something.
+
+## Throttling and lockout
+
+Every limit has its own switch and its own thresholds; `backend/.env.example` carries the
+full set with the reasoning. What follows is the part you need before turning one off —
+**each row says what disabling it exposes**, because "disabled" is not a neutral state.
+
+| Switch | Default | Turning it off exposes |
+|---|---|---|
+| `RATE_LIMIT_ENABLED` | `true` | Everything below at once. Booking holds quota for an hour without payment; checkout opens a real, billable gateway session per press; the guest resend sends real mail to a buyer's inbox; and the status-stream cap is the only bound on held-open connections, each of which also re-reads the database. |
+| `RATE_LIMIT_BOOK_ENABLED` | `true` | Quota held by rows nobody paid for, at whatever rate a caller manages. |
+| `RATE_LIMIT_AVAILABILITY_ENABLED` | `true` | A cheap read, but an unbounded one; it is also the surface the acceptance suite's throttle rig exercises. |
+| `RATE_LIMIT_CHECKOUT_ENABLED` | `true` | An outbound, billable gateway call per press, with no ceiling. |
+| `RATE_LIMIT_REGISTER_ENABLED` | `true` | The **only** volume bound on free registration since spec 022 removed the one-email-per-event rule. Off, an invitation allocation is protected by quota and the sales window alone, and a stranger's inbox is reachable in a loop. |
+| `RATE_LIMIT_RESEND_ENABLED` | `true` | Unbounded mail to one buyer's inbox. Guest-visible: this window is what the confirmation screen counts down from. |
+| `RATE_LIMIT_STATUS_STREAM_ENABLED` | `true` | Unbounded concurrent held-open connections per client, each periodically re-reading the database. |
+| `RATE_LIMIT_STAFF_LOGIN_ENABLED` | `true` | Staff sign-in as it was before spec 027: **no limit of any kind** on the one unauthenticated surface in the API. Leaves lockout as the sole defence, and lockout cannot see one leaked password tried across many usernames. |
+| `AUTH_LOCKOUT_ENABLED` | `true` | Unlimited attempts against a single account from many addresses, each staying under the per-client throttle the whole time. |
+
+Neither of the last two is protecting a weak secret. The issued credential is **12 characters
+from a 32-symbol alphabet** (~2^60), so brute force is not the threat and no throttle is what
+prevents it. They limit **credential stuffing** and the blast radius of a password that leaked
+— these are handed over on paper or read aloud, which is the realistic way one escapes.
+
+The last two are complements, not duplicates: the throttle is keyed per **client** and
+slows one attacker; lockout is keyed per **identifier** and stops a distributed attempt on
+one account. Disabling either leaves a real gap. Disabling both returns staff sign-in to
+exactly the state spec 027 found it in.
+
+`RATE_LIMIT_IDLE_TTL` (`3m`) is shared by every surface that retains state and **must
+exceed the longest refill window it retains**. Too short and an exhausted client is
+evicted before it refills, returning with a clean slate — a limit that looks enforced and
+is not. Startup refuses a configuration where it does not hold, and names the value that
+would work.
+
+There is no public ticket-lookup throttle. It was removed with the route it protected
+(spec 027 FR-140); `RATE_LIMIT_TICKET_LOOKUP_*` and the older `TICKET_LOOKUP_*` names are
+ignored, and there is no longer an unauthenticated ticket route to enumerate.
 
 ## Local end-to-end runs
 

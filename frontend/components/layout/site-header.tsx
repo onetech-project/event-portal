@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { Suspense } from "react";
 
 import { HelpLink } from "@/components/layout/help-link";
@@ -10,44 +9,53 @@ import { SiteNav } from "@/components/layout/site-nav";
  *
  * Admin screens do not use this — they have their own chrome in
  * app/admin/layout.tsx.
+ *
+ * ## The logo does not link anywhere (2026-09-03)
+ *
+ * It wrapped a `Link` to `/events` and was removed. The consequence is worth
+ * stating because it is not visible from this file: `SiteNav` hides itself
+ * inside a purchase journey (`/events/<slug>/…`, site-nav.tsx), so on every
+ * screen of a booking the header now offers no way back to the listing at all —
+ * only the Help link. Outside a journey the "Events" tab still covers it.
  */
 export function SiteHeader() {
   return (
     <header className="bg-ink">
       <div className="mx-auto flex h-24.25 max-w-330 items-center justify-between gap-6 px-6">
         <div className="flex items-center gap-6">
-          <Link href="/events" aria-label="JIVE home" className="shrink-0">
-            {/*
-              Capped by HEIGHT, with width following the asset's own ratio, so the
-              bar can never grow to accommodate a mark (spec 016 FR-023b). A 200px
-              mark in a 130px bar was tried on 2026-08-19 and reversed — it took
-              too much of the viewport before any content showed.
+          {/*
+            Capped by HEIGHT, with width following the asset's own ratio, so the
+            bar can never grow to accommodate a mark (spec 016 FR-023b). A 200px
+            mark in a 130px bar was tried on 2026-08-19 and reversed — it took
+            too much of the viewport before any content showed.
 
-              w-auto rather than a fixed width: swapping the asset for one of a
-              different ratio then changes the mark's width and nothing else. The
-              width/height attributes carry the current ratio to reserve the right
-              box before the image loads.
+            The width/height attributes carry the current ratio so the right box
+            is reserved before the image loads.
 
-              Still a plain <img>: next/image for one static above-the-fold asset
-              trades a lint suppression for a loader and a layout shift, and
-              nothing here needs either.
-            */}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/brand/jive-logo-white.png"
-              alt="JIVE"
-              width={97}
-              height={55}
-              className="h-13.75 w-auto object-contain"
-            />
-          </Link>
-          {/* Boundaried because it reads the pathname, not for taste (FR-024g).
-              `usePathname` is request data under partial prerendering, so
-              without this the nav would drag the whole route — logo and all —
-              out of the static shell. The fallback is `null` because the nav
-              already renders nothing inside a purchase journey, so "not yet"
-              and "not here" look identical; and because it streams in the same
-              response as the shell, not a later round trip. */}
+            Still a plain <img>: next/image for one static above-the-fold asset
+            trades a lint suppression for a loader and a layout shift, and
+            nothing here needs either.
+
+            NOT a link, as of 2026-09-03. See the note on the component above
+            for what that costs.
+          */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/brand/jive-logo-white.png"
+            alt="JIVE"
+            width={97}
+            height={55}
+            className="h-13.75 w-auto object-contain"
+          />
+          {/*
+            Boundaried because it reads the pathname, not for taste (FR-024g).
+            `usePathname` is request data under partial prerendering, so without
+            this the nav would drag the whole route — logo and all — out of the
+            static shell. The fallback is `null` because the nav already renders
+            nothing inside a purchase journey, so "not yet" and "not here" look
+            identical; and because it streams in the same response as the shell,
+            not a later round trip.
+          */}
           <Suspense fallback={null}>
             <SiteNav />
           </Suspense>

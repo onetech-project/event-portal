@@ -24,7 +24,7 @@ export async function saveEventTerms(
 
   try {
     await requireAdminSession();
-    await adminFetch<EventTerms>(`/admin/events/${eventId}/terms`, {
+    await adminFetch<EventTerms>(`/super-admin/events/${eventId}/terms`, {
       method: "PUT",
       body: { content },
     });
@@ -34,7 +34,7 @@ export async function saveEventTerms(
 
   // The FRAMEWORK's cache, never the browser's. What reaches a query cache is
   // the `invalidates` this action returns (FR-005b-i).
-  revalidatePath(`/admin/events/${eventId}`);
+  revalidatePath(`/super-admin/events/${eventId}`);
   return {
     status: "success",
     invalidates: [queryKeys.adminEventTerms(eventId)],

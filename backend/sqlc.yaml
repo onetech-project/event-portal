@@ -3,7 +3,7 @@ version: "2"
 # only the structs its own queries touch, so no domain compiles against another
 # domain's tables. Schema source is the single locked migration from SCHEMA.md.
 sql:
-  - &admin
+  - &base
     engine: "postgresql"
     # The whole directory, not a list: sqlc replays the migrations in filename
     # order to build the schema it generates against, and recognises the
@@ -11,11 +11,11 @@ sql:
     # the directory means a new migration is picked up without editing this file —
     # the old explicit list silently hid the columns of any migration left out.
     schema: "migrations"
-    queries: "internal/admin/queries"
+    queries: "internal/auth/queries"
     gen:
       go: &gen
-        package: "adminsql"
-        out: "internal/admin/adminsql"
+        package: "authsql"
+        out: "internal/auth/authsql"
         sql_package: "pgx/v5"
         emit_pointers_for_null_types: true
         emit_empty_slices: true
@@ -39,7 +39,7 @@ sql:
               type: "time.Time"
               pointer: true
 
-  - <<: *admin
+  - <<: *base
     queries: "internal/event/queries"
     gen:
       go:
@@ -47,7 +47,7 @@ sql:
         package: "eventsql"
         out: "internal/event/eventsql"
 
-  - <<: *admin
+  - <<: *base
     queries: "internal/order/queries"
     gen:
       go:
@@ -55,7 +55,7 @@ sql:
         package: "ordersql"
         out: "internal/order/ordersql"
 
-  - <<: *admin
+  - <<: *base
     queries: "internal/payment/queries"
     gen:
       go:
@@ -63,10 +63,18 @@ sql:
         package: "paymentsql"
         out: "internal/payment/paymentsql"
 
-  - <<: *admin
+  - <<: *base
     queries: "internal/ticket/queries"
     gen:
       go:
         <<: *gen
         package: "ticketsql"
         out: "internal/ticket/ticketsql"
+
+  - <<: *base
+    queries: "internal/points/queries"
+    gen:
+      go:
+        <<: *gen
+        package: "pointssql"
+        out: "internal/points/pointssql"

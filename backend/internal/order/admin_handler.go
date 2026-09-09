@@ -26,14 +26,14 @@ func NewAdminHandler(svc *AdminService) *AdminHandler {
 // RegisterAdminRoutes mounts the read-only views. The caller applies the JWT
 // middleware to the group.
 func (h *AdminHandler) RegisterAdminRoutes(g *echo.Group) {
-	g.GET("/admin/orders", h.listOrders)
-	g.GET("/admin/attendees", h.listAttendees)
+	g.GET("/orders", h.listOrders)
+	g.GET("/attendees", h.listAttendees)
 	// Fee master CRUD (clarified 2026-08-05): what booking applies to the
 	// subtotal on every new order.
-	g.GET("/admin/fees", h.listFees)
-	g.POST("/admin/fees", h.createFee)
-	g.PUT("/admin/fees/:id", h.updateFee)
-	g.DELETE("/admin/fees/:id", h.deleteFee)
+	g.GET("/fees", h.listFees)
+	g.POST("/fees", h.createFee)
+	g.PUT("/fees/:id", h.updateFee)
+	g.DELETE("/fees/:id", h.deleteFee)
 }
 
 func (h *AdminHandler) listFees(c echo.Context) error {

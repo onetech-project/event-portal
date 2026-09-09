@@ -1,0 +1,156 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+
+import * as actualStaffService from "@/services/admin/staff";
+
+import type { StaffRow } from "@/types/points/admin";
+
+const updateUser = mock(async () => ({ status: "success" as const }));
+
+/** The arguments the dialog sent, typed at the read site rather than on the mock. */
+const sentEdits = () =>
+  updateUser.mock.calls as unknown as [{ password?: string }, string?][];
+const resetStaffPassword = mock(async () => ({
+  status: "success" as const,
+  password: "SHOULD-NOT-BE-CALLED",
+}));
+/*
+  SPREAD THE REAL MODULE, never replace it.
+
+  `mock.module` is PROCESS-WIDE: a factory returning only the symbols this file
+  cares about deletes every other export for every other test file in the run.
+  Measured 2026-09-08 — `{ createUser }` alone broke the edit dialog's suite with
+  "Export named 'updateUser' not found", a failure that names a module this file
+  does not test and points at no line in it.
+*/
+mock.module("@/services/admin/staff", () => ({
+  ...actualStaffService,
+  updateUser,
+  resetStaffPassword,
+}));
+
+const { EditUserDialog } = await import("./edit-user-dialog");
+
+afterEach(cleanup);
+beforeEach(() => {
+  updateUser.mockClear();
+  resetStaffPassword.mockClear();
+});
+
+const user: StaffRow = {
+  id: "u1",
+  username: "budi_884201",
+  email: "budi@example.com",
+  phone: "+60 12-345 6789",
+  display_name: "Budi Santoso",
+  role_id: 1,
+  role_name: "Tenant",
+  is_active: true,
+  tenant_id: "t1",
+  booth_id: null,
+  assignment: "Kopi Kita",
+  last_login_at: null,
+  event_id: "e1",
+  event_name: "JIVE",
+  can_edit: true,
+  can_delete: true,
+};
+
+/**
+ * The organisation pickers read through TanStack Query (FR-198), so a render
+ * without a client throws "No QueryClient set". `retry: false` keeps a failed
+ * fetch from re-running for the length of the test.
+ */
+function withQuery(ui: React.ReactNode) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>{ui}</QueryClientProvider>,
+  );
+}
+
+function renderDialog(over: Record<string, unknown> = {}) {
+  return withQuery(
+    <EditUserDialog
+      user={user}
+      scope="admin"
+      onSaved={() => {}}
+      onCancel={() => {}}
+      onFailed={() => {}}
+      {...over}
+    />,
+  );
+}
+
+describe("EditUserDialog", () => {
+  /**
+   * FR-007 (2026-09-08): every role signs in with a username, Super Admin
+   * included. Research decision 8's role-conditional identifier field was
+   * SUPERSEDED the same day and must not be built.
+   */
+  it("labels the identifier Username, with no email field", () => {
+    renderDialog();
+
+    expect(screen.getByDisplayValue("budi_884201")).toBeTruthy();
+    expect(screen.queryByDisplayValue("budi@example.com")).toBeNull();
+  });
+
+  /** FR-195: four controls. Full name is not among them. */
+  it("does not offer the full name", () => {
+    renderDialog();
+    expect(screen.queryByDisplayValue("Budi Santoso")).toBeNull();
+  });
+
+  /**
+   * FR-196: Generate only PROPOSES. It must not call the reset endpoint, which
+   * applies immediately by design (FR-051) — pressing Generate and then Cancel
+   * would otherwise lock the user out of an account the admin left unchanged.
+   */
+  it("proposes a password without calling the reset endpoint", async () => {
+    renderDialog();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Generate new password/ }),
+    );
+
+    expect(resetStaffPassword).not.toHaveBeenCalled();
+    expect(screen.getByText(/will not be shown again/)).toBeTruthy();
+  });
+
+  /** The proposal travels with the save, which is where it becomes real. */
+  it("sends the proposed password only when the dialog is saved", async () => {
+    renderDialog();
+
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(sentEdits()[0]?.[0]?.password).toBeUndefined();
+    updateUser.mockClear();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Generate new password/ }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(sentEdits()[0]?.[0]?.password).toMatch(/^[A-Za-z0-9]{12}$/);
+  });
+
+  /**
+   * FR-195: a tenant-or-booth role with no assignment has no destination, so
+   * the dialog cannot be submitted. The API refuses the same shape regardless
+   * (Principle X) — this is the courtesy, not the guard.
+   */
+  it("cannot be submitted with a booth role and no booth", async () => {
+    renderDialog();
+
+    // A CHIP now, not a select option (FR-202, design node 1432-12785).
+    await userEvent.click(screen.getByRole("button", { name: /Game Master/ }));
+
+    expect(
+      screen
+        .getByRole("button", { name: "Save changes" })
+        .hasAttribute("disabled"),
+    ).toBe(true);
+  });
+});

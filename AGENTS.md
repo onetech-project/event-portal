@@ -47,11 +47,29 @@ cd frontend && bun run test:e2e       # headless
 cd frontend && bun run test:e2e:slow  # headed, slowed down so a human can follow the flow
 ```
 
-**Node must be on `PATH` for this tier, and only this tier** (FR-065, research R40).
-Playwright's binary has a `#!/usr/bin/env node` shebang; Bun runs it with Node when Node is
-present and with itself when it is not, and under Bun its TypeScript transform never engages —
-so the suite dies parsing `playwright.config.ts` with a syntax error pointing at a perfectly
-valid type annotation. Everything else in the frontend needs only Bun.
+**Run ONLY the specs of the feature you are working on. The full run is the maintainer's**
+(Principle VIII, "Who runs what", 2026-09-08). Name the file:
+
+```bash
+cd frontend && bun run test:e2e -- specs/user-management.spec.ts
+```
+
+This is a rule about who pulls the trigger, not about whether the gate applies. A scoped pass
+is evidence about that feature and nothing else — do not report the acceptance gate as passed
+on the strength of one. The both-cache-modes and both-throttling-modes runs below are
+whole-suite properties and are the maintainer's too, which means nothing you run verifies
+Principle VII's or Principle IX's kill switches.
+
+**The whole frontend, this tier included, runs on Bun alone. Node is not a prerequisite**
+(FR-065, research R40, re-established 2026-09-01).
+
+**`"type": "module"` in `frontend/package.json` is what makes that true, and it is load-bearing.**
+Playwright loads its config and every spec through `requireOrImport`, which takes the CJS branch
+unless the package is ESM — and its CJS setup does
+`Module._extensions[".ts"] = Module._extensions[".js"]`, which replaces Bun's native TypeScript
+loader with the plain-JavaScript one. Remove the `"type"` field and the suite dies parsing
+`playwright.config.ts` with a syntax error pointing at a perfectly valid type annotation. The
+error names the annotation; the cause is the missing `"type"`.
 
 **Each of those builds the frontend and serves the build.** The gate runs against the
 artifact that ships, not a development server, and it rebuilds every run so it cannot
@@ -66,13 +84,28 @@ e2e → frontend: production build in __test__/.next-e2e | cache: on | throttlin
 for editing a component while re-running one spec — never the gate, never a default,
 and not evidence that a change is good.
 
-**Throttling is ON by default at the shipped thresholds**, and each scenario presents
-its own client address so no two share an allowance. A new spec file needs its own entry
-in `CLIENT_SUBNETS` (`frontend/__test__/support/env.ts`) — reuse one and an unrelated
-scenario starts failing with "Too many attempts."
+**Throttling: the rig is ON, the main API is OFF** (changed 2026-09-02). Two instances,
+two answers:
 
-The suite must also pass with the cache off (`E2E_CACHE_ENABLED=false`) — that is how
-Principle VII's kill switch is actually verified.
+- `api-throttle` on **8102** carries deliberately tiny thresholds and is the only place
+  the limiter is exercised. `rate-limit.spec.ts` drives it and nothing else.
+- `api` on **8100** — the one every other spec uses — runs **unthrottled** by default.
+  It used to carry the shipped thresholds, but every request in a local run arrives from
+  one address, so ~150 scenarios shared one allowance and drained each other's buckets.
+  Two specs grew `retryOn429` helpers to survive it. A suite that retries past its own
+  refusals is not proving the thresholds admit honest traffic, and the flakiness was
+  real: turning it off took a full run from 6.2m to 4.9m.
+  Put it back with `E2E_MAIN_RATE_LIMIT_ENABLED=true` when the question is specifically
+  "do the shipped numbers refuse a real journey".
+
+Each scenario still presents its own client address, so a new spec file needs its own
+entry in `CLIENT_SUBNETS` (`frontend/__test__/support/env.ts`) — the staff-login limit and
+the account lockout are still on, on the rig.
+
+The suite must also pass with the cache off (`E2E_CACHE_ENABLED=false`) and with
+throttling off everywhere (`E2E_RATE_LIMIT_ENABLED=false`) — that is how Principle VII's
+and Principle IX's kill switches are actually verified. In the second mode the throttled
+scenarios skip themselves and the "nothing is refused" ones run.
 
 ## The other two test tiers still apply
 
@@ -93,3 +126,25 @@ test.
 - **No gateway call inside a transaction either**, for the same reason.
 - **Domains never import one another.** `cmd/api/architecture_test.go` enforces it.
 - **`SCHEMA.md` changes in the same commit as any migration.**
+- **The Go suite and the acceptance suite share one database, and MUST NOT run at the same
+  time.** Both point at `ticketing_test` on 5433 — `backend/scripts/test.sh` defaults
+  `TEST_DATABASE_URL` to it, and `frontend/.env.e2e` sets `E2E_DATABASE_URL` to the same
+  string. Every database-backed Go package TRUNCATES that schema on setup, which is why the Go
+  runner uses `-p 1` for itself; nothing stops it truncating a browser run in progress.
+
+  Measured 2026-09-04: starting `./scripts/test.sh ./...` while `bun run test:e2e` was running
+  deleted the seeded admin mid-run and produced **18 failures** across specs that share nothing
+  but a login. They present as `admin login failed with 401: Those sign-in details are
+  incorrect` and one `500` — not as anything resembling a database problem, and they fail in
+  ~250ms, which reads like a broken component rather than a missing fixture. Diagnosing it as a
+  code regression costs a full suite run; the tell is that the failures span unrelated specs
+  and every one of them dies at sign-in.
+- **A stale server on an e2e port is silently adopted, not replaced.** `reuseExistingServer`
+  is on outside CI, so if anything is already listening Playwright uses it and never spawns
+  its own — and an adopted process has **no piped output**, so its `[name]` prefix vanishes
+  from the run log. The suite owns **four** ports: `3100` frontend, `8100` api, `8101`
+  gateway-stub, `8102` **api-throttle**. `8102` is the one that gets forgotten, because only
+  `rate-limit.spec.ts` touches it and that file runs near the end — so a stale instance
+  passes `/healthz` at start-up, dies mid-run, and surfaces 5 failures at test ~147 with
+  `Unable to connect` in 3ms. That reads like a throttling regression and is not one. Kill
+  all four before a run, and check the log actually contains `[api-throttle]` lines.

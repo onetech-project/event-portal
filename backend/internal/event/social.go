@@ -586,15 +586,15 @@ func (s *Service) socialLinkByID(ctx context.Context, id, eventID uuid.UUID) (So
 // the FK is ON DELETE RESTRICT so a delete would fail anyway once any event used
 // it.
 func (h *Handler) RegisterAdminSocialRoutes(g *echo.Group) {
-	g.GET("/admin/social-media", h.adminListSocialPlatforms)
-	g.POST("/admin/social-media", h.adminCreateSocialPlatform)
-	g.PUT("/admin/social-media/:platformId", h.adminUpdateSocialPlatform)
-	g.PUT("/admin/social-media/:platformId/active", h.adminSetSocialPlatformActive)
+	g.GET("/social-media", h.adminListSocialPlatforms)
+	g.POST("/social-media", h.adminCreateSocialPlatform)
+	g.PUT("/social-media/:platformId", h.adminUpdateSocialPlatform)
+	g.PUT("/social-media/:platformId/active", h.adminSetSocialPlatformActive)
 
-	g.GET("/admin/events/:id/social-media", h.adminListEventSocialLinks)
-	g.POST("/admin/events/:id/social-media", h.adminCreateEventSocialLink)
-	g.PUT("/admin/events/:id/social-media/:blockId", h.adminUpdateEventSocialLink)
-	g.DELETE("/admin/events/:id/social-media/:blockId", h.adminDeleteEventSocialLink)
+	g.GET("/events/:id/social-media", h.adminListEventSocialLinks)
+	g.POST("/events/:id/social-media", h.adminCreateEventSocialLink)
+	g.PUT("/events/:id/social-media/:blockId", h.adminUpdateEventSocialLink)
+	g.DELETE("/events/:id/social-media/:blockId", h.adminDeleteEventSocialLink)
 }
 
 // adminListSocialPlatforms returns EVERY platform, retired ones included, each

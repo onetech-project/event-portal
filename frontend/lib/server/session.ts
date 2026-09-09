@@ -1,5 +1,10 @@
 /**
- * Where the admin session credential lives, and the rules that keep it there.
+ * Where the STAFF session credential lives, and the rules that keep it there.
+ *
+ * One cookie serves all five roles (spec 027). It was `admin_session` when the
+ * console was the only signed-in surface; the name moved with the concept
+ * rather than being left as a description of one role among five. Renaming a
+ * cookie signs everyone out once, which is the whole cost.
  *
  * The credential moved out of browser storage and into a cookie page script
  * cannot read (frontend-architecture-refactor FR-006). That exchange trades one attack for another and
@@ -18,7 +23,7 @@ import { cookies } from "next/headers";
  * on a developer's machine. `Secure` is applied in deployed environments only
  * (FR-013), which a name-level prefix cannot express.
  */
-export const SESSION_COOKIE = "admin_session";
+export const SESSION_COOKIE = "staff_session";
 
 /**
  * Records when the session was due to end, so an expiry can be explained after
@@ -41,7 +46,47 @@ export const SESSION_COOKIE = "admin_session";
  * saying so would be wrong.
  * ─────────────────────────────────────────────────────────────────────────────
  */
-export const SESSION_EXPIRY_COOKIE = "admin_session_expiry";
+export const SESSION_EXPIRY_COOKIE = "staff_session_expiry";
+
+/**
+ * Which workspace the signed-in account owns, so the gatekeeper can refuse
+ * another one before any of its markup is produced (spec 027 FR-037).
+ *
+ * A ROUTING hint and never a grant — see `lib/staff/workspace.ts` for why
+ * forging it buys nothing. It is httpOnly like the session itself, not because
+ * secrecy matters here but because a value page script can rewrite is a value
+ * that will eventually be rewritten by something other than this application.
+ */
+export const WORKSPACE_COOKIE = "staff_workspace";
+
+/**
+ * The organisation an operator acts as, for their workspace header.
+ *
+ * A cookie for the same reason the brand colour is one: the header renders on
+ * every page of the workspace, and re-resolving the actor per page would be a
+ * round trip to display a string that cannot change within a session.
+ *
+ * It is a LABEL and nothing else. Nothing is authorised by it, and a tampered
+ * value shows the wrong name over a page whose every read the API still scopes
+ * to the real organisation.
+ */
+export const ORGANISATION_COOKIE = "staff_org";
+
+/**
+ * The acting event's brand colour, so a workspace layout can brand itself
+ * without a round trip on every page render.
+ *
+ * A CACHE with a known staleness bound, stated rather than glossed: it is
+ * written once at sign-in, so an admin changing the colour mid-shift does not
+ * reach an operator until their next sign-in. That is the price of there being
+ * no staff read endpoint for the event yet; when one exists, this cookie should
+ * go rather than be kept in sync.
+ *
+ * Carries no credential — a hex string — and is validated before use anyway:
+ * `brandStyleSheet` refuses anything that is not `#RRGGBB(AA)`, so a tampered
+ * value produces no stylesheet rather than an injected one.
+ */
+export const BRAND_COOKIE = "staff_brand";
 
 /** How long the expiry marker outlives the session it describes. */
 const EXPIRY_MARKER_GRACE_SECONDS = 30 * 24 * 60 * 60;
@@ -75,7 +120,13 @@ const EXPIRY_MARKER_GRACE_SECONDS = 30 * 24 * 60 * 60;
  */
 export function sessionCookieOptions(maxAge: number) {
   return {
+    // Script-unreadable, so an injected script cannot exfiltrate the session
+    // even though it sits in the same browser as the page (FR-034).
     httpOnly: true,
+    // `lax`, not `strict`: a member of staff following a link into their
+    // workspace from a chat message must arrive signed in, and `strict` would
+    // send them to sign-in instead. Writes are unaffected either way — every
+    // mutation is a server action, which the framework's origin check covers.
     sameSite: "lax",
     path: "/",
     secure: process.env.NODE_ENV === "production",
@@ -112,11 +163,27 @@ export function sessionMaxAge(expiresAt: string, now = Date.now()): number {
 export async function startSession(
   token: string,
   expiresAt: string,
+  workspace?: string | null,
+  brandColor?: string | null,
+  organisationName?: string | null,
 ): Promise<void> {
   const store = await cookies();
   const maxAge = sessionMaxAge(expiresAt);
 
   store.set(SESSION_COOKIE, token, sessionCookieOptions(maxAge));
+  if (workspace) {
+    store.set(WORKSPACE_COOKIE, workspace, sessionCookieOptions(maxAge));
+  }
+  if (brandColor) {
+    store.set(BRAND_COOKIE, brandColor, sessionCookieOptions(maxAge));
+  }
+  if (organisationName) {
+    store.set(
+      ORGANISATION_COOKIE,
+      organisationName,
+      sessionCookieOptions(maxAge),
+    );
+  }
   store.set(
     SESSION_EXPIRY_COOKIE,
     expiresAt,
@@ -125,16 +192,23 @@ export async function startSession(
 }
 
 /**
- * Deletes the cookie.
+ * Deletes the cookies.
  *
- * It does NOT revoke the credential: the API has no sign-out or refresh
- * endpoint, and the token is stateless until it expires. A copy captured before
- * sign-out stays valid for the rest of its lifetime. That is unchanged from the
- * browser-storage arrangement this replaces, and is recorded here so it is not
- * later mistaken for a regression introduced by the move.
+ * It does NOT revoke the credential — and as of spec 027 that is a GAP rather
+ * than a property. The previous note here said the token was "stateless until
+ * it expires" and that nothing could be done about it; that stopped being true
+ * when the session became the authority. The API can now end a session, and a
+ * token whose session is gone is refused on the next request however valid its
+ * signature. What is missing is only the endpoint and the call: there is no
+ * `POST /api/v1/auth/logout` yet, so a copy of the token captured before
+ * sign-out still works until it expires. Recorded plainly so nobody reads the
+ * old sentence and concludes the design forbids fixing it.
  */
 export async function endSession(): Promise<void> {
   const store = await cookies();
+  store.delete(WORKSPACE_COOKIE);
+  store.delete(BRAND_COOKIE);
+  store.delete(ORGANISATION_COOKIE);
   store.delete(SESSION_COOKIE);
   // Signing out is not expiring. Leaving the marker would have the login screen
   // announce an expiry to someone who deliberately signed out a second earlier.
@@ -147,6 +221,24 @@ export async function endSession(): Promise<void> {
  * Returns null rather than throwing outside a request scope, so a module that
  * happens to import this at build time does not fail the build.
  */
+/**
+ * The acting event's brand colour, or null.
+ *
+ * Null covers three cases the caller must treat identically: a Super Admin, an
+ * event with no colour, and a session predating this cookie. All three mean
+ * "render in the design system's own palette", which is one code path.
+ */
+export async function readBrandColor(): Promise<string | null> {
+  const store = await cookies();
+  return store.get(BRAND_COOKIE)?.value ?? null;
+}
+
+/** The organisation an operator acts as, or null for a role scoped to none. */
+export async function readOrganisationName(): Promise<string | null> {
+  const store = await cookies();
+  return store.get(ORGANISATION_COOKIE)?.value ?? null;
+}
+
 export async function readSessionToken(): Promise<string | null> {
   try {
     const store = await cookies();

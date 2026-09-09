@@ -22,7 +22,7 @@ export function useOrderHolds(orderId: string) {
     queryKey: queryKeys.adminOrderHolds(orderId),
     queryFn: () =>
       apiFetch<PaymentOrderHold[]>(
-        `/api/admin/payment/${encodeURIComponent(orderId)}/holds`,
+        `/api/super-admin/payment/${encodeURIComponent(orderId)}/holds`,
       ),
     enabled: orderId !== "",
     staleTime: 0,

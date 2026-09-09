@@ -12,6 +12,7 @@ import {
   health,
   metricValue,
   metrics,
+  publicEventList,
   publicGenders,
   isoHoursFromNow,
   listSocialPlatforms,
@@ -24,6 +25,7 @@ import {
 import { orderStatusOf, quotaOf, resetDatabase, seedAdmin, waitFor } from "../support/db";
 import { clientIdentity, config } from "../support/env";
 import { defaultHolder, GuestJourney } from "../support/journey";
+import { createEventAdmin, staffLogin } from "../support/staff";
 import { settleOrder } from "../support/payment";
 
 // This file's own client identity, so its requests never draw on another
@@ -472,9 +474,9 @@ test.describe("Registration-only types stay off the cached guest list", () => {
       sales_end: string;
       event_start: string;
       event_end: string;
-    }>(`/admin/ticket-types/${purchasable.id}`, { token });
+    }>(`/super-admin/ticket-types/${purchasable.id}`, { token });
 
-    const { status } = await request(`/admin/ticket-types/${purchasable.id}`, {
+    const { status } = await request(`/super-admin/ticket-types/${purchasable.id}`, {
       method: "PUT",
       token,
       body: JSON.stringify({
@@ -501,6 +503,120 @@ test.describe("Registration-only types stay off the cached guest list", () => {
 
 });
 
+
+/**
+ * An event Admin's token for one event.
+ *
+ * `PUT /admin/brand` takes the event from the CREDENTIAL, never from the URL —
+ * which is what makes another event's branding unaddressable, and why the Super
+ * Admin cannot drive this endpoint: they administer no single event.
+ */
+async function brandAdminToken(eventID: string): Promise<string> {
+  const admin = await createEventAdmin(token, eventID);
+  return staffLogin(admin.username, admin.password);
+}
+
+test.describe("The brand colour write invalidates what it must (FR-058)", () => {
+  // These observe a cache MISS, so they need a cache to miss. With the switch
+  // off there is no generation to bump and every read is a miss already — the
+  // assertion would pass for the wrong reason, which is worse than skipping.
+  test.skip(!config.cacheEnabled, "run with E2E_CACHE_ENABLED=true");
+
+  test("setting an event's colour discards the cached public list", async () => {
+    /*
+     * ─────────────────────────────────────────────────────────────────────────
+     * WHY THIS IS ASSERTED THROUGH THE CACHE METRICS AND NOT THROUGH A READ.
+     *
+     * The obvious scenario — set the colour, read it back, see the new one —
+     * cannot be written: `brand_primary_color` appears on no public event read.
+     * It reaches a browser through the session cookie, and the admin's own
+     * `GET /admin/brand`, neither of which is cached.
+     *
+     * So the invalidation is deliberately CONSERVATIVE. The colour rides on the
+     * `events` row that the catalogue list and the event's own views both serve
+     * from, and there is no cheap way to tell which cached shapes carry it, so
+     * the write discards both scopes. That decision is exactly what could rot
+     * unnoticed: remove the invalidation and every existing test still passes,
+     * because nothing else observes it.
+     *
+     * A MISS after the write is the observation. It proves the generation was
+     * bumped — which is the mechanism — without pretending to read a field the
+     * list does not carry.
+     * ─────────────────────────────────────────────────────────────────────────
+     */
+    const { event } = await createSellableEvent(token, {
+      slug: "uat-cache-brand",
+      quota: 4,
+    });
+
+    // Warm it, twice, so the second read is a hit and the family is definitely
+    // populated before the write.
+    await publicEventList();
+    await publicEventList();
+
+    const before = metricValue(
+      await metrics(),
+      'cache_requests_total{family="events_public",result="miss"}',
+    );
+
+    const painted = await request(`/admin/brand`, {
+      method: "PUT",
+      token: await brandAdminToken(event.id),
+      body: JSON.stringify({ brand_primary_color: "#CB1C4F" }),
+    });
+    expect(painted.status).toBe(200);
+
+    await publicEventList();
+
+    const after = metricValue(
+      await metrics(),
+      'cache_requests_total{family="events_public",result="miss"}',
+    );
+    expect(
+      after - before,
+      "the brand write did not discard the cached event list; removing the invalidation would look exactly like this",
+    ).toBeGreaterThanOrEqual(1);
+  });
+
+  test("clearing the colour invalidates too", async () => {
+    // Clearing is a real operation, not an omission: NULL means the design
+    // system's own palette. A write path that invalidated only when SETTING a
+    // value would leave the cleared event serving its old colour.
+    const { event } = await createSellableEvent(token, {
+      slug: "uat-cache-brand-clear",
+      quota: 4,
+    });
+    const adminToken = await brandAdminToken(event.id);
+
+    await request(`/admin/brand`, {
+      method: "PUT",
+      token: adminToken,
+      body: JSON.stringify({ brand_primary_color: "#CB1C4F" }),
+    });
+    await publicEventList();
+    await publicEventList();
+
+    const before = metricValue(
+      await metrics(),
+      'cache_requests_total{family="events_public",result="miss"}',
+    );
+
+    const cleared = await request(`/admin/brand`, {
+      method: "PUT",
+      token: adminToken,
+      body: JSON.stringify({ brand_primary_color: null }),
+    });
+    expect(cleared.status).toBe(200);
+
+    await publicEventList();
+
+    const after = metricValue(
+      await metrics(),
+      'cache_requests_total{family="events_public",result="miss"}',
+    );
+    expect(after - before).toBeGreaterThanOrEqual(1);
+  });
+});
 
 test.describe("The admin sold breakdown behind the cache", () => {
   /**
@@ -577,7 +693,7 @@ type AdminTicketTypeRow = {
 /** The CACHED admin ticket-type list for one event. */
 async function adminTicketTypes(token: string, eventId: string): Promise<AdminTicketTypeRow[]> {
   const { status, data } = await request<AdminTicketTypeRow[]>(
-    `/admin/ticket-types?event_id=${eventId}`,
+    `/super-admin/ticket-types?event_id=${eventId}`,
     { token },
   );
   if (status !== 200) {

@@ -59,8 +59,8 @@ func (s *Service) listEvents(ctx context.Context, page httpx.PageRequest) (httpx
 // construction, and leaving it out of the cache settles any question about
 // whether a selector projection sits inside Constitution Principle VII's closed
 // surface list — it simply is not cached at all (spec 021 research R6).
-func (s *Service) ListEventOptions(ctx context.Context) ([]EventOption, error) {
-	return s.repo.ListEventOptions(ctx)
+func (s *Service) ListEventOptions(ctx context.Context, query *string, offset, limit *int32) ([]EventOption, error) {
+	return s.repo.ListEventOptions(ctx, query, offset, limit)
 }
 
 // GetEventDetail returns one event with its ticket types and their derived sold
@@ -87,7 +87,33 @@ func (s *Service) CreateEvent(ctx context.Context, req EventRequest) (EventAdmin
 		return EventAdminView{}, err
 	}
 
-	created, err := s.repo.CreateEvent(ctx, toEventParams(req))
+	// The event and its point configuration commit TOGETHER (FR-074).
+	//
+	// An event without settings is not a cosmetic gap: every read in the points
+	// domain assumes the row exists, so a scan, a sale and a settings save all
+	// answer 500 without it. That was the state until 2026-09-02 — migration
+	// 000022 backfilled the events that existed and nothing seeded the ones
+	// created afterwards.
+	//
+	// Seeding in a second statement after the insert would leave the same window
+	// open, just narrower, so both go in one transaction.
+	var created EventAdminView
+	err := db.InTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
+		var err error
+		created, err = s.repo.WithTx(tx).CreateEvent(txCtx, toEventParams(req))
+		if err != nil {
+			return err
+		}
+		if s.points == nil {
+			// Unset only in tests that do not exercise points. Loud in the log
+			// rather than silent, because in a running system it would mean
+			// every event created since start-up is unusable for sales.
+			s.log.WarnContext(txCtx, "event created without point settings; the points seeder is not wired",
+				"event_id", created.ID.String())
+			return nil
+		}
+		return s.points.SeedEventSettings(txCtx, tx, created.ID)
+	})
 	if errors.Is(err, ErrSlugTaken) {
 		return EventAdminView{}, slugTakenError(req.Slug)
 	}
@@ -514,17 +540,17 @@ func (s *Service) withSoldCounts(ctx context.Context, rows []TicketTypeRow) ([]T
 // once per row. The breakdown is assembled by the caller for that reason.
 func toTicketTypeView(row TicketTypeRow, soldByStatus []SoldBucket) TicketTypeAdminView {
 	return TicketTypeAdminView{
-		ID:          row.ID,
-		EventID:     row.EventID,
-		Name:        row.Name,
-		Description: row.Description,
-		Price:       money.From(row.Price),
+		ID:           row.ID,
+		EventID:      row.EventID,
+		Name:         row.Name,
+		Description:  row.Description,
+		Price:        money.From(row.Price),
 		Quota:        row.Quota,
 		SoldByStatus: soldByStatus,
-		SalesStart:  row.SalesStart,
-		SalesEnd:    row.SalesEnd,
-		EventStart:  row.EventStart,
-		EventEnd:    row.EventEnd,
+		SalesStart:   row.SalesStart,
+		SalesEnd:     row.SalesEnd,
+		EventStart:   row.EventStart,
+		EventEnd:     row.EventEnd,
 		// Admin sees it; the guest list never does (FR-004 / FR-009).
 		IsVisible: row.IsVisible,
 	}

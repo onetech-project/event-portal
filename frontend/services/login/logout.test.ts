@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, mock } from "bun:test";
 
 const endSession = mock();
+const adminFetch = mock();
 const redirect = mock((to: string) => {
   // The real one throws to unwind the request, and code after it never runs.
   // Modelling that is the point: a test where `redirect` returns normally would
@@ -12,6 +13,10 @@ mock.module("@/lib/server/session", () => ({
   endSession: () => endSession(),
 }));
 
+mock.module("@/lib/server/api", () => ({
+  adminFetch: (...args: unknown[]) => adminFetch(...args),
+}));
+
 mock.module("next/navigation", () => ({
   redirect: (to: string) => redirect(to),
 }));
@@ -20,31 +25,76 @@ const { logout } = await import("./logout");
 
 beforeEach(() => {
   endSession.mockReset();
+  adminFetch.mockReset().mockResolvedValue(undefined);
   redirect.mockClear();
 });
 
-/**
- * Deleting the cookie is the whole of it, and that is enough for the case the
- * requirement names: a second tab opened before the sign-out (frontend-architecture-refactor FR-011).
- *
- * Under browser storage that tab had to be *told*, through a storage event and
- * an in-memory listener set, because it held its own copy of the session in
- * React state. A cookie has no copies — the next request from either tab simply
- * arrives without one and the gatekeeper sends it to the login screen.
- */
 describe("logout", () => {
-  it("clears the session and sends the admin to the login screen", async () => {
-    await expect(logout()).rejects.toThrow("NEXT_REDIRECT:/admin/login");
+  /**
+   * THE REGRESSION, and it was reported from the field.
+   *
+   * One action serves five surfaces — the console, the Admin shell and all
+   * three operator headers — and it redirected to `/super-admin/login`
+   * unconditionally. A cashier signing out was shown the Super Admin's screen
+   * and asked for credentials it would never accept. It was a leftover from the
+   * per-role login split: the gatekeeper moved onto `loginPathFor` and this did
+   * not.
+   */
+  it.each([
+    ["/tenant", "/tenant/login"],
+    ["/game-master", "/game-master/login"],
+    ["/gate-keeper", "/gate-keeper/login"],
+    ["/admin", "/admin/login"],
+    ["/super-admin", "/super-admin/login"],
+  ] as const)("sends %s back to its own sign-in screen", async (from, to) => {
+    await expect(logout(from)).rejects.toThrow(`NEXT_REDIRECT:${to}`);
 
     expect(endSession).toHaveBeenCalledTimes(1);
-    expect(redirect).toHaveBeenCalledWith("/admin/login");
+    expect(redirect).toHaveBeenCalledWith(to);
   });
 
-  // Order matters. Redirecting first would leave the cookie in place, because
-  // `redirect` throws and the deletion would never run.
-  it("clears the session before redirecting, not after", async () => {
-    await logout().catch(() => {});
+  /**
+   * The credential stops working, rather than merely being forgotten.
+   *
+   * Deleting the cookie used to be the whole of it, so a token copied before
+   * sign-out kept working until it expired. The session is the authority now,
+   * and ending it refuses the next request however valid the signature.
+   */
+  it("ends the session on the API, not just in the browser", async () => {
+    await logout("/tenant").catch(() => {});
 
+    expect(adminFetch).toHaveBeenCalledWith("/auth/logout", { method: "POST" });
+  });
+
+  /**
+   * Revocation is best-effort ON PURPOSE.
+   *
+   * A sign-out that fails visibly and leaves someone signed in at a booth is
+   * worse than one that silently fails to revoke — the operator is walking away
+   * from the till either way.
+   */
+  it("still signs out when the API cannot be reached", async () => {
+    adminFetch.mockRejectedValue(new Error("connection refused"));
+
+    await expect(logout("/tenant")).rejects.toThrow(
+      "NEXT_REDIRECT:/tenant/login",
+    );
+
+    expect(endSession).toHaveBeenCalledTimes(1);
+  });
+
+  /**
+   * Order matters, twice over. Redirecting first would leave the cookie in
+   * place, because `redirect` throws and the deletion would never run — and
+   * revoking after `endSession` would send the request with no token to
+   * authenticate it.
+   */
+  it("revokes, then clears, then redirects", async () => {
+    await logout("/tenant").catch(() => {});
+
+    expect(adminFetch.mock.invocationCallOrder[0]).toBeLessThan(
+      endSession.mock.invocationCallOrder[0],
+    );
     expect(endSession.mock.invocationCallOrder[0]).toBeLessThan(
       redirect.mock.invocationCallOrder[0],
     );
@@ -54,8 +104,10 @@ describe("logout", () => {
   // to have none is a no-op, not a refusal, and must still land on the login
   // screen rather than an error.
   it("does not require a session to sign out", async () => {
-    await expect(logout()).rejects.toThrow("NEXT_REDIRECT");
+    adminFetch.mockRejectedValue(new Error("no session"));
 
-    expect(redirect).toHaveBeenCalledWith("/admin/login");
+    await expect(logout("/admin")).rejects.toThrow(
+      "NEXT_REDIRECT:/admin/login",
+    );
   });
 });

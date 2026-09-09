@@ -28,7 +28,7 @@ export async function validateTicket(code: string): Promise<ValidateResult> {
   try {
     await requireAdminSession();
     const result = await adminFetch<ValidationResult>(
-      "/admin/tickets/validate",
+      "/super-admin/tickets/validate",
       { method: "POST", body: { code: trimmed } },
     );
     return { status: "success", result };
@@ -52,12 +52,12 @@ export async function markTicketUsed(code: string): Promise<ValidateResult> {
   try {
     await requireAdminSession();
     await adminFetch<MarkUsedResponse>(
-      `/admin/tickets/${encodeURIComponent(normalised)}/use`,
+      `/super-admin/tickets/${encodeURIComponent(normalised)}/use`,
       { method: "POST" },
     );
 
     const result = await adminFetch<ValidationResult>(
-      "/admin/tickets/validate",
+      "/super-admin/tickets/validate",
       { method: "POST", body: { code: normalised } },
     );
     // The card is already correct — the re-check above is what makes it so. What

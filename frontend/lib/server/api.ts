@@ -70,6 +70,51 @@ export const API_CODES = {
    * the code" and an unexplained error.
    */
   paymentSessionDuplicate: 409006,
+  /**
+   * A booth's allowance for one ticket is spent (spec 027 FR-100).
+   *
+   * A CONFLICT, deliberately not a 404 or a 403: the ticket is valid and the
+   * operator is entitled. Its message names the booth and the limit, which is
+   * what an operator repeats to the person in front of them — so it is in
+   * SPEAKABLE_CODES below and must stay there.
+   */
+  awardLimitReached: 409010,
+  /**
+   * A ticket presented twice at a gate (spec 027 FR-143).
+   *
+   * Its message names WHEN the ticket was first used, which is the whole point
+   * of the refusal — so this belongs in SPEAKABLE_CODES and must stay there.
+   * Without it the gate keeper reads "Something went wrong" and a ticket passed
+   * back over a fence looks like a system fault.
+   */
+  ticketAlreadyUsed: 409011,
+  /**
+   * A ticket that has not been through the gate, presented at a till or a booth
+   * (spec 027 FR-170).
+   *
+   * A CONFLICT and deliberately not a 404: the ticket is real and at the right
+   * event, and the operator's next action — send this person to the entrance —
+   * is only in the message. So it belongs in SPEAKABLE_CODES and must stay
+   * there; generic, a cashier would turn a paying customer away instead of
+   * pointing them at the gate.
+   */
+  ticketNotAdmitted: 409012,
+  /**
+   * A sale an admin is voiding for the second time (spec 027 FR-184).
+   *
+   * Belongs in SPEAKABLE_CODES: the message says the FIRST void worked and the
+   * points are already back. Generic copy here would leave an admin unsure
+   * whether they had reversed the sale once or not at all — and a void is not
+   * idempotent in effect, so guessing is expensive.
+   */
+  saleAlreadyVoided: 409013,
+  /**
+   * A booth award removed for the second time (FR-186). The booth twin of the
+   * code above, speakable for the same reason — but decided elsewhere: a sale
+   * is a row with a flag, while a booth award is a ledger entry that cannot be
+   * stamped, so this one comes from a unique index refusing the correction.
+   */
+  awardAlreadyReversed: 409014,
   orderExpired: 410001,
   rateLimited: 429001,
   internal: 500000,
@@ -105,7 +150,10 @@ export class ApiError extends Error {
 }
 
 export type RequestOptions = {
-  method?: "GET" | "POST" | "PUT" | "DELETE" | "HEAD";
+  // PATCH joined the list for spec 027's tenant and booth updates, which the
+  // contract specifies as partial: a field left out means "leave it alone", and
+  // PUT would say the opposite.
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD";
   body?: unknown;
   headers?: Record<string, string>;
   /** Attach the admin session credential. See `adminFetch`. */
@@ -387,6 +435,39 @@ export async function apiFetch<T>(
 }
 
 /** Calls an authenticated admin endpoint, attaching the session credential. */
+/**
+ * Opens a long-lived upstream stream as the signed-in staff user.
+ *
+ * Separate from `adminFetch` because that awaits and parses a JSON body, which
+ * for a stream means waiting for it to end. This hands back the raw `Response`
+ * so a route handler can pipe the body through untouched.
+ *
+ * It lives HERE rather than in the route because the API's address is read only
+ * inside `lib/server/` (FR-001, FR-029) — a route reaching for `apiBaseUrl`
+ * directly is the restricted import this wrapper exists to remove.
+ */
+export async function openAdminStream(
+  path: string,
+  signal: AbortSignal,
+): Promise<Response> {
+  const token = await readSessionToken();
+  if (!token) {
+    throw new ApiError(
+      401,
+      API_CODES.unauthorized,
+      "Your session has expired. Please sign in again.",
+    );
+  }
+
+  return fetch(`${apiBaseUrl()}${path}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    // The client going away must close the upstream connection too, or the API
+    // keeps a subscriber alive for a browser that has gone.
+    signal,
+    cache: "no-store",
+  });
+}
+
 export async function adminFetch<T>(
   path: string,
   options: RequestOptions = {},
@@ -395,71 +476,12 @@ export async function adminFetch<T>(
 }
 
 /**
- * A file the API returned as raw bytes, with the name the server gave it.
- *
- * The only endpoints answering this way are the admin document downloads (spec
- * 026): a PDF is bytes, and wrapping it in the JSON envelope would mean
- * base64-inflating a document to carry a code that is always 200000. Errors on
- * those routes still ride the envelope, because the caller branches on the code.
- */
-export type DownloadedFile = {
-  blob: Blob;
-  /** From Content-Disposition, or "" when the header is absent or unparseable. */
-  filename: string;
-};
-
-/**
- * Calls an authenticated admin endpoint that answers with bytes rather than JSON.
- *
- * A sibling of adminFetch rather than a flag on it: the return type differs, and
- * a boolean argument that changes what a function returns is harder to read than
- * two functions.
- *
- * It runs on this side because the credential does. The cookie is `HttpOnly`
- * (FR-006), so the browser cannot attach it and cannot reach the API at all —
- * the bytes are fetched here and streamed back through the read-only route
- * handler at `app/api/admin/orders/[id]/[document]`, which is the only caller.
- * That also keeps the token out of the URL: a query-string credential would be a
- * working admin session written into API logs, proxy logs and browser history
- * (FR-016).
- */
-export async function adminFetchBlob(path: string): Promise<DownloadedFile> {
-  const response = await apiRequest(path, { auth: true });
-
-  if (!response.ok) {
-    throw await toApiError(response);
-  }
-
-  return {
-    blob: await response.blob(),
-    filename: filenameFromDisposition(
-      response.headers.get("Content-Disposition"),
-    ),
-  };
-}
-
-/**
- * Reads the filename out of a Content-Disposition header.
- *
- * Returns "" rather than guessing when the header is missing or does not carry a
- * filename — the caller has the order number and can build a better fallback than
- * anything derivable here.
- */
-function filenameFromDisposition(header: string | null): string {
-  if (!header) {
-    return "";
-  }
-  const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(header);
-  return match ? decodeURIComponent(match[1].trim()) : "";
-}
-
-/**
  * The envelope's error, or a well-formed stand-in when there is no envelope.
  *
  * `data` is carried on the error but never logged: on a validation failure it is
  * a map keyed by the fields the guest submitted (FR-005p).
  */
-async function toApiError(response: Response): Promise<ApiError> {
+export async function toApiError(response: Response): Promise<ApiError> {
   const fallback = `Request failed with status ${response.status}.`;
 
   try {

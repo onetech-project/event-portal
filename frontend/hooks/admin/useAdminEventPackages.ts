@@ -22,7 +22,7 @@ export function useAdminEventPackages(eventId: string) {
     queryKey: queryKeys.adminPackages(eventId),
     queryFn: () =>
       apiFetch<PackageAdminView[]>(
-        `/api/admin/events/${encodeURIComponent(eventId)}/packages`,
+        `/api/super-admin/events/${encodeURIComponent(eventId)}/packages`,
       ),
     staleTime: STALE_LIVE,
   });

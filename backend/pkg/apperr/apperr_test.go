@@ -106,6 +106,9 @@ func TestNumericRegistry(t *testing.T) {
 		{http.StatusOK, apperr.CodeNotificationOrderCancelled, 200006},
 		// Unregistered codes fall back to status*1000, staying in the scheme.
 		{http.StatusConflict, apperr.CodeEventHasOrders, 409000},
+		// Spec 027 FR-143: registered, so the gate keeper's "already used, at
+		// <time>" survives the frontend's speakable-code filter.
+		{http.StatusConflict, apperr.CodeAlreadyUsed, 409011},
 	}
 	for _, tc := range tests {
 		t.Run(tc.code, func(t *testing.T) {

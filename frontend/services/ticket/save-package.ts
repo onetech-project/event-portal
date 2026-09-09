@@ -64,7 +64,7 @@ export async function savePackage(
   try {
     await requireAdminSession();
     await adminFetch<PackageAdminView>(
-      id ? `/admin/packages/${id}` : "/admin/packages",
+      id ? `/super-admin/packages/${id}` : "/super-admin/packages",
       { method: id ? "PUT" : "POST", body },
     );
   } catch (error) {
@@ -73,7 +73,7 @@ export async function savePackage(
 
   // The FRAMEWORK's cache, never the browser's. What reaches a query cache is
   // the `invalidates` this action returns (FR-005b-i).
-  revalidatePath(`/admin/events/${eventId}`);
+  revalidatePath(`/super-admin/events/${eventId}`);
   return {
     status: "success",
     invalidates: [
@@ -92,12 +92,12 @@ export async function deletePackage(
 
   try {
     await requireAdminSession();
-    await adminFetch<void>(`/admin/packages/${id}`, { method: "DELETE" });
+    await adminFetch<void>(`/super-admin/packages/${id}`, { method: "DELETE" });
   } catch (error) {
     return actionFailure(error);
   }
 
-  if (eventId) revalidatePath(`/admin/events/${eventId}`);
+  if (eventId) revalidatePath(`/super-admin/events/${eventId}`);
   return {
     status: "success",
     invalidates: [

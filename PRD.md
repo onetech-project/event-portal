@@ -20,7 +20,7 @@ The goal of this MVP is validation, not scalability. High availability, microser
 *   **Cache:** Redis (single node) — read cache for the event list, ticket_type list, order lists, the gender master list, and the social platform master list only, refreshed on every committed write. The social platform master has administrator CRUD, so it refreshes on every committed write; the gender master list has no write path and refreshes on service start instead, which the platform list also keeps as a backstop for changes arriving by migration. Both are admitted **by name** and neither puts master data as a category in scope — fee and order-status lists stay out, and the per-event social links stay out because they are read on the uncached event detail path. See Constitution Principle VII.
 *   **Payment:** Payment Gateway Abstraction (concrete: Manjo gateway over plain HTTP REST, wire shapes from the shared `cdtc` contract module — no vendor SDK)
 *   **Email & PDF:** SMTP (`go-mail/mail` or `net/smtp`), PDF Generator (`maroto` or `gofpdf`), QR Generator (`go-qrcode`).
-*   **Testing:** Go unit + database-backed tests, a frontend unit and component suite (colocated beside the files it targets), and a Playwright end-to-end acceptance suite that drives a real browser through the whole purchase journey. That suite is the acceptance gate for the §1.4 requirements below — see Constitution Principle VIII. It lives at `frontend/__test__/`, relocated from the repository root by frontend-architecture-refactor; Principle VIII binds it by role rather than by path, so the move changed where it sits and nothing about what it demands.
+*   **Testing:** Go unit + database-backed tests, a frontend unit and component suite (colocated beside the files it targets; under `app/`, **client** components only — a server component's coverage belongs to the acceptance suite, while route handlers keep their unit tests, per Constitution Principle VIII as of 6.13.0), and a Playwright end-to-end acceptance suite that drives a real browser through the whole purchase journey. That suite is the acceptance gate for the §1.4 requirements below — see Constitution Principle VIII. It lives at `frontend/__test__/`, relocated from the repository root by frontend-architecture-refactor; Principle VIII binds it by role rather than by path, so the move changed where it sits and nothing about what it demands.
 
 ### 1.3. User Roles
 *   **Guest:** Browse events, purchase tickets, checkout without login, pay, receive tickets by email.
@@ -93,9 +93,32 @@ The four admin **list** reads — `GET /api/v1/admin/events`, `/admin/orders`, `
 A package request that carries any quota-like field (`quota`, `stock`, `inventory`, `remaining`, `capacity`) is **rejected**, not silently ignored: ignoring it would teach clients that packages hold stock.
 
 ### 1.6. Out of Scope
-Microservices (deployment), Kafka/RabbitMQ, Kubernetes, CQRS, Event Sourcing, Loyalty Points, Leaderboard, Multi-Organizer, Refunds, Coupons, Promotions, Waiting Room, Queue System, Seat Selection, Multi-Currency, Multi-Language.
+Microservices (deployment), Kafka/RabbitMQ, Kubernetes, CQRS, Event Sourcing, Refunds, Coupons, Promotions, Waiting Room, Queue System, Seat Selection, Multi-Currency, Multi-Language.
 
-Redis is in scope **only** as the single-node read cache described in §1.2 (Constitution Principle VII). Redis as a primary or sole store, and Redis-backed queues, sessions, distributed locks, and pub/sub, remain out of scope.
+**Loyalty Points, Leaderboard and Multi-Organizer left this list in Constitution v6.8.0**, admitted as a bounded carve-out rather than an open door. In scope: visitor point balances, an operator population scoped per event, and a ranking over those balances — all governed by Constitution Principle XI.
+
+**Constitution v8.0.0 permits the transaction amount to be stored AND shown in one place.**
+A tenant sale records what the visitor spent on the transaction row. An event Admin opening a
+single tenant sees that tenant's own sales, one row per sale, each showing its amount beside
+the points it awarded and the receipt it was backed by — which is the point of showing it at
+all: an amount can be checked against its receipt.
+
+A merchant's TAKINGS remain invisible: no revenue figure, no total, no average and no roll-up
+is offered anywhere, so seeing what a tenant earned means adding the rows up by hand.
+
+This is the second deliberate weakening in three days, and the trend is recorded here rather
+than only in the constitution. v6.8.0 discarded the figure in flight, so its absence from the
+schema made the invisibility unbreakable. v7.0.0 stored it and held the guarantee at the API
+surface. v8.0.0 holds it at the shape of one response. A future screen showing revenue is no
+longer prevented by anything structural — only by a rule someone has to keep applying.
+
+**Constitution v6.10.0 additionally admits a visitor-facing surface**: a public ranking, a visitor-set display name, and visitor self-service point earning (a fourth point source alongside tenant sale, booth award and admin adjustment). It is admitted as an **asserted identity, explicitly not an account** — there is no password and no proof of possession, so anyone who knows an attendee's email can act as them. That weakness was accepted deliberately; Constitution Principle XII records the exposure, the remedies declined, and the trigger that voids the acceptance (a point acquiring any value). Submissions are not verified, so the per-visitor submission cap is the only control on that source and must be enforced atomically by the database.
+
+Still out of scope, and still needing a further amendment: points that can be spent, redeemed, transferred or expired; any monetary or monetary-equivalent value attaching to a point; a visitor identity trusted for anything beyond the points subsystem; and a second organiser **tenancy** — "Multi-Organizer" means many operator populations inside one deployment, never many isolated customers sharing one. The guest purchase journey is unaffected by design: Principle XI forbids it from moving points at all.
+
+Redis is in scope **only** as the single-node read cache described in §1.2 (Constitution Principle VII). Redis as a primary or sole store, and Redis-backed queues, sessions, distributed locks, and pub/sub, remain out of scope. The leaderboard does **not** relax this. Constitution v6.9.0 adds per-email point totals and the ranking over them to Principle VII's enumerated cacheable surfaces, and admits updating them incrementally as interactions commit — as a **cache**, not a second store. The ledger in PostgreSQL stays authoritative: every total is rebuildable from it, a flush costs only latency, a cache outage never blocks awarding points, and a reconciliation must exist that recomputes from the ledger and reports drift. A total that existed only in Redis, or a ranking the ledger could not reproduce, remains out of scope.
+
+Object storage is in scope as a single-node, S3-compatible store for **two** purposes (Constitution v6.11.0): evidence the database deliberately does not hold — payment proofs and visitor submissions, on a **private** prefix reached only by server-minted, time-limited, single-purpose credentials — and an event's **brand assets**, its banner and logo. Brand assets are the only content on a **public-read** prefix, and that grant is read-only, prefix-scoped, with **listing disabled**, unguessable keys and a content type pinned at upload; a listable or bucket-wide grant would expose every payment proof. Uploads stay server-mediated and no CDN is admitted. QR images are still generated on demand from `ticket_code` and `tickets.qr_code_url` is still left empty. `events.banner_url` survives as a fallback so no event needs re-uploading. A guest-facing page may **reference** a brand asset but must not **fail** without it — the purchase journey completes with the store down.
 
 Request throttling does **not** extend that scope. Throttle state stays in each instance's process memory and is discarded on restart, so every instance limits independently (Constitution Principle IX). Shared or distributed rate limiting is out of scope for the MVP; the thresholds themselves are deployment configuration and can be retuned without a rebuild.
 

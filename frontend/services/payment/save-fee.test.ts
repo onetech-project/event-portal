@@ -49,18 +49,18 @@ describe("saveFee", () => {
       status: "success",
       invalidates: [queryFamilies.adminFees],
     });
-    expect(adminFetch).toHaveBeenCalledWith("/admin/fees", {
+    expect(adminFetch).toHaveBeenCalledWith("/super-admin/fees", {
       method: "POST",
       body: expect.objectContaining({ name: "Service fee", value: "2.5" }),
     });
-    expect(revalidatePath).toHaveBeenCalledWith("/admin/fees");
+    expect(revalidatePath).toHaveBeenCalledWith("/super-admin/fees");
   });
 
   it("PUTs to the fee's own address when updating", async () => {
     await saveFee(validFee(), "fee-1");
 
     expect(adminFetch).toHaveBeenCalledWith(
-      "/admin/fees/fee-1",
+      "/super-admin/fees/fee-1",
       expect.objectContaining({ method: "PUT" }),
     );
   });
@@ -135,10 +135,10 @@ describe("deleteFee", () => {
       status: "success",
       invalidates: [queryFamilies.adminFees],
     });
-    expect(adminFetch).toHaveBeenCalledWith("/admin/fees/fee-1", {
+    expect(adminFetch).toHaveBeenCalledWith("/super-admin/fees/fee-1", {
       method: "DELETE",
     });
-    expect(revalidatePath).toHaveBeenCalledWith("/admin/fees");
+    expect(revalidatePath).toHaveBeenCalledWith("/super-admin/fees");
   });
 
   it("refuses with no identifier rather than calling DELETE on the collection", async () => {

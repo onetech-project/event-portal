@@ -28,7 +28,7 @@ export function useOrderNotifications(orderId: string) {
     queryKey: queryKeys.adminOrderNotifications(orderId),
     queryFn: () =>
       apiFetch<PaymentNotification[]>(
-        `/api/admin/payment/${encodeURIComponent(orderId)}/notifications`,
+        `/api/super-admin/payment/${encodeURIComponent(orderId)}/notifications`,
       ),
     enabled: orderId !== "",
     // Live operational state: never served from a cache.

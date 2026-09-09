@@ -503,9 +503,29 @@ JOIN order_statuses os ON os.id = i.status_id;
 -- name: CreateAttendeeSlot :one
 -- An EMPTY slot: ticket-type-bound at booking, identity filled at checkout.
 -- package_unit ties bundle slots to their purchased unit (spec 010).
-INSERT INTO attendees (order_id, ticket_type_id, package_id, package_unit)
-VALUES ($1, $2, $3, $4)
-RETURNING id, order_id, ticket_type_id, package_id, package_unit, name, email, phone, dob, gender_id;
+--
+-- THE HANDLE IS STAMPED HERE, not at checkout (spec 027).
+--
+-- Every attendee row therefore has one from the moment it exists, so no reader
+-- has to handle a NULL and no later path can forget to fill it. The prefix is
+-- the EVENT's, reached through the ticket type because `attendees` deliberately
+-- carries no event_id, and COALESCEd to 'user' so an event whose settings row
+-- is somehow missing still produces a usable handle rather than NULL.
+--
+-- Eight digits, and NOT unique. It is a display handle: the ledger keys on
+-- email and always did. A UNIQUE constraint would turn a random collision into
+-- a refused booking, which is a worse failure than two visitors sharing a
+-- label at one event.
+INSERT INTO attendees (order_id, ticket_type_id, package_id, package_unit, username)
+VALUES ($1, $2, $3, $4,
+        COALESCE(
+            (SELECT s.username_prefix
+               FROM ticket_types tt
+               JOIN event_point_settings s ON s.event_id = tt.event_id
+              WHERE tt.id = $2),
+            'user'
+        ) || '_' || lpad((floor(random() * 100000000))::bigint::text, 8, '0'))
+RETURNING id, order_id, ticket_type_id, package_id, package_unit, name, email, phone, dob, gender_id, username;
 
 -- name: RecordTermsAgreement :execrows
 -- Same "Agree" click as booking, its own call. Guarded on PENDING; idempotent
@@ -542,9 +562,49 @@ SELECT id, name, is_active FROM genders ORDER BY name;
 -- Checkout TX-D: fills one slot. order_id in the predicate stops a forged slot
 -- id from writing into another order's attendee. gender_id references the
 -- master row whose NAME the request carried (spec 011, FR-018).
+--
+-- THE HANDLE IS RECONCILED HERE (spec 027 FR-169, amended).
+--
+-- One address at one event has ONE handle, because a balance is keyed on the
+-- address: someone holding three tickets is one competitor whose points merge
+-- into one leaderboard row, and that row must have one name. The slot was
+-- stamped a provisional handle at creation, when the address was not yet known
+-- — this is the first moment it is.
+--
+-- So the row ADOPTS whatever handle that address already uses at this event, or
+-- keeps its own when it is the first. COALESCE is what makes "keep your own"
+-- the fallback rather than a NULL, so the column stays NOT NULL throughout and
+-- no reader ever meets an unstamped row.
+--
+-- The parameters are NAMED rather than positional, because `email` is used
+-- three times with a cast — as the assignment, as the blank guard, and as the
+-- match — and a positional `$4::text` loses its column name in generation,
+-- arriving as `Column4`.
+--
+-- A BLANK address adopts nothing. Attendees with no address are not one person,
+-- and merging them would put every anonymous holder at an event under a single
+-- name — the same refusal `PlaceholderEmail` already makes in the ledger.
 UPDATE attendees
-SET name = $3, email = $4, phone = $5, dob = $6, gender_id = $7
-WHERE id = $1 AND order_id = $2;
+SET name = sqlc.arg(name), email = sqlc.arg(email)::text, phone = sqlc.arg(phone),
+    dob = sqlc.arg(dob), gender_id = sqlc.arg(gender_id),
+    username = COALESCE(
+        (SELECT peer.username
+           FROM attendees peer
+           JOIN ticket_types peer_tt ON peer_tt.id = peer.ticket_type_id
+           JOIN orders peer_o        ON peer_o.id = peer.order_id
+          WHERE peer.id <> attendees.id
+            AND btrim(COALESCE(sqlc.arg(email)::text, '')) <> ''
+            AND lower(peer.email) = lower(btrim(sqlc.arg(email)::text))
+            AND peer_tt.event_id = (SELECT own_tt.event_id
+                                      FROM ticket_types own_tt
+                                     WHERE own_tt.id = attendees.ticket_type_id)
+          -- The same deterministic winner the backfill used: earliest booking,
+          -- id breaking the tie. Both places must agree, or a row reconciled at
+          -- checkout could disagree with one the migration already collapsed.
+          ORDER BY peer_o.created_at, peer.id
+          LIMIT 1),
+        attendees.username)
+WHERE attendees.id = sqlc.arg(id) AND attendees.order_id = sqlc.arg(order_id);
 
 
 -- name: UpdatePaymentDetailsIfUnstarted :execrows

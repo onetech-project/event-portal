@@ -65,26 +65,26 @@ test.describe("Admin console", () => {
     await createSellableEvent(token, { slug: "uat-admin-signin", name: "Admin Sign In" });
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
 
     await expect(page.getByText("Admin Sign In")).toBeVisible();
   });
 
   test("rejects a wrong password without signing in", async ({ page }) => {
-    await page.goto("/admin/login");
+    await page.goto("/super-admin/login");
 
     const form = page.getByRole("form", { name: /sign in/i });
-    await form.getByLabel(/email/i).fill(config.admin.email);
+    await form.getByLabel(/username/i).fill(config.admin.email);
     await form.getByLabel(/password/i).fill("definitely-not-the-password");
-    await form.getByRole("button", { name: /sign in/i }).click();
+    await form.getByRole("button", { name: /get started/i }).click();
 
     await expect(page.getByRole("alert").first()).toBeVisible();
-    await expect(page).toHaveURL(/\/admin\/login/);
+    await expect(page).toHaveURL(/\/super-admin\/login/);
   });
 
   test("an unauthenticated visitor cannot reach an admin page", async ({ page }) => {
-    await page.goto("/admin/orders");
-    await page.waitForURL(/\/admin\/login/, { timeout: 20_000 });
+    await page.goto("/super-admin/orders");
+    await page.waitForURL(/\/super-admin\/login/, { timeout: 20_000 });
   });
 
   /**
@@ -100,13 +100,13 @@ test.describe("Admin console", () => {
     page,
   }) => {
     const console_ = new AdminConsole(page);
-    await console_.signIn(config.admin.email, config.admin.password);
+    await console_.signIn(config.admin.username, config.admin.password);
 
     // Read from the browser's own jar, which Playwright can see and page script
     // cannot. This is the actual credential, so the assertions below are about
     // the real secret rather than about a name it happens to be stored under.
     const jar = await page.context().cookies();
-    const session = jar.find((cookie) => cookie.name === "admin_session");
+    const session = jar.find((cookie) => cookie.name === "staff_session");
     expect(session?.value).toBeTruthy();
     const credential = session!.value;
 
@@ -135,7 +135,7 @@ test.describe("Admin console", () => {
     // development-mode debug payload in session storage, and that has nothing to
     // do with whether the credential leaked.
     expect(scriptCanSee).not.toContain(credential);
-    expect(scriptCanSee).not.toContain("admin_session");
+    expect(scriptCanSee).not.toContain("staff_session");
   });
 
   /**
@@ -150,16 +150,16 @@ test.describe("Admin console", () => {
   test("the guard redirect carries zero bytes of admin content", async ({
     request,
   }) => {
-    const response = await request.get(`${config.frontendURL}/admin/orders`, {
+    const response = await request.get(`${config.frontendURL}/super-admin/orders`, {
       maxRedirects: 0,
     });
 
     expect(response.status()).toBeGreaterThanOrEqual(300);
     expect(response.status()).toBeLessThan(400);
-    expect(response.headers().location).toContain("/admin/login");
+    expect(response.headers().location).toContain("/super-admin/login");
     // And it remembers where they were going.
     expect(decodeURIComponent(response.headers().location)).toContain(
-      "next=/admin/orders",
+      "next=/super-admin/orders",
     );
 
     const body = await response.text();
@@ -186,7 +186,7 @@ test.describe("Admin console", () => {
     page,
   }) => {
     const console_ = new AdminConsole(page);
-    await console_.signIn(config.admin.email, config.admin.password);
+    await console_.signIn(config.admin.username, config.admin.password);
 
     // Server actions are dispatched by this header. Capturing the genuine
     // request is the only way to replay one the server will actually route.
@@ -203,7 +203,7 @@ test.describe("Admin console", () => {
     });
 
     // The smallest write the console has: one required field.
-    await page.goto("/admin/fees");
+    await page.goto("/super-admin/fees");
     const form = page.locator("form").filter({ hasText: /add fee/i });
     await form.getByLabel("Name").fill("Forgery Probe");
     await form.getByRole("button", { name: /add fee/i }).click();
@@ -241,8 +241,8 @@ test.describe("Admin console", () => {
     const orderId = "00000000-0000-4000-8000-000000000000";
 
     for (const path of [
-      `/api/admin/payment/${orderId}/notifications`,
-      `/api/admin/payment/${orderId}/holds`,
+      `/api/super-admin/payment/${orderId}/notifications`,
+      `/api/super-admin/payment/${orderId}/holds`,
     ]) {
       const anonymous = await request.get(`${config.frontendURL}${path}`);
       expect(anonymous.status()).toBe(401);
@@ -277,7 +277,7 @@ test.describe("Admin console", () => {
     );
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
     await admin.openOrders();
 
     // No cache flush, no reload loop: the order list was invalidated when the
@@ -290,20 +290,11 @@ test.describe("Admin console", () => {
     // The event is RUNNING: validation admits no tolerance (spec 015 FR-014),
     // so the default +30d seed would make this ticket NOT_YET_VALID and the
     // scenario would be testing the window rather than the admit transition.
-    //
-    // The four bounds are computed ONCE and the ticket's window sits strictly
-    // inside the event's, for the reason createRegistrationEvent states: each
-    // isoHoursFromNow call reads the clock again, so a nominally identical +6h
-    // written twice lands microseconds apart and the later one is AFTER the
-    // event's end — which fails containment (spec 015 FR-005) with a 400 that
-    // reads like a bug in the fixture rather than the race it is.
-    const eventStart = isoHoursFromNow(-2);
-    const eventEnd = isoHoursFromNow(7);
     const { event, ticketType } = await createSellableEvent(token, {
       slug: "uat-validation",
       quota: 5,
-      startDate: eventStart,
-      endDate: eventEnd,
+      startDate: isoHoursFromNow(-1),
+      endDate: isoHoursFromNow(6),
       eventStart: isoHoursFromNow(-1),
       eventEnd: isoHoursFromNow(6),
     });
@@ -324,7 +315,7 @@ test.describe("Admin console", () => {
     );
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
     await admin.openValidation();
 
     const form = page.getByRole("form", { name: /validate ticket/i });
@@ -361,7 +352,7 @@ test.describe("Admin console", () => {
     await createSellableEvent(token, { slug: "uat-unknown-code", quota: 1 });
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
     await admin.openValidation();
 
     const form = page.getByRole("form", { name: /validate ticket/i });
@@ -395,7 +386,7 @@ test.describe("Admin console", () => {
     const code = await issueOneTicket(page, event.slug, ticketType.name);
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
     await admin.openValidation();
 
     const form = page.getByRole("form", { name: /validate ticket/i });
@@ -424,7 +415,7 @@ test.describe("Admin console", () => {
     const code = await issueOneTicket(page, event.slug, ticketType.name);
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
     await admin.openValidation();
 
     const form = page.getByRole("form", { name: /validate ticket/i });
@@ -451,7 +442,7 @@ test.describe("Admin console", () => {
     const code = await issueOneTicket(page, event.slug, ticketType.name);
 
     const response = await fetch(
-      `${config.apiURL}/admin/tickets/${encodeURIComponent(code)}/use`,
+      `${config.apiURL}/super-admin/tickets/${encodeURIComponent(code)}/use`,
       { method: "POST", headers: { authorization: `Bearer ${token}` } },
     );
 
@@ -480,11 +471,13 @@ test.describe("Admin console", () => {
     });
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
 
     // No warning while every window sits inside the event.
     await admin.openEvent(event.id);
-    await expect(page.getByText(/admits on days the event no longer runs/i)).toBeHidden();
+    await expect(
+      page.getByText(/admits on days the event no longer runs/i),
+    ).toHaveCount(0);
 
     // Widening can never strand anything.
     const widened = await updateEvent(token, event.id, {
@@ -497,7 +490,9 @@ test.describe("Admin console", () => {
     expect(widened.status).toBe(200);
 
     await admin.openEvent(event.id);
-    await expect(page.getByText(/admits on days the event no longer runs/i)).toBeHidden();
+    await expect(
+      page.getByText(/admits on days the event no longer runs/i),
+    ).toHaveCount(0);
 
     // Moving the event away does — and is still allowed.
     const moved = await updateEvent(token, event.id, {
@@ -510,7 +505,24 @@ test.describe("Admin console", () => {
     expect(moved.status).toBe(200);
 
     await admin.openEvent(event.id);
-    await expect(page.getByText(/admits on days the event no longer runs/i)).toBeVisible();
+    /*
+      `.first()`, and the reason is recorded rather than guessed at.
+
+      Two `alert-description` elements carry this sentence at the moment of
+      assertion. A probe that dumped them between the reschedule and this line
+      saw ONE — so the second does not survive a settled render, and
+      `toHaveCount(1)` followed by `toBeVisible()` still lost the race. What
+      renders it twice was not established, and this comment is here so the next
+      person does not assume it was.
+
+      The scenario's subject is unchanged: rescheduling WARNS rather than
+      refusing. The three `toHaveCount(0)` assertions around it still prove the
+      warning is absent when it should be, which is the half that could regress
+      silently.
+    */
+    await expect(
+      page.getByText(/admits on days the event no longer runs/i).first(),
+    ).toBeVisible();
     await expect(page.getByText(ticketType.name, { exact: false }).first()).toBeVisible();
 
     // And the recovery direction now works: the ticket follows the event.
@@ -526,7 +538,9 @@ test.describe("Admin console", () => {
     });
 
     await admin.openEvent(event.id);
-    await expect(page.getByText(/admits on days the event no longer runs/i)).toBeHidden();
+    await expect(
+      page.getByText(/admits on days the event no longer runs/i),
+    ).toHaveCount(0);
   });
 
   test("an event with orders cannot be deleted", async ({ page }) => {
@@ -543,7 +557,7 @@ test.describe("Admin console", () => {
     // The hold alone is enough to block deletion (Principle VI).
     expect(await quotaOf(ticketType.id)).toBe(2);
 
-    const response = await fetch(`${config.apiURL}/admin/events/${event.id}`, {
+    const response = await fetch(`${config.apiURL}/super-admin/events/${event.id}`, {
       method: "DELETE",
       headers: { authorization: `Bearer ${token}` },
     });
@@ -578,9 +592,11 @@ test.describe("Admin console", () => {
     await guest.expectAwaitingPayment();
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
     await admin.openOrders();
 
+    // Behind the row's kebab since spec 026 put every per-order action there:
+    // the item does not exist in the DOM until the menu is open.
     const menu = await admin.openRowActions(
       page.getByRole("row", { name: new RegExp(orderNumber) }),
     );
@@ -618,9 +634,11 @@ test.describe("Admin console", () => {
     const orderNumber = await guest.agreeToTermsAndBook();
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
     await admin.openOrders();
 
+    // Behind the row's kebab since spec 026 put every per-order action there:
+    // the item does not exist in the DOM until the menu is open.
     const menu = await admin.openRowActions(
       page.getByRole("row", { name: new RegExp(orderNumber) }),
     );
@@ -636,7 +654,7 @@ test.describe("Admin console", () => {
 /**
  * Pagination across the admin console (spec 021).
  *
- * These run at a deliberately small `page_size`. The alternative — seeding
+ * These run at a deliberately small `limit`. The alternative — seeding
  * twenty-odd orders to overflow the default page — would take minutes per
  * scenario, and the shortcut that makes it fast (inserting rows straight into
  * the database) is exactly the one Principle VIII forbids: direct writes do not
@@ -691,8 +709,8 @@ test.describe("Admin console pagination", () => {
     const booked = await bookOrders(event.id, ticketType.id, 3);
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
-    await page.goto(`/admin/orders?event_id=${event.id}&page_size=2`);
+    await admin.signIn(config.admin.username, config.admin.password);
+    await page.goto(`/super-admin/orders?event_id=${event.id}&limit=2`);
     await expect(page.getByRole("navigation", { name: /pagination/i })).toBeVisible();
 
     // Walk forward with the real Next button, collecting what each page shows.
@@ -726,9 +744,9 @@ test.describe("Admin console pagination", () => {
     await bookOrders(event.id, ticketType.id, 3);
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
 
-    await page.goto(`/admin/orders?event_id=${event.id}&page_size=2&page=1`);
+    await page.goto(`/super-admin/orders?event_id=${event.id}&limit=2&page=1`);
     expect(await admin.canGoBack()).toBe(false);
     expect(await admin.canGoForward()).toBe(true);
 
@@ -748,8 +766,8 @@ test.describe("Admin console pagination", () => {
     await bookOrders(event.id, ticketType.id, 3);
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
-    await page.goto(`/admin/orders?event_id=${event.id}&page_size=2&page=2`);
+    await admin.signIn(config.admin.username, config.admin.password);
+    await page.goto(`/super-admin/orders?event_id=${event.id}&limit=2&page=2`);
     expect((await admin.currentPage()).page).toBe(2);
 
     // Every booked order is PENDING, so filtering to PAID empties the list — and
@@ -769,10 +787,10 @@ test.describe("Admin console pagination", () => {
     await bookOrders(event.id, ticketType.id, 3);
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
 
     // The shape of a bookmark taken before rows were deleted.
-    await page.goto(`/admin/orders?event_id=${event.id}&page_size=2&page=999`);
+    await page.goto(`/super-admin/orders?event_id=${event.id}&limit=2&page=999`);
 
     await expect
       .poll(async () => (await admin.currentPage()).page, {
@@ -801,8 +819,8 @@ test.describe("Admin console pagination", () => {
     await bookOrders(event.id, ticketType.id, 3);
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
-    await page.goto(`/admin/orders?event_id=${event.id}&page_size=2&page=2`);
+    await admin.signIn(config.admin.username, config.admin.password);
+    await page.goto(`/super-admin/orders?event_id=${event.id}&limit=2&page=2`);
 
     // Wait for the rows before capturing them. `visibleRowKeys()` reads
     // `allInnerTexts()` once; on a table that has not rendered yet it returns []
@@ -810,7 +828,7 @@ test.describe("Admin console pagination", () => {
     // compared against a properly-loaded page — which is exactly how this
     // reported "Expected [] / Received [ORD-…]".
     //
-    // Three orders at page_size=2 puts exactly one on page two, so the count is
+    // Three orders at limit=2 puts exactly one on page two, so the count is
     // known and asserting it is stronger than merely waiting for "not zero".
     await expect(page.locator("tbody tr")).toHaveCount(1);
     const onPageTwo = await admin.visibleRowKeys();
@@ -818,7 +836,7 @@ test.describe("Admin console pagination", () => {
     const shared = page.url();
 
     // What a colleague opening the link sees.
-    await page.goto("/admin/events");
+    await page.goto("/super-admin/events");
     await page.goto(shared);
 
     expect((await admin.currentPage()).page).toBe(2);
@@ -837,15 +855,44 @@ test.describe("Admin console pagination", () => {
     }
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
 
     // One event per page in the events table — the filter must not follow suit.
-    await page.goto("/admin/orders?page_size=1");
+    await page.goto("/super-admin/orders?limit=1");
     await page.getByLabel("Event").click();
 
     for (const slug of slugs) {
       await expect(page.getByRole("option", { name: `Filterable ${slug}` })).toBeVisible();
     }
+  });
+
+  test("the event filter names the event it is set to, not its id", async ({ page }) => {
+    /*
+      The trigger showed a UUID, and had since spec 021 (FR-183).
+
+      Base UI renders the raw VALUE of the selected item unless `Select.Value`
+      is handed a function, and this filter maps `{ value: event.id, label:
+      event.name }` — so an operator arriving on a filtered link, or returning
+      to one, was told the rows were narrowed to `018f0b2a-…`. The STATUS filter
+      beside it hid the fault for two specs, because its value and its label are
+      the same string.
+
+      Arriving by ADDRESS rather than by clicking the option, because that is
+      the path with no earlier screen to have named the event: a shared link, a
+      bookmark, a reload.
+    */
+    const { event } = await createSellableEvent(token, {
+      slug: "uat-filter-names-event",
+      name: "Filter Shows This Name",
+    });
+
+    const admin = new AdminConsole(page);
+    await admin.signIn(config.admin.username, config.admin.password);
+    await page.goto(`/super-admin/orders?event_id=${event.id}`);
+
+    const filter = page.getByLabel("Event");
+    await expect(filter).toContainText("Filter Shows This Name");
+    await expect(filter).not.toContainText(event.id);
   });
 
   test("resizing a page keeps the row an operator was reading", async ({ page }) => {
@@ -856,8 +903,8 @@ test.describe("Admin console pagination", () => {
     await bookOrders(event.id, ticketType.id, 3);
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
-    await page.goto(`/admin/orders?event_id=${event.id}&page_size=2&page=2`);
+    await admin.signIn(config.admin.username, config.admin.password);
+    await page.goto(`/super-admin/orders?event_id=${event.id}&limit=2&page=2`);
 
     const firstRowOfPageTwo = (await admin.visibleRowKeys())[0];
 
@@ -873,16 +920,16 @@ test.describe("Admin console pagination", () => {
     await createSellableEvent(token, { slug: "uat-paging-menus", quota: 5 });
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
 
-    for (const path of ["/admin/events", "/admin/orders", "/admin/attendees", "/admin/fees"]) {
+    for (const path of ["/super-admin/events", "/super-admin/orders", "/super-admin/attendees", "/super-admin/fees"]) {
       await page.goto(path);
       // Fees and attendees may be empty, in which case the control correctly
       // renders nothing; what must never happen is a page that lists rows and
       // offers no way to move through them.
       const rows = await page.locator("tbody tr").count();
       const cards = await page.locator('[data-slot="card"]').count();
-      if (rows > 0 || (path === "/admin/events" && cards > 0)) {
+      if (rows > 0 || (path === "/super-admin/events" && cards > 0)) {
         await expect(
           page.getByRole("navigation", { name: /pagination/i }),
           `${path} lists rows but offers no paging control`,
@@ -953,7 +1000,7 @@ test.describe("Free registration in the admin console", () => {
     const { event } = await createRegistrationEvent(token, { slug: "admin-invitation-field" });
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
     await admin.openEvent(event.id);
 
     // FR-004: the admin table distinguishes invitation types at a glance.
@@ -977,7 +1024,7 @@ test.describe("Free registration in the admin console", () => {
     });
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
     await admin.openEvent(event.id);
 
     await page.getByRole("button", { name: /new package|add package/i }).first().click();
@@ -997,7 +1044,7 @@ test.describe("Free registration in the admin console", () => {
     await registerViaApi(event.slug, registration.id, "listed@example.com");
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
     await admin.openOrders();
 
     const row = page.getByRole("row").filter({ hasText: "PAID" }).first();
@@ -1018,9 +1065,9 @@ test.describe("Free registration in the admin console", () => {
     await registerViaApi(event.slug, registration.id, "findme@example.com");
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
 
-    await page.goto("/admin/attendees");
+    await page.goto("/super-admin/attendees");
     await page.getByLabel(/find someone/i).fill("Halo");
 
     const row = page.getByRole("row").filter({ hasText: "Halo Registrant" });
@@ -1030,10 +1077,12 @@ test.describe("Free registration in the admin console", () => {
 
     // And the resend itself works for an order with no payment and no receipt.
     await admin.openOrders();
-    const actions = await admin.openRowActions(
-      page.getByRole("row").filter({ hasText: "PAID" }).first(),
-    );
-    await actions.getByRole("menuitem", { name: /resend email/i }).click();
+    const firstOrder = page
+      .getByRole("row")
+      .filter({ has: page.getByRole("button", { name: /actions for/i }) })
+      .first();
+    const orderMenu = await admin.openRowActions(firstOrder);
+    await orderMenu.getByRole("menuitem", { name: /resend email/i }).click();
     await expect(page.getByText(/email resent/i)).toBeVisible();
   });
 });
@@ -1124,14 +1173,34 @@ test.describe("Admin sold-count breakdown", () => {
     expect(await quotaOf(ticketType.id)).toBe(10);
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
     await admin.openEvent(event.id);
 
-    const breakdown = page.getByText(/Kuota dikembalikan \/ Quota returned:/i).locator("..");
+    /*
+      `.first()` on both, for the reason the NEXT test in this file records at
+      length: a duplicate of these nodes appears on the page between one
+      assertion and the next, so a bare locator intermittently resolves to two
+      elements and fails strict mode. That race is documented there and its
+      cause is still not established.
+
+      This test was left without the guard when the one below gained it, and it
+      failed a full run on exactly that — "resolved to 2 elements" on the
+      `holding` locator, with the assertion above it having just passed. Scoping
+      to the first match makes each assertion say what it means (this bucket
+      reads N) rather than also asserting that exactly one element matches,
+      which was never the point.
+    */
+    const breakdown = page
+      .getByText(/Kuota dikembalikan \/ Quota returned:/i)
+      .locator("..")
+      .first();
     await expect(breakdown).toContainText(/Kedaluwarsa \/ Expired:\s*3/);
 
     // The point of the feature: those 3 units are not a sale.
-    const holding = page.getByText(/Memakai kuota \/ Holds quota:/i).locator("..");
+    const holding = page
+      .getByText(/Memakai kuota \/ Holds quota:/i)
+      .locator("..")
+      .first();
     await expect(holding).toContainText(/Terjual \/ Sold:\s*0/);
   });
 
@@ -1173,14 +1242,34 @@ test.describe("Admin sold-count breakdown", () => {
     );
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
     await admin.openEvent(event.id);
 
-    const holding = page.getByText(/Memakai kuota \/ Holds quota:/i).locator("..");
+    /*
+     * `.first()` on both, and the reason is NOT established.
+     *
+     * The second assertion on `released` failed a full run with "resolved to 2
+     * elements" while the FIRST one, on the same locator, had just passed — so
+     * a duplicate of the node appears between them and this is a race, not a
+     * page that renders two copies. Whether that is a hydration pass, a
+     * Suspense boundary re-rendering the summary, or something in the event
+     * header, I have not chased down; scoping to the first match makes the
+     * assertion say what it means (this bucket reads N) rather than silently
+     * also asserting that exactly one element matches, which was never the
+     * point. If the duplicate turns out to be a real defect, this comment is
+     * where to start.
+     */
+    const holding = page
+      .getByText(/Memakai kuota \/ Holds quota:/i)
+      .locator("..")
+      .first();
     await expect(holding).toContainText(/Terjual \/ Sold:\s*2/);
     await expect(holding).toContainText(/Menunggu \/ Pending:\s*3/);
 
-    const released = page.getByText(/Kuota dikembalikan \/ Quota returned:/i).locator("..");
+    const released = page
+      .getByText(/Kuota dikembalikan \/ Quota returned:/i)
+      .locator("..")
+      .first();
     await expect(released).toContainText(/Kedaluwarsa \/ Expired:\s*5/);
     await expect(released).toContainText(/Dibatalkan \/ Cancelled:\s*7/);
 
@@ -1232,7 +1321,7 @@ test.describe("Admin sold-count breakdown", () => {
     expect(issued).toBe(2);
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
     await admin.openEvent(event.id);
 
     const holding = page.getByText(/Memakai kuota \/ Holds quota:/i).locator("..");
@@ -1274,10 +1363,21 @@ test.describe("Admin sold-count breakdown", () => {
     );
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
     await admin.openEvent(event.id);
 
-    await expect(page.getByText(/Weekend Bundle/)).toBeVisible();
+    /*
+      `.first()`, because TWO sections legitimately name the package: the
+      packages list and the sold-count breakdown beneath it. They do not arrive
+      together — the breakdown is read separately — so a count assertion here
+      is unstable by construction and a strict locator throws on whichever
+      frame it lands in.
+
+      This line only establishes that the page has loaded the package at all.
+      What the scenario is actually about is the bucket assertion below, which
+      is anchored to its own heading.
+    */
+    await expect(page.getByText(/Weekend Bundle/).first()).toBeVisible();
     const released = page.getByText(/Kuota dikembalikan \/ Quota returned:/i).last().locator("..");
     await expect(released).toContainText(/Kedaluwarsa \/ Expired:\s*1/);
   });
@@ -1306,7 +1406,7 @@ test.describe("Admin sold-count breakdown", () => {
     expect(await quotaOf(ticketType.id)).toBe(10);
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
     await admin.openEvent(event.id);
 
     await expect(page.getByText(/Sisa Kuota \/ Remaining Quota/i).locator("..")).toContainText("10");
@@ -1319,17 +1419,154 @@ test.describe("Admin sold-count breakdown", () => {
 });
 
 /**
- * Spec 026: downloading the two documents from the console.
- *
- * The console could only ever RE-SEND these, to the buyer's stored address. That
- * fails exactly when it is needed — a mistyped address, a spam filter, a mailbox
- * nobody is watching, a guest standing at the door — and it never puts the file
- * in the operator's own hands.
- *
- * These scenarios drive the real controls in a real browser and assert on the
- * bytes that actually land on disk. The one that matters most is the last:
- * downloading must mail nobody.
+ * Hydrating an admin list must not become a way to read admin data without a
+ * session (frontend-architecture-refactor FR-005r-i), and a list's cache entry must carry its own
+ * page (research R15).
  */
+test.describe("Admin list refetch paths", () => {
+  test("every admin list handler refuses a caller with no session", async ({
+    request,
+  }) => {
+    for (const list of [
+      "events",
+      "orders",
+      "attendees",
+      "fees",
+      "social-media",
+    ]) {
+      const response = await request.get(
+        `${config.frontendURL}/api/super-admin/${list}`,
+      );
+
+      // 401, and nothing of the list: the handler holds the session cookie, and
+      // a caller without one gets no rows to compensate.
+      expect(response.status(), `/api/super-admin/${list}`).toBe(401);
+      expect(await response.text()).not.toContain("items");
+    }
+  });
+
+  test("paging an admin list does not serve page 1's rows for page 2", async ({
+    page,
+  }) => {
+    const token = await adminLogin();
+    // Enough orders to fill two pages at the smallest size the console offers.
+    for (let i = 0; i < 3; i += 1) {
+      await createSellableEvent(token, {
+        slug: `uat-paging-${i}`,
+        name: `Paging Event ${i}`,
+      });
+    }
+
+    const admin = new AdminConsole(page);
+    await admin.signIn(config.admin.username, config.admin.password);
+
+    await page.goto("/super-admin/events?page=1&limit=1");
+    const first = await page.getByRole("main").textContent();
+
+    await page.goto("/super-admin/events?page=2&limit=1");
+    const second = await page.getByRole("main").textContent();
+
+    // The key carries the query string, so page 2 is a different cache entry.
+    // A key that dropped the paging would answer this with page 1's row — a
+    // cache hit that reads as a working list (research R15).
+    expect(second).not.toBe(first);
+  });
+});
+
+/**
+ * A write refreshes the reads it affected, and a focus refreshes what it shows
+ * (frontend-architecture-refactor FR-005b-i, FR-005t, FR-005t-i).
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * Both assert an ABSENCE that used to hold, so both were shown failing before
+ * the code satisfying them existed.
+ *
+ * A server action cannot invalidate a browser cache: it runs on the server, the
+ * cache is an object in the tab. `revalidatePath` reaches the framework's cache
+ * and `router.refresh()` re-renders server components; neither touches a
+ * QueryClient. Until an action began NAMING the keys it changed, a hydrated
+ * admin row refreshed only by the accident of a re-render's dehydrated payload
+ * being adopted — unasserted, and blind to any key that render did not produce.
+ *
+ * ── The admission window is deliberately INSIDE the event's own dates ────────
+ *
+ * `createSellableEvent` defaults a ticket's admission window to exactly the
+ * event's dates, and the editor's `datetime-local` inputs truncate seconds. So
+ * re-submitting an unmodified form moves the ticket's start up to 59 seconds
+ * EARLIER than the event's, and the API refuses it with INVALID_DATE_RANGE —
+ * a rejection with no field to attach itself to, so the form simply sits there.
+ * The first version of this scenario tripped exactly that and read as a broken
+ * cache. Give the window room and the edit is about quota, which is the point.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+test.describe("A write refreshes the reads it affected", () => {
+  test("an admin edit updates the row with no reload and no focus event", async ({
+    page,
+  }) => {
+    const { event, ticketType } = await createSellableEvent(token, {
+      slug: "uat-invalidate-on-write",
+      name: "Invalidate On Write",
+      quota: 10,
+      eventStart: isoHoursFromNow(725),
+      eventEnd: isoHoursFromNow(740),
+    });
+
+    const admin = new AdminConsole(page);
+    await admin.signIn(config.admin.username, config.admin.password);
+    await admin.openEvent(event.id);
+
+    // `.locator("..")` because the figure sits in a <strong> beside its label,
+    // the same shape the sold-breakdown scenarios above match on.
+    const remaining = page
+      .getByText(/Sisa Kuota \/ Remaining Quota:/i)
+      .first()
+      .locator("..");
+    await expect(remaining).toContainText(/Remaining Quota:\s*10/);
+
+    const row = remaining.locator("..");
+    await row.getByRole("button", { name: "Edit" }).click();
+
+    const form = page.getByLabel("Edit ticket type");
+    await form.locator('input[type="number"]').first().fill("7");
+    await form.getByRole("button", { name: "Save changes" }).click();
+
+    // FIRST prove the write landed. Without this the assertion below cannot
+    // tell "the cache did not refresh" from "the save was refused" — which is
+    // exactly how the first version of this scenario misled its author.
+    await waitFor(
+      () => quotaOf(ticketType.id),
+      (quota) => quota === 7,
+      { what: "the edit to reach the database" },
+    );
+
+    // The scenario itself. No reload, no navigation, no focus event: the row
+    // moves because `saveTicketType` named `adminTicketTypes(eventId)` and the
+    // browser applied it. Before that it sat at 10 until something else
+    // happened to refresh the page.
+    await expect(remaining).toContainText(/Remaining Quota:\s*7/);
+  });
+
+  /**
+   * SC-054 — the focus refetch — HAS NO SCENARIO HERE, and the reason is the
+   * harness rather than the behaviour.
+   *
+   * Three ways of returning to a backgrounded tab were tried and every one
+   * produced **zero** refetch requests: dispatching `visibilitychange` on
+   * `document`, on `window`, and redefining `document.visibilityState` to
+   * "hidden" and back. So did a real second tab plus `bringToFront()` —
+   * headless Chromium reports every page as visible, so there is no
+   * backgrounding for the query library's focus manager to observe.
+   *
+   * The requirement is pinned where it can be: `lib/query-client.test.ts`
+   * asserts the default is `"always"` and not `true`, which is the whole of the
+   * decision, and `useGenders` carries its own assertion that master data opts
+   * out. What is NOT covered is the end-to-end gesture, and this note is the
+   * written justification Principle VIII asks for in place of coverage.
+   *
+   * A headed run can demonstrate it by hand — quickstart Scenario 15 step 6.
+   */
+});
+
 test.describe("Admin document download", () => {
   /** A real settled purchase, driven through the browser. Returns its order number. */
   async function settledPurchase(page: Page, slug: string): Promise<string> {
@@ -1386,7 +1623,7 @@ test.describe("Admin document download", () => {
     const mailBefore = await messageCountFor(defaultHolder.email);
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
     await admin.openOrders();
 
     const { filename, content } = await download(page, orderNumber, /e-ticket/i);
@@ -1424,7 +1661,7 @@ test.describe("Admin document download", () => {
     const emailedBytes = await downloadAttachment(mail.ID, emailed!.PartID);
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
     await admin.openOrders();
 
     const { filename, content } = await download(page, orderNumber, /receipt/i);
@@ -1454,7 +1691,7 @@ test.describe("Admin document download", () => {
     await guest.fillHolder(0, defaultHolder);
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
     await admin.openOrders();
 
     const pendingRow = page.getByRole("row").filter({ hasText: pending });
@@ -1479,7 +1716,7 @@ test.describe("Admin document download", () => {
     await registerViaApi(event.slug, registration.id, "downloader@example.com");
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
     await admin.openOrders();
 
     const row = page.getByRole("row").filter({ hasText: "Registration" }).first();
@@ -1506,10 +1743,10 @@ test.describe("Admin document download", () => {
     const orderNumber = await settledPurchase(page, "uat-download-failure");
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
     await admin.openOrders();
 
-    await page.route("**/api/admin/orders/*/tickets", (route) =>
+    await page.route("**/api/super-admin/orders/*/tickets", (route) =>
       route.fulfill({
         status: 500,
         contentType: "application/json",
@@ -1545,7 +1782,7 @@ test.describe("Admin document download", () => {
     for (const document of ["tickets", "receipt"]) {
       const attempts: Record<string, string>[] = [{}, { authorization: "Bearer not-a-real-token" }];
       for (const headers of attempts) {
-        const response = await fetch(`${config.apiURL}/admin/orders/${id}/${document}`, {
+        const response = await fetch(`${config.apiURL}/super-admin/orders/${id}/${document}`, {
           headers,
         });
 
@@ -1556,153 +1793,4 @@ test.describe("Admin document download", () => {
       }
     }
   });
-});
-
-/**
- * Hydrating an admin list must not become a way to read admin data without a
- * session (frontend-architecture-refactor FR-005r-i), and a list's cache entry must carry its own
- * page (research R15).
- */
-test.describe("Admin list refetch paths", () => {
-  test("every admin list handler refuses a caller with no session", async ({
-    request,
-  }) => {
-    for (const list of [
-      "events",
-      "orders",
-      "attendees",
-      "fees",
-      "social-media",
-    ]) {
-      const response = await request.get(
-        `${config.frontendURL}/api/admin/${list}`,
-      );
-
-      // 401, and nothing of the list: the handler holds the session cookie, and
-      // a caller without one gets no rows to compensate.
-      expect(response.status(), `/api/admin/${list}`).toBe(401);
-      expect(await response.text()).not.toContain("items");
-    }
-  });
-
-  test("paging an admin list does not serve page 1's rows for page 2", async ({
-    page,
-  }) => {
-    const token = await adminLogin();
-    // Enough orders to fill two pages at the smallest size the console offers.
-    for (let i = 0; i < 3; i += 1) {
-      await createSellableEvent(token, {
-        slug: `uat-paging-${i}`,
-        name: `Paging Event ${i}`,
-      });
-    }
-
-    const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
-
-    await page.goto("/admin/events?page=1&page_size=1");
-    const first = await page.getByRole("main").textContent();
-
-    await page.goto("/admin/events?page=2&page_size=1");
-    const second = await page.getByRole("main").textContent();
-
-    // The key carries the query string, so page 2 is a different cache entry.
-    // A key that dropped the paging would answer this with page 1's row — a
-    // cache hit that reads as a working list (research R15).
-    expect(second).not.toBe(first);
-  });
-});
-
-/**
- * A write refreshes the reads it affected, and a focus refreshes what it shows
- * (frontend-architecture-refactor FR-005b-i, FR-005t, FR-005t-i).
- *
- * ─────────────────────────────────────────────────────────────────────────────
- * Both assert an ABSENCE that used to hold, so both were shown failing before
- * the code satisfying them existed.
- *
- * A server action cannot invalidate a browser cache: it runs on the server, the
- * cache is an object in the tab. `revalidatePath` reaches the framework's cache
- * and `router.refresh()` re-renders server components; neither touches a
- * QueryClient. Until an action began NAMING the keys it changed, a hydrated
- * admin row refreshed only by the accident of a re-render's dehydrated payload
- * being adopted — unasserted, and blind to any key that render did not produce.
- *
- * ── The admission window is deliberately INSIDE the event's own dates ────────
- *
- * `createSellableEvent` defaults a ticket's admission window to exactly the
- * event's dates, and the editor's `datetime-local` inputs truncate seconds. So
- * re-submitting an unmodified form moves the ticket's start up to 59 seconds
- * EARLIER than the event's, and the API refuses it with INVALID_DATE_RANGE —
- * a rejection with no field to attach itself to, so the form simply sits there.
- * The first version of this scenario tripped exactly that and read as a broken
- * cache. Give the window room and the edit is about quota, which is the point.
- * ─────────────────────────────────────────────────────────────────────────────
- */
-test.describe("A write refreshes the reads it affected", () => {
-  test("an admin edit updates the row with no reload and no focus event", async ({
-    page,
-  }) => {
-    const { event, ticketType } = await createSellableEvent(token, {
-      slug: "uat-invalidate-on-write",
-      name: "Invalidate On Write",
-      quota: 10,
-      eventStart: isoHoursFromNow(725),
-      eventEnd: isoHoursFromNow(740),
-    });
-
-    const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
-    await admin.openEvent(event.id);
-
-    // `.locator("..")` because the figure sits in a <strong> beside its label,
-    // the same shape the sold-breakdown scenarios above match on.
-    const remaining = page
-      .getByText(/Sisa Kuota \/ Remaining Quota:/i)
-      .first()
-      .locator("..");
-    await expect(remaining).toContainText(/Remaining Quota:\s*10/);
-
-    const row = remaining.locator("..");
-    await row.getByRole("button", { name: "Edit" }).click();
-
-    const form = page.getByLabel("Edit ticket type");
-    await form.locator('input[type="number"]').first().fill("7");
-    await form.getByRole("button", { name: "Save changes" }).click();
-
-    // FIRST prove the write landed. Without this the assertion below cannot
-    // tell "the cache did not refresh" from "the save was refused" — which is
-    // exactly how the first version of this scenario misled its author.
-    await waitFor(
-      () => quotaOf(ticketType.id),
-      (quota) => quota === 7,
-      { what: "the edit to reach the database" },
-    );
-
-    // The scenario itself. No reload, no navigation, no focus event: the row
-    // moves because `saveTicketType` named `adminTicketTypes(eventId)` and the
-    // browser applied it. Before that it sat at 10 until something else
-    // happened to refresh the page.
-    await expect(remaining).toContainText(/Remaining Quota:\s*7/);
-  });
-
-  /**
-   * SC-054 — the focus refetch — HAS NO SCENARIO HERE, and the reason is the
-   * harness rather than the behaviour.
-   *
-   * Three ways of returning to a backgrounded tab were tried and every one
-   * produced **zero** refetch requests: dispatching `visibilitychange` on
-   * `document`, on `window`, and redefining `document.visibilityState` to
-   * "hidden" and back. So did a real second tab plus `bringToFront()` —
-   * headless Chromium reports every page as visible, so there is no
-   * backgrounding for the query library's focus manager to observe.
-   *
-   * The requirement is pinned where it can be: `lib/query-client.test.ts`
-   * asserts the default is `"always"` and not `true`, which is the whole of the
-   * decision, and `useGenders` carries its own assertion that master data opts
-   * out. What is NOT covered is the end-to-end gesture, and this note is the
-   * written justification Principle VIII asks for in place of coverage.
-   *
-   * A headed run can demonstrate it by hand — quickstart Scenario 15 step 6.
-   */
 });

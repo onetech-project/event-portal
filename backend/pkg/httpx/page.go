@@ -43,10 +43,24 @@ func NewPageRequest(page, size int) PageRequest {
 	return PageRequest{Page: page, Size: size}
 }
 
-// BindPage reads `page` and `page_size` off the query string. It cannot fail:
+// BindPage reads `page` and `limit` off the query string. It cannot fail:
 // anything unparseable is treated as absent and takes the default.
+//
+// The key is `limit`, not `page_size` (spec 027 FR-174). The rename is the wire
+// contract's, not this type's: PageRequest.Size still describes a page's size,
+// because that is what it means — `limit` is what a caller writes.
 func BindPage(c echo.Context) PageRequest {
-	return NewPageRequest(queryInt(c, "page"), queryInt(c, "page_size"))
+	return NewPageRequest(queryInt(c, "page"), queryInt(c, "limit"))
+}
+
+// BindSearch reads `query` off the query string: the case-insensitive substring
+// every staff list is searched by (spec 027 FR-174).
+//
+// Trimmed, and blank means ABSENT. `?query=` is an empty search box rather than
+// a search for the empty string, which would match every row and read as a
+// filter that silently did nothing.
+func BindSearch(c echo.Context) string {
+	return strings.TrimSpace(c.QueryParam("query"))
 }
 
 // queryInt returns 0 for absent, blank, or unparseable values — including ones
@@ -102,9 +116,12 @@ func (p PageRequest) ClampTo(total int64) PageRequest {
 // T is always the owning domain's own DTO — this type wraps a domain's wire
 // shape, it does not define one (Constitution Principle III).
 type Page[T any] struct {
-	Items      []T   `json:"items"`
-	Page       int   `json:"page"`
-	PageSize   int   `json:"page_size"`
+	Items []T `json:"items"`
+	Page  int `json:"page"`
+	// Limit is the page size actually served. The JSON key is `limit` to match
+	// what a caller sends (spec 027 FR-174); the Go field keeps the name that
+	// describes it, because a struct field is not a wire key.
+	Limit      int   `json:"limit"`
 	Total      int64 `json:"total"`
 	TotalPages int   `json:"total_pages"`
 }
@@ -121,7 +138,7 @@ func NewPage[T any](items []T, req PageRequest, total int64) Page[T] {
 	return Page[T]{
 		Items:      items,
 		Page:       req.Page,
-		PageSize:   req.Size,
+		Limit:      req.Size,
 		Total:      total,
 		TotalPages: totalPages(total, req.Size),
 	}

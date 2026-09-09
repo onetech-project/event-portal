@@ -1,0 +1,202 @@
+import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+
+import * as actualLibServerApi from "@/lib/server/api";
+
+import { API_CODES, ApiError } from "@/lib/server/api";
+
+const apiFetch = mock();
+const startSession = mock();
+
+mock.module("@/lib/server/api", () => ({
+  ...actualLibServerApi,
+  apiFetch: (...args: unknown[]) => apiFetch(...args),
+}));
+
+mock.module("@/lib/server/session", () => ({
+  startSession: (...args: unknown[]) => startSession(...args),
+}));
+
+const { signIn } = await import("./sign-in");
+
+const CREDENTIALS = { username: "ring-toss-1", password: "123456" };
+
+function response(role: string, brand: string | null = null) {
+  return {
+    token: "jwt-abc",
+    expires_at: "2026-09-02T00:00:00+07:00",
+    actor: {
+      user_id: "6f1b0c9e-0000-4000-8000-000000000001",
+      display_name: "Ring Toss",
+      role,
+      scope_kind: "BOOTH",
+      event_id: "6f1b0c9e-0000-4000-8000-000000000002",
+      tenant_id: null,
+      booth_id: "6f1b0c9e-0000-4000-8000-000000000003",
+      brand_primary_color: brand,
+    },
+  };
+}
+
+beforeEach(() => {
+  apiFetch.mockReset();
+  startSession.mockReset();
+});
+
+afterEach(() => {
+  mock.restore();
+});
+
+describe("a successful sign-in", () => {
+  it("posts the USERNAME, never an email field", async () => {
+    apiFetch.mockResolvedValue(response("Game Master"));
+
+    await signIn(CREDENTIALS);
+
+    const [path, init] = apiFetch.mock.calls[0] as [string, { body: unknown }];
+    expect(path).toBe("/auth/login");
+    expect(init.body).toEqual({
+      username: "ring-toss-1",
+      password: "123456",
+    });
+  });
+
+  it("records the workspace and the event's colour", async () => {
+    apiFetch.mockResolvedValue(response("Game Master", "#3b82f6"));
+
+    await signIn(CREDENTIALS);
+
+    expect(startSession).toHaveBeenCalledWith(
+      "jwt-abc",
+      "2026-09-02T00:00:00+07:00",
+      "/game-master",
+      "#3b82f6",
+      // The organisation an operator acts as, for their workspace header.
+      // Undefined for a role scoped to none — the API returns null and the
+      // cookie is simply not written.
+      undefined,
+    );
+  });
+
+  it("lands them in the workspace the API says they own", async () => {
+    apiFetch.mockResolvedValue(response("Tenant"));
+    await expect(signIn(CREDENTIALS)).resolves.toMatchObject({
+      redirectTo: "/tenant",
+    });
+  });
+});
+
+describe("where a `next` may send them", () => {
+  beforeEach(() => {
+    apiFetch.mockResolvedValue(response("Tenant"));
+  });
+
+  it("honours one inside their own workspace", async () => {
+    await expect(
+      signIn(CREDENTIALS, "/tenant/scan?code=TIX-1"),
+    ).resolves.toMatchObject({
+      redirectTo: "/tenant/scan?code=TIX-1",
+    });
+  });
+
+  it("discards one belonging to another workspace", async () => {
+    // A stale link into a workspace they do not own would land them where every
+    // read is refused — which reads as a broken product, not as a permission.
+    await expect(
+      signIn(CREDENTIALS, "/super-admin/events"),
+    ).resolves.toMatchObject({
+      redirectTo: "/tenant",
+    });
+  });
+
+  it("discards an absolute URL", async () => {
+    await expect(
+      signIn(CREDENTIALS, "https://evil.example/tenant"),
+    ).resolves.toMatchObject({ redirectTo: "/tenant" });
+  });
+
+  it("discards a protocol-relative URL", async () => {
+    // `//evil.example` is a URL that a naive "starts with /" check accepts, and
+    // it is the classic open-redirect payload.
+    await expect(
+      signIn(CREDENTIALS, "//evil.example/tenant"),
+    ).resolves.toMatchObject({
+      redirectTo: "/tenant",
+    });
+  });
+
+  it("does not accept a workspace name as a mere prefix", async () => {
+    // `/tenants-report` starts with `/tenant` as a string but is not inside it.
+    await expect(signIn(CREDENTIALS, "/tenants-report")).resolves.toMatchObject(
+      {
+        redirectTo: "/tenant",
+      },
+    );
+  });
+});
+
+describe("when it does not work", () => {
+  it("reports field errors without calling the API", async () => {
+    const result = await signIn({ username: "", password: "1" });
+
+    expect(result.status).toBe("error");
+    expect(result.fieldErrors?.username).toBeDefined();
+    expect(result.fieldErrors?.password).toBeDefined();
+    expect(apiFetch).not.toHaveBeenCalled();
+  });
+
+  it("passes the API's own message through for a refused credential", async () => {
+    apiFetch.mockRejectedValue(
+      new ApiError(
+        401,
+        API_CODES.unauthorized,
+        "Those sign-in details are incorrect.",
+      ),
+    );
+
+    await expect(signIn(CREDENTIALS)).resolves.toMatchObject({
+      status: "error",
+      message: "Those sign-in details are incorrect.",
+    });
+  });
+
+  it("passes a lockout or throttle message through", async () => {
+    apiFetch.mockRejectedValue(
+      new ApiError(
+        429,
+        API_CODES.rateLimited,
+        "Too many attempts. Try again in 15 minutes.",
+      ),
+    );
+
+    await expect(signIn(CREDENTIALS)).resolves.toMatchObject({
+      message: "Too many attempts. Try again in 15 minutes.",
+    });
+  });
+
+  it("does NOT blame the credential when something else broke", async () => {
+    // Telling an operator their PIN is wrong when the API is unreachable sends
+    // them to an admin to reset a PIN that works.
+    apiFetch.mockRejectedValue(new Error("boom"));
+
+    const result = await signIn(CREDENTIALS);
+    expect(result.message).toBe(
+      "Something went wrong signing you in. Please try again.",
+    );
+    expect(startSession).not.toHaveBeenCalled();
+  });
+
+  it("opens no session for a role this build does not know", async () => {
+    // No workspace means no destination. Guessing one would strand them.
+    apiFetch.mockResolvedValue(response("Auditor"));
+
+    const result = await signIn(CREDENTIALS);
+    expect(result.redirectTo).toBe("/");
+    expect(startSession).toHaveBeenCalledWith(
+      "jwt-abc",
+      "2026-09-02T00:00:00+07:00",
+      null,
+      null,
+      undefined,
+    );
+  });
+});

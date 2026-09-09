@@ -1,0 +1,191 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { useState, useTransition } from "react";
+
+import { BackHeading } from "@/components/operator/back-heading";
+import { AmountField } from "@/components/tenant/transaction/amount-field";
+import { ConfirmSaleDialog } from "@/components/tenant/transaction/confirm-dialog";
+import { ProofUploader } from "@/components/tenant/transaction/proof-uploader";
+import { OperatorSuccessModal } from "@/components/operator/success-modal";
+import { VisitorCard } from "@/components/operator/visitor-card";
+import { Card, CardContent } from "@/components/ui/card";
+import { uploadProof } from "@/lib/points/upload-proof";
+import { amountIsReady, parseRupiah } from "@/schema/points/transaction";
+import { recordSale } from "@/services/points/record-sale";
+import type { SaleRecorded, TicketScan } from "@/types/points/tenant";
+
+/**
+ * The till, assembled.
+ *
+ * A client island because a sale is a sequence — attach, price, confirm,
+ * confirmed — that happens without navigating, and because the amount must be
+ * judged against the floor while it is being typed (FR-079). The page around it
+ * is a server component that resolved the ticket; an invalid one never reaches
+ * this component at all (FR-078), which is why there is no invalid branch here.
+ *
+ * ## The amount lives here and nowhere after
+ *
+ * It is a `useState` in a browser tab, sent once, and gone. Nothing in this
+ * module writes it to storage, to a query string, or into the success modal —
+ * FR-090 is a property of the whole path, not only of the database, and this is
+ * the last place it could leak.
+ *
+ * ## Both refusals are shown, and they are different refusals
+ *
+ * The floor is checked here so the operator sees why the button is dead
+ * (FR-079), and again by the API, which is the actual enforcement (FR-080). A
+ * disagreement between the two is possible and is handled the honest way: the
+ * server's message wins the field, because it saw the submission and knows the
+ * configuration in force.
+ */
+export function TransactionForm({ scan }: Readonly<{ scan: TicketScan }>) {
+  const router = useRouter();
+  const [amount, setAmount] = useState("");
+  // The FILE, not a landed upload. Nothing has been sent yet — see below.
+  const [proof, setProof] = useState<File | null>(null);
+  const [proofError, setProofError] = useState<string | null>(null);
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [sale, setSale] = useState<SaleRecorded | null>(null);
+  const [pending, startTransition] = useTransition();
+
+  const parsed = parseRupiah(amount);
+  const ready =
+    // The proof is required (FR-081). A notice saying so used to sit beside
+    // the submit button and was removed as off-design — so nothing now explains
+    // the dead button to an operator whose amount is already valid. The proof
+    // panel's own heading is what has to carry that.
+    amountIsReady(amount, scan.min_transaction_amount) &&
+    parsed !== null &&
+    proof !== null;
+
+  /*
+   * Upload FIRST, then record — both inside the one confirmation (changed
+   * 2026-09-03).
+   *
+   * The proof used to be uploaded the moment it was picked. That wrote an
+   * `uploads` intent row and an object into the store for every sale an
+   * operator started and abandoned, which is the orphan the sweeper exists to
+   * clean up, manufactured on purpose.
+   *
+   * The order is forced and cannot be flipped: the sale cites an upload id, so
+   * the object has to exist before the sale is recorded. The residue that
+   * remains is the honest one — an upload that lands and a sale that then
+   * fails leaves an unclaimed object, which is exactly the case the sweep was
+   * built for, and it now happens only when a sale was genuinely attempted.
+   */
+  const confirm = () => {
+    if (!ready || parsed === null || proof === null) return;
+
+    startTransition(async () => {
+      setApiError(null);
+      setProofError(null);
+
+      const attached = await uploadProof(proof);
+      if ("error" in attached) {
+        setProofError(attached.error);
+        toast.error("Proof not attached", { description: attached.error });
+        return;
+      }
+
+      const outcome = await recordSale({
+        ticketCode: scan.ticket_code,
+        amount: parsed,
+        proofUploads: [attached.proof.uploadId],
+        proofSizeBytes: attached.proof.sizeBytes,
+      });
+
+      if (outcome.status === "success" && outcome.sale) {
+        setSale(outcome.sale);
+        return;
+      }
+      // A problem WITH THE AMOUNT stays beside the amount box and nowhere
+      // else: it points at a control the operator has to change, and a toast
+      // that scrolls away would leave them looking at an unexplained field.
+      const aboutTheAmount = outcome.fieldErrors?.amount;
+      const message =
+        aboutTheAmount ??
+        outcome.message ??
+        "The sale was not recorded. Please try again.";
+
+      setApiError(message);
+
+      // Everything else is about the SALE, and the operator is looking at the
+      // button they just pressed — which is at the bottom of a form long
+      // enough to have scrolled the top out of view.
+      if (!aboutTheAmount) {
+        toast.error("Sale not recorded", { description: message });
+      }
+    });
+  };
+
+  return (
+    <div className="space-y-4">
+      <BackHeading title="Complete Transaction" href="/tenant/scan" />
+
+      <VisitorCard
+        name={scan.visitor_name}
+        code={scan.ticket_code}
+        email={scan.email}
+        emailIsPlaceholder={scan.email_is_placeholder}
+      />
+
+      <Card className="border-border bg-card">
+        <CardContent className="space-y-5 p-4">
+          <AmountField
+            value={amount}
+            onChange={(next) => {
+              setAmount(next);
+              // The server's objection described the previous submission. Keeping
+              // it against a figure the operator has since changed reads as a
+              // refusal of the new one.
+              setApiError(null);
+            }}
+            minimum={scan.min_transaction_amount}
+            error={apiError}
+            disabled={pending}
+          />
+        </CardContent>
+      </Card>
+
+      <ProofUploader
+        onChange={setProof}
+        error={proofError}
+        disabled={pending}
+      />
+
+      <div className="space-y-4">
+        <ConfirmSaleDialog
+          amount={parsed ?? "0"}
+          visitorName={scan.visitor_name}
+          disabled={!ready}
+          pending={pending}
+          onConfirm={confirm}
+        />
+      </div>
+
+      <OperatorSuccessModal
+        open={sale !== null}
+        title="Success!"
+        // FR-088, quoted rather than paraphrased. One expression so the string
+        // in this file is byte-for-byte the string on screen.
+        description={
+          "The transaction has been saved and the points have been credited to the visitor's account."
+        }
+        /*
+          The workspace HOME, not the scanner (changed 2026-09-03).
+          It used to land on `/tenant/scan`, which opens a live camera the
+          instant the confirmation clears — so a sale ending three seconds after
+          it was recorded put the operator straight into a viewfinder they had
+          not asked for. Home carries "SCAN TICKET NOW", so the next customer is
+          still one tap away and the camera opens on an intent.
+
+          `replace`, so the browser's back button does not land the operator on
+          a spent form with a stale confirmation over it.
+        */
+        onDone={() => router.replace("/tenant")}
+      />
+    </div>
+  );
+}

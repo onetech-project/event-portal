@@ -66,7 +66,7 @@ func feeCode(t *testing.T, rec *httptest.ResponseRecorder) int {
 func TestFeeCRUDRoundTrips(t *testing.T) {
 	e, _ := newAdminOrderAPI(t)
 
-	rec := doFee(t, e, http.MethodPost, "/api/v1/admin/fees",
+	rec := doFee(t, e, http.MethodPost, "/api/v1/super-admin/fees",
 		feeJSON("Service fee", "PERCENT", "5.00", 1, true))
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	created := decodeFee(t, rec)
@@ -75,13 +75,13 @@ func TestFeeCRUDRoundTrips(t *testing.T) {
 	assert.Equal(t, "PERCENT", created["fee_type"])
 	assert.Equal(t, "5.00", created["value"])
 
-	rec = doFee(t, e, http.MethodGet, "/api/v1/admin/fees", "")
+	rec = doFee(t, e, http.MethodGet, "/api/v1/super-admin/fees", "")
 	require.Equal(t, http.StatusOK, rec.Code)
-	_, page := getPage(t, e, "/api/v1/admin/fees")
+	_, page := getPage(t, e, "/api/v1/super-admin/fees")
 	require.Len(t, page.Items, 1)
 	assert.Equal(t, "Service fee", page.Items[0]["name"])
 
-	rec = doFee(t, e, http.MethodPut, "/api/v1/admin/fees/"+id,
+	rec = doFee(t, e, http.MethodPut, "/api/v1/super-admin/fees/"+id,
 		feeJSON("Service fee", "FIXED", "2500.00", 2, false))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	updated := decodeFee(t, rec)
@@ -91,10 +91,10 @@ func TestFeeCRUDRoundTrips(t *testing.T) {
 	assert.Equal(t, false, updated["is_active"])
 	assert.Equal(t, id, updated["id"], "an update keeps the row's identity")
 
-	rec = doFee(t, e, http.MethodDelete, "/api/v1/admin/fees/"+id, "")
+	rec = doFee(t, e, http.MethodDelete, "/api/v1/super-admin/fees/"+id, "")
 	require.Equal(t, http.StatusOK, rec.Code)
 
-	_, page = getPage(t, e, "/api/v1/admin/fees")
+	_, page = getPage(t, e, "/api/v1/super-admin/fees")
 	assert.Empty(t, page.Items)
 }
 
@@ -118,7 +118,7 @@ func TestFeeCreateRejectsInvalidBodies(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			rec := doFee(t, e, http.MethodPost, "/api/v1/admin/fees", tc.body)
+			rec := doFee(t, e, http.MethodPost, "/api/v1/super-admin/fees", tc.body)
 
 			require.Equal(t, http.StatusBadRequest, rec.Code)
 			assert.Equal(t, apperr.Numeric(rec.Code, apperr.CodeValidation), feeCode(t, rec))
@@ -133,7 +133,7 @@ func TestFeeCreateRejectsInvalidBodies(t *testing.T) {
 func TestFeeUpdateRejectsInvalidBodies(t *testing.T) {
 	e, _ := newAdminOrderAPI(t)
 
-	rec := doFee(t, e, http.MethodPost, "/api/v1/admin/fees",
+	rec := doFee(t, e, http.MethodPost, "/api/v1/super-admin/fees",
 		feeJSON("Service fee", "PERCENT", "5.00", 1, true))
 	require.Equal(t, http.StatusCreated, rec.Code)
 	id := decodeFee(t, rec)["id"].(string)
@@ -144,7 +144,7 @@ func TestFeeUpdateRejectsInvalidBodies(t *testing.T) {
 		{"negative value", feeJSON("Service fee", "PERCENT", "-0.01", 1, true)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rec := doFee(t, e, http.MethodPut, "/api/v1/admin/fees/"+id, tc.body)
+			rec := doFee(t, e, http.MethodPut, "/api/v1/super-admin/fees/"+id, tc.body)
 
 			require.Equal(t, http.StatusBadRequest, rec.Code)
 			assert.Equal(t, apperr.Numeric(rec.Code, apperr.CodeValidation), feeCode(t, rec))
@@ -152,7 +152,7 @@ func TestFeeUpdateRejectsInvalidBodies(t *testing.T) {
 	}
 
 	// And the row is unchanged: the refusals rejected rather than half-applied.
-	_, page := getPage(t, e, "/api/v1/admin/fees")
+	_, page := getPage(t, e, "/api/v1/super-admin/fees")
 	require.Len(t, page.Items, 1)
 	assert.Equal(t, "PERCENT", page.Items[0]["fee_type"])
 	assert.Equal(t, "5.00", page.Items[0]["value"])
@@ -163,21 +163,21 @@ func TestFeeUpdateRejectsInvalidBodies(t *testing.T) {
 func TestFeeNameMustBeUnique(t *testing.T) {
 	e, _ := newAdminOrderAPI(t)
 
-	rec := doFee(t, e, http.MethodPost, "/api/v1/admin/fees",
+	rec := doFee(t, e, http.MethodPost, "/api/v1/super-admin/fees",
 		feeJSON("Service fee", "PERCENT", "5.00", 1, true))
 	require.Equal(t, http.StatusCreated, rec.Code)
 
-	rec = doFee(t, e, http.MethodPost, "/api/v1/admin/fees",
+	rec = doFee(t, e, http.MethodPost, "/api/v1/super-admin/fees",
 		feeJSON("Service fee", "FIXED", "1000.00", 2, true))
 	assert.Equal(t, http.StatusConflict, rec.Code)
 
 	// Renaming a second fee onto the first's name conflicts the same way.
-	rec = doFee(t, e, http.MethodPost, "/api/v1/admin/fees",
+	rec = doFee(t, e, http.MethodPost, "/api/v1/super-admin/fees",
 		feeJSON("Payment fee", "FIXED", "1000.00", 2, true))
 	require.Equal(t, http.StatusCreated, rec.Code)
 	second := decodeFee(t, rec)["id"].(string)
 
-	rec = doFee(t, e, http.MethodPut, "/api/v1/admin/fees/"+second,
+	rec = doFee(t, e, http.MethodPut, "/api/v1/super-admin/fees/"+second,
 		feeJSON("Service fee", "FIXED", "1000.00", 2, true))
 	assert.Equal(t, http.StatusConflict, rec.Code)
 }
@@ -187,13 +187,13 @@ func TestFeeNameMustBeUnique(t *testing.T) {
 func TestFeeNameIsStoredTrimmed(t *testing.T) {
 	e, _ := newAdminOrderAPI(t)
 
-	rec := doFee(t, e, http.MethodPost, "/api/v1/admin/fees",
+	rec := doFee(t, e, http.MethodPost, "/api/v1/super-admin/fees",
 		feeJSON("  Service fee  ", "PERCENT", "5.00", 1, true))
 
 	require.Equal(t, http.StatusCreated, rec.Code)
 	assert.Equal(t, "Service fee", decodeFee(t, rec)["name"])
 
-	rec = doFee(t, e, http.MethodPost, "/api/v1/admin/fees",
+	rec = doFee(t, e, http.MethodPost, "/api/v1/super-admin/fees",
 		feeJSON("Service fee", "PERCENT", "5.00", 2, true))
 	assert.Equal(t, http.StatusConflict, rec.Code,
 		"the trimmed name collides with the one already stored")
@@ -205,11 +205,11 @@ func TestFeeWritesAnswer404ForAnUnknownFee(t *testing.T) {
 	e, _ := newAdminOrderAPI(t)
 	missing := uuid.New().String()
 
-	rec := doFee(t, e, http.MethodPut, "/api/v1/admin/fees/"+missing,
+	rec := doFee(t, e, http.MethodPut, "/api/v1/super-admin/fees/"+missing,
 		feeJSON("Service fee", "PERCENT", "5.00", 1, true))
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 
-	rec = doFee(t, e, http.MethodDelete, "/api/v1/admin/fees/"+missing, "")
+	rec = doFee(t, e, http.MethodDelete, "/api/v1/super-admin/fees/"+missing, "")
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 }
 
@@ -222,7 +222,7 @@ func TestFeeIDRoutesRejectANonUUID(t *testing.T) {
 		{http.MethodDelete, ""},
 	} {
 		t.Run(tc.method, func(t *testing.T) {
-			rec := doFee(t, e, tc.method, "/api/v1/admin/fees/not-a-uuid", tc.body)
+			rec := doFee(t, e, tc.method, "/api/v1/super-admin/fees/not-a-uuid", tc.body)
 
 			require.Equal(t, http.StatusBadRequest, rec.Code)
 			assert.Equal(t, apperr.Numeric(rec.Code, apperr.CodeValidation), feeCode(t, rec))
@@ -234,14 +234,14 @@ func TestFeeIDRoutesRejectANonUUID(t *testing.T) {
 func TestFeeWritesRejectMalformedJSON(t *testing.T) {
 	e, _ := newAdminOrderAPI(t)
 
-	rec := doFee(t, e, http.MethodPost, "/api/v1/admin/fees",
+	rec := doFee(t, e, http.MethodPost, "/api/v1/super-admin/fees",
 		feeJSON("Service fee", "PERCENT", "5.00", 1, true))
 	require.Equal(t, http.StatusCreated, rec.Code)
 	id := decodeFee(t, rec)["id"].(string)
 
 	for _, tc := range []struct{ method, path string }{
-		{http.MethodPost, "/api/v1/admin/fees"},
-		{http.MethodPut, "/api/v1/admin/fees/" + id},
+		{http.MethodPost, "/api/v1/super-admin/fees"},
+		{http.MethodPut, "/api/v1/super-admin/fees/" + id},
 	} {
 		t.Run(tc.method, func(t *testing.T) {
 			rec := doFee(t, e, tc.method, tc.path, `{"name":`)
@@ -257,25 +257,25 @@ func TestFeeWritesRejectMalformedJSON(t *testing.T) {
 func TestFeeListIsPagedAndEmptyPagesAreWellFormed(t *testing.T) {
 	e, _ := newAdminOrderAPI(t)
 
-	_, page := getPage(t, e, "/api/v1/admin/fees")
+	_, page := getPage(t, e, "/api/v1/super-admin/fees")
 	assert.Empty(t, page.Items)
 	assert.EqualValues(t, 0, page.Total)
 	assert.NotNil(t, page.Items, "an empty page carries [], never null")
 
 	for _, name := range []string{"Fee A", "Fee B", "Fee C", "Fee D", "Fee E"} {
-		rec := doFee(t, e, http.MethodPost, "/api/v1/admin/fees",
+		rec := doFee(t, e, http.MethodPost, "/api/v1/super-admin/fees",
 			feeJSON(name, "FIXED", "1000.00", 1, true))
 		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	}
 
-	_, page = getPage(t, e, "/api/v1/admin/fees?page=1&page_size=2")
+	_, page = getPage(t, e, "/api/v1/super-admin/fees?page=1&limit=2")
 	assert.Len(t, page.Items, 2)
 	assert.EqualValues(t, 5, page.Total)
 	assert.Equal(t, 3, page.TotalPages)
 
 	// A page beyond the end is clamped rather than refused: it names a position
 	// that drifted, not something that does not exist (spec 021 research R8).
-	_, page = getPage(t, e, "/api/v1/admin/fees?page=99&page_size=2")
+	_, page = getPage(t, e, "/api/v1/super-admin/fees?page=99&limit=2")
 	assert.Equal(t, 3, page.Page)
 	assert.Len(t, page.Items, 1)
 }
@@ -292,17 +292,17 @@ func TestFeeEditsDoNotRewriteExistingOrders(t *testing.T) {
 
 	before := orderTotalOf(t, f, ord.ID)
 
-	_, page := getPage(t, e, "/api/v1/admin/fees")
+	_, page := getPage(t, e, "/api/v1/super-admin/fees")
 	require.Len(t, page.Items, 1)
 	id := page.Items[0]["id"].(string)
 
-	rec := doFee(t, e, http.MethodPut, "/api/v1/admin/fees/"+id,
+	rec := doFee(t, e, http.MethodPut, "/api/v1/super-admin/fees/"+id,
 		feeJSON("Service fee", "PERCENT", "50.00", 1, true))
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, before, orderTotalOf(t, f, ord.ID),
 		"repricing the master must not touch an order booked under the old rate")
 
-	rec = doFee(t, e, http.MethodDelete, "/api/v1/admin/fees/"+id, "")
+	rec = doFee(t, e, http.MethodDelete, "/api/v1/super-admin/fees/"+id, "")
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, before, orderTotalOf(t, f, ord.ID),
 		"deleting the master must not touch an order that already charged it")

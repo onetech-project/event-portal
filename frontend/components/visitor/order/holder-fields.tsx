@@ -7,6 +7,7 @@ import {
   type FieldValues,
 } from "react-hook-form";
 
+import { PhoneInput } from "@/components/shared/phone-input";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
@@ -115,7 +116,7 @@ export function HolderFields<T extends FieldValues>({
       </Field>
 
       <Field label="Phone number" required error={errors.phone}>
-        <PhoneInput control={control} name={fields.phone} />
+        <PhoneField control={control} name={fields.phone} />
       </Field>
 
       <Field label="Gender" required error={errors.gender}>
@@ -243,16 +244,19 @@ function optionsIncluding(
 }
 
 /**
- * Phone as a free-text, digits-only field (spec 011 FR-006, clarified
- * 2026-08-07). No country code is supplied by the interface: the guest types the
- * whole number in whichever form they think in, `62…` or `08…`, and it is stored
- * exactly that way. The only thing the mask does is keep non-digits out, because
- * `type="tel"` and `inputMode="numeric"` are keyboard hints rather than filters —
- * a physical keyboard types letters straight through both — so without it the
- * field would accept anything until the schema complained on blur. Controlled
- * through a Controller so the masked value is what RHF validates and submits.
+ * Phone, bound to react-hook-form.
+ *
+ * The FIELD itself is `components/shared/phone-input.tsx` — the mask, the tel
+ * keyboard and the placeholder moved there on 2026-09-08 when the staff create
+ * and edit dialogs needed the same control (spec 027 FR-181). What stays here is
+ * the `Controller` binding, because that is the only part specific to this form:
+ * the shared component takes `value` and `onChange`, so the admin console can
+ * use it without adopting react-hook-form to do so.
+ *
+ * Controlled through a Controller so the MASKED value is what RHF validates and
+ * submits, rather than the raw keystrokes.
  */
-function PhoneInput<T extends FieldValues>({
+function PhoneField<T extends FieldValues>({
   control,
   name,
 }: {
@@ -264,15 +268,10 @@ function PhoneInput<T extends FieldValues>({
       control={control}
       name={name}
       render={({ field }) => (
-        <Input
+        <PhoneInput
           className="h-auto px-3 py-4"
-          inputMode="numeric"
-          type="tel"
-          // Twelve digits: the placeholder must not advertise an example the
-          // field would refuse (FR-006's floor, raised 2026-08-13).
-          placeholder="081234567890"
           value={(field.value as string) ?? ""}
-          onChange={(event) => field.onChange(phoneDigits(event.target.value))}
+          onChange={field.onChange}
           onBlur={field.onBlur}
           name={field.name}
           ref={field.ref}
@@ -326,17 +325,6 @@ function DobInput<T extends FieldValues>({
       )}
     />
   );
-}
-
-/**
- * Whatever was typed or pasted → the digits of it, capped at the 15 the server
- * accepts. Nothing else is touched: a leading 0 stays a leading 0 and a leading
- * 62 stays a leading 62, because FR-006 keeps whichever form the guest chose.
- * A pasted "+62 812-3456-789" therefore lands on "628123456789" — the separators
- * and the "+" fall away, the number itself does not change form.
- */
-function phoneDigits(raw: string): string {
-  return raw.replace(/\D/g, "").slice(0, 15);
 }
 
 /** Keeps only digits and re-inserts the slashes: "31121999" → "31/12/1999". */

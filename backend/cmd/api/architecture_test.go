@@ -15,7 +15,12 @@ import (
 const modulePath = "github.com/manjo/ticketing/backend"
 
 // domains is the closed set Constitution Principle I allows.
-var domains = []string{"admin", "event", "order", "payment", "ticket", "notification"}
+// `admin` is NOT here, and its absence is the point: migration 000019 replaced
+// the `admins` table with `users`, and the domain that owned it held nothing
+// else — a login, a JWT and a middleware, all three superseded by `auth`.
+// Keeping an empty domain alive to preserve a name would be the opposite of
+// what this list is for.
+var domains = []string{"auth", "event", "order", "payment", "ticket", "notification", "points"}
 
 // These rules are the load-bearing part of the modular monolith: if they hold, a
 // domain can be lifted into its own service later without untangling an import

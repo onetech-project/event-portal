@@ -1,3 +1,10 @@
+/// <reference types="node" />
+// Editors resolve this file through an INFERRED project, not through
+// tsconfig.e2e.json: `tsconfig.json` excludes the suite, and tsserver only
+// auto-discovers configurations named `tsconfig.json`. Without this line the
+// editor has no `@types/node` here and reports `process`, `node:path` and
+// `import.meta.dirname` as errors while `tsc -p tsconfig.e2e.json` stays green.
+
 import path from "node:path";
 
 import { defineConfig, devices } from "@playwright/test";
@@ -6,7 +13,9 @@ import { config as env } from "./__test__/support/env";
 
 // Same reasoning as the local profile (frontend-architecture-refactor T010), and re-based on the
 // suite's directory now that this file sits at the frontend root (frontend-architecture-refactor T202).
-const reportDir = path.join(__dirname, "__test__", "playwright-report-uat");
+// `import.meta.dirname` for the same reason as there: the shared package is
+// `"type": "module"`, so `__dirname` does not exist in this scope.
+const reportDir = path.join(import.meta.dirname, "__test__", "playwright-report-uat");
 
 /**
  * The deployment profile. Run it with `npm run test:uat`, which sets

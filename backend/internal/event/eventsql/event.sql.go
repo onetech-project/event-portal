@@ -68,7 +68,7 @@ func (q *Queries) CountPackagesByEventID(ctx context.Context, eventID uuid.UUID)
 const createEvent = `-- name: CreateEvent :one
 INSERT INTO events (name, slug, description, venue, address, start_date, end_date, banner_url, status, scale)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-RETURNING id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale
+RETURNING id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale, brand_primary_color, logo_object_key, banner_object_key
 `
 
 type CreateEventParams struct {
@@ -112,6 +112,9 @@ func (q *Queries) CreateEvent(ctx context.Context, arg CreateEventParams) (Event
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Scale,
+		&i.BrandPrimaryColor,
+		&i.LogoObjectKey,
+		&i.BannerObjectKey,
 	)
 	return i, err
 }
@@ -581,7 +584,7 @@ func (q *Queries) EventHasTerms(ctx context.Context, eventID uuid.UUID) (bool, e
 }
 
 const getEventByID = `-- name: GetEventByID :one
-SELECT id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale
+SELECT id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale, brand_primary_color, logo_object_key, banner_object_key
 FROM events
 WHERE id = $1
 `
@@ -603,6 +606,9 @@ func (q *Queries) GetEventByID(ctx context.Context, id uuid.UUID) (Event, error)
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Scale,
+		&i.BrandPrimaryColor,
+		&i.LogoObjectKey,
+		&i.BannerObjectKey,
 	)
 	return i, err
 }
@@ -991,20 +997,44 @@ func (q *Queries) ListEventIDsByTicketTypeIDs(ctx context.Context, ids []uuid.UU
 const listEventOptions = `-- name: ListEventOptions :many
 SELECT id, name
 FROM events
+WHERE ($1::text IS NULL
+       OR name ILIKE '%' || $1::text || '%')
 ORDER BY name, id
+LIMIT CASE WHEN $3::int IS NULL THEN NULL
+           ELSE $3::int END
+OFFSET COALESCE($2::int, 0)
 `
+
+type ListEventOptionsParams struct {
+	Query     *string
+	RowOffset *int32
+	RowLimit  *int32
+}
 
 type ListEventOptionsRow struct {
 	ID   uuid.UUID
 	Name string
 }
 
-// Every event as an id/name pair, for the filter dropdowns on the admin order
-// and attendee lists. Deliberately NOT paginated: a filter that could only name
-// the first page of events would be a filter that quietly lies (spec 021
-// research R6). Two columns is what keeps that affordable.
-func (q *Queries) ListEventOptions(ctx context.Context) ([]ListEventOptionsRow, error) {
-	rows, err := q.db.Query(ctx, listEventOptions)
+// Events as id/name pairs, for the pickers and filter dropdowns that name one.
+//
+// ---------------------------------------------------------------------------
+// SEARCHABLE AND PAGEABLE, BUT UNBOUNDED BY DEFAULT.
+//
+// This was unpaginated outright, and the reason still holds for its original
+// callers: a filter that could only name the first page of events would be a
+// filter that quietly lies (spec 021 research R6), and the admin order and
+// attendee lists render it into a plain `<select>` that shows what it is given.
+//
+// The staff pickers need the opposite (spec 027 FR-208): they load on open and
+// page as the reader scrolls, so they must be able to ask for a slice.
+//
+// Both are served by making the arguments OPTIONAL. A NULL `row_limit` returns
+// every event exactly as before — so the callers that must not be truncated are
+// not, and the ones that want a page say so.
+// ---------------------------------------------------------------------------
+func (q *Queries) ListEventOptions(ctx context.Context, arg ListEventOptionsParams) ([]ListEventOptionsRow, error) {
+	rows, err := q.db.Query(ctx, listEventOptions, arg.Query, arg.RowOffset, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -1073,7 +1103,7 @@ func (q *Queries) ListEventSocialLinks(ctx context.Context, eventID uuid.UUID) (
 }
 
 const listEvents = `-- name: ListEvents :many
-SELECT id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale
+SELECT id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale, brand_primary_color, logo_object_key, banner_object_key
 FROM events
 ORDER BY start_date DESC, id DESC
 LIMIT $2::int OFFSET $1::int
@@ -1110,6 +1140,9 @@ func (q *Queries) ListEvents(ctx context.Context, arg ListEventsParams) ([]Event
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Scale,
+			&i.BrandPrimaryColor,
+			&i.LogoObjectKey,
+			&i.BannerObjectKey,
 		); err != nil {
 			return nil, err
 		}
@@ -1934,7 +1967,7 @@ UPDATE events
 SET name = $2, slug = $3, description = $4, venue = $5, address = $6,
     start_date = $7, end_date = $8, banner_url = $9, status = $10, scale = $11, updated_at = now()
 WHERE id = $1
-RETURNING id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale
+RETURNING id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale, brand_primary_color, logo_object_key, banner_object_key
 `
 
 type UpdateEventParams struct {
@@ -1980,6 +2013,9 @@ func (q *Queries) UpdateEvent(ctx context.Context, arg UpdateEventParams) (Event
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Scale,
+		&i.BrandPrimaryColor,
+		&i.LogoObjectKey,
+		&i.BannerObjectKey,
 	)
 	return i, err
 }
@@ -2012,6 +2048,36 @@ func (q *Queries) UpdateEventActivity(ctx context.Context, arg UpdateEventActivi
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const updateEventBrandColor = `-- name: UpdateEventBrandColor :one
+UPDATE events
+   SET brand_primary_color = $2::varchar,
+       updated_at = now()
+ WHERE id = $1
+RETURNING id, brand_primary_color
+`
+
+type UpdateEventBrandColorParams struct {
+	ID                uuid.UUID
+	BrandPrimaryColor *string
+}
+
+type UpdateEventBrandColorRow struct {
+	ID                uuid.UUID
+	BrandPrimaryColor *string
+}
+
+// The event's brand colour (spec 027 FR-057, FR-058).
+//
+// NULL is a real value here and means "the design system's own palette", not
+// "unset" — so an admin clearing the colour writes NULL rather than a sentinel
+// hex that some screen would then have to recognise.
+func (q *Queries) UpdateEventBrandColor(ctx context.Context, arg UpdateEventBrandColorParams) (UpdateEventBrandColorRow, error) {
+	row := q.db.QueryRow(ctx, updateEventBrandColor, arg.ID, arg.BrandPrimaryColor)
+	var i UpdateEventBrandColorRow
+	err := row.Scan(&i.ID, &i.BrandPrimaryColor)
+	return i, err
 }
 
 const updateEventGuestStar = `-- name: UpdateEventGuestStar :execrows

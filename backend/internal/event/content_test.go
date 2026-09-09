@@ -33,7 +33,7 @@ func newAdminContentAPI(t *testing.T) (*echo.Echo, *testsupport.Pool) {
 	e := echo.New()
 	e.HTTPErrorHandler = httpx.ErrorHandler(logger.NewWithWriter(&bytes.Buffer{}, logger.LevelError))
 	event.NewHandler(event.NewService(pool, event.NewRepository(pool), nil, testsupport.DiscardLogger())).
-		RegisterAdminContentRoutes(e.Group("/api/v1"))
+		RegisterAdminContentRoutes(e.Group("/api/v1/super-admin"))
 	return e, pool
 }
 
@@ -54,7 +54,7 @@ func doJSON(t *testing.T, e *echo.Echo, method, path, body string) *httptest.Res
 func TestActivityCRUDRoundTripsInPositionOrder(t *testing.T) {
 	e, pool := newAdminContentAPI(t)
 	ev := testsupport.SeedEvent(t, pool, "cms-event", "PUBLISHED")
-	base := "/api/v1/admin/events/" + ev.ID.String() + "/activities"
+	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/activities"
 
 	// Create out of order; the list must come back position-sorted.
 	rec := doJSON(t, e, http.MethodPost, base,
@@ -95,7 +95,7 @@ func TestUnknownIconKeyIsRefusedWith400004(t *testing.T) {
 	ev := testsupport.SeedEvent(t, pool, "icon-check", "PUBLISHED")
 
 	rec := doJSON(t, e, http.MethodPost,
-		"/api/v1/admin/events/"+ev.ID.String()+"/activities",
+		"/api/v1/super-admin/events/"+ev.ID.String()+"/activities",
 		`{"title":"X","description":"Y","icon":"definitely-not-real","position":0}`)
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
@@ -111,7 +111,7 @@ func TestNonLegacyCatalogIconKeyIsAccepted(t *testing.T) {
 	ev := testsupport.SeedEvent(t, pool, "icon-catalog", "PUBLISHED")
 
 	rec := doJSON(t, e, http.MethodPost,
-		"/api/v1/admin/events/"+ev.ID.String()+"/activities",
+		"/api/v1/super-admin/events/"+ev.ID.String()+"/activities",
 		`{"title":"Harbor Tour","description":"By the docks.","icon":"anchor","position":1}`)
 
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
@@ -140,7 +140,7 @@ func TestEmbeddedIconCatalogCoversLegacyKeys(t *testing.T) {
 func TestGuestStarAndGuidelineCRUD(t *testing.T) {
 	e, pool := newAdminContentAPI(t)
 	ev := testsupport.SeedEvent(t, pool, "blocks-event", "PUBLISHED")
-	prefix := "/api/v1/admin/events/" + ev.ID.String()
+	prefix := "/api/v1/super-admin/events/" + ev.ID.String()
 
 	rec := doJSON(t, e, http.MethodPost, prefix+"/guest-stars",
 		`{"name":"DJ Nova","position":1}`)
@@ -167,7 +167,7 @@ func TestContentRoutesAnswer404ForAnUnknownEvent(t *testing.T) {
 	e, _ := newAdminContentAPI(t)
 
 	rec := doJSON(t, e, http.MethodGet,
-		"/api/v1/admin/events/11111111-2222-3333-4444-555555555555/activities", "")
+		"/api/v1/super-admin/events/11111111-2222-3333-4444-555555555555/activities", "")
 
 	require.Equal(t, http.StatusNotFound, rec.Code)
 }
@@ -177,7 +177,7 @@ func TestContentRoutesAnswer404ForAnUnknownEvent(t *testing.T) {
 func TestTermsUpsertSanitizesScriptOnWrite(t *testing.T) {
 	e, pool := newAdminContentAPI(t)
 	ev := testsupport.SeedEvent(t, pool, "terms-admin", "PUBLISHED")
-	path := "/api/v1/admin/events/" + ev.ID.String() + "/terms"
+	path := "/api/v1/super-admin/events/" + ev.ID.String() + "/terms"
 
 	rec := doJSON(t, e, http.MethodPut, path,
 		`{"content":"<ol><li>No refunds.</li></ol><script>alert('xss')</script>"}`)
@@ -208,7 +208,7 @@ func TestTermsReadAnswers404002BeforeAuthoring(t *testing.T) {
 	ev := testsupport.SeedEvent(t, pool, "no-terms-admin", "PUBLISHED")
 
 	rec := doJSON(t, e, http.MethodGet,
-		"/api/v1/admin/events/"+ev.ID.String()+"/terms", "")
+		"/api/v1/super-admin/events/"+ev.ID.String()+"/terms", "")
 
 	require.Equal(t, http.StatusNotFound, rec.Code)
 	var body apperr.Body

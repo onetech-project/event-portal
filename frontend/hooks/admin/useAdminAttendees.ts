@@ -18,7 +18,7 @@ export function useAdminAttendees(query: string) {
     queryKey: queryKeys.adminAttendees(query),
     queryFn: () =>
       apiFetch<Page<AttendeeSummary>>(
-        `/api/admin/attendees${query === "" ? "" : `?${query}`}`,
+        `/api/super-admin/attendees${query === "" ? "" : `?${query}`}`,
       ),
     staleTime: STALE_LIVE,
   });

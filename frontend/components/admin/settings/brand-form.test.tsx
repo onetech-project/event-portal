@@ -1,0 +1,112 @@
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+
+const refresh = mock();
+const saveBrandColor = mock();
+
+mock.module("next/navigation", () => ({
+  // BOTH hooks, always. `mock.module` replaces the module for the whole test
+  // PROCESS, and Bun shares one across files — so a mock exporting only what
+  // its own file needs breaks every neighbour that imports the other hook.
+  // The failure surfaces as "Export named 'useRouter' not found", far from the
+  // file that caused it.
+  useRouter: () => ({ refresh, push: mock(), replace: mock() }),
+  usePathname: () => "/admin",
+}));
+
+mock.module("@/services/admin/brand", () => ({
+  saveBrandColor: (...args: unknown[]) => saveBrandColor(...args),
+}));
+
+const { BrandForm } = await import("./brand-form");
+
+beforeEach(() => {
+  refresh.mockReset();
+  saveBrandColor.mockReset().mockResolvedValue({ status: "success" });
+});
+
+afterEach(cleanup);
+
+describe("BrandForm", () => {
+  it("stores a valid colour", async () => {
+    const user = userEvent.setup();
+    render(<BrandForm color={null} />);
+
+    await user.type(screen.getByLabelText(/Primary colour/), "#1E88E5");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(saveBrandColor).toHaveBeenCalledWith("#1E88E5"));
+  });
+
+  /**
+   * Clearing is an OPERATION, not an omission: empty means the design system's
+   * own palette, the same path an unbranded workspace takes. So the form must
+   * submit `null` rather than refuse, and the button has to say what it will do.
+   */
+  it("clears the colour rather than refusing an empty value", async () => {
+    const user = userEvent.setup();
+    render(<BrandForm color="#1E88E5" />);
+
+    await user.clear(screen.getByLabelText(/Primary colour/));
+    const button = screen.getByRole("button", {
+      name: "Use the default palette",
+    });
+    await user.click(button);
+
+    await waitFor(() => expect(saveBrandColor).toHaveBeenCalledWith(null));
+  });
+
+  it("refuses a malformed colour before submitting", async () => {
+    const user = userEvent.setup();
+    render(<BrandForm color={null} />);
+
+    await user.type(screen.getByLabelText(/Primary colour/), "red");
+
+    expect(screen.getByText(/#RRGGBB/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(saveBrandColor).not.toHaveBeenCalled();
+  });
+
+  it("accepts the eight-digit form", async () => {
+    const user = userEvent.setup();
+    render(<BrandForm color={null} />);
+
+    await user.type(screen.getByLabelText(/Primary colour/), "#1E88E5CC");
+
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  /**
+   * The workspace wears the colour from a cookie written at sign-in, so an
+   * admin who saves and sees nothing change would otherwise save again. The
+   * screen names the bound instead of leaving them to discover it.
+   */
+  it("explains that their own workspace updates at next sign-in", async () => {
+    const user = userEvent.setup();
+    render(<BrandForm color={null} />);
+
+    await user.type(screen.getByLabelText(/Primary colour/), "#1E88E5");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(
+      await screen.findByText(/next time you sign in/),
+    ).toBeInTheDocument();
+  });
+
+  it("reports the API's refusal against the field", async () => {
+    const user = userEvent.setup();
+    saveBrandColor.mockResolvedValue({
+      status: "error",
+      fieldErrors: { brandPrimaryColor: "must be #RRGGBB or #RRGGBBAA" },
+    });
+    render(<BrandForm color={null} />);
+
+    await user.type(screen.getByLabelText(/Primary colour/), "#1E88E5");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(
+      await screen.findByText("must be #RRGGBB or #RRGGBBAA"),
+    ).toBeInTheDocument();
+  });
+});

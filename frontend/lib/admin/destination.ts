@@ -11,10 +11,17 @@
  * the login page all apply it, and one definition across the three is the point.
  */
 
-export const ADMIN_LOGIN_PATH = "/admin/login";
+/**
+ * The Super Admin's sign-in screen, and the fallback for a path belonging to no
+ * workspace.
+ *
+ * Each workspace has its own (see `loginPathFor`), because each names the role
+ * it admits. This one is the console's.
+ */
+export const ADMIN_LOGIN_PATH = "/super-admin/login";
 
 /** Where an admin lands after signing in with nowhere particular in mind. */
-export const DEFAULT_ADMIN_DESTINATION = "/admin/events";
+export const DEFAULT_ADMIN_DESTINATION = "/super-admin/events";
 
 /**
  * Only same-origin admin paths are honoured as a post-login destination.
@@ -28,7 +35,7 @@ export const DEFAULT_ADMIN_DESTINATION = "/admin/events";
  * another origin entirely.
  */
 export function safeDestination(next: string | null | undefined): string {
-  if (!next || !next.startsWith("/admin/") || next.startsWith("//")) {
+  if (!next || !next.startsWith("/super-admin/") || next.startsWith("//")) {
     return DEFAULT_ADMIN_DESTINATION;
   }
 

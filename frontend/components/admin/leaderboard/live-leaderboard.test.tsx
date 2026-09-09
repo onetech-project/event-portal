@@ -1,0 +1,152 @@
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+
+import type { Standing } from "@/types/points/admin";
+
+const refresh = mock();
+mock.module("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
+
+class FakeEventSource {
+  static last: FakeEventSource | null = null;
+  onopen: (() => void) | null = null;
+  onmessage: ((event: { data: string }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  constructor() {
+    FakeEventSource.last = this;
+  }
+  close() {}
+}
+// @ts-expect-error — the hook only needs this shape.
+globalThis.EventSource = FakeEventSource;
+
+const { LiveLeaderboard } = await import("./live-leaderboard");
+
+const standing = (handle: string, rank: number, points: string): Standing => ({
+  rank,
+  username: handle,
+  email: `${handle}@example.com`,
+  points,
+  last_at: "2026-09-04T10:00:00Z",
+});
+
+const SERVER = [standing("first", 1, "50"), standing("second", 2, "20")];
+
+/**
+ * Sends the BASELINE frame the server always emits on connect.
+ *
+ * It is not a movement (FR-177): treated as one it would put "the ranking has
+ * moved" on every searched page the instant it opened. Every test that wants a
+ * movement sends this first, exactly as a real connection does — and the test
+ * that is ABOUT the baseline deliberately does not.
+ */
+function connect() {
+  FakeEventSource.last?.onmessage?.({
+    data: JSON.stringify({ podium: SERVER }),
+  });
+}
+
+afterEach(cleanup);
+beforeEach(() => {
+  refresh.mockClear();
+  FakeEventSource.last = null;
+});
+
+describe("LiveLeaderboard", () => {
+  it("renders the SERVER's podium until a frame arrives", () => {
+    // Not an empty podium while waiting: blanking a screen that has just
+    // rendered correctly is worse than being a moment behind.
+    render(<LiveLeaderboard podium={SERVER} live />);
+
+    expect(screen.getByText("first")).toBeInTheDocument();
+    expect(screen.getByText("second")).toBeInTheDocument();
+  });
+
+  it("replaces the podium when the stream pushes a new one", async () => {
+    render(<LiveLeaderboard podium={SERVER} live />);
+
+    connect();
+    FakeEventSource.last?.onmessage?.({
+      data: JSON.stringify({ podium: [standing("climber", 1, "90")] }),
+    });
+
+    expect(await screen.findByText("climber")).toBeInTheDocument();
+    // The old leader is gone, not left behind beside the new one.
+    expect(screen.queryByText("first")).toBeNull();
+  });
+
+  it("shows no cue on a live view — it just refreshes", async () => {
+    // FR-177: an unfiltered first page may re-sort itself, so there is nothing
+    // for the reader to decide.
+    render(<LiveLeaderboard podium={SERVER} live />);
+
+    connect();
+    FakeEventSource.last?.onmessage?.({
+      data: JSON.stringify({ podium: SERVER }),
+    });
+
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("raises a cue instead of re-sorting a searched or deep page", async () => {
+    /*
+      The behaviour FR-177 exists for. Refreshing here would move rows under
+      someone's cursor, and a search result can vanish mid-read because its rank
+      changed — which reads as the search breaking.
+    */
+    render(<LiveLeaderboard podium={SERVER} live={false} />);
+
+    connect();
+    FakeEventSource.last?.onmessage?.({
+      data: JSON.stringify({ podium: SERVER }),
+    });
+
+    const cue = await screen.findByRole("status");
+    expect(cue).toHaveTextContent(/has moved/i);
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("updates the PODIUM even on a view whose table is frozen", async () => {
+    // The podium is live everywhere. Freezing it along with the table would
+    // leave the top of the screen wrong while the cue said only the table was.
+    render(<LiveLeaderboard podium={SERVER} live={false} />);
+
+    connect();
+    FakeEventSource.last?.onmessage?.({
+      data: JSON.stringify({ podium: [standing("climber", 1, "90")] }),
+    });
+
+    expect(await screen.findByText("climber")).toBeInTheDocument();
+  });
+
+  it("catches up when the reader asks", async () => {
+    render(<LiveLeaderboard podium={SERVER} live={false} />);
+    connect();
+    FakeEventSource.last?.onmessage?.({
+      data: JSON.stringify({ podium: SERVER }),
+    });
+    await screen.findByRole("status");
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /show the latest/i }),
+    );
+
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+    // And the cue goes, so it does not sit there implying it is still behind.
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+  });
+
+  it("raises NO cue on the first frame", async () => {
+    // Opening a searched page must not immediately claim the ranking moved.
+    // The server sends a baseline frame on connect; it is not a movement.
+    render(<LiveLeaderboard podium={SERVER} live={false} />);
+
+    FakeEventSource.last?.onmessage?.({
+      data: JSON.stringify({ podium: SERVER }),
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+});

@@ -27,14 +27,8 @@ mock.module("./logger", () => ({
   logApiCall: (...args: unknown[]) => logApiCall(...args),
 }));
 
-const {
-  API_CODES,
-  ApiError,
-  apiFetch,
-  apiRequest,
-  adminFetch,
-  adminFetchBlob,
-} = await import("./api");
+const { API_CODES, ApiError, apiFetch, apiRequest, adminFetch } =
+  await import("./api");
 
 const fetchMock = mock();
 
@@ -81,13 +75,17 @@ describe("the envelope", () => {
   it("survives a 204 with no body", async () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
 
-    await expect(apiFetch("/admin/events/evt-1")).resolves.toBeUndefined();
+    await expect(
+      apiFetch("/super-admin/events/evt-1"),
+    ).resolves.toBeUndefined();
   });
 
   it("survives a 200 whose body is empty", async () => {
     fetchMock.mockResolvedValue(new Response("", { status: 200 }));
 
-    await expect(apiFetch("/admin/events/evt-1")).resolves.toBeUndefined();
+    await expect(
+      apiFetch("/super-admin/events/evt-1"),
+    ).resolves.toBeUndefined();
   });
 
   /**
@@ -119,7 +117,7 @@ describe("error mapping", () => {
       }),
     );
 
-    await expect(apiFetch("/admin/events")).rejects.toMatchObject({
+    await expect(apiFetch("/super-admin/events")).rejects.toMatchObject({
       status: 400,
       code: API_CODES.validation,
       message: "Validation failed.",
@@ -196,7 +194,7 @@ describe("error mapping", () => {
 
 describe("the admin credential", () => {
   it("attaches the session token to an admin call", async () => {
-    await adminFetch("/admin/events");
+    await adminFetch("/super-admin/events");
 
     expect(sentHeaders().Authorization).toBe("Bearer jwt-abc");
   });
@@ -219,101 +217,13 @@ describe("the admin credential", () => {
   it("refuses an admin call with no session, without calling the API", async () => {
     readSessionToken.mockResolvedValue(undefined);
 
-    const error = await adminFetch("/admin/events").catch((e: unknown) => e);
+    const error = await adminFetch("/super-admin/events").catch(
+      (e: unknown) => e,
+    );
 
     expect(error).toBeInstanceOf(ApiError);
     expect((error as ApiErrorShape).code).toBe(API_CODES.unauthorized);
     expect((error as ApiErrorShape).message).toContain("sign in again");
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-});
-
-/**
- * The admin document downloads (spec 026) answer with bytes, not an envelope.
- *
- * They are fetched on this side because the credential is: the cookie is
- * `HttpOnly`, so the browser cannot attach it and cannot reach the API at all
- * (FR-006). That also keeps the token out of the URL, where it would be written
- * into API logs, proxy logs and browser history.
- */
-describe("adminFetchBlob", () => {
-  function pdf(status = 200, disposition?: string) {
-    const headers: Record<string, string> = {
-      "Content-Type": "application/pdf",
-    };
-    if (disposition !== undefined) {
-      headers["Content-Disposition"] = disposition;
-    }
-    return new Response(
-      new Blob(["%PDF-1.4 fake"], { type: "application/pdf" }),
-      {
-        status,
-        headers,
-      },
-    );
-  }
-
-  it("attaches the session credential in the header, never in the URL", async () => {
-    fetchMock.mockResolvedValue(pdf());
-
-    await adminFetchBlob("/admin/orders/abc/tickets");
-
-    expect(sentHeaders().Authorization).toBe("Bearer jwt-abc");
-    expect(String(fetchMock.mock.calls[0][0])).not.toContain("jwt-abc");
-  });
-
-  it("returns the bytes on success", async () => {
-    fetchMock.mockResolvedValue(pdf());
-
-    const file = await adminFetchBlob("/admin/orders/abc/tickets");
-
-    expect(await file.blob.text()).toContain("%PDF");
-  });
-
-  it("reads the filename the server assigned", async () => {
-    fetchMock.mockResolvedValue(
-      pdf(200, 'attachment; filename="tickets-ORD-1.pdf"'),
-    );
-
-    const file = await adminFetchBlob("/admin/orders/abc/tickets");
-
-    expect(file.filename).toBe("tickets-ORD-1.pdf");
-  });
-
-  // A proxy that strips the header must not produce a wrong name; the caller
-  // supplies one built from the order number instead.
-  it("reports no filename when the header is absent", async () => {
-    fetchMock.mockResolvedValue(pdf(200));
-
-    const file = await adminFetchBlob("/admin/orders/abc/tickets");
-
-    expect(file.filename).toBe("");
-  });
-
-  it("parses the error envelope on a refusal", async () => {
-    fetchMock.mockResolvedValue(
-      failure(400, {
-        code: 400007,
-        message: "A registration has no receipt.",
-        data: null,
-      }),
-    );
-
-    await expect(
-      adminFetchBlob("/admin/orders/abc/receipt"),
-    ).rejects.toMatchObject({
-      status: 400,
-      code: 400007,
-      message: "A registration has no receipt.",
-    });
-  });
-
-  it("refuses without a session rather than sending an anonymous request", async () => {
-    readSessionToken.mockResolvedValue(undefined);
-
-    await expect(
-      adminFetchBlob("/admin/orders/abc/tickets"),
-    ).rejects.toMatchObject({ code: API_CODES.unauthorized });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
@@ -460,7 +370,7 @@ describe("apiRequest, the raw entry point", () => {
   });
 
   it("carries the credential when asked to", async () => {
-    await apiRequest("/admin/orders/ord-1/qris", { auth: true });
+    await apiRequest("/super-admin/orders/ord-1/qris", { auth: true });
 
     expect(sentHeaders().Authorization).toBe("Bearer jwt-abc");
   });

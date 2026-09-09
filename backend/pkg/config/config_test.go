@@ -113,9 +113,13 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "8080", cfg.AppPort)
 	assert.Equal(t, 12*time.Hour, cfg.JWTTTL)
-	// spec FR-020: the public ticket lookup is rate limited per client IP.
-	assert.Positive(t, cfg.Throttle.TicketLookup.Rate)
-	assert.GreaterOrEqual(t, float64(cfg.Throttle.TicketLookup.Burst), cfg.Throttle.TicketLookup.Rate)
+	// A throttled public surface has a usable default: a positive rate and a
+	// burst at least as large, so one press is never refused.
+	//
+	// This used to assert on TicketLookup, which was removed with the public
+	// ticket route (FR-140). Availability is the same shape and still exists.
+	assert.Positive(t, cfg.Throttle.Availability.Rate)
+	assert.GreaterOrEqual(t, float64(cfg.Throttle.Availability.Burst), cfg.Throttle.Availability.Rate)
 	assert.Equal(t, 30*time.Second, cfg.PaymentSweepInterval)
 	assert.Equal(t, time.Hour, cfg.BookingHold)
 	// No longer the deadline — the fallback basis and the expectation (FR-009b/d).
@@ -177,8 +181,8 @@ func TestLoadOverridesDefaultsFromEnv(t *testing.T) {
 	setRequired(t)
 	t.Setenv("APP_PORT", "9090")
 	t.Setenv("JWT_TTL", "30m")
-	t.Setenv("TICKET_LOOKUP_RATE_LIMIT", "2")
-	t.Setenv("TICKET_LOOKUP_BURST", "7")
+	t.Setenv("RATE_LIMIT_AVAILABILITY_RATE", "2")
+	t.Setenv("RATE_LIMIT_AVAILABILITY_BURST", "7")
 	t.Setenv("SMTP_PORT", "2525")
 	t.Setenv("PAYMENT_SWEEP_INTERVAL", "10s")
 	t.Setenv("PG_SERVER_KEY", "server-key")
@@ -189,10 +193,8 @@ func TestLoadOverridesDefaultsFromEnv(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "9090", cfg.AppPort)
 	assert.Equal(t, 30*time.Minute, cfg.JWTTTL)
-	// Set here under the LEGACY names, so this also pins that a deployment
-	// already using them keeps working (spec 018 FR-006a).
-	assert.InDelta(t, 2.0, cfg.Throttle.TicketLookup.Rate, 0.001)
-	assert.Equal(t, 7, cfg.Throttle.TicketLookup.Burst)
+	assert.InDelta(t, 2.0, cfg.Throttle.Availability.Rate, 0.001)
+	assert.Equal(t, 7, cfg.Throttle.Availability.Burst)
 	assert.Equal(t, 2525, cfg.SMTPPort)
 	assert.Equal(t, 10*time.Second, cfg.PaymentSweepInterval)
 	assert.Equal(t, "server-key", cfg.PGServerKey)
@@ -207,6 +209,50 @@ func TestLoadRejectsNonPositiveSweepInterval(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "PAYMENT_SWEEP_INTERVAL")
+}
+
+func TestUploadSweepDefaults(t *testing.T) {
+	setRequired(t)
+
+	cfg, err := config.Load()
+
+	require.NoError(t, err)
+	assert.Equal(t, 15*time.Minute, cfg.UploadSweepInterval)
+	assert.Equal(t, 24*time.Hour, cfg.UploadOrphanAge)
+	assert.Equal(t, time.Hour, cfg.SessionSweepInterval)
+}
+
+func TestLoadRejectsAnOrphanAgeShorterThanTheUploadCredential(t *testing.T) {
+	// The dangerous setting is a positive-but-tiny one, not an absent one: it
+	// passes a `> 0` check and then deletes upload rows whose objects are still
+	// being uploaded, or whose form is still open.
+	setRequired(t)
+	t.Setenv("UPLOAD_ORPHAN_AGE", "5m")
+
+	_, err := config.Load()
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "UPLOAD_ORPHAN_AGE")
+}
+
+func TestLoadRejectsNonPositiveUploadSweepInterval(t *testing.T) {
+	setRequired(t)
+	t.Setenv("UPLOAD_SWEEP_INTERVAL", "0s")
+
+	_, err := config.Load()
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "UPLOAD_SWEEP_INTERVAL")
+}
+
+func TestLoadRejectsNonPositiveSessionSweepInterval(t *testing.T) {
+	setRequired(t)
+	t.Setenv("SESSION_SWEEP_INTERVAL", "0s")
+
+	_, err := config.Load()
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "SESSION_SWEEP_INTERVAL")
 }
 
 func TestObservabilityDefaults(t *testing.T) {
@@ -298,4 +344,53 @@ func TestLoadOverridesBrandingFromEnvironment(t *testing.T) {
 	assert.Equal(t, "/srv/assets/logo.png", cfg.BrandLogoPath)
 	// Untouched keys keep their defaults rather than collapsing to empty.
 	assert.Equal(t, "Powered By Manjo", cfg.BrandAttribution)
+}
+
+/*
+The leaderboard's Redis is a SEPARATE database (spec 027).
+
+The two stores have opposite disposability, and one operation proves it: every
+entry in the read cache can be recomputed from Postgres on the next request, so
+flushing db0 costs latency and nothing else. The ranking's sorted sets are
+materialised once per window and then moved incrementally by each award, so
+flushing them drops every increment since — the totals come back WRONG rather
+than slow, and nothing reports it.
+
+Sharing one database would therefore make the operational move that is safe for
+the cache silently corrupt the leaderboard.
+*/
+func TestTheRankingDefaultsToItsOwnDatabase(t *testing.T) {
+	setRequired(t)
+
+	cfg, err := config.Load()
+
+	require.NoError(t, err)
+	assert.Equal(t, "redis://localhost:6379/0", cfg.RedisURL)
+	assert.Equal(t, "redis://localhost:6379/1", cfg.RedisRankingURL)
+	assert.NotEqual(t, cfg.RedisURL, cfg.RedisRankingURL)
+}
+
+// Refused, not warned about. A shared database is the exact failure this split
+// exists to prevent, and it is the one nobody would attribute to a config typo.
+func TestLoadRefusesToPutTheRankingInTheCacheDatabase(t *testing.T) {
+	setRequired(t)
+	t.Setenv("REDIS_URL", "redis://localhost:6379/0")
+	t.Setenv("REDIS_RANKING_URL", "redis://localhost:6379/0")
+
+	_, err := config.Load()
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "REDIS_RANKING_URL must not equal REDIS_URL")
+}
+
+// A different host is separation too — the guard is about them being the SAME
+// store, not about the database number.
+func TestTheRankingMayLiveOnAnotherServerEntirely(t *testing.T) {
+	setRequired(t)
+	t.Setenv("REDIS_RANKING_URL", "redis://ranking.internal:6379/0")
+
+	cfg, err := config.Load()
+
+	require.NoError(t, err)
+	assert.Equal(t, "redis://ranking.internal:6379/0", cfg.RedisRankingURL)
 }

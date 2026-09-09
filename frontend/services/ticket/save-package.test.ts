@@ -58,10 +58,10 @@ describe("savePackage", () => {
       ],
     });
     expect(adminFetch).toHaveBeenCalledWith(
-      "/admin/packages",
+      "/super-admin/packages",
       expect.objectContaining({ method: "POST" }),
     );
-    expect(revalidatePath).toHaveBeenCalledWith("/admin/events/evt-1");
+    expect(revalidatePath).toHaveBeenCalledWith("/super-admin/events/evt-1");
   });
 
   /**
@@ -151,7 +151,7 @@ describe("deletePackage", () => {
         queryKeys.adminEvent("evt-1"),
       ],
     });
-    expect(adminFetch).toHaveBeenCalledWith("/admin/packages/pkg-1", {
+    expect(adminFetch).toHaveBeenCalledWith("/super-admin/packages/pkg-1", {
       method: "DELETE",
     });
   });

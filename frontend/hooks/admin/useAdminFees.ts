@@ -17,7 +17,7 @@ export function useAdminFees(query: string) {
     queryKey: queryKeys.adminFees(query),
     queryFn: () =>
       apiFetch<Page<FeeAdminView>>(
-        `/api/admin/fees${query === "" ? "" : `?${query}`}`,
+        `/api/super-admin/fees${query === "" ? "" : `?${query}`}`,
       ),
     staleTime: STALE_LIVE,
   });

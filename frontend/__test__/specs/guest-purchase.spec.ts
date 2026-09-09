@@ -318,31 +318,23 @@ test.describe("Guest purchase, end to end", () => {
     expect(await orderStatusOf(orderNumber)).toBe("PENDING");
   });
 
-  test("a guest can look up an issued ticket by its code", async ({ page }) => {
-    const { event, ticketType } = await createSellableEvent(token, {
-      slug: "uat-lookup",
-      quota: 5,
-    });
-
-    const guest = new GuestJourney(page);
-    await guest.openTicketSelection(event.slug);
-    await guest.selectQuantity(ticketType.name, 1);
-    const orderNumber = await guest.agreeToTermsAndBook();
-
-    await guest.fillHolder(0, defaultHolder);
-    await guest.payWithQris();
-
-    await settleOrder(orderNumber);
-
-    const [code] = await waitFor(
-      () => ticketCodesFor(orderNumber),
-      (c) => c.length === 1,
-      { what: "the ticket to be issued" },
-    );
-
-    await page.goto(`/tickets/${encodeURIComponent(code)}`);
-    await expect(page.getByText(code)).toBeVisible();
-  });
+  /*
+   * "a guest can look up an issued ticket by its code" was HERE, and was
+   * deleted by spec 027 FR-140 rather than rewritten: a visitor may no longer
+   * validate their own ticket, and the page and API it drove are both gone.
+   *
+   * This is the ONLY scenario removed from this file. Everything else in it is
+   * untouched, and that is deliberate — the whole point of running this file
+   * against a feature that replaced the identity system is that its passing is
+   * evidence the guest journey did not change (FR-103, SC-017). A diff here
+   * touching anything else would mean the journey regressed and the test was
+   * edited to hide it.
+   *
+   * The issuance it proved is still covered: `settleOrder` → `ticketCodesFor`
+   * appears in the scenarios above and below, so "a paid order issues a ticket
+   * with a code" is not what was lost. What was lost is only the guest-facing
+   * way to read that code back, which no longer exists.
+   */
 
   test("an expired payment returns the seats to the pool", async ({ page }) => {
     const { event, ticketType } = await createSellableEvent(token, {
