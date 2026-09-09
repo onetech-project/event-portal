@@ -642,20 +642,73 @@ check.
 
 *The tree states ownership.* Components are filed by audience and then by domain, and the
 domain names are the **same closed set the Go backend uses** — `admin`, `event`, `order`,
-`payment`, `ticket`, `notification` — so one vocabulary describes both halves and a
-contributor moving between them learns no second set.
+`payment`, `ticket`, `notification`, `auth`, `points` — so one vocabulary describes both
+halves and a contributor moving between them learns no second set. `auth` and `points`
+joined the set in Constitution v6.8.0 (`auth` was named `identity` until v6.11.0 renamed it):
+`auth` owns authentication, sessions, users, roles, permissions and role assignments, and stays
+ONE domain because the per-request resolve query touches all of them; `points` owns visitor balances, the append-only ledger of
+Principle XI, and any ranking derived from it. The set remains closed — a further domain
+needs a further amendment.
+
+**Where the transaction amount lives (Constitution v8.0.0).** `tenant_transactions.amount`
+holds the figure a visitor spent, and nothing else does. It is not copied to the ledger, which
+is a points record; and it may not reach a log, a metric or a trace. Those two prohibitions are
+absolute.
+
+**Exactly one read path returns it** *(v8.0.0)*: an event Admin's view of one tenant's own
+sales, one row per sale, so an amount can be checked against the receipt attached to it. What
+keeps merchant revenue invisible is now only the SHAPE of that response — per-sale rows, never
+a sum. No aggregate over amounts is returned anywhere: no revenue figure, no total, no average,
+no roll-up, on that surface or any other; no other tenant's amounts; and nothing to an actor who
+is not an Admin of that event.
+
+**The guarantee has been weakened twice and the trend matters.** Until v7.0.0 there was no
+column at all, and that absence was structural — an organiser could not see revenue even with
+database access. v7.0.0 moved the protection to "no DTO carries the field". v8.0.0 moves it
+again, to "the one DTO that carries it never aggregates". Widening a transaction or ledger
+response, or adding a total to that endpoint, is now enough to undo it.
+`backend/internal/points/no_amount_test.go` is what holds the line: it marshals every response
+shape and fails if the figure appears, and it sweeps the domain's source for a log call naming
+an amount. **It MUST be narrowed rather than deleted** — the one permitted response is excluded
+by name, every other shape stays asserted, and the log sweep is untouched.
 
 ```text
-components/admin/<domain>/     components/public/<domain>/
-components/{ui,icons,layout}/  cross-cutting; belong to no domain
-hooks/<domain>/                one file per hook
-lib/server/                    server-only, unreachable from a client component
-lib/client/                    browser-side, never addresses the API
-lib/<domain>/ + lib/*.ts       domain helpers; the root is for what owns no domain
+components/<audience>/<domain>/ one directory per AUDIENCE, then per domain
+components/shared/              used by MORE THAN ONE audience
+components/{ui,icons,layout}/   cross-cutting; belong to no domain
+                                ui/ = shadcn ONLY, added with
+                                `bunx --bun shadcn@latest add <component>`
+hooks/<domain>/                 one file per hook
+lib/server/                     server-only, unreachable from a client component
+lib/client/                     browser-side, never addresses the API
+lib/<domain>/ + lib/*.ts        domain helpers; the root is for what owns no domain
 schema/<domain>/  types/<domain>/  services/<operation>/
-store/                         empty — a placement rule, not a container
-proxy.ts                       the route gatekeeper, ENTRY POINT ONLY
+store/                          empty — a placement rule, not a container
+proxy.ts                        the route gatekeeper, ENTRY POINT ONLY
 ```
+
+**The audience set is five roles plus the guest, not `{admin, public}`** (spec 027). It was
+two — `components/admin/` and `components/public/` — when there was one staff account and one
+visitor. RBAC replaced that with five roles whose workspaces are separate route groups, and
+the component tree follows them:
+
+```text
+components/super-admin/   the relocated console: events, orders, fees, validation
+components/admin/         one event: its organisations, staff, rules and brand
+components/tenant/        the merchant till
+components/game-master/   the booth award panel
+components/gate-keeper/   the admission scanner
+components/visitor/       the guest journey — what `public/` was
+components/auth/          sign-in, shared by every staff workspace
+components/shared/        used by more than one audience, and ONLY then
+```
+
+`shared/` is the rule that keeps this honest. The tenant, booth and gate workspaces all scan a
+ticket, and three near-copies of a camera-permission flow is precisely how three of them end up
+behaving differently under a denied permission. One `TicketScanner` lives in `shared/`, and a
+second scanner anywhere else is the defect that directory exists to prevent. A component used
+by exactly one audience does NOT belong there: `shared/` earns its name by being shared, and a
+staging ground for "might be reused" would grow into a second `ui/` with none of its rules.
 
 Six rules enforce it at commit time; three needed custom ESLint rules because no installed
 rule expresses them. The one worth knowing here: `lib/server/**` is unreachable from any

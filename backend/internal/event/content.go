@@ -463,23 +463,23 @@ func (s *Service) UpsertTerms(ctx context.Context, eventID uuid.UUID, req TermsU
 // RegisterAdminContentRoutes mounts the CMS content surface under the same
 // JWT-protected group as the other admin routes.
 func (h *Handler) RegisterAdminContentRoutes(g *echo.Group) {
-	g.GET("/admin/events/:id/terms", h.adminGetTerms)
-	g.PUT("/admin/events/:id/terms", h.adminPutTerms)
+	g.GET("/events/:id/terms", h.adminGetTerms)
+	g.PUT("/events/:id/terms", h.adminPutTerms)
 
-	g.GET("/admin/events/:id/activities", h.adminListActivities)
-	g.POST("/admin/events/:id/activities", h.adminCreateActivity)
-	g.PUT("/admin/events/:id/activities/:blockId", h.adminUpdateActivity)
-	g.DELETE("/admin/events/:id/activities/:blockId", h.adminDeleteActivity)
+	g.GET("/events/:id/activities", h.adminListActivities)
+	g.POST("/events/:id/activities", h.adminCreateActivity)
+	g.PUT("/events/:id/activities/:blockId", h.adminUpdateActivity)
+	g.DELETE("/events/:id/activities/:blockId", h.adminDeleteActivity)
 
-	g.GET("/admin/events/:id/guest-stars", h.adminListGuestStars)
-	g.POST("/admin/events/:id/guest-stars", h.adminCreateGuestStar)
-	g.PUT("/admin/events/:id/guest-stars/:blockId", h.adminUpdateGuestStar)
-	g.DELETE("/admin/events/:id/guest-stars/:blockId", h.adminDeleteGuestStar)
+	g.GET("/events/:id/guest-stars", h.adminListGuestStars)
+	g.POST("/events/:id/guest-stars", h.adminCreateGuestStar)
+	g.PUT("/events/:id/guest-stars/:blockId", h.adminUpdateGuestStar)
+	g.DELETE("/events/:id/guest-stars/:blockId", h.adminDeleteGuestStar)
 
-	g.GET("/admin/events/:id/guidelines", h.adminListGuidelines)
-	g.POST("/admin/events/:id/guidelines", h.adminCreateGuideline)
-	g.PUT("/admin/events/:id/guidelines/:blockId", h.adminUpdateGuideline)
-	g.DELETE("/admin/events/:id/guidelines/:blockId", h.adminDeleteGuideline)
+	g.GET("/events/:id/guidelines", h.adminListGuidelines)
+	g.POST("/events/:id/guidelines", h.adminCreateGuideline)
+	g.PUT("/events/:id/guidelines/:blockId", h.adminUpdateGuideline)
+	g.DELETE("/events/:id/guidelines/:blockId", h.adminDeleteGuideline)
 }
 
 // contentIDs pulls the (event, block) pair every nested route carries.

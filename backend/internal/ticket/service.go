@@ -267,24 +267,180 @@ func (s *Service) MarkUsed(ctx context.Context, rawCode string) (MarkUsedRespons
 		fmt.Sprintf("This ticket cannot be admitted: its status is %s.", status))
 }
 
-// LookupPublic serves the unauthenticated ticket lookup, returning only the fields
-// spec FR-016 allows: no attendee email, no buyer data, no order number, no
-// pricing, and no QR image.
-func (s *Service) LookupPublic(ctx context.Context, rawCode string) (PublicTicket, error) {
+// Holder returns who a scanned ticket belongs to.
+//
+// It normalizes the code exactly as Validate does, so a scanner presenting the
+// same string reaches the same row through either path — the alternative is a
+// ticket that validates at the gate and is unrecognised at a booth.
+func (s *Service) Holder(ctx context.Context, rawCode string) (Holder, error) {
+	return s.repo.GetHolderByCode(ctx, NormalizeCode(rawCode))
+}
+
+// HolderByID is the same answer for a ticket already identified by id, which is
+// how the booth award addresses the ticket its scan just returned.
+func (s *Service) HolderByID(ctx context.Context, id uuid.UUID) (Holder, error) {
+	return s.repo.GetHolderByID(ctx, id)
+}
+
+// EmailHoldsTicketAt reports whether an address attended an event.
+func (s *Service) EmailHoldsTicketAt(ctx context.Context, eventID uuid.UUID, email string) (bool, error) {
+	return s.repo.EmailHoldsTicketAtEvent(ctx, eventID, email)
+}
+
+// MarkUsedAtGate admits a ticket on behalf of a gate keeper, for THEIR event
+// only (spec 027 FR-141 to FR-143).
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// WHY THIS IS SEPARATE FROM MarkUsed RATHER THAN A PARAMETER ON IT.
+//
+// MarkUsed is the Super Admin's cross-event path and must stay that way: FR-142
+// keeps the existing console working unchanged. Adding an optional event to it
+// would make the unscoped behaviour the DEFAULT and the scoped one opt-in, so a
+// future caller forgetting the argument gets cross-event admission silently.
+// Two functions, each unable to do the other's job, is the shape that cannot be
+// got wrong by omission.
+//
+// A ticket from another event is refused as NOT FOUND, never as forbidden. A
+// 403 would confirm the code exists somewhere, which is precisely what a gate
+// keeper holding someone else's ticket must not learn.
+// ─────────────────────────────────────────────────────────────────────────────
+func (s *Service) MarkUsedAtGate(ctx context.Context, rawCode string, eventID uuid.UUID) (MarkUsedResponse, error) {
 	code := NormalizeCode(rawCode)
 
 	detail, err := s.repo.GetDetailByCode(ctx, code)
-	if errors.Is(err, ErrNotFound) {
-		return PublicTicket{}, apperr.NotFound(apperr.CodeTicketNotFound, notFoundMessage)
-	}
-	if err != nil {
-		return PublicTicket{}, err
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return MarkUsedResponse{}, apperr.NotFound(apperr.CodeTicketNotFound, notFoundMessage)
+	case err != nil:
+		return MarkUsedResponse{}, err
 	}
 
-	return PublicTicket{
+	// Same event, or it does not exist as far as this gate is concerned.
+	if detail.EventID != eventID {
+		return MarkUsedResponse{}, apperr.NotFound(apperr.CodeTicketNotFound, notFoundMessage)
+	}
+
+	// FR-143: an already-used ticket is refused, and the refusal says WHEN.
+	// Checked here rather than left to the guarded UPDATE's row count, because
+	// only this path has the detail row that carries the time.
+	if detail.Status == StatusUsed {
+		return MarkUsedResponse{}, apperr.Conflict(apperr.CodeAlreadyUsed, alreadyUsedMessage(detail.UsedAt))
+	}
+	if detail.Status == StatusRevoked {
+		return MarkUsedResponse{}, apperr.Conflict(apperr.CodeAlreadyUsed,
+			"This ticket is not valid: it has been revoked.")
+	}
+
+	if outcome := windowResult(detail, s.now()); outcome != ResultValid {
+		return MarkUsedResponse{}, apperr.Conflict(apperr.CodeInvalidDateRange,
+			fmt.Sprintf("This ticket admits between %s and %s; it cannot be admitted now.",
+				detail.EventStart.Format(time.RFC3339), detail.EventEnd.Format(time.RFC3339)))
+	}
+
+	applied, err := s.repo.MarkUsed(ctx, code)
+	if err != nil {
+		return MarkUsedResponse{}, err
+	}
+	if applied {
+		s.log.InfoContext(ctx, "ticket admitted at the gate",
+			"ticket_code", code, "event_id", eventID.String())
+		return MarkUsedResponse{TicketCode: code, Status: StatusUsed}, nil
+	}
+
+	// The check above passed and the UPDATE still matched nothing, so a second
+	// scanner admitted this ticket in between. That race is the whole reason
+	// MarkTicketUsed is a single guarded statement, and the loser must be told
+	// the same thing as anyone arriving late — not a generic failure.
+	//
+	// Re-read for the time rather than reusing the stale detail, whose UsedAt
+	// was NULL-or-old when this call began.
+	fresh, err := s.repo.GetDetailByCode(ctx, code)
+	if err != nil {
+		return MarkUsedResponse{}, apperr.Conflict(apperr.CodeAlreadyUsed, alreadyUsedMessage(nil))
+	}
+	return MarkUsedResponse{}, apperr.Conflict(apperr.CodeAlreadyUsed, alreadyUsedMessage(fresh.UsedAt))
+}
+
+// alreadyUsedMessage names the moment of admission when it is known.
+//
+// A ticket passed back over a fence is what this exists to catch, so the person
+// on the gate needs something to act on — "two minutes ago" and "yesterday" call
+// for different responses. The time is formatted in the event's own terms by the
+// caller's locale, so this hands back RFC3339 and lets the surface render it.
+func alreadyUsedMessage(at *time.Time) string {
+	if at == nil {
+		return "This ticket has already been used."
+	}
+	return fmt.Sprintf("This ticket has already been used, at %s.", at.Format(time.RFC3339))
+}
+
+// GateTicket is what a gate keeper sees before deciding to admit.
+//
+// It carries the status and, when that status is USED, the moment of
+// admission — the two facts a person on the door acts on. It deliberately
+// carries no order, no buyer and no pricing: a gate is a crowded place and a
+// screen held up in one should not show a stranger's purchase.
+type GateTicket struct {
+	TicketCode   string     `json:"ticket_code"`
+	Status       string     `json:"status"`
+	AttendeeName string     `json:"attendee_name"`
+	EventName    string     `json:"event_name"`
+	TicketType   string     `json:"ticket_type_name"`
+	UsedAt       *time.Time `json:"used_at"`
+	// Admissible reports whether pressing admit would succeed right now. The
+	// SERVER decides it, so the screen never has to reimplement the rule and
+	// then disagree with the refusal it gets back.
+	Admissible bool `json:"admissible"`
+}
+
+// LookupAtGate resolves a ticket for a gate keeper's status screen (FR-151).
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// A READ. IT ADMITS NOBODY.
+//
+// The gate keeper's flow is scan → see the status → press to admit, and the
+// split is what makes the route safe: a refresh, a prefetch or a restored tab
+// re-runs this and changes nothing. Folding the admission into the page load —
+// which is what a scanner navigating straight to a write would amount to —
+// would admit a holder nobody scanned.
+//
+// Scoped to the actor's event and refused as NOT FOUND otherwise, exactly as
+// MarkUsedAtGate is: a stranger's ticket must not be confirmed to exist
+// elsewhere, and the read must not be a way around the write's own scoping.
+// ─────────────────────────────────────────────────────────────────────────────
+func (s *Service) LookupAtGate(ctx context.Context, rawCode string, eventID uuid.UUID) (GateTicket, error) {
+	detail, err := s.repo.GetDetailByCode(ctx, NormalizeCode(rawCode))
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return GateTicket{}, apperr.NotFound(apperr.CodeTicketNotFound, notFoundMessage)
+	case err != nil:
+		return GateTicket{}, err
+	}
+	if detail.EventID != eventID {
+		return GateTicket{}, apperr.NotFound(apperr.CodeTicketNotFound, notFoundMessage)
+	}
+
+	used := detail.Status == StatusUsed
+	return GateTicket{
 		TicketCode:   detail.TicketCode,
 		Status:       detail.Status,
-		EventName:    detail.EventName,
 		AttendeeName: detail.AttendeeName,
+		EventName:    detail.EventName,
+		TicketType:   detail.TicketTypeName,
+		// Only meaningful for a USED ticket; nil otherwise, so a screen cannot
+		// print an admission time for someone who has not been admitted.
+		UsedAt: usedAt(used, detail.UsedAt),
+		// The window is part of the answer: a ticket for tomorrow is ACTIVE and
+		// still not admissible today, and a screen that offered the button
+		// would be promising something the API refuses.
+		Admissible: detail.Status == StatusActive &&
+			windowResult(detail, s.now()) == ResultValid,
 	}, nil
+}
+
+func usedAt(used bool, at *time.Time) *time.Time {
+	if !used {
+		return nil
+	}
+	return at
 }

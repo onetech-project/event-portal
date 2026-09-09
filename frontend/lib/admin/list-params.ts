@@ -28,7 +28,7 @@ export type ListState = {
 
 /** Query keys that are paging, not filters. */
 const PAGE_KEY = "page";
-const SIZE_KEY = "page_size";
+const SIZE_KEY = "limit";
 
 const MAX_PAGE_SIZE = PAGE_SIZES[PAGE_SIZES.length - 1];
 
@@ -80,7 +80,7 @@ export function readListParams(search: URLSearchParams): ListState {
  * The same, for a server component's `searchParams` prop.
  *
  * Next hands that prop as a plain object whose values may repeat, and a repeated
- * `?page=2&page_size=50&page=9` has to reach `readListParams` as the same
+ * `?page=2&limit=50&page=9` has to reach `readListParams` as the same
  * `URLSearchParams` a browser would have produced — otherwise the server and the
  * client disagree about which page the address names.
  */

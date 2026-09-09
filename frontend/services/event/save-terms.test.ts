@@ -41,11 +41,11 @@ describe("saveEventTerms", () => {
       status: "success",
       invalidates: [queryKeys.adminEventTerms("evt-1")],
     });
-    expect(adminFetch).toHaveBeenCalledWith("/admin/events/evt-1/terms", {
+    expect(adminFetch).toHaveBeenCalledWith("/super-admin/events/evt-1/terms", {
       method: "PUT",
       body: { content: "<p>Terms</p>" },
     });
-    expect(revalidatePath).toHaveBeenCalledWith("/admin/events/evt-1");
+    expect(revalidatePath).toHaveBeenCalledWith("/super-admin/events/evt-1");
   });
 
   // Empty is a legitimate value here — it is how an admin retracts a document
@@ -55,7 +55,7 @@ describe("saveEventTerms", () => {
     await saveEventTerms("evt-1", "");
 
     expect(adminFetch).toHaveBeenCalledWith(
-      "/admin/events/evt-1/terms",
+      "/super-admin/events/evt-1/terms",
       expect.objectContaining({ body: { content: "" } }),
     );
   });

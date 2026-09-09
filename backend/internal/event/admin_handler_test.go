@@ -31,7 +31,7 @@ func newAdminAPI(t *testing.T) (*echo.Echo, *testsupport.Pool) {
 	e.HTTPErrorHandler = httpx.ErrorHandler(testsupport.DiscardLogger())
 	// Registered without the JWT middleware here: authentication is covered by the
 	// admin package's own tests, and mounting it would only add noise.
-	event.NewHandler(svc).RegisterAdminRoutes(e.Group("/api/v1"))
+	event.NewHandler(svc).RegisterAdminRoutes(e.Group("/api/v1/super-admin"))
 	return e, pool
 }
 
@@ -98,7 +98,7 @@ func TestAdminTicketTypeRoundTripsItsDescription(t *testing.T) {
 	e, pool := newAdminAPI(t)
 	ev := testsupport.SeedEvent(t, pool, "jazz-night", "DRAFT")
 
-	rec := do(t, e, http.MethodPost, "/api/v1/admin/ticket-types",
+	rec := do(t, e, http.MethodPost, "/api/v1/super-admin/ticket-types",
 		ticketTypeBodyWithDescription(ev.ID, 42, "Includes entry 10:00-22:00. No re-entry."))
 
 	require.Equal(t, http.StatusCreated, rec.Code)
@@ -112,7 +112,7 @@ func TestAdminTicketTypeStoresABlankDescriptionAsNull(t *testing.T) {
 
 	// A submitted-but-empty textarea must not become "", or the booking card
 	// would render a blank notice instead of the standard wording (FR-042).
-	rec := do(t, e, http.MethodPost, "/api/v1/admin/ticket-types",
+	rec := do(t, e, http.MethodPost, "/api/v1/super-admin/ticket-types",
 		ticketTypeBodyWithDescription(ev.ID, 42, "   "))
 
 	require.Equal(t, http.StatusCreated, rec.Code)
@@ -138,7 +138,7 @@ func codeFromBody(t *testing.T, rec *httptest.ResponseRecorder) int {
 func TestAdminCreateEventReturns201(t *testing.T) {
 	e, _ := newAdminAPI(t)
 
-	rec := do(t, e, http.MethodPost, "/api/v1/admin/events", eventBody("jazz-night"))
+	rec := do(t, e, http.MethodPost, "/api/v1/super-admin/events", eventBody("jazz-night"))
 
 	require.Equal(t, http.StatusCreated, rec.Code)
 	body := decodeObject(t, rec)
@@ -152,7 +152,7 @@ func TestAdminCreateEventReturns201(t *testing.T) {
 type eventPageBody struct {
 	Items      []map[string]any `json:"items"`
 	Page       int              `json:"page"`
-	PageSize   int              `json:"page_size"`
+	Limit      int              `json:"limit"`
 	Total      int64            `json:"total"`
 	TotalPages int              `json:"total_pages"`
 }
@@ -169,14 +169,14 @@ func TestAdminListEventsReturnsAPageWithItsTotal(t *testing.T) {
 	testsupport.SeedEvent(t, pool, "one", "DRAFT")
 	testsupport.SeedEvent(t, pool, "two", "PUBLISHED")
 
-	rec := do(t, e, http.MethodGet, "/api/v1/admin/events", "")
+	rec := do(t, e, http.MethodGet, "/api/v1/super-admin/events", "")
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	body := decodeEventPage(t, rec)
 	assert.Len(t, body.Items, 2)
 	assert.EqualValues(t, 2, body.Total)
 	assert.Equal(t, 1, body.Page)
-	assert.Equal(t, 20, body.PageSize)
+	assert.Equal(t, 20, body.Limit)
 	assert.Equal(t, 1, body.TotalPages)
 }
 
@@ -186,7 +186,7 @@ func TestAdminListEventsBoundsThePageToWhatWasAsked(t *testing.T) {
 		testsupport.SeedEvent(t, pool, slug, "PUBLISHED")
 	}
 
-	rec := do(t, e, http.MethodGet, "/api/v1/admin/events?page=2&page_size=2", "")
+	rec := do(t, e, http.MethodGet, "/api/v1/super-admin/events?page=2&limit=2", "")
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	body := decodeEventPage(t, rec)
@@ -203,7 +203,7 @@ func TestAdminListEventsClampsAPageBeyondTheEnd(t *testing.T) {
 		testsupport.SeedEvent(t, pool, slug, "PUBLISHED")
 	}
 
-	rec := do(t, e, http.MethodGet, "/api/v1/admin/events?page=999&page_size=2", "")
+	rec := do(t, e, http.MethodGet, "/api/v1/super-admin/events?page=999&limit=2", "")
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	body := decodeEventPage(t, rec)
@@ -218,15 +218,15 @@ func TestAdminListEventsAcceptsAnythingAPersonCouldType(t *testing.T) {
 
 	for _, query := range []string{
 		"?page=0", "?page=-3", "?page=abc", "?page=",
-		"?page_size=0", "?page_size=abc", "?page_size=-1", "?page_size=5000",
-		"?page=abc&page_size=abc",
+		"?limit=0", "?limit=abc", "?limit=-1", "?limit=5000",
+		"?page=abc&limit=abc",
 	} {
-		rec := do(t, e, http.MethodGet, "/api/v1/admin/events"+query, "")
+		rec := do(t, e, http.MethodGet, "/api/v1/super-admin/events"+query, "")
 		require.Equal(t, http.StatusOK, rec.Code, "query %q", query)
 
 		body := decodeEventPage(t, rec)
 		assert.GreaterOrEqual(t, body.Page, 1, "query %q", query)
-		assert.LessOrEqual(t, body.PageSize, 100, "query %q must be capped", query)
+		assert.LessOrEqual(t, body.Limit, 100, "query %q must be capped", query)
 	}
 }
 
@@ -234,10 +234,10 @@ func TestAdminListEventsCapsAnOversizedPage(t *testing.T) {
 	e, pool := newAdminAPI(t)
 	testsupport.SeedEvent(t, pool, "only", "PUBLISHED")
 
-	rec := do(t, e, http.MethodGet, "/api/v1/admin/events?page_size=5000", "")
+	rec := do(t, e, http.MethodGet, "/api/v1/super-admin/events?limit=5000", "")
 
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Equal(t, 100, decodeEventPage(t, rec).PageSize)
+	assert.Equal(t, 100, decodeEventPage(t, rec).Limit)
 }
 
 // --- Event options (spec 021) ---------------------------------------------
@@ -246,14 +246,17 @@ func TestAdminListEventsCapsAnOversizedPage(t *testing.T) {
 // lists. It exists because those dropdowns cannot be fed from one page of the
 // paginated event list without silently losing every event past the first page.
 
-func TestAdminEventOptionsListsEveryEventNotJustAPage(t *testing.T) {
+// TestAdminEventOptionsListsEveryEventWhenNoLimitIsAsked is the half that must
+// never change: the admin order and attendee filters send no `limit`, render
+// what they are given into a plain select, and would quietly lose every event
+// past a page if this ever started truncating on its own.
+func TestAdminEventOptionsListsEveryEventWhenNoLimitIsAsked(t *testing.T) {
 	e, pool := newAdminAPI(t)
 	for _, slug := range []string{"a", "b", "c", "d", "e"} {
 		testsupport.SeedEvent(t, pool, slug, "PUBLISHED")
 	}
 
-	// Even asking for a tiny page must not narrow this read — it does not page.
-	rec := do(t, e, http.MethodGet, "/api/v1/admin/events/options?page_size=1&page=3", "")
+	rec := do(t, e, http.MethodGet, "/api/v1/super-admin/events/options", "")
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	var body []map[string]any
@@ -261,11 +264,56 @@ func TestAdminEventOptionsListsEveryEventNotJustAPage(t *testing.T) {
 	assert.Len(t, body, 5)
 }
 
+// TestAdminEventOptionsPagesWhenALimitIsAsked is the other half, added for spec
+// 027 FR-208: the staff pickers load on open and fetch the next page as the
+// reader scrolls, so they must be able to ask for a slice.
+//
+// This REPLACES an assertion that a `limit` was ignored outright. The property
+// that assertion protected — that the order and attendee filters are never
+// truncated — is now held by the test above, which exercises the request those
+// callers actually make.
+func TestAdminEventOptionsPagesWhenALimitIsAsked(t *testing.T) {
+	e, pool := newAdminAPI(t)
+	for _, slug := range []string{"a", "b", "c", "d", "e"} {
+		testsupport.SeedEvent(t, pool, slug, "PUBLISHED")
+	}
+
+	first := do(t, e, http.MethodGet, "/api/v1/super-admin/events/options?limit=2&page=1", "")
+	require.Equal(t, http.StatusOK, first.Code)
+	var firstPage []map[string]any
+	require.NoError(t, json.Unmarshal(testsupport.UnwrapData(t, first.Body.Bytes()), &firstPage))
+	require.Len(t, firstPage, 2)
+
+	second := do(t, e, http.MethodGet, "/api/v1/super-admin/events/options?limit=2&page=2", "")
+	require.Equal(t, http.StatusOK, second.Code)
+	var secondPage []map[string]any
+	require.NoError(t, json.Unmarshal(testsupport.UnwrapData(t, second.Body.Bytes()), &secondPage))
+	require.Len(t, secondPage, 2)
+
+	// A total ORDER BY, so a row cannot appear on two pages or on neither.
+	assert.NotEqual(t, firstPage[0]["id"], secondPage[0]["id"])
+}
+
+// TestAdminEventOptionsSearchesByName covers the third parameter FR-208 adds.
+func TestAdminEventOptionsSearchesByName(t *testing.T) {
+	e, pool := newAdminAPI(t)
+	testsupport.SeedEvent(t, pool, "jakarta", "PUBLISHED")
+	testsupport.SeedEvent(t, pool, "bandung", "PUBLISHED")
+
+	rec := do(t, e, http.MethodGet, "/api/v1/super-admin/events/options?query=jakarta", "")
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	var body []map[string]any
+	require.NoError(t, json.Unmarshal(testsupport.UnwrapData(t, rec.Body.Bytes()), &body))
+	require.Len(t, body, 1)
+	assert.Contains(t, body[0]["name"], "jakarta")
+}
+
 func TestAdminEventOptionsCarriesOnlyIdAndName(t *testing.T) {
 	e, pool := newAdminAPI(t)
 	testsupport.SeedEvent(t, pool, "solo", "DRAFT")
 
-	rec := do(t, e, http.MethodGet, "/api/v1/admin/events/options", "")
+	rec := do(t, e, http.MethodGet, "/api/v1/super-admin/events/options", "")
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	var body []map[string]any
@@ -280,7 +328,7 @@ func TestAdminEventOptionsIsNotShadowedByTheEventIdRoute(t *testing.T) {
 	e, pool := newAdminAPI(t)
 	testsupport.SeedEvent(t, pool, "solo", "PUBLISHED")
 
-	rec := do(t, e, http.MethodGet, "/api/v1/admin/events/options", "")
+	rec := do(t, e, http.MethodGet, "/api/v1/super-admin/events/options", "")
 
 	require.Equal(t, http.StatusOK, rec.Code,
 		"a 400 here means /admin/events/:id matched first")
@@ -289,7 +337,7 @@ func TestAdminEventOptionsIsNotShadowedByTheEventIdRoute(t *testing.T) {
 func TestAdminEventOptionsReturnsAnEmptyArrayNotNull(t *testing.T) {
 	e, _ := newAdminAPI(t)
 
-	rec := do(t, e, http.MethodGet, "/api/v1/admin/events/options", "")
+	rec := do(t, e, http.MethodGet, "/api/v1/super-admin/events/options", "")
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.JSONEq(t, `[]`, string(testsupport.UnwrapData(t, rec.Body.Bytes())))
@@ -300,7 +348,7 @@ func TestAdminGetEventIncludesItsTicketTypes(t *testing.T) {
 	ev := testsupport.SeedEvent(t, pool, "detailed", "PUBLISHED")
 	testsupport.SeedTicketType(t, pool, ev.ID, "Regular", "150000.00", 42)
 
-	rec := do(t, e, http.MethodGet, "/api/v1/admin/events/"+ev.ID.String(), "")
+	rec := do(t, e, http.MethodGet, "/api/v1/super-admin/events/"+ev.ID.String(), "")
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	body := decodeObject(t, rec)
@@ -361,7 +409,7 @@ func assertZeroedBreakdown(t *testing.T, raw any) {
 func TestAdminGetEventReturns404ForAnUnknownID(t *testing.T) {
 	e, _ := newAdminAPI(t)
 
-	rec := do(t, e, http.MethodGet, "/api/v1/admin/events/"+uuid.New().String(), "")
+	rec := do(t, e, http.MethodGet, "/api/v1/super-admin/events/"+uuid.New().String(), "")
 
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 }
@@ -369,7 +417,7 @@ func TestAdminGetEventReturns404ForAnUnknownID(t *testing.T) {
 func TestAdminGetEventReturns400ForAMalformedID(t *testing.T) {
 	e, _ := newAdminAPI(t)
 
-	rec := do(t, e, http.MethodGet, "/api/v1/admin/events/not-a-uuid", "")
+	rec := do(t, e, http.MethodGet, "/api/v1/super-admin/events/not-a-uuid", "")
 
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
@@ -378,7 +426,7 @@ func TestAdminUpdateEventReturns200(t *testing.T) {
 	e, pool := newAdminAPI(t)
 	ev := testsupport.SeedEvent(t, pool, "editable", "DRAFT")
 
-	rec := do(t, e, http.MethodPut, "/api/v1/admin/events/"+ev.ID.String(), eventBody("editable"))
+	rec := do(t, e, http.MethodPut, "/api/v1/super-admin/events/"+ev.ID.String(), eventBody("editable"))
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "Jazz Night", decodeObject(t, rec)["name"])
@@ -388,7 +436,7 @@ func TestAdminCreateEventReturns400ForADuplicateSlug(t *testing.T) {
 	e, pool := newAdminAPI(t)
 	testsupport.SeedEvent(t, pool, "taken", "DRAFT")
 
-	rec := do(t, e, http.MethodPost, "/api/v1/admin/events", eventBody("taken"))
+	rec := do(t, e, http.MethodPost, "/api/v1/super-admin/events", eventBody("taken"))
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Equal(t, apperr.Numeric(rec.Code, apperr.CodeSlugNotUnique), codeFromBody(t, rec))
@@ -399,7 +447,7 @@ func TestAdminCreateEventReturns400ForAnInvertedDateRange(t *testing.T) {
 	body := `{"name":"X","slug":"x","venue":"V","address":"A",
 		"start_date":"2026-09-02T10:00:00Z","end_date":"2026-09-01T10:00:00Z","status":"DRAFT"}`
 
-	rec := do(t, e, http.MethodPost, "/api/v1/admin/events", body)
+	rec := do(t, e, http.MethodPost, "/api/v1/super-admin/events", body)
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Equal(t, apperr.Numeric(rec.Code, apperr.CodeInvalidDateRange), codeFromBody(t, rec))
@@ -410,7 +458,7 @@ func TestAdminDeleteEventReturns204(t *testing.T) {
 	ev := testsupport.SeedEvent(t, pool, "removable", "DRAFT")
 	testsupport.SeedTicketType(t, pool, ev.ID, "Regular", "150000.00", 10)
 
-	rec := do(t, e, http.MethodDelete, "/api/v1/admin/events/"+ev.ID.String(), "")
+	rec := do(t, e, http.MethodDelete, "/api/v1/super-admin/events/"+ev.ID.String(), "")
 
 	assert.Equal(t, http.StatusNoContent, rec.Code)
 	assert.Empty(t, rec.Body.String())
@@ -423,7 +471,7 @@ func TestAdminDeleteEventReturns400WhenItHasOrders(t *testing.T) {
 	ord := testsupport.SeedOrder(t, pool, "ORD-H1", "PAID")
 	testsupport.SeedOrderItem(t, pool, ord.ID, tt.ID, 1)
 
-	rec := do(t, e, http.MethodDelete, "/api/v1/admin/events/"+ev.ID.String(), "")
+	rec := do(t, e, http.MethodDelete, "/api/v1/super-admin/events/"+ev.ID.String(), "")
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Equal(t, apperr.Numeric(rec.Code, apperr.CodeEventHasOrders), codeFromBody(t, rec))
@@ -435,7 +483,7 @@ func TestAdminCreateTicketTypeReturns201WithAZeroedBreakdown(t *testing.T) {
 	e, pool := newAdminAPI(t)
 	ev := testsupport.SeedEvent(t, pool, "host-event", "PUBLISHED")
 
-	rec := do(t, e, http.MethodPost, "/api/v1/admin/ticket-types", ticketTypeBody(ev.ID, 100))
+	rec := do(t, e, http.MethodPost, "/api/v1/super-admin/ticket-types", ticketTypeBody(ev.ID, 100))
 
 	require.Equal(t, http.StatusCreated, rec.Code)
 	body := decodeObject(t, rec)
@@ -448,7 +496,7 @@ func TestAdminCreateTicketTypeReturns201WithAZeroedBreakdown(t *testing.T) {
 func TestAdminListTicketTypesRequiresAnEventID(t *testing.T) {
 	e, _ := newAdminAPI(t)
 
-	rec := do(t, e, http.MethodGet, "/api/v1/admin/ticket-types", "")
+	rec := do(t, e, http.MethodGet, "/api/v1/super-admin/ticket-types", "")
 
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
@@ -456,7 +504,7 @@ func TestAdminListTicketTypesRequiresAnEventID(t *testing.T) {
 func TestAdminListTicketTypesRejectsAMalformedEventID(t *testing.T) {
 	e, _ := newAdminAPI(t)
 
-	rec := do(t, e, http.MethodGet, "/api/v1/admin/ticket-types?event_id=nope", "")
+	rec := do(t, e, http.MethodGet, "/api/v1/super-admin/ticket-types?event_id=nope", "")
 
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
@@ -469,7 +517,7 @@ func TestAdminListTicketTypesScopesToTheEvent(t *testing.T) {
 	testsupport.SeedTicketType(t, pool, first.ID, "A2", "200000.00", 10)
 	testsupport.SeedTicketType(t, pool, second.ID, "B1", "300000.00", 10)
 
-	rec := do(t, e, http.MethodGet, "/api/v1/admin/ticket-types?event_id="+first.ID.String(), "")
+	rec := do(t, e, http.MethodGet, "/api/v1/super-admin/ticket-types?event_id="+first.ID.String(), "")
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	var body []map[string]any
@@ -489,7 +537,7 @@ func TestNoNestedTicketTypeRouteIsRegistered(t *testing.T) {
 	testsupport.SeedTicketType(t, pool, ev.ID, "Regular", "150000.00", 10)
 
 	rec := do(t, e, http.MethodGet,
-		fmt.Sprintf("/api/v1/admin/events/%s/ticket-types", ev.ID), "")
+		fmt.Sprintf("/api/v1/super-admin/events/%s/ticket-types", ev.ID), "")
 
 	assert.GreaterOrEqual(t, rec.Code, 400, "the nested path must be rejected")
 	assert.Less(t, rec.Code, 500)
@@ -502,7 +550,7 @@ func TestAdminUpdateTicketTypeReturns200(t *testing.T) {
 	ev := testsupport.SeedEvent(t, pool, "updatable", "PUBLISHED")
 	tt := testsupport.SeedTicketType(t, pool, ev.ID, "Regular", "150000.00", 10)
 
-	rec := do(t, e, http.MethodPut, "/api/v1/admin/ticket-types/"+tt.ID.String(),
+	rec := do(t, e, http.MethodPut, "/api/v1/super-admin/ticket-types/"+tt.ID.String(),
 		ticketTypeBody(ev.ID, 25))
 
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -515,7 +563,7 @@ func TestAdminUpdateTicketTypeReturns400ForANegativeQuota(t *testing.T) {
 	ev := testsupport.SeedEvent(t, pool, "neg-quota", "PUBLISHED")
 	tt := testsupport.SeedTicketType(t, pool, ev.ID, "Regular", "150000.00", 10)
 
-	rec := do(t, e, http.MethodPut, "/api/v1/admin/ticket-types/"+tt.ID.String(),
+	rec := do(t, e, http.MethodPut, "/api/v1/super-admin/ticket-types/"+tt.ID.String(),
 		ticketTypeBody(ev.ID, -5))
 
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
@@ -524,7 +572,7 @@ func TestAdminUpdateTicketTypeReturns400ForANegativeQuota(t *testing.T) {
 func TestAdminGetTicketTypeReturns404ForAnUnknownID(t *testing.T) {
 	e, _ := newAdminAPI(t)
 
-	rec := do(t, e, http.MethodGet, "/api/v1/admin/ticket-types/"+uuid.New().String(), "")
+	rec := do(t, e, http.MethodGet, "/api/v1/super-admin/ticket-types/"+uuid.New().String(), "")
 
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 }
@@ -534,7 +582,7 @@ func TestAdminDeleteTicketTypeReturns204(t *testing.T) {
 	ev := testsupport.SeedEvent(t, pool, "del-type", "PUBLISHED")
 	tt := testsupport.SeedTicketType(t, pool, ev.ID, "Regular", "150000.00", 10)
 
-	rec := do(t, e, http.MethodDelete, "/api/v1/admin/ticket-types/"+tt.ID.String(), "")
+	rec := do(t, e, http.MethodDelete, "/api/v1/super-admin/ticket-types/"+tt.ID.String(), "")
 
 	assert.Equal(t, http.StatusNoContent, rec.Code)
 }
@@ -546,7 +594,7 @@ func TestAdminDeleteTicketTypeReturns400WhenOrdered(t *testing.T) {
 	ord := testsupport.SeedOrder(t, pool, "ORD-H2", "PAID")
 	testsupport.SeedOrderItem(t, pool, ord.ID, tt.ID, 2)
 
-	rec := do(t, e, http.MethodDelete, "/api/v1/admin/ticket-types/"+tt.ID.String(), "")
+	rec := do(t, e, http.MethodDelete, "/api/v1/super-admin/ticket-types/"+tt.ID.String(), "")
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Equal(t, apperr.Numeric(rec.Code, apperr.CodeTicketTypeHasOrders), codeFromBody(t, rec))

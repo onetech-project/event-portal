@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -60,10 +61,34 @@ func RequirePool(t *testing.T) *pgxpool.Pool {
 // `event_social_media` IS truncated: it is application data. It is listed
 // explicitly rather than left to CASCADE from `events`, so a future FK change
 // cannot silently start leaking rows between tests.
+//
+// Spec 027 adds two more seeded master tables to that same exemption — `roles`
+// and `permissions`, with `role_permissions` between them. Truncating any of
+// the three would empty the permission tree, and since the authorization
+// middleware FAILS CLOSED, every authenticated test in the suite would then
+// fail as though the feature were broken rather than as though the fixture
+// were. That is the identical trap `master_social_media` records above.
+//
+// `master_upload_type` joins the exemption for the same reason, and it is the
+// easiest of them to get wrong: `uploads` IS truncated (application data) and
+// sits right beside it in the statement below. Emptying the type table would
+// break every upload with a foreign-key violation on `type_id`, which reads as
+// the feature being broken rather than the fixture.
+//
+// `master_ticket_status` (spec 027, migration 000026) is exempt for exactly
+// the same reason, and it is now the easiest one to get wrong: `tickets` IS
+// truncated and every row carries a `status_id` foreign key into it. Emptying
+// it would refuse every ticket insert, and `RESTART IDENTITY` would reset the
+// seeded ids the admission gate resolves USED by.
+//
+// `visitor_point_ledger` refuses UPDATE and DELETE by trigger. TRUNCATE fires
+// no row-level trigger, so it is emptied here like anything else — worth
+// stating, because "append-only" and "listed in a TRUNCATE" look contradictory
+// until you know that.
 func Truncate(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	_, err := pool.Exec(context.Background(),
-		`TRUNCATE tickets, payments, attendees, order_fees, order_items, orders, package_tickets, packages, ticket_types, event_social_media, events, admins, fees CASCADE`)
+		`TRUNCATE tickets, payments, attendees, order_fees, order_items, orders, package_tickets, packages, ticket_types, event_social_media, uploads, booth_ticket_awards, visitor_point_ledger, visitor_point_balances, tenant_transactions, event_point_settings, sessions, user_roles, users, tenants, booths, events, fees CASCADE`)
 	require.NoError(t, err)
 }
 
@@ -193,34 +218,127 @@ func SeedAttendee(t *testing.T, pool *pgxpool.Pool, orderID, ticketTypeID uuid.U
 
 	var id uuid.UUID
 	err := pool.QueryRow(context.Background(), `
-		INSERT INTO attendees (order_id, ticket_type_id, name, email)
-		VALUES ($1, $2, $3, $4) RETURNING id`, orderID, ticketTypeID, name, email).Scan(&id)
+		INSERT INTO attendees (order_id, ticket_type_id, name, email, username)
+		VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+		orderID, ticketTypeID, name, email, seededHandle(pool, ticketTypeID, email)).Scan(&id)
 	require.NoError(t, err)
 	return id
 }
 
+// seededHandle reproduces what the real write path stamps: the event's prefix
+// and eight digits, reusing the handle this address already holds at this event.
+//
+// A fixture that left `username` NULL was seeding a row the application cannot
+// produce — CreateAttendeeSlot always stamps one and checkout reconciles it
+// (spec 027 FR-169) — and tests over that row were asserting against a state
+// that only exists in tests.
+func seededHandle(pool *pgxpool.Pool, ticketTypeID uuid.UUID, email string) string {
+	var handle string
+	err := pool.QueryRow(context.Background(), `
+		SELECT COALESCE(
+		    (SELECT peer.username
+		       FROM attendees peer
+		       JOIN ticket_types peer_tt ON peer_tt.id = peer.ticket_type_id
+		      WHERE btrim($2) <> ''
+		        AND lower(peer.email) = lower(btrim($2))
+		        AND peer_tt.event_id = (SELECT event_id FROM ticket_types WHERE id = $1)
+		        AND peer.username IS NOT NULL
+		      LIMIT 1),
+		    COALESCE((SELECT s.username_prefix
+		                FROM ticket_types tt
+		                JOIN event_point_settings s ON s.event_id = tt.event_id
+		               WHERE tt.id = $1), 'user')
+		    || '_' || lpad((floor(random() * 100000000))::bigint::text, 8, '0'))`,
+		ticketTypeID, email).Scan(&handle)
+	if err != nil {
+		return "user_00000000"
+	}
+	return handle
+}
+
 // SeedTicket inserts a ticket row in the given status.
+// SeedTicket inserts one ticket at the named status.
+//
+// The status is still a NAME here even though the column is now a lookup id
+// (migration 000026): a fixture that had to know `2` means USED would be a
+// second place the seeded ids are a contract, and the subquery costs nothing in
+// a test.
 func SeedTicket(t *testing.T, pool *pgxpool.Pool, code string, orderID, attendeeID uuid.UUID, status string) uuid.UUID {
 	t.Helper()
 
 	var id uuid.UUID
 	err := pool.QueryRow(context.Background(), `
-		INSERT INTO tickets (ticket_code, order_id, attendee_id, status)
-		VALUES ($1, $2, $3, $4) RETURNING id`, code, orderID, attendeeID, status).Scan(&id)
+		INSERT INTO tickets (ticket_code, order_id, attendee_id, status_id)
+		VALUES ($1, $2, $3,
+		        (SELECT id FROM master_ticket_status WHERE name = $4))
+		RETURNING id`, code, orderID, attendeeID, status).Scan(&id)
 	require.NoError(t, err)
 	return id
 }
 
-// SeedAdmin inserts an admin with the given bcrypt hash.
+// SeedAdmin inserts a Super Admin with the given bcrypt hash.
+//
+// The `admins` table this used to write to was dropped by migration 000019.
+// The account it described is now a `users` row holding role 5, and BOTH rows
+// are required: a user with no active assignment resolves to no actor, so
+// seeding only the first would produce an account that signs in and is then
+// refused by every route.
+//
+// display_name is derived the way the migration derived it, so a seeded account
+// and a migrated one are the same shape.
 func SeedAdmin(t *testing.T, pool *pgxpool.Pool, email, passwordHash string) uuid.UUID {
 	t.Helper()
 
+	// The local part is taken in Go rather than by split_part() in SQL: reusing
+	// $1 in two places let Postgres deduce two different types for it and refuse
+	// the statement outright ("inconsistent types deduced for parameter $1").
+	displayName, _, _ := strings.Cut(email, "@")
+
+	// Spec 027 FR-007 (2026-09-08): EVERY role signs in by username, Super Admin
+	// included, and `users.username` is NOT NULL since migration 000033. The
+	// username is derived from the email local part exactly as that migration
+	// derives one for the accounts predating the change (FR-012), so a seeded
+	// account and a migrated one remain the same shape — which is the whole
+	// point of this helper.
+	//
 	var id uuid.UUID
 	err := pool.QueryRow(context.Background(), `
-		INSERT INTO admins (email, password_hash) VALUES ($1, $2) RETURNING id`,
-		email, passwordHash).Scan(&id)
+		INSERT INTO users (username, email, display_name, password_hash)
+		VALUES ($4, $1, $2, $3) RETURNING id`,
+		email, displayName, passwordHash, UsernameFor(email)).Scan(&id)
+	require.NoError(t, err)
+
+	_, err = pool.Exec(context.Background(), `
+		INSERT INTO user_roles (user_id, role_id, scope_kind) VALUES ($1, 5, 'GLOBAL')`, id)
 	require.NoError(t, err)
 	return id
+}
+
+// UsernameFor derives a username from an email local part, matching migration
+// 000033's backfill rule (spec 027 FR-012).
+//
+// DETERMINISTIC on purpose: a test that seeds `boss@example.com` signs in as
+// `boss`, so the credential is predictable from the fixture rather than
+// returned out of band. Two seeded addresses sharing a local part would collide
+// on `users_username_key`, which is a fixture bug and should fail loudly.
+func UsernameFor(email string) string {
+	local, _, _ := strings.Cut(email, "@")
+
+	var b strings.Builder
+	for _, r := range strings.ToLower(local) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+			b.WriteRune(r)
+		}
+	}
+	name := b.String()
+	if name == "" {
+		name = "admin"
+	}
+	if len(name) > 90 {
+		name = name[:90]
+	}
+	return name
 }
 
 // QuotaOf reads a ticket type's current remaining quota.
@@ -299,8 +417,10 @@ func SeedAttendeeWithPackage(t *testing.T, pool *pgxpool.Pool, orderID, ticketTy
 
 	var id uuid.UUID
 	err := pool.QueryRow(context.Background(), `
-		INSERT INTO attendees (order_id, ticket_type_id, package_id, name, email)
-		VALUES ($1, $2, $3, $4, $5) RETURNING id`, orderID, ticketTypeID, packageID, name, email).Scan(&id)
+		INSERT INTO attendees (order_id, ticket_type_id, package_id, name, email, username)
+		VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+		orderID, ticketTypeID, packageID, name, email,
+		seededHandle(pool, ticketTypeID, email)).Scan(&id)
 	require.NoError(t, err)
 	return id
 }
@@ -357,5 +477,39 @@ func SeedFee(t *testing.T, pool *pgxpool.Pool, name, feeType, value string, posi
 	_, err := pool.Exec(context.Background(),
 		`INSERT INTO fees (name, fee_type, value, position) VALUES ($1, $2, $3::numeric, $4)`,
 		name, feeType, value, position)
+	require.NoError(t, err)
+}
+
+// SeedStaffUser inserts a username-identified staff account with an active role
+// assignment, and returns its id.
+//
+// Both rows again, for the reason SeedAdmin gives: a user with no active
+// assignment resolves to no actor, so an account seeded without one signs in
+// and is then refused by every route it tries.
+//
+// eventID is required for every role except Super Admin, whose scope is GLOBAL
+// and who has no event to be bound to — the CHECK on user_roles enforces that,
+// so passing the wrong combination fails here rather than at first use.
+func SeedStaffUser(t *testing.T, pool *pgxpool.Pool, username, passwordHash string, roleID int16, scopeKind string, eventID *uuid.UUID) uuid.UUID {
+	t.Helper()
+
+	var id uuid.UUID
+	err := pool.QueryRow(context.Background(), `
+		INSERT INTO users (username, display_name, password_hash)
+		VALUES ($1, $1, $2) RETURNING id`,
+		username, passwordHash).Scan(&id)
+	require.NoError(t, err)
+
+	_, err = pool.Exec(context.Background(), `
+		INSERT INTO user_roles (user_id, role_id, scope_kind, event_id) VALUES ($1, $2, $3, $4)`,
+		id, roleID, scopeKind, eventID)
+	require.NoError(t, err)
+	return id
+}
+
+// DeactivateUser clears a user's active flag, for tests about what that refuses.
+func DeactivateUser(t *testing.T, pool *pgxpool.Pool, id uuid.UUID) {
+	t.Helper()
+	_, err := pool.Exec(context.Background(), `UPDATE users SET is_active = FALSE WHERE id = $1`, id)
 	require.NoError(t, err)
 }

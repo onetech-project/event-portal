@@ -100,14 +100,14 @@ async function write(
 
   try {
     await requireAdminSession();
-    await call(`/admin/events/${eventId}/${kind}`);
+    await call(`/super-admin/events/${eventId}/${kind}`);
   } catch (error) {
     return actionFailure(error);
   }
 
   // The FRAMEWORK's cache, never the browser's. What reaches a query cache is
   // the `invalidates` this action returns (FR-005b-i).
-  revalidatePath(`/admin/events/${eventId}`);
+  revalidatePath(`/super-admin/events/${eventId}`);
   // The kind is part of the key, so a change to activities does not discard
   // the guidelines beside it. It is safe to narrow here because `kind` was
   // checked against the closed set above.

@@ -40,7 +40,7 @@ export async function saveFee(
   try {
     await requireAdminSession();
     await adminFetch<FeeAdminView>(
-      id ? `/admin/fees/${encodeURIComponent(id)}` : "/admin/fees",
+      id ? `/super-admin/fees/${encodeURIComponent(id)}` : "/super-admin/fees",
       {
         method: id ? "PUT" : "POST",
         body: {
@@ -60,7 +60,7 @@ export async function saveFee(
 
   // The FRAMEWORK's cache, never the browser's. What reaches a query cache is
   // the `invalidates` this action returns (FR-005b-i).
-  revalidatePath("/admin/fees");
+  revalidatePath("/super-admin/fees");
   return { status: "success", invalidates: [queryFamilies.adminFees] };
 }
 
@@ -71,13 +71,13 @@ export async function deleteFee(id: string): Promise<ActionResult> {
   try {
     await requireAdminSession();
     await adminFetch<{ message: string }>(
-      `/admin/fees/${encodeURIComponent(id)}`,
+      `/super-admin/fees/${encodeURIComponent(id)}`,
       { method: "DELETE" },
     );
   } catch (error) {
     return actionFailure(error);
   }
 
-  revalidatePath("/admin/fees");
+  revalidatePath("/super-admin/fees");
   return { status: "success", invalidates: [queryFamilies.adminFees] };
 }

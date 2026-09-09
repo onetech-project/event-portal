@@ -79,10 +79,17 @@ func (r *Repository) ListEvents(ctx context.Context, page httpx.PageRequest) ([]
 	return out, nil
 }
 
-// ListEventOptions returns every event as an id/name pair, for filter selectors.
-// Unpaginated by design — see EventOption.
-func (r *Repository) ListEventOptions(ctx context.Context) ([]EventOption, error) {
-	rows, err := r.queries.ListEventOptions(ctx)
+// ListEventOptions returns events as id/name pairs, for the pickers and filter
+// selectors that name one.
+//
+// A NIL limit returns EVERY event, which is what the admin order and attendee
+// filters need — see EventOption for why truncating those would be a filter that
+// quietly lies. A limit set is a page, which is what the staff pickers need so
+// they can load on open and page as the reader scrolls (spec 027 FR-208).
+func (r *Repository) ListEventOptions(ctx context.Context, query *string, offset, limit *int32) ([]EventOption, error) {
+	rows, err := r.queries.ListEventOptions(ctx, eventsql.ListEventOptionsParams{
+		Query: query, RowOffset: offset, RowLimit: limit,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("list event options: %w", err)
 	}

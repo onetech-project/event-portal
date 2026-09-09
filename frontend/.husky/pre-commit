@@ -1,13 +1,14 @@
 #!/usr/bin/env sh
 #
-# The frontend commit gate (frontend-architecture-refactor FR-043..FR-050, FR-044a).
+# The commit gate (frontend-architecture-refactor FR-043..FR-050, FR-044a).
 #
-# Two commands, because there are two jobs and only one of them is formatting.
-# `lint-staged` fixes what it can on the files being committed; the unit suite
-# proves the change did not break anything, and with continuous integration
-# removed (FR-052, withdrawn 2026-08-18) this is now the ONLY thing that runs
-# that suite on its own. Dropping the second line would leave 600+ tests with no
-# automatic trigger at all.
+# Two jobs on the frontend, and only one of them is formatting. `lint-staged`
+# fixes what it can on the files being committed; the unit suite proves the
+# change did not break anything, and with continuous integration removed
+# (FR-052, withdrawn 2026-08-18) this is now the ONLY thing that runs that
+# suite on its own. Dropping the second line would leave 600+ tests with no
+# automatic trigger at all. The same reasoning is why the backend suite runs
+# below: nothing else runs it unprompted either.
 #
 # Invoked through Bun (FR-062, T330). `npx` does not exist in this environment
 # and `bunx` does; more to the point, the project has one package manager now,
@@ -22,8 +23,63 @@
 # The test line becomes the COVERAGE-INSTRUMENTED invocation at landing 37
 # (FR-044a, FR-056) — one run, not two, because instrumenting does not change
 # which tests execute.
+#
+# Every step runs in a SUBSHELL against an absolute root, so no step's `cd`
+# leaks into the next one. This hook lives under `frontend/` but gates the whole
+# repository, and the two halves are not siblings of each other.
 
-cd frontend || exit 1
+root="$(git rev-parse --show-toplevel)" || exit 1
 
-bunx lint-staged || exit 1
-bun run test:unit || exit 1
+(cd "$root/frontend" && bunx lint-staged) || exit 1
+(cd "$root/frontend" && bun run test:unit) || exit 1
+
+# The client-component census in AGENTS.md must match the tree.
+#
+# Hooked here rather than left to a reader because that is exactly what failed
+# before: the census claimed 65 files when there were 104 and named three
+# directories that had been renamed two specs earlier. Nothing read it, so
+# nothing corrected it. It costs milliseconds — it reads files and compares two
+# lists — and it is the only thing standing between that document and the same
+# rot returning.
+#
+# Deliberately NOT folded into `build:check`: that script has a documented
+# `--write` reseed, and bun appends extra arguments to the end of a script
+# string, so chaining would have handed `--write` to the census alone.
+(cd "$root/frontend" && bun run census) || exit 1
+
+# The backend half is CONDITIONAL, and on two separate things.
+#
+# `backend/go.mod` — because the backend and the frontend share this repository
+# today and may not tomorrow. When they split, this hook travels with the
+# frontend and there is no Go module beside it; the gate must then skip, not
+# fail. The module file is the check rather than the directory, because an empty
+# or leftover `backend/` is not something `go test` can run in.
+#
+# `go` on PATH — because a frontend-only contributor is not required to install
+# a Go toolchain to commit a CSS change. A missing compiler is a workstation
+# fact, not a defect in the commit.
+#
+# Both skips ANNOUNCE themselves. A gate that quietly stops gating is worse than
+# no gate, because it still looks like one.
+if [ ! -f "$root/backend/go.mod" ]; then
+  echo "pre-commit: no backend/go.mod — skipping the Go suite."
+elif ! command -v go >/dev/null 2>&1; then
+  echo "pre-commit: 'go' is not on PATH — skipping the Go suite."
+else
+  # TEST_DATABASE_URL is UNSET DELIBERATELY, and this is the whole design of the
+  # step. `testsupport.RequirePool` skips a database-backed test when the variable
+  # is empty, so what runs here is the hermetic part of the suite: ~2s, no Docker,
+  # and it cannot refuse a commit because Postgres happened to be down. It still
+  # compiles every package, so a broken build and `cmd/api/architecture_test.go`'s
+  # domain-isolation rule are both caught at commit time.
+  #
+  # It is NOT `scripts/test.sh`: that script defaults the variable to the Compose
+  # DSN, which turns a stopped container into a failed commit. The full suite
+  # stays a deliberate, unhooked run — `cd backend && ./scripts/test.sh ./...` —
+  # and the e2e gate covers the assembled system.
+  #
+  # `-p 1` is not needed without a database: it exists to stop packages from
+  # truncating a shared schema out from under each other, and nothing here
+  # touches a schema.
+  (cd "$root/backend" && unset TEST_DATABASE_URL && go test ./...) || exit 1
+fi

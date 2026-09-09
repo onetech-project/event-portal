@@ -32,9 +32,9 @@ func NewHandler(svc *Service) *Handler {
 // they send no mail and write nothing, so repeating one is harmless (spec 026
 // FR-010, FR-011).
 func (h *Handler) RegisterAdminRoutes(g *echo.Group) {
-	g.POST("/admin/orders/:id/resend-email", h.resend)
-	g.GET("/admin/orders/:id/tickets", h.downloadTickets)
-	g.GET("/admin/orders/:id/receipt", h.downloadReceipt)
+	g.POST("/orders/:id/resend-email", h.resend)
+	g.GET("/orders/:id/tickets", h.downloadTickets)
+	g.GET("/orders/:id/receipt", h.downloadReceipt)
 }
 
 // RegisterPublicRoutes mounts the guest-facing resend. The caller supplies the

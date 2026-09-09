@@ -5,7 +5,7 @@ import { useEffect } from "react";
 import { RotateCw, TriangleAlert } from "lucide-react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
-import { StatusPage } from "@/components/ui/status-page";
+import { StatusPage } from "@/components/layout/status-page";
 
 /**
  * What a guest sees when a public screen fails to build.

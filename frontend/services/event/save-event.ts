@@ -26,7 +26,7 @@ const FIELD_NAMES = {
 /** Creates an event. */
 export async function createEvent(values: EventForm): Promise<EventResult> {
   return save(values, (body) =>
-    adminFetch<EventAdminView>("/admin/events", { method: "POST", body }),
+    adminFetch<EventAdminView>("/super-admin/events", { method: "POST", body }),
   );
 }
 
@@ -40,7 +40,7 @@ export async function updateEvent(
   return save(
     values,
     (body) =>
-      adminFetch<EventAdminView>(`/admin/events/${id}`, {
+      adminFetch<EventAdminView>(`/super-admin/events/${id}`, {
         method: "PUT",
         body,
       }),
@@ -84,8 +84,8 @@ async function save(
   // components now, so this is what makes the write visible (FR-020).
   // The FRAMEWORK's cache, never the browser's. What reaches a query cache is
   // the `invalidates` this action returns (FR-005b-i).
-  revalidatePath("/admin/events");
-  if (id) revalidatePath(`/admin/events/${id}`);
+  revalidatePath("/super-admin/events");
+  if (id) revalidatePath(`/super-admin/events/${id}`);
   // The list is a FAMILY, not a key: it is keyed on the query string it was
   // fetched with, and this action cannot know which pages or filters a
   // browser holds (FR-005b-i).

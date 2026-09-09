@@ -495,7 +495,7 @@ test.describe("The registration endpoint refuses what the form would not offer",
       slug: "invitation-package",
     });
 
-    const { status } = await request("/admin/packages", {
+    const { status } = await request("/super-admin/packages", {
       method: "POST",
       token,
       body: JSON.stringify({
@@ -634,7 +634,7 @@ test.describe("A registration's ticket is an ordinary ticket", () => {
     expect(await ticketStatusOf(code)).toBe("ACTIVE");
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
     await admin.openValidation();
 
     const form = page.getByRole("form", { name: /validate ticket/i });
@@ -779,7 +779,7 @@ test.describe("A registration counts as settled, and says it was not a sale", ()
     await page.waitForURL(/\/register\/[^/]+\/success$/, { timeout: 30_000 });
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
     await admin.openEvent(event.id);
 
     // Scoped to the invitation type's own card: the event also carries a

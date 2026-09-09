@@ -28,7 +28,38 @@ const (
 	// are released and the guest must start again (FR-007d, FR-007e).
 	CodePaymentSessionDuplicate = "PAYMENT_SESSION_DUPLICATE"
 	CodeTicketNotFound          = "TICKET_NOT_FOUND"
-	CodeRateLimited             = "RATE_LIMITED"
+	// CodeTicketNotAdmitted reports a ticket that is real, at the right event,
+	// and has not been through the gate.
+	//
+	// Separate from CodeTicketNotFound because the two are different facts and
+	// lead to different actions: an unrecognised code is someone else's ticket
+	// or a typo, while this one is a visitor standing at the till who needs to
+	// be sent to the entrance. Answering both "not recognised" would send a
+	// paying customer away (spec 027, FR-170).
+	CodeTicketNotAdmitted = "TICKET_NOT_ADMITTED"
+	// CodeSaleAlreadyVoided reports a tenant sale an admin is voiding for the
+	// second time.
+	//
+	// Separate from a not-found for the same reason as above: they lead to
+	// different actions. "No such sale" sends an admin looking; "already voided"
+	// tells them their first click worked and the points are already back. A
+	// void is not idempotent in effect -- applying it twice would deduct twice
+	// what the sale ever awarded -- so the refusal has to be legible
+	// (spec 027, FR-184).
+	CodeSaleAlreadyVoided = "SALE_ALREADY_VOIDED"
+	// CodeAwardAlreadyReversed reports a booth award an admin is removing for the
+	// second time (spec 027, FR-186).
+	//
+	// The booth twin of CodeSaleAlreadyVoided, and it exists for the same reason:
+	// removing twice would deduct twice what the award ever granted, so the
+	// refusal has to say which of the two things happened. What differs is where
+	// the refusal COMES FROM. A sale is a row and its second void is caught by a
+	// lock and a flag; a booth award is a ledger entry that cannot be stamped, so
+	// this code is raised when the compensating INSERT violates the partial
+	// unique index on `reverses_ledger_entry_id`. The database decides; this
+	// names what it decided.
+	CodeAwardAlreadyReversed = "AWARD_ALREADY_REVERSED"
+	CodeRateLimited          = "RATE_LIMITED"
 	// CodeInvalidSignature reports a notification this system could not
 	// authenticate. Under the Manjo contract that means a missing or wrong bearer
 	// token; the code keeps its name because clients branch on it.
@@ -107,6 +138,24 @@ const (
 	// than an error, and a generic VALIDATION_ERROR could not drive that.
 	// Registered in Numeric below as well as here.
 	CodeRegistrationHasNoReceipt = "REGISTRATION_HAS_NO_RECEIPT"
+	// Spec 027 (event-scoped RBAC). Both are registered in Numeric below —
+	// see the spec 024 note above for why declaring without registering is a
+	// silent bug rather than a cosmetic one.
+	//
+	// CodeForbidden is deliberately ONE code for two situations: an actor
+	// reaching something it may not, and an actor reaching something that does
+	// not exist. Splitting them would turn a 403 into an existence oracle, and
+	// FR-029 requires the two be indistinguishable.
+	CodeForbidden = "FORBIDDEN"
+	// CodeAwardLimitReached is a 409 and NOT a 404 or a 403: the ticket is
+	// valid, the operator is entitled, and the booth's allowance for this
+	// particular ticket is simply spent (FR-100). An operator told "invalid
+	// ticket" would send a legitimate visitor away.
+	CodeAwardLimitReached = "AWARD_LIMIT_REACHED"
+	// CodeAuthUnavailable is a 503, never a 401: the resolver did not say the
+	// request was bad, it said nothing at all, and reporting silence as a
+	// credential failure would send an operator to reset a password that works.
+	CodeAuthUnavailable = "AUTH_UNAVAILABLE"
 
 	// Transport-level fallbacks used by the shared HTTP error handler.
 	CodeNotFound = "NOT_FOUND"
@@ -158,8 +207,12 @@ func Numeric(status int, code string) int {
 		return 410001
 	case CodeRateLimited:
 		return 429001
+	case CodeForbidden:
+		return 403001
 	case CodeInternal:
 		return 500000
+	case CodeAuthUnavailable:
+		return 503001
 	case CodePaymentInitiationFailed:
 		return 502001
 	// A duplicate reference is a conflict, not a gateway fault: the gateway
@@ -171,6 +224,38 @@ func Numeric(status int, code string) int {
 		return 409008
 	case CodeSocialPlatformNameTaken:
 		return 409009
+	// 409010. The ticket is fine and the operator is fine; only this booth's
+	// allowance for this ticket is spent, which is a conflict and nothing else.
+	case CodeAwardLimitReached:
+		return 409010
+	// 409011. Registered rather than left to the status*1000 default, which
+	// rendered it 409000 — the "unregistered code" value this file warns about
+	// twice. Spec 027 FR-143 gives the refusal a MESSAGE the gate keeper has to
+	// read ("already used, at <time>"), and the frontend only shows an API
+	// message when its code is one it knows. Unregistered, that sentence was
+	// replaced by "Something went wrong" and the gate learned nothing.
+	case CodeAlreadyUsed:
+		return 409011
+	// 409012. Registered for the same reason CodeAlreadyUsed above is: the
+	// refusal's whole value is the SENTENCE it carries ("this ticket has not
+	// been scanned at the entrance yet"), and the frontend renders an API
+	// message only for a code it knows. Unregistered this would render 409000
+	// and the cashier would be told "Something went wrong", which does not tell
+	// them to send the visitor to the gate.
+	case CodeTicketNotAdmitted:
+		return 409012
+	// 409013. Same reasoning again: the value of this refusal is its sentence
+	// ("already voided, its points were reversed then"), and an unregistered
+	// code renders as "Something went wrong" -- which would leave an admin
+	// unsure whether the first void landed.
+	case CodeSaleAlreadyVoided:
+		return 409013
+	// 409014. As above: the sentence is the point ("already removed, its points
+	// were deducted then"), and an unregistered code renders as "Something went
+	// wrong", which would leave an admin unsure whether the first removal landed
+	// and tempt them to press again.
+	case CodeAwardAlreadyReversed:
+		return 409014
 	// The 200 band: outcomes that must not be retried and so cannot use a failing
 	// status line. Registering each is load-bearing rather than tidy — the default
 	// below is status*1000, so an unregistered code on a 200 renders 200000,

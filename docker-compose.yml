@@ -131,8 +131,75 @@ services:
       # Read cache (Principle VII). Set CACHE_ENABLED=false, or blank REDIS_URL,
       # to return the API to direct database reads on every request.
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      # The leaderboard lives in a DIFFERENT database, and the API refuses to
+      # start if these two are equal.
+      #
+      # BOTH are disposable (Principle VII): visitor_point_ledger is the record,
+      # and a leaderboard read whose marker key is missing aggregates the ledger
+      # and re-materialises. A full FLUSHDB on db1 therefore costs an expensive
+      # rebuild, never a wrong total.
+      #
+      # The split is about the blast radius of that cost, and about one shape of
+      # loss that is NOT safe. Apply's Lua script increments the sorted set only
+      # while the marker key exists, so marker-and-set are correct together or
+      # absent together. Lose only the SET — maxmemory eviction, or the set
+      # expiring a moment before the marker — and the read is served an
+      # under-counted ranking as though it were built. Keeping the ranking in
+      # its own database keeps db0's eviction pressure and routine flushes away
+      # from the keys where a partial loss is the dangerous one.
+      #
+      # Redis and Postgres CAN diverge, and in the other direction from what
+      # this comment used to claim: Apply runs after commit, so a Redis failure
+      # leaves a ledger entry with no increment. The ledger is right and the
+      # cache is stale until its TTL or POST /admin/leaderboard/reconcile, which
+      # reports the drift and rebuilds from the ledger.
+      REDIS_RANKING_URL: ${REDIS_RANKING_URL:-redis://redis:6379/1}
       CACHE_ENABLED: ${CACHE_ENABLED:-true}
       CACHE_TTL: ${CACHE_TTL:-10m}
+      # Object store.
+      #
+      # THIS ADDRESS IS ALSO THE ONE THE BROWSER MUST USE, AND THAT IS NOT A
+      # CHOICE — IT IS WHAT SigV4 SIGNS.
+      #
+      # A presigned upload URL is built by minio-go from the endpoint this
+      # process DIALS, and the host forms part of the signature. It therefore
+      # cannot be swapped afterwards: rewrite the host and the store rejects the
+      # upload as a signature mismatch. OBJECTSTORE_PUBLIC_BASE_URL below does
+      # NOT do this — it reaches `PublicURL` (brand assets) and nothing else.
+      #
+      # So a device that is not on this compose network cannot upload while this
+      # stays `objectstore:9000`. It is handed a URL naming a host it cannot
+      # resolve, the mint logs a cheerful 200, and the operator is told the
+      # document did not upload — a failure the API never sees, because it never
+      # reaches the API.
+      #
+      # To upload from a phone, MinIO must be reachable at ONE name from both
+      # sides: publish it and set this to `<lan-ip>:9100` on the same wifi, or
+      # tunnel the store and set this to the tunnel's host when the app is
+      # behind one.
+      OBJECTSTORE_ENDPOINT: ${OBJECTSTORE_ENDPOINT:-objectstore:9000}
+      OBJECTSTORE_ACCESS_KEY: ${OBJECTSTORE_ACCESS_KEY:-ticketing}
+      OBJECTSTORE_SECRET_KEY: ${OBJECTSTORE_SECRET_KEY:-ticketing-dev-secret}
+      OBJECTSTORE_BUCKET: ${OBJECTSTORE_BUCKET:-ticketing}
+      OBJECTSTORE_REGION: ${OBJECTSTORE_REGION:-us-east-1}
+      OBJECTSTORE_ENABLED: ${OBJECTSTORE_ENABLED:-true}
+      # The shared secret the store presents on its notification endpoint
+      # (FR-157). Empty makes that endpoint refuse everything, which is the only
+      # safe default for a route that enqueues work for an unauthenticated
+      # caller — so uploads are simply never verified until this is set.
+      OBJECTSTORE_EVENT_TOKEN: ${OBJECTSTORE_EVENT_TOKEN:-}
+      UPLOAD_SCAN_INTERVAL: ${UPLOAD_SCAN_INTERVAL:-1m}
+      #
+      # BRAND ASSETS ONLY. This does NOT affect uploads.
+      #
+      # It is used by `PublicURL` to address a public-read object under
+      # `brand/*` — an unsigned, anonymous GET, which is why its host is free to
+      # differ from the dial endpoint. Presigned URLs cannot use it; see the
+      # note on OBJECTSTORE_ENDPOINT above for why.
+      #
+      # Empty falls back to the dial endpoint, which is wrong under compose:
+      # a browser cannot resolve `objectstore:9000`, so every event logo 404s.
+      OBJECTSTORE_PUBLIC_BASE_URL: ${OBJECTSTORE_PUBLIC_BASE_URL:-http://localhost:${OBJECTSTORE_PORT:-9100}}
       # Empty by default: without the observability stack up there is no
       # collector to export to, and the service must not block waiting for one.
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
@@ -193,5 +260,105 @@ services:
       - "1025:1025"
       - "8025:8025"
 
+  # Object store (Constitution v6.11.0, Technology Stack). Single node, two
+  # purposes and no others: evidence the database deliberately does not hold
+  # (payment proofs, visitor submissions) on a PRIVATE prefix, and an event's
+  # brand assets on a PUBLIC-READ one.
+  #
+  # Soft dependency: the API starts and serves without it, /healthz reports
+  # degraded rather than failing, and no guest path may FAIL for its absence —
+  # a missing banner degrades to the placeholder the event page already renders.
+  objectstore:
+    image: quay.io/minio/minio:latest
+    container_name: ticketing-objectstore
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: "${OBJECTSTORE_ACCESS_KEY:-ticketing}"
+      MINIO_ROOT_PASSWORD: "${OBJECTSTORE_SECRET_KEY:-ticketing-dev-secret}"
+    ports:
+      - "${OBJECTSTORE_PORT:-9100}:9000"
+      - "${OBJECTSTORE_CONSOLE_PORT:-9101}:9001"
+    volumes:
+      - objectstore-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Bucket owner. Runs to completion before anything uses the store, for the
+  # same reason `migrate` does: the bucket POLICY is not a detail the
+  # application can be trusted to assert at runtime.
+  #
+  # The policy is the whole safety argument for the public prefix (Constitution
+  # v6.11.0): read-only, scoped to brand/* alone, and WITHOUT s3:ListBucket.
+  # A bucket-wide or listable grant would expose every payment proof under
+  # proofs/, turning a branding feature into a data breach.
+  objectstore-init:
+    image: quay.io/minio/mc:latest
+    container_name: ticketing-objectstore-init
+    depends_on:
+      objectstore:
+        condition: service_healthy
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        mc alias set local http://objectstore:9000 \
+          "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}"
+        mc mb --ignore-existing local/ticketing
+        cat >/tmp/brand-policy.json <<'POLICY'
+        {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {"AWS": ["*"]},
+              "Action": ["s3:GetObject"],
+              "Resource": ["arn:aws:s3:::ticketing/brand/*"]
+            }
+          ]
+        }
+        POLICY
+        mc anonymous set-json /tmp/brand-policy.json local/ticketing
+        echo "bucket ready: brand/* public-read (GetObject only, no ListBucket); proofs/* private"
+
+        # Upload verification (spec 027 FR-156/FR-157).
+        #
+        # The store tells the API when an object lands, and the API checks the
+        # bytes are really a JPEG or a PNG. Without this the pipeline is inert:
+        # nothing enqueues, and every upload stays at scan_state 0 forever —
+        # which looks exactly like "no uploads happened".
+        #
+        # Skipped when no token is set, because the endpoint fails closed. A
+        # webhook configured to send nothing would be retried by MinIO on every
+        # delivery, forever, against an endpoint that will always refuse it.
+        if [ -n "$${OBJECTSTORE_EVENT_TOKEN}" ]; then
+          mc admin config set local notify_webhook:uploads             endpoint="$${OBJECTSTORE_EVENT_ENDPOINT}"             auth_token="Bearer $${OBJECTSTORE_EVENT_TOKEN}"             queue_dir="/data/.notify" queue_limit="10000"
+          # A restart is REQUIRED, not tidiness: notification targets are read
+          # at start-up, so `mc event add` below would fail with "ARN not found"
+          # against a server that has not reloaded its configuration.
+          mc admin service restart local
+          mc ready local
+          # Scoped to proofs/ and to creation. Brand assets are uploaded by an
+          # admin through a path that already knows what it sent, and a delete
+          # event would re-notify the API about the very object it just removed
+          # when rejecting an upload.
+          mc event add local/ticketing arn:minio:sqs::uploads:webhook             --event put --prefix proofs/ --ignore-existing
+          echo "upload notifications: proofs/* -> $${OBJECTSTORE_EVENT_ENDPOINT}"
+        else
+          echo "upload notifications DISABLED: set OBJECTSTORE_EVENT_TOKEN to verify uploads"
+        fi
+    environment:
+      MINIO_ROOT_USER: "${OBJECTSTORE_ACCESS_KEY:-ticketing}"
+      MINIO_ROOT_PASSWORD: "${OBJECTSTORE_SECRET_KEY:-ticketing-dev-secret}"
+      OBJECTSTORE_EVENT_TOKEN: "${OBJECTSTORE_EVENT_TOKEN:-}"
+      # The API as the STORE sees it, on the compose network — not as a browser
+      # does. This one really is a server-to-server hop.
+      OBJECTSTORE_EVENT_ENDPOINT: "${OBJECTSTORE_EVENT_ENDPOINT:-http://api:8080/v1.0/objectstore/events}"
+
 volumes:
   postgres-data:
+  objectstore-data:

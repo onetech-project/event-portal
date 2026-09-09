@@ -147,11 +147,31 @@ test.describe("Hydrated reads arrive with the page", () => {
     // data and does not go stale within a session (FR-005t). Both hops are
     // client-side, which is the case a guest actually makes — a full reload
     // starts a new document and a new cache, and would prove nothing here.
+    //
+    // History navigation rather than a link. This used to click the JIVE logo,
+    // which stopped being a link on 2026-09-03; there is now no client-side
+    // link to the listing anywhere inside a booking journey, since SiteNav
+    // hides itself here. Back/forward is what a guest actually presses anyway.
     const formsUrl = page.url();
-    await page.getByRole("link", { name: "JIVE home" }).click();
-    await page.waitForURL(/\/events$/);
+    // A sentinel on the window, so "client-side" is PROVEN rather than assumed.
+    // The old version took it on faith that a <Link> was soft-navigating; if
+    // either hop started a new document this value would be gone, and the whole
+    // scenario would be measuring a cold cache and calling it a warm one.
+    await page.evaluate(() => {
+      (window as unknown as { __sameDocument?: boolean }).__sameDocument = true;
+    });
+
     await page.goBack();
+    await page.waitForURL(/\/tickets$/);
+    await page.goForward();
     await page.waitForURL(formsUrl);
+
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { __sameDocument?: boolean }).__sameDocument,
+      ),
+      "both hops must be client-side; a new document invalidates this scenario",
+    ).toBe(true);
 
     await expect(page.getByRole("combobox").first()).toBeVisible();
     expect(
@@ -286,7 +306,7 @@ test.describe("The admin event detail hydrates its inventory", () => {
     });
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
 
     const requests = recordRequests(page);
     await admin.openEvent(event.id);
@@ -300,7 +320,7 @@ test.describe("The admin event detail hydrates its inventory", () => {
     // 30-second window (FR-005t) is what makes the first of these true: at
     // `staleTime: 0` every hydrated query is stale on arrival.
     expect(
-      requests.filter((url) => url.includes("/api/admin/events/")),
+      requests.filter((url) => url.includes("/api/super-admin/events/")),
       "the browser re-requested data the server had just rendered",
     ).toEqual([]);
     expect(requests.filter((url) => url.startsWith(apiOrigin))).toEqual([]);
@@ -319,9 +339,9 @@ test.describe("The admin event detail hydrates its inventory", () => {
     // (FR-005r-i).
     for (const list of ["ticket-types", "packages"]) {
       const response = await request.get(
-        `${config.frontendURL}/api/admin/events/${event.id}/${list}`,
+        `${config.frontendURL}/api/super-admin/events/${event.id}/${list}`,
       );
-      expect(response.status(), `/api/admin/events/[id]/${list}`).toBe(401);
+      expect(response.status(), `/api/super-admin/events/[id]/${list}`).toBe(401);
       expect(await response.text()).not.toContain("sold_by_status");
     }
   });
@@ -338,7 +358,7 @@ test.describe("A figure that moves under an open form says so", () => {
     });
 
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
     await admin.openEvent(event.id);
 
     // Open that row's editor and type a new allocation, computed from the 40

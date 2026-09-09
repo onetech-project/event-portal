@@ -1,0 +1,18 @@
+import { type NextRequest } from "next/server";
+
+import { adminFetch } from "@/lib/server/api";
+import { proxyRead } from "@/lib/server/read-route";
+import type { PackageAdminView } from "@/types/ticket/package";
+
+export async function GET(
+  _request: NextRequest,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const { id } = await params;
+
+  return proxyRead(() =>
+    adminFetch<PackageAdminView[]>(
+      `/super-admin/packages?event_id=${encodeURIComponent(id)}`,
+    ),
+  );
+}

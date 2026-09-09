@@ -1,3 +1,10 @@
+/// <reference types="node" />
+// Editors resolve this file through an INFERRED project, not through
+// tsconfig.e2e.json: `tsconfig.json` excludes the suite, and tsserver only
+// auto-discovers configurations named `tsconfig.json`. Without this line the
+// editor has no `@types/node` here and reports `process`, `node:path` and
+// `import.meta.dirname` as errors while `tsc -p tsconfig.e2e.json` stays green.
+
 import type {
   PlaywrightTestArgs,
   PlaywrightTestOptions,
@@ -57,10 +64,12 @@ const remote = target === "uat";
  * stock local stack; the uat profile has no defaults to fall back on and fails
  * on the first missing value instead.
  *
- * `__dirname` rather than `import.meta.url` (frontend-architecture-refactor FR-038c-iii): the suite
- * shares the frontend's package, which is CommonJS, and `import.meta` is a
- * syntax error there. Both are file-relative, so the property this resolution
- * exists for is unchanged — only the spelling is.
+ * `import.meta.dirname` rather than the working directory (frontend-architecture-refactor
+ * FR-038c-iii). This was `__dirname` while the shared package was CommonJS;
+ * the package now declares `"type": "module"`, so Node loads this file as an
+ * ES module and `__dirname` is not defined in that scope. Both spellings are
+ * file-relative, so the property this resolution exists for is unchanged —
+ * only the spelling is.
  *
  * Two levels up, not one, and named `.env.e2e*` rather than `.env*` (frontend-architecture-refactor
  * FR-038c-ii): these files sit at the frontend root now, beside the
@@ -71,7 +80,12 @@ const remote = target === "uat";
  */
 try {
   process.loadEnvFile(
-    path.join(__dirname, "..", "..", remote ? ".env.e2e.uat" : ".env.e2e"),
+    path.join(
+      import.meta.dirname,
+      "..",
+      "..",
+      remote ? ".env.e2e.uat" : ".env.e2e",
+    ),
   );
 } catch {
   // No file — the local defaults stand, and `required` speaks for the uat profile.
@@ -131,6 +145,19 @@ export const config = {
   redisURL: remote ? "" : env("E2E_REDIS_URL", "redis://localhost:6380/0"),
 
   /**
+   * The leaderboard's own database, on the SAME server and a different number.
+   *
+   * Separated for the reason the API refuses to start without it: db0 is
+   * disposable and db1 is not. The rig has to carry the split too, or the API
+   * would fall back to its `localhost:6379/1` default — a port nothing listens
+   * on here — and every ranking read would quietly serve from the ledger
+   * instead, which is the one path these specs are trying to exercise.
+   */
+  redisRankingURL: remote
+    ? ""
+    : env("E2E_REDIS_RANKING_URL", "redis://localhost:6380/1"),
+
+  /**
    * Mailpit's REST API, where the delivered ticket email is read back.
    *
    * The suite used to assert delivery only through orders.email_sent, which says
@@ -168,6 +195,16 @@ export const config = {
   jwtSecret: env("E2E_JWT_SECRET", "uat-e2e-jwt-secret-long-enough-for-hs256"),
 
   admin: {
+    /**
+     * What the Super Admin TYPES to sign in (spec 027 FR-007/FR-016, 2026-09-08).
+     *
+     * Every role signs in by username now, Super Admin included — the email
+     * below is contact information and authenticates nothing (A-19). The
+     * default is the local part of the default email, which is exactly what
+     * migration 000033 mints for an account that predates the change (FR-012),
+     * so a database seeded either way lands on the same name.
+     */
+    username: targeted("E2E_ADMIN_USERNAME", "uat"),
     email: targeted("E2E_ADMIN_EMAIL", "uat@example.com"),
     password: targeted("E2E_ADMIN_PASSWORD", "uat-password-2026"),
     /**
@@ -195,8 +232,42 @@ export const config = {
    * Principle IX). The suite MUST pass either way; scenarios whose entire
    * subject is a throttle refusal skip themselves when this is false, exactly
    * as the cache-refresh specs skip when the cache is off.
+   *
+   * This is the RUN MODE, and it governs the throttle rig on 8102 — the
+   * instance whose whole purpose is to be throttled. Whether the MAIN API
+   * throttles is a separate question with a separate default; see below.
    */
   rateLimitEnabled: env("E2E_RATE_LIMIT_ENABLED", "true") === "true",
+
+  /**
+   * Whether the MAIN api (8100) throttles. **Off by default.**
+   *
+   * ───────────────────────────────────────────────────────────────────────────
+   * This was on, and turning it off is a deliberate trade recorded here rather
+   * than made quietly.
+   *
+   * WHAT IS LOST: the main API used to carry the shipped thresholds so the
+   * guest journey ran against what actually ships. That is a real property.
+   *
+   * WHY IT GOES ANYWAY: it was already most of the way gone. Every request in a
+   * local run arrives from ONE address, so ~200 specs share one allowance and
+   * drain each other's buckets — which is why `admin-console.spec.ts` and
+   * `cache-refresh.spec.ts` each grew a `retryOn429` helper and
+   * `free-registration.spec.ts` carries a comment about unrelated assertions
+   * intermittently getting a 429. A suite that retries past its refusals is not
+   * proving the thresholds admit honest traffic; it is proving it can outlast
+   * them. The property was theatre, and it cost flakiness in exchange.
+   *
+   * WHERE THE PROPERTY ACTUALLY LIVES NOW: the rig on 8102 exercises the
+   * limiter, the per-surface switch and the master switch; the shipped
+   * thresholds themselves are asserted in the Go tier, where a threshold can be
+   * checked without 200 scenarios sharing a bucket.
+   *
+   * TURN IT BACK ON with `E2E_MAIN_RATE_LIMIT_ENABLED=true` when the question
+   * is specifically "do the shipped numbers refuse a real journey".
+   * ───────────────────────────────────────────────────────────────────────────
+   */
+  mainRateLimitEnabled: env("E2E_MAIN_RATE_LIMIT_ENABLED", "false") === "true",
 
   /**
    * Whether to serve the frontend from `next dev` instead of a production build
@@ -308,6 +379,14 @@ export const CLIENT_SUBNETS = {
   "guest-purchase": 16,
   "hydration": 17,
   "shell-correspondence": 18,
+  "staff-rbac": 19,
+  "tenant-pos": 20,
+  "booth-awards": 21,
+  "event-admin": 22,
+  "gate-keeper": 23,
+  "operator-scan": 24,
+  "booth-management": 25,
+  "user-management": 26,
 } as const;
 
 /** Scenarios issued so far per file, so each gets its own fourth octet. */
@@ -356,7 +435,15 @@ export function describeRun(): string {
   return [
     stack,
     `cache: ${config.cacheEnabled ? "on" : "OFF"}`,
-    `throttling: ${config.rateLimitEnabled ? "on (shipped thresholds)" : "OFF"}`,
+    // Both, separately: a run where the rig throttles but the main API does not
+    // is the ordinary one, and a banner that collapsed the two would describe
+    // neither.
+    `throttle rig: ${config.rateLimitEnabled ? "on" : "OFF"}`,
+    `main api throttling: ${
+      config.mainRateLimitEnabled && config.rateLimitEnabled
+        ? "on (shipped thresholds)"
+        : "OFF"
+    }`,
   ].join(" | ");
 }
 

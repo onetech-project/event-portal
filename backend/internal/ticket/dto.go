@@ -21,7 +21,12 @@ const (
 	ResultExpired     = "EXPIRED"
 )
 
-// Ticket statuses, matching the CHECK constraint on tickets.status.
+// Ticket statuses, matching the seeded NAMES in master_ticket_status
+// (migration 000026, which replaced tickets.status and the CHECK it carried
+// with a lookup id).
+//
+// Still names rather than ids: every query resolves the name through the lookup
+// in SQL, so the seeded ids stay a schema contract that nothing in Go repeats.
 const (
 	StatusActive  = "ACTIVE"
 	StatusUsed    = "USED"
@@ -40,6 +45,20 @@ type Detail struct {
 	// (spec 015). Both endpoints inclusive; no grace period either side.
 	EventStart time.Time
 	EventEnd   time.Time
+
+	// EventID is which event owns the ticket, for the gate keeper's
+	// same-event check (FR-142).
+	EventID uuid.UUID
+
+	// UsedAt is meaningful ONLY when Status is USED, where it is the moment of
+	// admission. The tickets table has no used_at column, so this is
+	// updated_at, which MarkTicketUsed sets at exactly that moment.
+	//
+	// A POINTER because the column is nullable: rows written before it had a
+	// default carry NULL. The gate must still refuse such a ticket — it just
+	// cannot say when, which is why the refusal message is built around a
+	// present time rather than assuming one.
+	UsedAt *time.Time
 }
 
 // FullDetail extends Detail with the event context printed on a ticket PDF.
@@ -69,18 +88,26 @@ type Record struct {
 	Status     string
 }
 
-// PublicTicket is the complete body of GET /api/v1/tickets/:code.
+// Holder is who a scanned ticket belongs to, for a caller that needs the
+// identity rather than the admission decision.
 //
-// The endpoint is unauthenticated, so it discloses only what the code holder
-// already knows. The attendee's email, all buyer data, the order number, and
-// pricing are deliberately absent (spec FR-016). No QR image is returned either:
-// tickets.qr_code_url is always NULL and QR images are rendered on demand at PDF
-// render time (FR-022).
-type PublicTicket struct {
-	TicketCode   string `json:"ticket_code"`
-	Status       string `json:"status"`
-	EventName    string `json:"event_name"`
-	AttendeeName string `json:"attendee_name"`
+// It exists for the points domain, which reaches it through an interface the
+// composition root satisfies (Principle II). It is deliberately NOT
+// ValidationResult: that answers "may this person come in", weighing a sale
+// window and five outcomes, and points asks a different, narrower question —
+// who is this, and may they be credited. Conflating the two would let a change
+// to the gate's rules silently change who earns points.
+//
+// AttendeeEmail may be EMPTY: attendees.email is nullable and blank holder
+// addresses are a path this product exercises. The caller decides what to do
+// about that; this type does not invent an address.
+type Holder struct {
+	TicketID      uuid.UUID
+	TicketCode    string
+	Status        string
+	EventID       uuid.UUID
+	AttendeeName  string
+	AttendeeEmail string
 }
 
 // ValidateRequest is the admin validate body (POST /api/v1/admin/tickets/validate).

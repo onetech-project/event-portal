@@ -44,6 +44,36 @@ type Config struct {
 	// provider notification arrives.
 	PaymentSweepInterval time.Duration
 
+	// SessionSweepInterval is how often expired sessions are deleted. Slow on
+	// purpose: an expired session already fails to resolve, so this reclaims
+	// space and enforces nothing. Revocation does not wait for it — deactivating
+	// a user deletes their sessions in the same transaction.
+	SessionSweepInterval time.Duration
+
+	// UploadSweepInterval is how often unclaimed upload rows and their objects
+	// are reaped. Slower than the payment sweep on purpose: nothing is held
+	// hostage by an orphan, so this is housekeeping rather than a correctness
+	// deadline.
+	UploadSweepInterval time.Duration
+
+	// UploadOrphanAge is how long an upload row may stay unclaimed before the
+	// sweeper treats it as abandoned. It must outlast the FORM, not the upload
+	// credential — see points.Sweeper for why tuning it down to the credential
+	// TTL deletes rows out from under cashiers still typing.
+	UploadOrphanAge time.Duration
+
+	// UploadScanInterval is how often landed objects are checked against their
+	// declared type (spec 027 FR-156). Short, because an unverified object is
+	// one nobody has confirmed is even an image — unlike the orphan sweep,
+	// whose window is a retention policy.
+	UploadScanInterval time.Duration
+
+	// ObjectEventToken is the bearer token the object store presents on its
+	// notification endpoint (FR-157). Optional, like the store itself: empty
+	// means the endpoint refuses everything, which is the right answer for a
+	// deployment that has no store to notify it.
+	ObjectEventToken string
+
 	// BookingHold is how long a booked order holds its seats before the guest
 	// must start payment. Booking writes payment_expires_at = now()+BookingHold;
 	// the same sweeper that expires unpaid payment windows reclaims lapsed holds.
@@ -99,6 +129,25 @@ type Config struct {
 	// RedisURL empty is treated exactly like CacheEnabled=false — there is no
 	// third state where caching is on but has nowhere to go.
 	RedisURL string
+
+	// RedisRankingURL is where the LEADERBOARD's sorted sets live, and it is a
+	// separate database on purpose (spec 027).
+	//
+	// ─────────────────────────────────────────────────────────────────────────
+	// THE TWO STORES HAVE OPPOSITE DISPOSABILITY, AND ONE FLUSH PROVES IT.
+	//
+	// Principle VII makes the read cache disposable: every entry in db0 can be
+	// recomputed from Postgres on the next request, so `FLUSHDB` there costs
+	// latency and nothing else. The ranking is NOT that. Its sorted sets are
+	// materialised once per window and then moved incrementally by every award,
+	// so flushing them mid-event drops the increments that have landed since —
+	// the totals come back wrong rather than slow, and nothing says so.
+	//
+	// Sharing one database means the operational move that is SAFE for the
+	// cache silently corrupts the leaderboard. Two databases make the blast
+	// radius match the disposability.
+	// ─────────────────────────────────────────────────────────────────────────
+	RedisRankingURL string
 	// CacheEnabled is the kill switch. False returns the system to direct
 	// database reads on every request with no other behavioural difference.
 	CacheEnabled bool
@@ -106,6 +155,37 @@ type Config struct {
 	// an invalidation that was somehow missed, not the freshness mechanism —
 	// correctness comes from invalidating on commit.
 	CacheTTL time.Duration
+
+	// Object store (Constitution v6.11.0, Technology Stack Requirements). One
+	// node, two purposes: evidence the database deliberately does not hold, on a
+	// private prefix; and event brand assets, on a public-read one.
+	//
+	// A soft dependency, in the sense the Infrastructure bullet defines. The API
+	// starts and serves without it and /healthz reports degraded, not failing.
+	// It differs from the cache in one honest respect: an operator flow that
+	// exists to capture evidence cannot complete while it is down. No guest path
+	// may FAIL for its absence.
+	//
+	// Empty endpoint is treated exactly like ObjectStoreEnabled=false — there is
+	// no third state where the store is on but has nowhere to go, the same
+	// collapse RedisURL/CacheEnabled already makes.
+	ObjectStoreEndpoint  string
+	ObjectStoreAccessKey string
+	ObjectStoreSecretKey string
+	ObjectStoreBucket    string
+	// ObjectStoreRegion is LOAD-BEARING and must never be empty. minio-go's
+	// PresignedPostPolicy calls getBucketLocation, which short-circuits on a
+	// non-empty region and otherwise issues a live GET ?location to the store.
+	// With it set, minting a credential is pure HMAC over a JSON document — zero
+	// network — which is what makes it structurally impossible for a handler to
+	// dial the store between BEGIN and COMMIT (Principles IV and XI).
+	ObjectStoreRegion string
+	ObjectStoreUseTLS bool
+	// ObjectStorePublicBaseURL is the address a browser fetches brand assets
+	// from, on the public-read prefix. Empty falls back to the endpoint.
+	ObjectStorePublicBaseURL string
+	// ObjectStoreEnabled is the kill switch, matching CacheEnabled's shape.
+	ObjectStoreEnabled bool
 
 	// Throttle holds every request-throttling threshold and switch
 	// (Constitution Principle IX). Defaults reproduce the values that were
@@ -118,10 +198,6 @@ type Config struct {
 	// ignored, because a per-client throttle keyed on a header any caller can set
 	// is not a throttle. A deployment genuinely behind a proxy names it here.
 	TrustedProxyCIDRs []string
-
-	// DeprecatedAliases lists legacy setting names still in use, so startup can
-	// report them rather than silently honouring a name nobody documents.
-	DeprecatedAliases []DeprecatedAlias
 }
 
 // CacheActive reports whether the cache should be built at all. Both the empty
@@ -129,9 +205,15 @@ type Config struct {
 // have to test two things.
 func (c *Config) CacheActive() bool { return c.CacheEnabled && c.RedisURL != "" }
 
+// ObjectStoreActive reports whether the store should be built at all. Both the
+// empty endpoint and the explicit kill switch collapse to the same answer, so
+// callers never have to test two things — the same shape as CacheActive.
+func (c *Config) ObjectStoreActive() bool {
+	return c.ObjectStoreEnabled && c.ObjectStoreEndpoint != ""
+}
+
 type loader struct {
-	errs    []error
-	aliases []DeprecatedAlias
+	errs []error
 }
 
 func (l *loader) required(key string) string {
@@ -222,6 +304,11 @@ func Load() (*Config, error) {
 		PGCallbackToken: l.required("PG_CALLBACK_TOKEN"),
 
 		PaymentSweepInterval: l.duration("PAYMENT_SWEEP_INTERVAL", 30*time.Second),
+		SessionSweepInterval: l.duration("SESSION_SWEEP_INTERVAL", time.Hour),
+		UploadSweepInterval:  l.duration("UPLOAD_SWEEP_INTERVAL", 15*time.Minute),
+		UploadOrphanAge:      l.duration("UPLOAD_ORPHAN_AGE", 24*time.Hour),
+		UploadScanInterval:   l.duration("UPLOAD_SCAN_INTERVAL", time.Minute),
+		ObjectEventToken:     l.str("OBJECTSTORE_EVENT_TOKEN", ""),
 
 		BookingHold:   l.duration("BOOKING_HOLD", time.Hour),
 		PaymentWindow: l.duration("PAYMENT_WINDOW", 15*time.Minute),
@@ -250,15 +337,25 @@ func Load() (*Config, error) {
 		TraceSampleRatio: l.float("OTEL_TRACES_SAMPLER_ARG", 1.0),
 		MetricsEnabled:   l.boolean("METRICS_ENABLED", true),
 
-		RedisURL:     l.str("REDIS_URL", "redis://localhost:6379/0"),
-		CacheEnabled: l.boolean("CACHE_ENABLED", true),
-		CacheTTL:     l.duration("CACHE_TTL", 10*time.Minute),
+		RedisURL:        l.str("REDIS_URL", "redis://localhost:6379/0"),
+		RedisRankingURL: l.str("REDIS_RANKING_URL", "redis://localhost:6379/1"),
+		CacheEnabled:    l.boolean("CACHE_ENABLED", true),
+		CacheTTL:        l.duration("CACHE_TTL", 10*time.Minute),
+
+		ObjectStoreEndpoint:  l.str("OBJECTSTORE_ENDPOINT", "localhost:9100"),
+		ObjectStoreAccessKey: l.str("OBJECTSTORE_ACCESS_KEY", "ticketing"),
+		ObjectStoreSecretKey: l.str("OBJECTSTORE_SECRET_KEY", "ticketing-dev-secret"),
+		ObjectStoreBucket:    l.str("OBJECTSTORE_BUCKET", "ticketing"),
+		// Never defaulted to empty — see the field comment. MinIO's own default
+		// region is us-east-1, so this matches a stock deployment.
+		ObjectStoreRegion:        l.str("OBJECTSTORE_REGION", "us-east-1"),
+		ObjectStoreUseTLS:        l.boolean("OBJECTSTORE_USE_TLS", false),
+		ObjectStorePublicBaseURL: l.str("OBJECTSTORE_PUBLIC_BASE_URL", ""),
+		ObjectStoreEnabled:       l.boolean("OBJECTSTORE_ENABLED", true),
 
 		Throttle:          l.throttle(),
 		TrustedProxyCIDRs: l.cidrs("TRUSTED_PROXY_CIDRS"),
 	}
-
-	cfg.DeprecatedAliases = l.aliases
 
 	// Appends rather than returns, so a bad throttle value is reported alongside
 	// every other configuration problem in one pass — the contract Load() already
@@ -278,6 +375,39 @@ func Load() (*Config, error) {
 	if cfg.PaymentSweepInterval <= 0 {
 		l.errs = append(l.errs, fmt.Errorf(
 			"PAYMENT_SWEEP_INTERVAL must be positive, got %s", cfg.PaymentSweepInterval))
+	}
+	if cfg.SessionSweepInterval <= 0 {
+		l.errs = append(l.errs, fmt.Errorf(
+			"SESSION_SWEEP_INTERVAL must be positive, got %s", cfg.SessionSweepInterval))
+	}
+	if cfg.UploadSweepInterval <= 0 {
+		l.errs = append(l.errs, fmt.Errorf(
+			"UPLOAD_SWEEP_INTERVAL must be positive, got %s", cfg.UploadSweepInterval))
+	}
+	// The separation is the whole point, so a configuration that undoes it is
+	// refused rather than warned about: sharing one database would make a
+	// cache flush corrupt the leaderboard, which is the failure this split
+	// exists to prevent and the one nobody would attribute to a config typo.
+	// No empty-string guard: `loader.str` treats an unset OR empty variable as
+	// "use the default", so neither of these can be "" and a `!= ""` clause here
+	// would be a branch no configuration can reach.
+	if cfg.RedisURL == cfg.RedisRankingURL {
+		l.errs = append(l.errs, fmt.Errorf(
+			"REDIS_RANKING_URL must not equal REDIS_URL (%s): the read cache is "+
+				"disposable and the leaderboard is not, so they must not share a database",
+			cfg.RedisURL))
+	}
+	if cfg.UploadScanInterval <= 0 {
+		l.errs = append(l.errs, fmt.Errorf(
+			"UPLOAD_SCAN_INTERVAL must be positive, got %s", cfg.UploadScanInterval))
+	}
+	// Floored at the credential TTL rather than at zero. A positive-but-tiny
+	// value is the dangerous setting, not an absent one: it passes a `> 0` check
+	// and then deletes rows whose objects are still being uploaded.
+	if cfg.UploadOrphanAge < 10*time.Minute {
+		l.errs = append(l.errs, fmt.Errorf(
+			"UPLOAD_ORPHAN_AGE must be at least 10m (the upload credential lifetime), got %s",
+			cfg.UploadOrphanAge))
 	}
 	if cfg.BookingHold <= 0 {
 		l.errs = append(l.errs, fmt.Errorf(

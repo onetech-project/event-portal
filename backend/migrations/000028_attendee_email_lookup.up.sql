@@ -1,0 +1,23 @@
+-- Schema source of truth: SCHEMA.md, updated in the same commit.
+--
+-- Spec 027 FR-171. The leaderboard resolves a display handle PER ADDRESS, and
+-- both places that do it filter on `lower(email)`: HandlesForEmails for a page
+-- of the screen, and RankLedgerPage's LATERAL for a searched read.
+--
+-- ─────────────────────────────────────────────────────────────────────────────
+-- THIS REVERSES A DELIBERATE DECISION, AND THE REASON IT REVERSES IS RECORDED.
+--
+-- SCHEMA.md has said since spec 022 that `attendees.email` is deliberately
+-- UNINDEXED: a draft added an index for a per-address duplicate check, FR-023
+-- removed that rule, and "no other read filters on the address" made the index
+-- pure write amplification on the path this system loads hardest.
+--
+-- That sentence stopped being true today. The leaderboard filters on the
+-- address on every render, and without this the LATERAL is a sequential scan of
+-- `attendees` PER ROW of the ranking.
+--
+-- On lower(email) rather than on email, because that is the expression the
+-- queries actually use — an index on the raw column cannot serve `lower(email)
+-- = $1` and would be the write cost with none of the benefit.
+-- ─────────────────────────────────────────────────────────────────────────────
+CREATE INDEX idx_attendees_email_lower ON attendees (lower(email)) WHERE email IS NOT NULL;

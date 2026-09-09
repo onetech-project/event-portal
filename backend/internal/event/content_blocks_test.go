@@ -71,7 +71,7 @@ func contentBlocks() []contentBlock {
 
 // blockPath is the collection route for one block type on one event.
 func blockPath(eventID uuid.UUID, segment string) string {
-	return fmt.Sprintf("/api/v1/admin/events/%s/%s", eventID, segment)
+	return fmt.Sprintf("/api/v1/super-admin/events/%s/%s", eventID, segment)
 }
 
 // createBlock posts a block and returns its id.
@@ -215,17 +215,17 @@ func TestContentBlockRoutesRejectMalformedIDs(t *testing.T) {
 				name, method, path, body string
 			}{
 				{"bad event id on update", http.MethodPut,
-					fmt.Sprintf("/api/v1/admin/events/not-a-uuid/%s/%s", b.segment, real), b.update},
+					fmt.Sprintf("/api/v1/super-admin/events/not-a-uuid/%s/%s", b.segment, real), b.update},
 				{"bad block id on update", http.MethodPut,
 					blockPath(ev.ID, b.segment) + "/not-a-uuid", b.update},
 				{"bad event id on delete", http.MethodDelete,
-					fmt.Sprintf("/api/v1/admin/events/not-a-uuid/%s/%s", b.segment, real), ""},
+					fmt.Sprintf("/api/v1/super-admin/events/not-a-uuid/%s/%s", b.segment, real), ""},
 				{"bad block id on delete", http.MethodDelete,
 					blockPath(ev.ID, b.segment) + "/not-a-uuid", ""},
 				{"bad event id on list", http.MethodGet,
-					fmt.Sprintf("/api/v1/admin/events/not-a-uuid/%s", b.segment), ""},
+					fmt.Sprintf("/api/v1/super-admin/events/not-a-uuid/%s", b.segment), ""},
 				{"bad event id on create", http.MethodPost,
-					fmt.Sprintf("/api/v1/admin/events/not-a-uuid/%s", b.segment), b.create},
+					fmt.Sprintf("/api/v1/super-admin/events/not-a-uuid/%s", b.segment), b.create},
 			}
 			for _, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
@@ -333,7 +333,7 @@ func TestContentBlockCreateAnswers404ForAnUnknownEvent(t *testing.T) {
 // 404 about the event, distinct from the 404002 an event with no terms answers.
 func TestAdminTermsAnswer404ForAnUnknownEvent(t *testing.T) {
 	e, _ := newAdminContentAPI(t)
-	path := "/api/v1/admin/events/" + uuid.New().String() + "/terms"
+	path := "/api/v1/super-admin/events/" + uuid.New().String() + "/terms"
 
 	rec := doJSON(t, e, http.MethodGet, path, "")
 	assert.Equal(t, http.StatusNotFound, rec.Code)
@@ -348,7 +348,7 @@ func TestTermsUpsertRefusesEmptyContent(t *testing.T) {
 	e, pool := newAdminContentAPI(t)
 	ev := testsupport.SeedEvent(t, pool, "terms-empty", "PUBLISHED")
 
-	rec := doJSON(t, e, http.MethodPut, "/api/v1/admin/events/"+ev.ID.String()+"/terms",
+	rec := doJSON(t, e, http.MethodPut, "/api/v1/super-admin/events/"+ev.ID.String()+"/terms",
 		`{"content":""}`)
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
@@ -358,7 +358,7 @@ func TestTermsUpsertRefusesEmptyContent(t *testing.T) {
 // The terms routes parse the event id like every other content route.
 func TestTermsRoutesRejectAMalformedEventID(t *testing.T) {
 	e, _ := newAdminContentAPI(t)
-	path := "/api/v1/admin/events/not-a-uuid/terms"
+	path := "/api/v1/super-admin/events/not-a-uuid/terms"
 
 	rec := doJSON(t, e, http.MethodGet, path, "")
 	require.Equal(t, http.StatusBadRequest, rec.Code)
@@ -372,7 +372,7 @@ func TestTermsUpsertRejectsMalformedJSON(t *testing.T) {
 	e, pool := newAdminContentAPI(t)
 	ev := testsupport.SeedEvent(t, pool, "terms-badjson", "PUBLISHED")
 
-	rec := doJSON(t, e, http.MethodPut, "/api/v1/admin/events/"+ev.ID.String()+"/terms",
+	rec := doJSON(t, e, http.MethodPut, "/api/v1/super-admin/events/"+ev.ID.String()+"/terms",
 		`{"content":`)
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)

@@ -185,9 +185,7 @@ if [[ "${DO_FRONTEND}" == true && "${DO_DEPLOY}" == true \
   echo "error: deploying the frontend requires --env uat or --env prod" >&2
   echo "       the image carries no configuration; frontend/.env.<env> is" >&2
   echo "       shipped to the server as the runtime config it reads at start-up." >&2
-  echo "       Pass --no-frontend-env to leave the server's existing config alone." >&2
-  exit 1
-fi
+  echo "       Pass --no-frontend-env to leave the server's existing config alone." >&2  exit 1fi
 
 FE_IMAGE="${REGISTRY_PATH}/${FE_IMAGE_NAME}:${TAG_FE}"
 BE_IMAGE="${REGISTRY_PATH}/${BE_IMAGE_NAME}:${TAG_BE}"

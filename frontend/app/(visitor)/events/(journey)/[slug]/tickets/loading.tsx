@@ -1,5 +1,6 @@
 import { Skeleton } from "@/components/ui/skeleton";
-import { SkeletonList, SkeletonPage } from "@/components/ui/page-skeleton";
+import { SkeletonList } from "@/components/layout/skeletons/skeleton-list";
+import { SkeletonPage } from "@/components/layout/skeletons/skeleton-page";
 
 /**
  * The ticket-selection shell (frontend-architecture-refactor FR-024).

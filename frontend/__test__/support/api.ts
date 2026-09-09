@@ -34,9 +34,14 @@ export async function request<T>(
 }
 
 export async function adminLogin(): Promise<string> {
-  const { status, data } = await request<{ token: string }>("/admin/login", {
+  // /auth/login, not a console route. Sign-in belongs to every role, and it is
+  // the one staff route that cannot sit behind the authorization middleware —
+  // a permission check there would need the session this call issues.
+  // A USERNAME, not an email (spec 027 FR-016, 2026-09-08). Every role signs in
+  // the same way now; an address presented here is refused (FR-018).
+  const { status, data } = await request<{ token: string }>("/auth/login", {
     method: "POST",
-    body: JSON.stringify({ email: config.admin.email, password: config.admin.password }),
+    body: JSON.stringify({ username: config.admin.username, password: config.admin.password }),
   });
   if (status !== 200) {
     throw new Error(`admin login failed with ${status}: ${JSON.stringify(data)}`);
@@ -143,7 +148,7 @@ export async function createEvent(
     endDate?: string;
   },
 ): Promise<SeededEvent> {
-  const { status, data } = await request<SeededEvent>("/admin/events", {
+  const { status, data } = await request<SeededEvent>("/super-admin/events", {
     method: "POST",
     token,
     body: JSON.stringify({
@@ -171,7 +176,7 @@ export async function updateEvent(
   patch: Record<string, unknown>,
 ): Promise<ApiResult<SeededEvent>> {
   // The endpoint is a full replace, so the caller sends a complete body.
-  return request<SeededEvent>(`/admin/events/${eventId}`, {
+  return request<SeededEvent>(`/super-admin/events/${eventId}`, {
     method: "PUT",
     token,
     body: JSON.stringify({
@@ -194,7 +199,7 @@ export async function updateEvent(
  * deployment has to read the status and fall back to unpublishing.
  */
 export async function deleteEvent(token: string, eventId: string): Promise<ApiResult<unknown>> {
-  return request(`/admin/events/${eventId}`, { method: "DELETE", token });
+  return request(`/super-admin/events/${eventId}`, { method: "DELETE", token });
 }
 
 /**
@@ -210,7 +215,7 @@ export async function adminEventList(
 ): Promise<Array<{ id: string; slug: string; name: string; status: string }>> {
   const { data } = await request<
     Array<{ id: string; slug: string; name: string; status: string }>
-  >("/admin/events", { token });
+  >("/super-admin/events", { token });
   return data ?? [];
 }
 
@@ -218,11 +223,11 @@ export async function deleteTicketType(
   token: string,
   ticketTypeId: string,
 ): Promise<ApiResult<unknown>> {
-  return request(`/admin/ticket-types/${ticketTypeId}`, { method: "DELETE", token });
+  return request(`/super-admin/ticket-types/${ticketTypeId}`, { method: "DELETE", token });
 }
 
 export async function putTerms(token: string, eventId: string, content: string): Promise<void> {
-  const { status, data } = await request(`/admin/events/${eventId}/terms`, {
+  const { status, data } = await request(`/super-admin/events/${eventId}/terms`, {
     method: "PUT",
     token,
     body: JSON.stringify({ content }),
@@ -255,7 +260,7 @@ export async function createPackage(
     salesEnd?: string;
   },
 ): Promise<SeededPackage> {
-  const { status, data } = await request<SeededPackage>("/admin/packages", {
+  const { status, data } = await request<SeededPackage>("/super-admin/packages", {
     method: "POST",
     token,
     body: JSON.stringify({
@@ -309,7 +314,7 @@ export async function createTicketType(
     isVisible?: boolean;
   },
 ): Promise<SeededTicketType> {
-  const { status, data } = await request<SeededTicketType>("/admin/ticket-types", {
+  const { status, data } = await request<SeededTicketType>("/super-admin/ticket-types", {
     method: "POST",
     token,
     body: JSON.stringify({
@@ -350,7 +355,7 @@ export async function updateTicketTypeWindow(
     eventEnd?: string;
   },
 ): Promise<void> {
-  const { status, data } = await request(`/admin/ticket-types/${ticketTypeId}`, {
+  const { status, data } = await request(`/super-admin/ticket-types/${ticketTypeId}`, {
     method: "PUT",
     token,
     body: JSON.stringify({
@@ -455,7 +460,7 @@ export async function publicTicketTypes(
 export type PagedResponse<T> = {
   items: T[];
   page: number;
-  page_size: number;
+  limit: number;
   total: number;
   total_pages: number;
 };
@@ -465,7 +470,7 @@ export type Paging = { page?: number; pageSize?: number };
 /** Adds paging to a query string, omitting what was not asked for. */
 function withPaging(params: URLSearchParams, paging: Paging = {}): URLSearchParams {
   if (paging.page !== undefined) params.set("page", String(paging.page));
-  if (paging.pageSize !== undefined) params.set("page_size", String(paging.pageSize));
+  if (paging.pageSize !== undefined) params.set("limit", String(paging.pageSize));
   return params;
 }
 
@@ -515,7 +520,7 @@ export async function adminOrdersPage(
   if (filter.eventId) params.set("event_id", filter.eventId);
   withPaging(params, filter);
 
-  return adminListPage<AdminOrderRow>(token, "/admin/orders", params);
+  return adminListPage<AdminOrderRow>(token, "/super-admin/orders", params);
 }
 
 export type AdminAttendeeRow = {
@@ -535,7 +540,7 @@ export async function adminAttendeesPage(
   if (filter.eventId) params.set("event_id", filter.eventId);
   withPaging(params, filter);
 
-  return adminListPage<AdminAttendeeRow>(token, "/admin/attendees", params);
+  return adminListPage<AdminAttendeeRow>(token, "/super-admin/attendees", params);
 }
 
 /** One page of the admin event list, with its paging metadata intact. */
@@ -545,7 +550,7 @@ export async function adminEventsPage(
 ): Promise<PagedResponse<{ id: string; name: string; slug: string }>> {
   return adminListPage(
     token,
-    "/admin/events",
+    "/super-admin/events",
     withPaging(new URLSearchParams(), paging),
   );
 }
@@ -558,7 +563,7 @@ export async function adminEventOptions(
   token: string,
 ): Promise<Array<{ id: string; name: string }>> {
   const { data } = await request<Array<{ id: string; name: string }>>(
-    "/admin/events/options",
+    "/super-admin/events/options",
     { token },
   );
   return data;
@@ -585,7 +590,7 @@ export async function paymentExternalReference(
   if (!order) return undefined;
 
   const { data } = await request<Array<{ ext_ref_id?: string }>>(
-    `/admin/payment/order/${encodeURIComponent(order.id)}/notifications`,
+    `/super-admin/payment/order/${encodeURIComponent(order.id)}/notifications`,
     { token },
   );
 
@@ -619,7 +624,7 @@ export async function createFee(
     position?: number;
   },
 ): Promise<SeededFee> {
-  const { status, data } = await request<SeededFee>("/admin/fees", {
+  const { status, data } = await request<SeededFee>("/super-admin/fees", {
     method: "POST",
     token,
     body: JSON.stringify({
@@ -658,7 +663,7 @@ export type PublicOrderSlot = {
 export async function adminFeeList(token: string): Promise<SeededFee[]> {
   const page = await adminListPage<SeededFee>(
     token,
-    "/admin/fees",
+    "/super-admin/fees",
     withPaging(new URLSearchParams(), { page: 1, pageSize: 100 }),
   );
   return page?.items ?? [];
@@ -726,7 +731,7 @@ export async function publicGenders(): Promise<Array<{ id: number; name: string 
 }
 
 export async function flushCache(token: string): Promise<ApiResult<{ status: string }>> {
-  return request<{ status: string }>("/admin/cache/refresh", { method: "POST", token });
+  return request<{ status: string }>("/super-admin/cache/refresh", { method: "POST", token });
 }
 
 export async function health(): Promise<{ status: string; cache?: string }> {
@@ -807,6 +812,23 @@ export async function putLongTerms(token: string, eventId: string): Promise<void
  * containment failing in either direction — the invitation type leaking onto the
  * guest list, or the filter being so eager it hides the purchasable one too.
  */
+/**
+ * The terms version token, fetched the way the form fetches it.
+ *
+ * NEVER invent this with `new Date()`. Registration and booking compare what
+ * the caller sends against the event's stored terms timestamp and refuse a
+ * stale one with 409002 — and the database's clock can sit marginally ahead of
+ * this process's, so a freshly minted "now" reads as older than terms written a
+ * moment earlier. That failure is a coin flip: it passes running one spec and
+ * fails under a full suite, which is exactly how it was found.
+ */
+export async function currentTermsUpdatedAt(slug: string): Promise<string> {
+  const { data } = await request<{ updated_at: string }>(
+    `/ticket/terms-condition/${encodeURIComponent(slug)}`,
+  );
+  return data.updated_at;
+}
+
 export async function createRegistrationEvent(
   token: string,
   options: {
@@ -920,7 +942,7 @@ export const YOUTUBE_PLATFORM_ID = 4;
 
 /** The shared platform master, as the admin authoring dropdown reads it. */
 export async function listSocialPlatforms(token: string): Promise<SocialPlatform[]> {
-  const { status, data } = await request<SocialPlatform[]>("/admin/social-media", { token });
+  const { status, data } = await request<SocialPlatform[]>("/super-admin/social-media", { token });
   if (status !== 200) {
     throw new Error(`list social platforms failed with ${status}: ${JSON.stringify(data)}`);
   }
@@ -933,7 +955,7 @@ export async function createEventSocialLink(
   options: { platformId: number; url: string },
 ): Promise<SeededSocialLink> {
   const { status, data } = await request<SeededSocialLink>(
-    `/admin/events/${eventId}/social-media`,
+    `/super-admin/events/${eventId}/social-media`,
     {
       method: "POST",
       token,
@@ -955,7 +977,7 @@ export function createEventSocialLinkRaw(
   eventId: string,
   options: { platformId: number; url: string },
 ): Promise<ApiResult<unknown>> {
-  return request(`/admin/events/${eventId}/social-media`, {
+  return request(`/super-admin/events/${eventId}/social-media`, {
     method: "POST",
     token,
     body: JSON.stringify({ platform_id: options.platformId, url: options.url }),
@@ -967,7 +989,7 @@ export async function listEventSocialLinks(
   eventId: string,
 ): Promise<SeededSocialLink[]> {
   const { status, data } = await request<SeededSocialLink[]>(
-    `/admin/events/${eventId}/social-media`,
+    `/super-admin/events/${eventId}/social-media`,
     { token },
   );
   if (status !== 200) {
@@ -981,7 +1003,7 @@ export async function deleteEventSocialLink(
   eventId: string,
   linkId: string,
 ): Promise<void> {
-  const { status, data } = await request(`/admin/events/${eventId}/social-media/${linkId}`, {
+  const { status, data } = await request(`/super-admin/events/${eventId}/social-media/${linkId}`, {
     method: "DELETE",
     token,
   });
@@ -997,7 +1019,7 @@ export async function createSocialPlatform(
   token: string,
   options: { name: string; icon: string },
 ): Promise<SocialPlatform> {
-  const { status, data } = await request<SocialPlatform>("/admin/social-media", {
+  const { status, data } = await request<SocialPlatform>("/super-admin/social-media", {
     method: "POST",
     token,
     body: JSON.stringify(options),
@@ -1013,7 +1035,7 @@ export function createSocialPlatformRaw(
   token: string,
   options: { name: string; icon: string },
 ): Promise<ApiResult<unknown>> {
-  return request("/admin/social-media", {
+  return request("/super-admin/social-media", {
     method: "POST",
     token,
     body: JSON.stringify(options),
@@ -1025,7 +1047,7 @@ export async function updateSocialPlatform(
   id: number,
   options: { name: string; icon: string },
 ): Promise<void> {
-  const { status, data } = await request(`/admin/social-media/${id}`, {
+  const { status, data } = await request(`/super-admin/social-media/${id}`, {
     method: "PUT",
     token,
     body: JSON.stringify(options),
@@ -1040,7 +1062,7 @@ export async function setSocialPlatformActive(
   id: number,
   isActive: boolean,
 ): Promise<void> {
-  const { status, data } = await request(`/admin/social-media/${id}/active`, {
+  const { status, data } = await request(`/super-admin/social-media/${id}/active`, {
     method: "PUT",
     token,
     body: JSON.stringify({ is_active: isActive }),

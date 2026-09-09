@@ -11,19 +11,22 @@ import (
 )
 
 type Event struct {
-	ID          uuid.UUID
-	Name        string
-	Slug        string
-	Description *string
-	Venue       string
-	Address     string
-	StartDate   time.Time
-	EndDate     time.Time
-	BannerUrl   *string
-	Status      string
-	CreatedAt   *time.Time
-	UpdatedAt   *time.Time
-	Scale       *int64
+	ID                uuid.UUID
+	Name              string
+	Slug              string
+	Description       *string
+	Venue             string
+	Address           string
+	StartDate         time.Time
+	EndDate           time.Time
+	BannerUrl         *string
+	Status            string
+	CreatedAt         *time.Time
+	UpdatedAt         *time.Time
+	Scale             *int64
+	BrandPrimaryColor *string
+	LogoObjectKey     *string
+	BannerObjectKey   *string
 }
 
 type EventActivity struct {

@@ -8,11 +8,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
 
-	"github.com/manjo/ticketing/backend/internal/admin"
+	"github.com/manjo/ticketing/backend/internal/auth"
 	"github.com/manjo/ticketing/backend/pkg/apperr"
 	"github.com/manjo/ticketing/backend/pkg/cache"
 	"github.com/manjo/ticketing/backend/pkg/httpx"
 	"github.com/manjo/ticketing/backend/pkg/logger"
+	"github.com/manjo/ticketing/backend/pkg/objectstore"
 )
 
 // The two operational endpoints that belong to the process rather than to any
@@ -36,7 +37,16 @@ const healthTimeout = 2 * time.Second
 // to Postgres and the product still works. That is reported as "degraded" on a
 // 200, never a 503: pulling a healthy instance out of rotation over a performance
 // problem would turn a slowdown into an outage.
-func healthHandler(pool pinger, listCache cache.Lists) echo.HandlerFunc {
+//
+// The object store (spec 027) is reported the same way, and for a related but
+// distinct reason. It is NOT disposable — a proof lost is an audit trail lost,
+// and a tenant sale genuinely cannot complete while it is down. But no guest
+// path touches it: browsing, booking, paying and collecting a ticket all work
+// with the store unreachable. Failing this instance out of rotation would take
+// the guest journey down to protect a staff one, which is precisely backwards.
+// The refusal a cashier sees names the step that failed; that is where the
+// outage should be visible, not here.
+func healthHandler(pool pinger, listCache cache.Lists, proofs objectstore.Proofs) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		ctx, cancel := context.WithTimeout(c.Request().Context(), healthTimeout)
 		defer cancel()
@@ -46,15 +56,27 @@ func healthHandler(pool pinger, listCache cache.Lists) echo.HandlerFunc {
 				"The database is not reachable.")
 		}
 
+		// Both soft dependencies are reported, not just the first one found
+		// unhealthy: an operator looking at a degraded instance needs to know
+		// whether one subsystem is down or both, and a handler that returned
+		// early on the cache would hide a simultaneous store outage.
+		body := map[string]string{"status": "ok"}
+
 		if listCache != nil && listCache.Enabled() {
 			if err := listCache.Ping(ctx); err != nil {
-				return c.JSON(http.StatusOK, map[string]string{
-					"status": "degraded",
-					"cache":  "unavailable",
-				})
+				body["status"] = "degraded"
+				body["cache"] = "unavailable"
 			}
 		}
-		return c.JSON(http.StatusOK, map[string]string{"status": "ok"})
+
+		if proofs != nil && proofs.Enabled() {
+			if err := proofs.Ping(ctx); err != nil {
+				body["status"] = "degraded"
+				body["object_store"] = "unavailable"
+			}
+		}
+
+		return c.JSON(http.StatusOK, body)
 	}
 }
 
@@ -89,13 +111,16 @@ func cacheRefreshHandler(listCache cache.Lists, log *logger.Logger) echo.Handler
 				"The cache is not reachable, so it could not be refreshed.")
 		}
 
-		// This discards state across every instance, so it should be attributable.
+		// This discards state across every instance, so it should be
+		// attributable. The user id, not the email: an operational log is read
+		// by people who did not sign the operator in, and it does not need
+		// their address to say who acted.
 		identity := "unknown"
-		if claims := admin.ClaimsFromContext(c); claims != nil {
-			identity = claims.Email
+		if actor, ok := auth.ActorFrom(c); ok {
+			identity = actor.UserID.String()
 		}
 		log.Info("cache flushed by an administrator",
-			"admin", identity, "entries_cleared", cleared)
+			"user_id", identity, "entries_cleared", cleared)
 
 		return httpx.Respond(c, http.StatusOK, map[string]any{
 			"status":          "flushed",

@@ -1,5 +1,5 @@
 import { Skeleton } from "@/components/ui/skeleton";
-import { SkeletonPage } from "@/components/ui/page-skeleton";
+import { SkeletonPage } from "@/components/layout/skeletons/skeleton-page";
 
 /**
  * The shell for the purchase journey's shared chrome (frontend-architecture-refactor FR-024c).

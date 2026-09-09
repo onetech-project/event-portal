@@ -1,0 +1,322 @@
+"use client";
+
+import { useState } from "react";
+
+import { ContentIcon } from "@/components/icons/content-icon";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Field } from "@/components/ui/field";
+import { EmptyState, StatusAlert } from "@/components/ui/feedback";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { ConfirmDestructiveDialog } from "@/components/shared/confirm-destructive-dialog";
+import { useBlockAction } from "@/hooks/useBlockAction";
+import {
+  createContentBlock,
+  deleteContentBlock,
+  updateContentBlock,
+} from "@/services/event/save-content-block";
+import type { EventSocialLink, SocialPlatform } from "@/types/event/event";
+
+const PLATFORM_PLACEHOLDER = "Choose a platform…";
+
+/**
+ * The API's numeric sub-codes (spec 024). Branching on these rather than on
+ * message text is what lets the copy change without breaking the form.
+ *
+ * They are read off `ActionResult.code` rather than off a thrown `ApiError`,
+ * because the write is a server action now — the error never reaches the
+ * browser as an object, only its envelope does (frontend-architecture-refactor FR-003).
+ */
+const CODE_INVALID_URL = 400005;
+const CODE_UNKNOWN_PLATFORM = 400006;
+const CODE_ALREADY_LINKED = 409008;
+
+function messageFor(code: number | undefined, fallback: string): string {
+  switch (code) {
+    case CODE_ALREADY_LINKED:
+      return "This event already has a link for that platform. Edit the existing one instead.";
+    case CODE_INVALID_URL:
+      return "That does not look like a full web address. Use something like https://instagram.com/your-event.";
+    case CODE_UNKNOWN_PLATFORM:
+      return "That platform is no longer offered.";
+    default:
+      return fallback;
+  }
+}
+
+/**
+ * Hosts a platform is normally reached on. Used ONLY to warn at authoring time.
+ *
+ * The API deliberately accepts a mismatch — the platform selects the mark, it
+ * does not police the destination — so this is a paste-error catcher, never a
+ * validation rule, and it never blocks a save.
+ */
+const EXPECTED_HOSTS: Record<string, string[]> = {
+  WhatsApp: ["wa.me", "whatsapp.com", "api.whatsapp.com"],
+  Instagram: ["instagram.com"],
+  "Twitter/X": ["twitter.com", "x.com"],
+  YouTube: ["youtube.com", "youtu.be"],
+  TikTok: ["tiktok.com"],
+  Facebook: ["facebook.com", "fb.com", "fb.me"],
+  LinkedIn: ["linkedin.com"],
+  GitHub: ["github.com"],
+};
+
+function hostWarning(platformName: string, url: string): string | null {
+  const expected = EXPECTED_HOSTS[platformName];
+  if (!expected || url.trim() === "") return null;
+  try {
+    const host = new URL(url).host.replace(/^www\./, "");
+    if (expected.some((e) => host === e || host.endsWith(`.${e}`))) return null;
+    return `That address is on ${host}, which is not a usual ${platformName} host. Save it anyway if it is correct.`;
+  } catch {
+    // Malformed URLs are the API's business (400005), not this warning's.
+    return null;
+  }
+}
+
+/**
+ * One event's social channels (spec 024 US4).
+ *
+ * The links and the platform master both arrive as props, read by the server
+ * component that renders this (frontend-architecture-refactor FR-005a); the browser fetches nothing.
+ * Each write is the shared content-block action under the `social-media` kind,
+ * which is the same route shape the other three collections use.
+ */
+export function SocialLinksCard({
+  eventId,
+  links,
+  platforms,
+}: {
+  eventId: string;
+  links: EventSocialLink[];
+  /**
+   * ACTIVE platforms only. A retired one must not be selectable for a new link
+   * (FR-005), while links already saved against it keep rendering — which they
+   * do, because a saved link carries its own platform name and icon.
+   */
+  platforms: SocialPlatform[];
+}) {
+  const [platformId, setPlatformId] = useState("");
+  const [url, setUrl] = useState("");
+  const [editing, setEditing] = useState<string | null>(null);
+  const { run, pending, message } = useBlockAction();
+  // FR-185: a content block is deleted by a `"use server"` action that persists
+  // immediately — it is NOT an unsaved form edit undone by navigating away.
+  const [confirming, setConfirming] = useState<{
+    id: string;
+    platform_name: string;
+  } | null>(null);
+
+  const selectedName =
+    platforms.find((p) => String(p.id) === platformId)?.name ?? "";
+  const warning = hostWarning(selectedName, url);
+
+  function reset() {
+    setPlatformId("");
+    setUrl("");
+    setEditing(null);
+  }
+
+  function submit() {
+    const input = {
+      kind: "social-media" as const,
+      platform_id: Number(platformId),
+      url: url.trim(),
+    };
+
+    run(async () => {
+      const result = editing
+        ? await updateContentBlock(eventId, editing, input)
+        : await createContentBlock(eventId, input);
+
+      if (result.status === "success") {
+        reset();
+        return result;
+      }
+
+      // The card's own words for the three refusals an admin can act on; the
+      // action's message stands for everything else.
+      return {
+        ...result,
+        message: messageFor(
+          result.code,
+          result.message ?? "Something went wrong. Please try again.",
+        ),
+      };
+    });
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Social media</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <p className="text-sm text-muted-foreground">
+          These appear in the footer of this event&apos;s pages. A WhatsApp link
+          also becomes the header&apos;s Help destination for this event.
+        </p>
+
+        {message ? <StatusAlert>{message}</StatusAlert> : null}
+
+        {links.length === 0 ? (
+          <EmptyState>No social links yet.</EmptyState>
+        ) : null}
+
+        {links.length > 0 ? (
+          <ul className="divide-y rounded-md border">
+            {links.map((link) => (
+              <li key={link.id} className="flex items-center gap-3 p-3">
+                <ContentIcon name={link.icon} className="size-5 shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium">{link.platform_name}</p>
+                  {/* break-all: a long profile URL must not force the admin
+                      table to scroll horizontally. */}
+                  <p className="break-all text-xs text-muted-foreground">
+                    {link.url}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  aria-label={`Edit ${link.platform_name}`}
+                  onClick={() => {
+                    setEditing(link.id);
+                    setPlatformId(String(link.platform_id));
+                    setUrl(link.url);
+                  }}
+                >
+                  Edit
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  aria-label={`Remove ${link.platform_name}`}
+                  onClick={() => setConfirming(link)}
+                >
+                  Remove
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+
+        <div className="grid gap-3 sm:grid-cols-[minmax(0,14rem)_1fr]">
+          <Field label="Platform">
+            <Select
+              value={platformId === "" ? null : platformId}
+              onValueChange={(v) => setPlatformId(v ?? "")}
+            >
+              <SelectTrigger aria-label="Platform" className="w-full">
+                {/*
+                  The trigger shows the platform NAME, never the stored id.
+
+                  This render function is not decoration: Base UI's Select.Value
+                  renders the raw value by default, so leaving it empty would put
+                  "2" on screen where the admin expects "Instagram". The bound
+                  value has to be the id — it is what the API takes and what the
+                  uniqueness rule keys on — so the label has to be resolved here.
+                  The gender select in holder-fields.tsx carries the identical
+                  shape for the identical reason (FR-016a).
+                */}
+                <SelectValue>
+                  {(current: string | null) => {
+                    if (current === null) return PLATFORM_PLACEHOLDER;
+                    const match = platforms.find(
+                      (p) => String(p.id) === current,
+                    );
+                    // An id with no matching platform cannot be labelled. It can
+                    // only happen if the master list changed under an open form,
+                    // and falling back to the placeholder is honest — better than
+                    // showing a bare number the admin cannot act on.
+                    if (!match) return PLATFORM_PLACEHOLDER;
+                    return (
+                      <span className="flex items-center gap-2">
+                        {/* aria-hidden inside ContentIcon, so the trigger's
+                            accessible name stays the platform name alone. */}
+                        <ContentIcon
+                          name={match.icon}
+                          className="size-4 shrink-0"
+                        />
+                        {match.name}
+                      </span>
+                    );
+                  }}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent align="start" alignItemWithTrigger={false}>
+                {platforms.map((p) => (
+                  <SelectItem key={p.id} value={String(p.id)}>
+                    <span className="flex items-center gap-2">
+                      <ContentIcon name={p.icon} className="size-4 shrink-0" />
+                      {p.name}
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+
+          <Field label="URL">
+            <Input
+              aria-label="URL"
+              placeholder="https://instagram.com/your-event"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+            />
+          </Field>
+        </div>
+
+        {warning ? <p className="text-sm text-amber-600">{warning}</p> : null}
+
+        <div className="flex gap-2">
+          <Button
+            type="button"
+            onClick={submit}
+            disabled={platformId === "" || url.trim() === "" || pending}
+          >
+            {editing ? "Save link" : "Add link"}
+          </Button>
+          {editing ? (
+            <Button type="button" variant="outline" onClick={reset}>
+              Cancel
+            </Button>
+          ) : null}
+        </div>
+      </CardContent>
+      <ConfirmDestructiveDialog
+        open={confirming !== null}
+        title="Delete this social link?"
+        description={
+          <>
+            <span className="font-medium text-foreground">
+              {confirming?.platform_name}
+            </span>{" "}
+            is removed from this event&apos;s page straight away — this is not
+            undone by leaving the form without saving.
+          </>
+        }
+        confirmLabel="Yes, delete it"
+        pendingLabel="Deleting…"
+        pending={pending}
+        onConfirm={() => {
+          const target = confirming;
+          setConfirming(null);
+          if (target)
+            run(() => deleteContentBlock(eventId, "social-media", target.id));
+        }}
+        onCancel={() => setConfirming(null)}
+      />
+    </Card>
+  );
+}

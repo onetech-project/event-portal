@@ -13,6 +13,7 @@ import (
 	"github.com/manjo/ticketing/backend/pkg/db"
 	"github.com/manjo/ticketing/backend/pkg/logger"
 	"github.com/manjo/ticketing/backend/pkg/money"
+	"github.com/manjo/ticketing/backend/pkg/objectstore"
 )
 
 // Service holds the event domain's business rules.
@@ -33,6 +34,39 @@ type Service struct {
 	orders OrderChecker
 	log    *logger.Logger
 	cache  cache.Lists
+
+	// brandAssets is the `uploads` table, which this domain does not own
+	// (Principle II). brandStore is the object store itself. Both nil means
+	// brand images cannot be uploaded, reported as such — it must never mean
+	// the event screens fail to load.
+	brandAssets BrandAssets
+	brandStore  objectstore.Proofs
+
+	// points seeds a new event's point configuration. An interface satisfied in
+	// cmd/api, because `event_point_settings` belongs to the points domain and
+	// Principle II forbids importing its repository.
+	points PointsSeeder
+}
+
+// PointsSeeder gives a new event the point configuration FR-074 promises.
+//
+// One method, and it takes only an id: this domain has no opinion about what
+// the defaults are, and should not — they are the points domain's, expressed as
+// column defaults, and a second copy here would be a second thing to keep in
+// step.
+type PointsSeeder interface {
+	// The transaction is passed because the event row does not exist outside it
+	// yet — a seeder on the pool is refused by the foreign key, which is the
+	// constraint correctly insisting that settings cannot precede their event.
+	SeedEventSettings(ctx context.Context, tx pgx.Tx, eventID uuid.UUID) error
+}
+
+// WithPointsSeeder attaches the seeder. Optional, and its absence is logged
+// rather than silent — an unwired seeder means every event created is unusable
+// for sales.
+func (s *Service) WithPointsSeeder(p PointsSeeder) *Service {
+	s.points = p
+	return s
 }
 
 // NewService builds the event service.

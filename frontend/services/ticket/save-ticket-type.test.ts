@@ -59,17 +59,17 @@ describe("saveTicketType", () => {
       ],
     });
     expect(adminFetch).toHaveBeenCalledWith(
-      "/admin/ticket-types",
+      "/super-admin/ticket-types",
       expect.objectContaining({ method: "POST" }),
     );
-    expect(revalidatePath).toHaveBeenCalledWith("/admin/events/evt-1");
+    expect(revalidatePath).toHaveBeenCalledWith("/super-admin/events/evt-1");
   });
 
   it("PUTs to the type's own address when updating", async () => {
     await saveTicketType("evt-1", validTicketType(), "tt-1");
 
     expect(adminFetch).toHaveBeenCalledWith(
-      "/admin/ticket-types/tt-1",
+      "/super-admin/ticket-types/tt-1",
       expect.objectContaining({ method: "PUT" }),
     );
   });
@@ -182,10 +182,10 @@ describe("deleteTicketType", () => {
         queryKeys.adminEvent("evt-1"),
       ],
     });
-    expect(adminFetch).toHaveBeenCalledWith("/admin/ticket-types/tt-1", {
+    expect(adminFetch).toHaveBeenCalledWith("/super-admin/ticket-types/tt-1", {
       method: "DELETE",
     });
-    expect(revalidatePath).toHaveBeenCalledWith("/admin/events/evt-1");
+    expect(revalidatePath).toHaveBeenCalledWith("/super-admin/events/evt-1");
   });
 
   it("repeats the API's reason when orders block the deletion", async () => {

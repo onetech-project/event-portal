@@ -42,7 +42,7 @@ describe("validateTicket", () => {
     const result = await validateTicket("TKT-ABC123");
 
     expect(result).toEqual({ status: "success", result: VALID });
-    expect(adminFetch).toHaveBeenCalledWith("/admin/tickets/validate", {
+    expect(adminFetch).toHaveBeenCalledWith("/super-admin/tickets/validate", {
       method: "POST",
       body: { code: "TKT-ABC123" },
     });
@@ -108,13 +108,17 @@ describe("markTicketUsed", () => {
 
     expect(adminFetch).toHaveBeenNthCalledWith(
       1,
-      "/admin/tickets/TKT-ABC123/use",
+      "/super-admin/tickets/TKT-ABC123/use",
       { method: "POST" },
     );
-    expect(adminFetch).toHaveBeenNthCalledWith(2, "/admin/tickets/validate", {
-      method: "POST",
-      body: { code: "TKT-ABC123" },
-    });
+    expect(adminFetch).toHaveBeenNthCalledWith(
+      2,
+      "/super-admin/tickets/validate",
+      {
+        method: "POST",
+        body: { code: "TKT-ABC123" },
+      },
+    );
     expect(result.result?.result).toBe("ALREADY_USED");
   });
 

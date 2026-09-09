@@ -73,6 +73,29 @@ type StreamPolicy struct {
 
 func (p StreamPolicy) Active(master bool) bool { return master && p.Enabled }
 
+// LockoutPolicy configures staff sign-in lockout (spec 027 FR-032).
+//
+// It is not rate-shaped and gets its own type for the same reason StreamPolicy
+// does: it counts CONSECUTIVE FAILURES for one identifier, where a rate limit
+// counts requests from one address. The two guard different things and must not
+// be handed each other's numbers — an address limit does nothing against a
+// distributed attempt on one account, and an account limit does nothing against
+// one address sweeping many accounts. Both are wired.
+//
+// Mandatory rather than optional here: the sign-in design uses a 6-digit PIN,
+// and a six-digit secret with no lockout is a secret with a million guesses.
+type LockoutPolicy struct {
+	Enabled bool
+	// Threshold is how many consecutive failures lock an identifier.
+	Threshold int
+	// Window is both how long a lock lasts and how long failures are remembered.
+	// One duration, not two: a "remember" window shorter than the lock would let
+	// a locked account silently reset its own count while still locked.
+	Window time.Duration
+}
+
+func (p LockoutPolicy) Active(master bool) bool { return master && p.Enabled }
+
 // ThrottleConfig is the whole subsystem, travelling as one value into main.go.
 type ThrottleConfig struct {
 	// Enabled is the master switch. False disables every surface below
@@ -85,11 +108,16 @@ type ThrottleConfig struct {
 
 	Book         ThrottlePolicy
 	Availability ThrottlePolicy
-	TicketLookup ThrottlePolicy
 	Checkout     ThrottlePolicy
 	Register     ThrottlePolicy
 	Resend       CooldownPolicy
 	StatusStream StreamPolicy
+	// StaffLogin throttles the sign-in surface per client address. Spec 027
+	// FR-032; before it, staff sign-in had no limit of any kind.
+	StaffLogin ThrottlePolicy
+	// Lockout refuses one identifier after repeated failures, which is a
+	// different guarantee from StaffLogin above and not a substitute for it.
+	Lockout LockoutPolicy
 }
 
 // ratePolicies returns the four rate-shaped surfaces with the names their
@@ -104,9 +132,9 @@ func (t ThrottleConfig) ratePolicies() []struct {
 	}{
 		{"RATE_LIMIT_BOOK", t.Book},
 		{"RATE_LIMIT_AVAILABILITY", t.Availability},
-		{"RATE_LIMIT_TICKET_LOOKUP", t.TicketLookup},
 		{"RATE_LIMIT_CHECKOUT", t.Checkout},
 		{"RATE_LIMIT_REGISTER", t.Register},
+		{"RATE_LIMIT_STAFF_LOGIN", t.StaffLogin},
 	}
 }
 
@@ -127,13 +155,6 @@ func (l *loader) throttle() ThrottleConfig {
 			Enabled: l.boolean("RATE_LIMIT_AVAILABILITY_ENABLED", true),
 			Rate:    l.float("RATE_LIMIT_AVAILABILITY_RATE", 1.0),
 			Burst:   l.integer("RATE_LIMIT_AVAILABILITY_BURST", 10),
-		},
-		// The one surface that was already configurable, so its legacy names
-		// keep working (FR-006a).
-		TicketLookup: ThrottlePolicy{
-			Enabled: l.boolean("RATE_LIMIT_TICKET_LOOKUP_ENABLED", true),
-			Rate:    l.floatAliased("RATE_LIMIT_TICKET_LOOKUP_RATE", "TICKET_LOOKUP_RATE_LIMIT", 5),
-			Burst:   l.integerAliased("RATE_LIMIT_TICKET_LOOKUP_BURST", "TICKET_LOOKUP_BURST", 10),
 		},
 		Checkout: ThrottlePolicy{
 			Enabled: l.boolean("RATE_LIMIT_CHECKOUT_ENABLED", true),
@@ -173,32 +194,35 @@ func (l *loader) throttle() ThrottleConfig {
 			Enabled:  l.boolean("RATE_LIMIT_STATUS_STREAM_ENABLED", true),
 			MaxConns: l.integer("RATE_LIMIT_STATUS_STREAM_MAX_CONNS", 10),
 		},
+		// Staff sign-in (spec 027). Checkout's sustained rate with a slightly
+		// larger burst: a member of staff mistyping a PIN twice and getting it
+		// right on the third go is ordinary, and refusing them would put an
+		// operator on a phone call at the busiest moment of an event. 5 burst /
+		// 0.2 per second refills in 25s, well inside the 3-minute retention the
+		// validation below insists on.
+		StaffLogin: ThrottlePolicy{
+			Enabled: l.boolean("RATE_LIMIT_STAFF_LOGIN_ENABLED", true),
+			Rate:    l.float("RATE_LIMIT_STAFF_LOGIN_RATE", 0.2),
+			Burst:   l.integer("RATE_LIMIT_STAFF_LOGIN_BURST", 5),
+		},
+		// Lockout thresholds. Five failures is the widely-used default and is
+		// generous against a 6-digit PIN; fifteen minutes is long enough to make
+		// brute force pointless and short enough that a genuine operator is not
+		// out of action for the evening.
+		Lockout: LockoutPolicy{
+			Enabled:   l.boolean("AUTH_LOCKOUT_ENABLED", true),
+			Threshold: l.integer("AUTH_LOCKOUT_THRESHOLD", 5),
+			Window:    l.duration("AUTH_LOCKOUT_WINDOW", 15*time.Minute),
+		},
 	}
 }
 
-// DeprecatedAliases records legacy setting names a deployment is still using, so
-// startup can tell an operator to move without ignoring what they set.
-type DeprecatedAlias struct{ Old, New string }
-
-// floatAliased prefers the new name, falls back to the legacy one, and records
-// the fallback. Silently ignoring a variable an operator has already set is the
-// worst failure this feature can produce: they believe they configured a limit
-// and did not.
-func (l *loader) floatAliased(key, legacy string, def float64) float64 {
-	if os.Getenv(key) == "" && os.Getenv(legacy) != "" {
-		l.aliases = append(l.aliases, DeprecatedAlias{Old: legacy, New: key})
-		return l.float(legacy, def)
-	}
-	return l.float(key, def)
-}
-
-func (l *loader) integerAliased(key, legacy string, def int) int {
-	if os.Getenv(key) == "" && os.Getenv(legacy) != "" {
-		l.aliases = append(l.aliases, DeprecatedAlias{Old: legacy, New: key})
-		return l.integer(legacy, def)
-	}
-	return l.integer(key, def)
-}
+// The deprecated-alias mechanism was removed with the public ticket lookup
+// (FR-140). It existed for exactly one migration — spec 018 FR-006a, keeping
+// TICKET_LOOKUP_RATE_LIMIT working after the RATE_LIMIT_* rename — and that
+// setting's route no longer exists, so the facility had no subject left and no
+// way to be tested. A future rename should reintroduce it alongside its first
+// real user rather than carrying an untested helper for one that may never come.
 
 // cidrs parses a comma-separated CIDR list. Empty is the default and means the
 // client address comes from the connection alone.
@@ -262,6 +286,24 @@ func validateThrottle(t ThrottleConfig, errs *[]error) {
 		if t.Resend.Burst < 1 {
 			*errs = append(*errs, fmt.Errorf(
 				"RATE_LIMIT_RESEND_BURST must be at least 1, got %d", t.Resend.Burst))
+		}
+	}
+
+	if t.Lockout.Enabled {
+		// A threshold of zero locks every account on its first attempt,
+		// including a correct one, because the count is checked before the
+		// password is.
+		if t.Lockout.Threshold < 1 {
+			*errs = append(*errs, fmt.Errorf(
+				"AUTH_LOCKOUT_THRESHOLD must be at least 1, got %d — zero locks every account on its first attempt",
+				t.Lockout.Threshold))
+		}
+		// A non-positive window means a lock that expires the instant it is
+		// taken, which is a lockout that never locks anything.
+		if t.Lockout.Window <= 0 {
+			*errs = append(*errs, fmt.Errorf(
+				"AUTH_LOCKOUT_WINDOW must be positive when AUTH_LOCKOUT_ENABLED is true, got %s — a zero window never locks anyone out",
+				t.Lockout.Window))
 		}
 	}
 

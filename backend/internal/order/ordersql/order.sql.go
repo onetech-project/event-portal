@@ -107,9 +107,16 @@ func (q *Queries) CountOrdersAdmin(ctx context.Context, arg CountOrdersAdminPara
 
 const createAttendeeSlot = `-- name: CreateAttendeeSlot :one
 
-INSERT INTO attendees (order_id, ticket_type_id, package_id, package_unit)
-VALUES ($1, $2, $3, $4)
-RETURNING id, order_id, ticket_type_id, package_id, package_unit, name, email, phone, dob, gender_id
+INSERT INTO attendees (order_id, ticket_type_id, package_id, package_unit, username)
+VALUES ($1, $2, $3, $4,
+        COALESCE(
+            (SELECT s.username_prefix
+               FROM ticket_types tt
+               JOIN event_point_settings s ON s.event_id = tt.event_id
+              WHERE tt.id = $2),
+            'user'
+        ) || '_' || lpad((floor(random() * 100000000))::bigint::text, 8, '0'))
+RETURNING id, order_id, ticket_type_id, package_id, package_unit, name, email, phone, dob, gender_id, username
 `
 
 type CreateAttendeeSlotParams struct {
@@ -130,6 +137,7 @@ type CreateAttendeeSlotRow struct {
 	Phone        *string
 	Dob          pgtype.Date
 	GenderID     *int16
+	Username     *string
 }
 
 // Spec 022 FR-023: there is deliberately NO per-address query here.
@@ -146,6 +154,19 @@ type CreateAttendeeSlotRow struct {
 // no invariant to protect is pure serialisation of the hot path.
 // An EMPTY slot: ticket-type-bound at booking, identity filled at checkout.
 // package_unit ties bundle slots to their purchased unit (spec 010).
+//
+// THE HANDLE IS STAMPED HERE, not at checkout (spec 027).
+//
+// Every attendee row therefore has one from the moment it exists, so no reader
+// has to handle a NULL and no later path can forget to fill it. The prefix is
+// the EVENT's, reached through the ticket type because `attendees` deliberately
+// carries no event_id, and COALESCEd to 'user' so an event whose settings row
+// is somehow missing still produces a usable handle rather than NULL.
+//
+// Eight digits, and NOT unique. It is a display handle: the ledger keys on
+// email and always did. A UNIQUE constraint would turn a random collision into
+// a refused booking, which is a worse failure than two visitors sharing a
+// label at one event.
 func (q *Queries) CreateAttendeeSlot(ctx context.Context, arg CreateAttendeeSlotParams) (CreateAttendeeSlotRow, error) {
 	row := q.db.QueryRow(ctx, createAttendeeSlot,
 		arg.OrderID,
@@ -165,6 +186,7 @@ func (q *Queries) CreateAttendeeSlot(ctx context.Context, arg CreateAttendeeSlot
 		&i.Phone,
 		&i.Dob,
 		&i.GenderID,
+		&i.Username,
 	)
 	return i, err
 }
@@ -1673,32 +1695,72 @@ func (q *Queries) SoldCountByTicketTypes(ctx context.Context, ids []uuid.UUID) (
 
 const updateAttendeeDetails = `-- name: UpdateAttendeeDetails :execrows
 UPDATE attendees
-SET name = $3, email = $4, phone = $5, dob = $6, gender_id = $7
-WHERE id = $1 AND order_id = $2
+SET name = $1, email = $2::text, phone = $3,
+    dob = $4, gender_id = $5,
+    username = COALESCE(
+        (SELECT peer.username
+           FROM attendees peer
+           JOIN ticket_types peer_tt ON peer_tt.id = peer.ticket_type_id
+           JOIN orders peer_o        ON peer_o.id = peer.order_id
+          WHERE peer.id <> attendees.id
+            AND btrim(COALESCE($2::text, '')) <> ''
+            AND lower(peer.email) = lower(btrim($2::text))
+            AND peer_tt.event_id = (SELECT own_tt.event_id
+                                      FROM ticket_types own_tt
+                                     WHERE own_tt.id = attendees.ticket_type_id)
+          -- The same deterministic winner the backfill used: earliest booking,
+          -- id breaking the tie. Both places must agree, or a row reconciled at
+          -- checkout could disagree with one the migration already collapsed.
+          ORDER BY peer_o.created_at, peer.id
+          LIMIT 1),
+        attendees.username)
+WHERE attendees.id = $6 AND attendees.order_id = $7
 `
 
 type UpdateAttendeeDetailsParams struct {
-	ID       uuid.UUID
-	OrderID  uuid.UUID
 	Name     *string
-	Email    *string
+	Email    string
 	Phone    *string
 	Dob      pgtype.Date
 	GenderID *int16
+	ID       uuid.UUID
+	OrderID  uuid.UUID
 }
 
 // Checkout TX-D: fills one slot. order_id in the predicate stops a forged slot
 // id from writing into another order's attendee. gender_id references the
 // master row whose NAME the request carried (spec 011, FR-018).
+//
+// THE HANDLE IS RECONCILED HERE (spec 027 FR-169, amended).
+//
+// One address at one event has ONE handle, because a balance is keyed on the
+// address: someone holding three tickets is one competitor whose points merge
+// into one leaderboard row, and that row must have one name. The slot was
+// stamped a provisional handle at creation, when the address was not yet known
+// — this is the first moment it is.
+//
+// So the row ADOPTS whatever handle that address already uses at this event, or
+// keeps its own when it is the first. COALESCE is what makes "keep your own"
+// the fallback rather than a NULL, so the column stays NOT NULL throughout and
+// no reader ever meets an unstamped row.
+//
+// The parameters are NAMED rather than positional, because `email` is used
+// three times with a cast — as the assignment, as the blank guard, and as the
+// match — and a positional `$4::text` loses its column name in generation,
+// arriving as `Column4`.
+//
+// A BLANK address adopts nothing. Attendees with no address are not one person,
+// and merging them would put every anonymous holder at an event under a single
+// name — the same refusal `PlaceholderEmail` already makes in the ledger.
 func (q *Queries) UpdateAttendeeDetails(ctx context.Context, arg UpdateAttendeeDetailsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateAttendeeDetails,
-		arg.ID,
-		arg.OrderID,
 		arg.Name,
 		arg.Email,
 		arg.Phone,
 		arg.Dob,
 		arg.GenderID,
+		arg.ID,
+		arg.OrderID,
 	)
 	if err != nil {
 		return 0, err

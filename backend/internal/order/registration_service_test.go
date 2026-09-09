@@ -471,8 +471,9 @@ func TestAvailabilityRefusesARegistrationOnlyTicketType(t *testing.T) {
 func issueTicketsFor(t *testing.T, f checkoutFixture) {
 	t.Helper()
 	_, err := f.pool.Exec(context.Background(), `
-		INSERT INTO tickets (ticket_code, order_id, attendee_id, status)
-		SELECT 'TEST-' || substr(a.id::text, 1, 8), a.order_id, a.id, 'ACTIVE'
+		INSERT INTO tickets (ticket_code, order_id, attendee_id, status_id)
+		SELECT 'TEST-' || substr(a.id::text, 1, 8), a.order_id, a.id,
+		       (SELECT id FROM master_ticket_status WHERE name = 'ACTIVE')
 		FROM attendees a
 		JOIN orders o ON o.id = a.order_id
 		WHERE EXISTS (SELECT 1 FROM order_items oi

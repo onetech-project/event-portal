@@ -1,8 +1,6 @@
-import {
-  SkeletonGrid,
-  SkeletonHeading,
-  SkeletonPage,
-} from "@/components/ui/page-skeleton";
+import { SkeletonGrid } from "@/components/layout/skeletons/skeleton-grid";
+import { SkeletonHeading } from "@/components/layout/skeletons/skeleton-heading";
+import { SkeletonPage } from "@/components/layout/skeletons/skeleton-page";
 
 /**
  * The event listing's shell (frontend-architecture-refactor FR-024, FR-024a).

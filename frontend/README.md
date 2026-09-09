@@ -75,12 +75,12 @@ A violation refuses the commit rather than waiting for a reviewer.
 
 | # | Rule | Enforced by |
 |---|---|---|
-| 1 | `lib/server/**` is unreachable from any client component | `eslint-rules/no-server-imports-in-client.js` |
+| 1 | `lib/server/**` is unreachable from any client component | `eslint-rules/no-server-imports-in-client.cjs` |
 | 2 | `components/admin/**` ⇄ `components/public/**` may not import each other | `import/no-restricted-paths` |
 | 3 | The API's address is referenced only inside `lib/server/**` | `import/no-restricted-paths` |
 | 4 | No file exceeds 500 lines | `max-lines` |
-| 5 | No file exports more than one React component | `eslint-rules/one-component-per-file.js` |
-| 6 | A unit test sits beside the file it targets | `eslint-rules/test-colocation.js` |
+| 5 | No file exports more than one React component | `eslint-rules/one-component-per-file.cjs` |
+| 6 | A unit test sits beside the file it targets | `eslint-rules/test-colocation.cjs` |
 
 Three needed custom rules, and each file says why at the top. The short version: rule 1
 cannot be path-based because the client boundary is a **directive**, not a directory; rule

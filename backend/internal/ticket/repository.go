@@ -72,6 +72,8 @@ func (r *Repository) GetDetailByCode(ctx context.Context, code string) (Detail, 
 		EventName:      row.EventName,
 		EventStart:     row.EventStart,
 		EventEnd:       row.EventEnd,
+		EventID:        row.EventID,
+		UsedAt:         row.UpdatedAt,
 	}, nil
 }
 
@@ -170,4 +172,65 @@ func strv(p *string) string {
 		return ""
 	}
 	return *p
+}
+
+// GetHolderByID returns who a ticket belongs to, addressed by id.
+//
+// The booth award identifies its ticket by id rather than by code: the scan
+// that precedes it already returned one, and re-sending the code would let the
+// two steps disagree about which ticket is being credited.
+func (r *Repository) GetHolderByID(ctx context.Context, id uuid.UUID) (Holder, error) {
+	row, err := r.queries.GetTicketHolderByID(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Holder{}, ErrNotFound
+	}
+	if err != nil {
+		return Holder{}, fmt.Errorf("get ticket holder by id: %w", err)
+	}
+	return holderFrom(row.ID, row.TicketCode, row.Status, row.EventID, row.AttendeeName, row.AttendeeEmail), nil
+}
+
+// GetHolderByCode returns who a ticket belongs to. The code must already be
+// normalized by the caller, as every other lookup here requires.
+func (r *Repository) GetHolderByCode(ctx context.Context, code string) (Holder, error) {
+	row, err := r.queries.GetTicketHolderByCode(ctx, code)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Holder{}, ErrNotFound
+	}
+	if err != nil {
+		return Holder{}, fmt.Errorf("get ticket holder by code: %w", err)
+	}
+
+	return holderFrom(row.ID, row.TicketCode, row.Status, row.EventID, row.AttendeeName, row.AttendeeEmail), nil
+}
+
+// holderFrom assembles a Holder from either lookup's row.
+//
+// Both attendee columns are nullable and both are dereferenced defensively
+// rather than assumed: a blank name or address is a real state here, not a
+// broken row. Shared so the two lookups cannot start disagreeing about that.
+func holderFrom(id uuid.UUID, code, status string, eventID uuid.UUID, name, email *string) Holder {
+	holder := Holder{TicketID: id, TicketCode: code, Status: status, EventID: eventID}
+	if name != nil {
+		holder.AttendeeName = *name
+	}
+	if email != nil {
+		holder.AttendeeEmail = *email
+	}
+	return holder
+}
+
+// EmailHoldsTicketAtEvent reports whether an address holds a ticket at an event.
+//
+// Read by the `points` domain through an injected interface, to refuse an
+// adjustment for someone who never attended (spec 027 FR-114).
+func (r *Repository) EmailHoldsTicketAtEvent(ctx context.Context, eventID uuid.UUID, email string) (bool, error) {
+	holds, err := r.queries.EmailHoldsTicketAtEvent(ctx, ticketsql.EmailHoldsTicketAtEventParams{
+		EventID: eventID,
+		Email:   &email,
+	})
+	if err != nil {
+		return false, fmt.Errorf("check ticket for email: %w", err)
+	}
+	return holds, nil
 }

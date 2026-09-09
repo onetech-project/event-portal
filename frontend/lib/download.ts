@@ -45,7 +45,7 @@ export async function fetchOrderDocument(
   let response: Response;
   try {
     response = await fetch(
-      `/api/admin/orders/${encodeURIComponent(orderId)}/${kind}`,
+      `/api/super-admin/orders/${encodeURIComponent(orderId)}/${kind}`,
       // The session cookie rides along; without it the handler answers 401.
       { credentials: "same-origin" },
     );

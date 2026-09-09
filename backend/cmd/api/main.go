@@ -15,22 +15,25 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
 	"github.com/prometheus/client_golang/prometheus"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/labstack/echo/otelecho"
 
-	"github.com/manjo/ticketing/backend/internal/admin"
+	"github.com/manjo/ticketing/backend/internal/auth"
 	"github.com/manjo/ticketing/backend/internal/event"
 	"github.com/manjo/ticketing/backend/internal/notification"
 	"github.com/manjo/ticketing/backend/internal/order"
 	"github.com/manjo/ticketing/backend/internal/payment"
+	"github.com/manjo/ticketing/backend/internal/points"
 	"github.com/manjo/ticketing/backend/internal/ticket"
 	"github.com/manjo/ticketing/backend/pkg/cache"
 	"github.com/manjo/ticketing/backend/pkg/config"
 	"github.com/manjo/ticketing/backend/pkg/db"
 	"github.com/manjo/ticketing/backend/pkg/httpx"
 	"github.com/manjo/ticketing/backend/pkg/logger"
+	"github.com/manjo/ticketing/backend/pkg/objectstore"
 	"github.com/manjo/ticketing/backend/pkg/observability"
 )
 
@@ -82,21 +85,26 @@ func reportThrottleConfig(log *logger.Logger, cfg *config.Config) {
 	if t.StatusStream.Active(t.Enabled) {
 		stream = fmt.Sprintf("%d concurrent", t.StatusStream.MaxConns)
 	}
+	lockout := "off"
+	if t.Lockout.Active(t.Enabled) {
+		lockout = fmt.Sprintf("%d failures per %s", t.Lockout.Threshold, t.Lockout.Window)
+	}
 
+	// `register` was active but unreported before spec 027 — an operator
+	// reading this line to check what was on would have concluded, wrongly,
+	// that the registration surface had no limit. Added here because leaving a
+	// known gap in a statement being edited anyway is worse than the line.
 	log.Info("request throttling configured",
 		"idle_retention", t.IdleTTL.String(),
 		"book", surface(t.Book),
 		"availability", surface(t.Availability),
-		"ticket_lookup", surface(t.TicketLookup),
 		"checkout", surface(t.Checkout),
+		"register", surface(t.Register),
+		"staff_login", surface(t.StaffLogin),
 		"resend", resend,
 		"status_stream", stream,
+		"account_lockout", lockout,
 		"client_ip", clientIPSource(cfg))
-
-	for _, a := range cfg.DeprecatedAliases {
-		log.Warn("deprecated configuration name in use; it still works but will not forever",
-			"using", a.Old, "prefer", a.New)
-	}
 }
 
 func clientIPSource(cfg *config.Config) string {
@@ -173,6 +181,11 @@ func run(log *logger.Logger) error {
 	// so cache counters appear on the existing /metrics endpoint rather than a
 	// second one.
 	var listCache cache.Lists = cache.NoOp{}
+	// The ranking store, built from the same connection when the cache is on.
+	// NoOp otherwise, so the kill switch stays a substitution: with it disabled
+	// every ranking read rebuilds from the ledger — slow, and exactly correct,
+	// which is the property that makes throwing the switch safe.
+	var rankingCache cache.Ranking = cache.NoOpRanking{}
 	var metricsRegistry *prometheus.Registry
 	if cfg.MetricsEnabled {
 		metricsRegistry = prometheus.NewRegistry()
@@ -192,6 +205,43 @@ func run(log *logger.Logger) error {
 		} else {
 			defer func() { _ = rc.Close() }()
 			listCache = rc
+
+			/*
+				A SECOND connection, on its own database (spec 027).
+
+				The read cache and the leaderboard have opposite disposability.
+				Every entry in db0 can be recomputed from Postgres on the next
+				request, so flushing it costs latency; the ranking's sorted sets
+				are materialised once per window and then moved incrementally by
+				each award, so flushing them drops every increment since and
+				returns wrong totals silently. Sharing a database would make the
+				operation that is SAFE for one corrupt the other.
+
+				A failure here leaves the ranking disabled and the read cache
+				running, which is the right asymmetry: the leaderboard falls back
+				to deriving from the ledger, and no guest path is touched.
+			*/
+			/*
+				NIL registerer, not `reg`.
+
+				`cache.NewMetrics` registers a fixed set of collector NAMES, and
+				Prometheus refuses a duplicate registration by panicking — so
+				passing the same registry to a second connection takes the
+				process down at start-up. It did, the first time this ran.
+
+				The counters describe the READ CACHE's hit rate and would be
+				meaningless summed with a ranking store that is never "missed" in
+				the same sense. A nil registerer makes them cheap no-ops, which
+				is what `NewMetrics` already does when metrics are off.
+			*/
+			rrc, rankErr := cache.NewRedis(cfg.RedisRankingURL, cfg.CacheTTL, log, nil)
+			if rankErr != nil {
+				log.Error("leaderboard ranking disabled: REDIS_RANKING_URL could not be parsed",
+					"error", rankErr.Error())
+			} else {
+				defer func() { _ = rrc.Close() }()
+				rankingCache = cache.NewRedisRanking(rrc, cfg.CacheTTL)
+			}
 			pingCtx, cancelPing := context.WithTimeout(startupCtx, 2*time.Second)
 			if err := rc.Ping(pingCtx); err != nil {
 				log.Warn("cache is not reachable at startup; serving from the database until it appears",
@@ -233,9 +283,51 @@ func run(log *logger.Logger) error {
 		log.Info("cache disabled by configuration; every list read goes to the database")
 	}
 
+	// --- Object store -----------------------------------------------------
+	//
+	// Built on the same shape as the cache above: a NoOp by default, replaced
+	// only when the configuration is complete, so the kill switch is a
+	// substitution rather than a branch inside a domain.
+	//
+	// It differs from the cache in one respect that matters. An unreachable
+	// cache costs latency; an unreachable store costs a tenant sale, because a
+	// sale exists to capture evidence and there is nowhere to put it. The API
+	// still starts — no guest path touches the store, and refusing to boot
+	// would take the guest journey down to protect a staff one — but the
+	// failure is logged at Error rather than Warn, because someone has to know.
+	var proofStore objectstore.Proofs = objectstore.NoOp{}
+	if cfg.ObjectStoreActive() {
+		store, err := objectstore.New(objectstore.Options{
+			Endpoint:  cfg.ObjectStoreEndpoint,
+			AccessKey: cfg.ObjectStoreAccessKey,
+			SecretKey: cfg.ObjectStoreSecretKey,
+			Bucket:    cfg.ObjectStoreBucket,
+			Region:    cfg.ObjectStoreRegion,
+			UseTLS:    cfg.ObjectStoreUseTLS,
+			// The address a BROWSER uses, which under Docker is not the one
+			// this process dials.
+			PublicBase: cfg.ObjectStorePublicBaseURL,
+		})
+		if err != nil {
+			log.Error("object store disabled: it could not be configured", "error", err.Error())
+		} else {
+			proofStore = store
+			pingCtx, cancelPing := context.WithTimeout(startupCtx, 2*time.Second)
+			if err := store.Ping(pingCtx); err != nil {
+				log.Error("object store is not reachable at startup; tenant sales will refuse until it appears",
+					"error", err.Error(), "bucket", cfg.ObjectStoreBucket)
+			} else {
+				log.Info("connected to the object store", "bucket", cfg.ObjectStoreBucket)
+			}
+			cancelPing()
+		}
+	} else {
+		log.Info("object store disabled by configuration; tenant sales requiring a proof will refuse")
+	}
+
 	// --- Repositories -----------------------------------------------------
 
-	adminRepo := admin.NewRepository(pool)
+	authRepo := auth.NewRepository(pool)
 	eventRepo := event.NewRepository(pool)
 	orderRepo := order.NewRepository(pool)
 	paymentRepo := payment.NewRepository(pool)
@@ -354,7 +446,17 @@ func run(log *logger.Logger) error {
 		ticketDelivererAdapter{notifications: notificationSvc}, // order.TicketDeliverer
 	)
 
-	adminSvc := admin.NewService(adminRepo, admin.NewTokenIssuer(cfg.JWTSecret, cfg.JWTTTL), log)
+	// The auth stack. One token issuer serves both signing and verification, so
+	// a token minted here is the one the middleware below accepts — the two
+	// cannot drift apart into a secret mismatch nobody notices until sign-in
+	// starts failing in production.
+	//
+	// The session lifetime is JWT_TTL deliberately: the token's expiry is a
+	// ceiling on the session's, so giving them different values would only
+	// create a window where one is alive and the other is not, for no gain.
+	authTokens := auth.NewTokenIssuer(cfg.JWTSecret, cfg.JWTTTL)
+	authSessions := auth.NewSessions(authRepo, cfg.JWTTTL)
+	authSvc := auth.NewService(pool, authRepo, authSessions, authTokens, log)
 
 	// --- HTTP -------------------------------------------------------------
 
@@ -405,7 +507,7 @@ func run(log *logger.Logger) error {
 		AllowHeaders: []string{echo.HeaderOrigin, echo.HeaderContentType, echo.HeaderAuthorization},
 	}))
 
-	e.GET("/healthz", healthHandler(pool, listCache))
+	e.GET("/healthz", healthHandler(pool, listCache, proofStore))
 
 	api := e.Group("/api/v1")
 
@@ -456,12 +558,9 @@ func run(log *logger.Logger) error {
 	// the page they are trying to reach.
 	orderHandler.RegisterRegistrationReadRoute(api)
 
-	// The public ticket lookup is rate limited per IP so ticket-code enumeration
-	// is impractical (spec FR-020).
-	ticketLookup := e.Group("/api/v1",
-		rateLimit(cfg.Throttle.TicketLookup.Active(cfg.Throttle.Enabled),
-			cfg.Throttle.TicketLookup.Rate, cfg.Throttle.TicketLookup.Burst, cfg.Throttle.IdleTTL))
-	ticket.NewHandler(ticketSvc).RegisterPublicRoutes(ticketLookup)
+	// The public ticket lookup and its per-IP limiter were removed with the
+	// public ticket page (FR-140). There is no unauthenticated ticket route left
+	// to enumerate, which is a stronger answer to FR-020 than throttling one.
 
 	// Checkout opens a gateway session per call, so it sits behind a per-IP limit
 	// rather than on the unthrottled read group.
@@ -496,25 +595,180 @@ func run(log *logger.Logger) error {
 	go sweeper.Run(sweepCtx)
 	log.Info("payment expiry sweeper started", "interval", cfg.PaymentSweepInterval.String())
 
-	// Login is the one /admin/* route reachable without a token.
-	admin.NewHandler(adminSvc).RegisterRoutes(api)
+	// Expired sessions already fail to resolve; this only reclaims the rows.
+	sessionSweeper := auth.NewSweeper(authSvc, cfg.SessionSweepInterval)
+	go sessionSweeper.Run(sweepCtx)
+	log.Info("session sweeper started", "interval", cfg.SessionSweepInterval.String())
 
-	// Everything else under /admin/* is JWT protected.
-	adminAPI := e.Group("/api/v1", admin.RequireAuth(admin.NewTokenIssuer(cfg.JWTSecret, cfg.JWTTTL)))
+	// Staff sign-in (spec 027 FR-032, Principle IX). Before this it had NO
+	// limit of any kind — the one unauthenticated surface in the API that could
+	// be hammered for free.
+	//
+	// TWO guards, because they stop different attacks and neither substitutes
+	// for the other. The rate limit is per client address, so one address
+	// cannot sweep many accounts. The lockout is per identifier, so many
+	// addresses cannot converge on one account — which is the shape that
+	// matters against a 6-digit PIN.
+	//
+	// Both are constructed in either mode: `rateLimit` substitutes a
+	// pass-through when the switch is off, and a disabled Lockout locks nobody,
+	// so an unmatched path answers identically with the switches either way.
+	staffLockout := auth.NewLockout(0, 0)
+	if cfg.Throttle.Lockout.Active(cfg.Throttle.Enabled) {
+		staffLockout = auth.NewLockout(cfg.Throttle.Lockout.Threshold, cfg.Throttle.Lockout.Window)
+	}
+	staffSignIn := e.Group("/api/v1",
+		rateLimit(cfg.Throttle.StaffLogin.Active(cfg.Throttle.Enabled),
+			cfg.Throttle.StaffLogin.Rate, cfg.Throttle.StaffLogin.Burst, cfg.Throttle.IdleTTL),
+		auth.GuardSignIn(staffLockout))
+
+	// Sign-in: the one staff route reachable without a credential, because it
+	// is what issues the credential every other one requires. It is deliberately
+	// NOT a seeded permission — a permission row would put it behind the
+	// authorization middleware, which fails closed, and nobody could ever sign
+	// in to obtain the session that check needs.
+	authHandler := auth.NewHandler(authSvc)
+	authHandler.RegisterPublicRoutes(staffSignIn)
+
+	// Every authenticated staff surface passes through ONE Authenticate +
+	// Authorize pair. Authenticate resolves the session into an actor;
+	// Authorize matches the request's method and Echo route PATTERN against
+	// what that actor's role holds.
+	//
+	// A route with no seeded permission is therefore unreachable rather than
+	// open — for everyone, including a Super Admin. That is the safe direction,
+	// and cmd/api/permissions_test.go is what turns a forgotten seed into a
+	// build failure instead of a runtime mystery.
+	staffAuth := []echo.MiddlewareFunc{
+		auth.Authenticate(authSessions, authTokens, log),
+		auth.Authorize(log),
+	}
+
+	// What any signed-in user may do to their own account, whatever their role.
+	// Named rather than inline because cmd/api/permissions_test.go derives which
+	// routes are permissioned from THESE variable names — the guard reads what
+	// is actually mounted here rather than guessing from a path shape.
+	staffAPI := e.Group("/api/v1", staffAuth...)
+	authHandler.RegisterAuthenticatedRoutes(staffAPI)
+
+	// The points domain's operator surfaces. `tenantAPI` carries no prefix of
+	// its own — the handler registers full `/tenant/...` paths — because a till
+	// and a booth are different route groups that will not share one.
+	pointsRepo := points.NewRepository(pool)
+	pointsSvc := points.NewService(
+		pool, pointsRepo, pointsTicketsAdapter{tickets: ticketSvc},
+		pointsRankingAdapter{ranking: rankingCache}, log)
+	// Mounted on the NAMED staffAPI group, not an inline e.Group with the same
+	// arguments. cmd/api/permissions_test.go derives which routes are
+	// permissioned from these variable names, so an inline group is invisible
+	// to it — the routes would work and the seeder guard would not check them.
+	pointsSvc.WithProofs(proofStore)
+	// How far behind the cached ranking runs, and how often it disagrees with
+	// the ledger. Principle VII makes the cache fail-open, which means a
+	// projection that has stopped tracking is invisible from every surface a
+	// person looks at — these are what make it visible.
+	//
+	// A nil registry means metrics are switched off; NewPointsMetrics skips
+	// registration and the instruments become no-ops, so this needs no branch.
+	var pointsReg prometheus.Registerer
+	if metricsRegistry != nil {
+		pointsReg = metricsRegistry
+	}
+	pointsSvc.WithTelemetry(observability.NewPointsMetrics(pointsReg))
+	// The event's banner and logo: an event feature whose metadata lives in the
+	// points domain's `uploads` table. Principle II is why this is an adapter.
+	eventSvc.WithBrandAssets(
+		eventBrandAssetsAdapter{repo: pointsRepo, svc: pointsSvc}, proofStore)
+	// FR-074: a new event's point configuration is seeded in the same
+	// transaction that creates it, so no read has to handle a missing row.
+	eventSvc.WithPointsSeeder(pointsRepo)
+
+	// Abandoned upload intents leave a row and, if the browser got as far as the
+	// PUT, an object. `ref_id IS NULL` hides them from every surface, so nothing
+	// else would ever notice them accumulating. Shares sweepCtx with the payment
+	// sweeper: both stop at the same point in shutdown.
+	uploadSweeper := points.NewSweeper(pointsSvc, cfg.UploadSweepInterval, cfg.UploadOrphanAge)
+	go uploadSweeper.Run(sweepCtx)
+	log.Info("orphan upload sweeper started",
+		"interval", cfg.UploadSweepInterval.String(),
+		"orphan_age", cfg.UploadOrphanAge.String())
+	// The verification worker (FR-156). A second sweeper rather than more work
+	// inside the first: an object that has landed should be checked within a
+	// minute, while the orphan sweep runs on an hours-long retention window, and
+	// one interval cannot be right for both. Same sweepCtx, same shutdown point.
+	scanSweeper := points.NewScanSweeper(pointsSvc, cfg.UploadScanInterval)
+	go scanSweeper.Run(sweepCtx)
+	log.Info("upload scan worker started",
+		"interval", cfg.UploadScanInterval.String())
+
+	pointsHandler := points.NewHandler(pointsSvc, proofStore, pointsActor).
+		WithObjectEvents(cfg.ObjectEventToken)
+	// Mounted on the Echo instance, outside every group: the caller is the
+	// object store, which has no user session and reaches an absolute path it
+	// was configured with — the same shape as the payment gateway's callback.
+	pointsHandler.RegisterObjectEventRoute(e)
+	if cfg.ObjectEventToken == "" {
+		// Warn, not fatal. The API must still start — no guest path touches the
+		// store — but an upload that lands and is never verified is worth
+		// saying out loud rather than discovering from an empty queue.
+		log.Warn("object store notifications will be refused: " +
+			"set OBJECTSTORE_EVENT_TOKEN to enable upload verification")
+	}
+	pointsHandler.RegisterTenantRoutes(staffAPI)
+	pointsHandler.RegisterBoothRoutes(staffAPI)
+	pointsHandler.RegisterAdminRoutes(staffAPI)
+	pointsHandler.RegisterLedgerRoutes(staffAPI)
+	pointsHandler.RegisterLeaderboardRoutes(staffAPI)
+
+	// The organisation screens show accumulated points, which the ledger owns.
+	// Attached here rather than passed to auth.NewService because the points
+	// service is built from the same pool later than the auth one, and
+	// threading it through the constructor would force an ordering neither
+	// requires. `auth` sees only the interface (Principle II).
+	authSvc.WithPoints(orgPointsAdapter{points: pointsSvc})
+	authHandler.RegisterAdminRoutes(staffAPI)
+	authHandler.RegisterUserRoutes(staffAPI)
+
+	// The console, relocated from /api/v1/admin to /api/v1/super-admin (FR-038).
+	// The prefix lives HERE and nowhere else: the handlers below register bare
+	// paths, so moving the console again is this one line.
+	//
+	// It is /super-admin rather than /admin because today's administrator IS
+	// the Super Admin — unscoped, across every event. The event-scoped Admin
+	// role gets /api/v1/admin, and its routes are a different, smaller set.
+	adminAPI := e.Group("/api/v1/super-admin", staffAuth...)
 	// The actor resolver is supplied HERE, in the composition root, because it is
 	// the one package allowed to see every domain (Principle I). The event domain
 	// cannot read admin claims itself: they live behind an unexported context key
 	// in internal/admin, and importing that would violate Principle II and fail
 	// cmd/api/architecture_test.go.
 	eventAdminHandler := event.NewHandler(eventSvc).WithActor(func(c echo.Context) *string {
-		claims := admin.ClaimsFromContext(c)
-		if claims == nil {
+		actor, ok := auth.ActorFrom(c)
+		if !ok {
 			return nil
 		}
-		id := claims.AdminID.String()
+		id := actor.UserID.String()
 		return &id
 	})
+	// The Super Admin's own user-management surface: creating an Admin, which is
+	// reserved to this role (FR-042), and the unscoped deactivation of FR-043.
+	authHandler.RegisterSuperAdminUserRoutes(adminAPI)
+	pointsHandler.RegisterReconcileRoutes(adminAPI)
 	eventAdminHandler.RegisterAdminRoutes(adminAPI)
+	// The brand colour is an EVENT write reached from the ADMIN surface: the
+	// event comes from the session, never the URL, which is what makes another
+	// event's branding unaddressable.
+	brandActor := func(c echo.Context) (uuid.UUID, uuid.UUID, bool) {
+		actor, ok := auth.ActorFrom(c)
+		if !ok || actor.EventID == nil {
+			return uuid.Nil, uuid.Nil, false
+		}
+		return *actor.EventID, actor.UserID, true
+	}
+	eventAdminHandler.RegisterBrandRoutes(staffAPI, brandActor)
+	// The banner and the logo, beside the colour and on the same actor.
+	eventAdminHandler.RegisterAssetRoutes(staffAPI, brandActor)
+
 	// CMS content surface (spec 008 US4): terms + content blocks, same JWT group.
 	eventAdminHandler.RegisterAdminContentRoutes(adminAPI)
 	// Social surface (spec 024): the platform master read plus per-event link CRUD.
@@ -527,7 +781,17 @@ func run(log *logger.Logger) error {
 	eventAdminHandler.RegisterAdminSocialRoutes(adminAPI)
 	event.NewHandler(eventSvc).RegisterPackageRoutes(adminAPI)
 	order.NewAdminHandler(adminOrderSvc).RegisterAdminRoutes(adminAPI)
-	ticket.NewHandler(ticketSvc).RegisterAdminRoutes(adminAPI)
+	ticketHandler := ticket.NewHandler(ticketSvc)
+	ticketHandler.RegisterAdminRoutes(adminAPI)
+	// The gate keeper admits for their OWN event; the Super Admin's console
+	// above stays cross-event and unchanged (FR-142).
+	ticketHandler.RegisterGateRoutes(staffAPI, func(c echo.Context) (uuid.UUID, bool) {
+		actor, ok := auth.ActorFrom(c)
+		if !ok || actor.EventID == nil {
+			return uuid.Nil, false
+		}
+		return *actor.EventID, true
+	})
 	notification.NewHandler(notificationSvc).RegisterAdminRoutes(adminAPI)
 	// The two order-scoped read views (spec 012 US6). Reads only: a payment whose
 	// notification was lost is recovered by asking the gateway to resend it, and
@@ -535,7 +799,7 @@ func run(log *logger.Logger) error {
 	// and what it holds against what remains.
 	paymentHandler.RegisterAdminRoutes(adminAPI)
 
-	adminAPI.POST("/admin/cache/refresh", cacheRefreshHandler(listCache, log))
+	adminAPI.POST("/cache/refresh", cacheRefreshHandler(listCache, log))
 
 	reportThrottleConfig(log, cfg)
 

@@ -1,0 +1,195 @@
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, mock } from "bun:test";
+
+import type { Leaderboard, Standing } from "@/types/points/admin";
+
+mock.module("next/navigation", () => ({
+  useRouter: () => ({ refresh: mock(), push: mock(), replace: mock() }),
+  usePathname: () => "/admin/leaderboard",
+  useSearchParams: () => new URLSearchParams(),
+}));
+
+mock.module("@/services/admin/leaderboard", () => ({
+  setLeaderboardWindow: mock(),
+}));
+
+/*
+  jsdom has no EventSource, and the podium is a live component now.
+
+  Stubbed rather than left to the hook's own guard: the guard exists for
+  webviews that genuinely lack the API, and letting these tests fall through it
+  would mean they silently stopped exercising the subscription at all.
+*/
+let opened = false;
+function FakeEventSourceOpened() {
+  return opened;
+}
+
+class StubEventSource {
+  constructor() {
+    opened = true;
+  }
+  onopen: (() => void) | null = null;
+  onmessage: ((event: { data: string }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  close() {}
+}
+// @ts-expect-error — the hook only needs this shape.
+globalThis.EventSource = StubEventSource;
+
+const { LeaderboardView } = await import("./leaderboard-view");
+
+afterEach(cleanup);
+
+function standing(rank: number, handle: string, points: string): Standing {
+  return {
+    rank,
+    username: handle,
+    email: `${handle}@example.com`,
+    points,
+    last_at: "2026-09-03T10:00:00Z",
+  };
+}
+
+/*
+ * The podium and the table arrive as SEPARATE lists now (FR-172), because the
+ * server does the split: the podium is never narrowed by a search and the table
+ * always starts at #4. A fixture that handed one list to both would be
+ * describing a response the API cannot produce.
+ */
+function board(podium: Standing[], standings: Standing[] = []): Leaderboard {
+  return {
+    podium,
+    standings,
+    page: 1,
+    limit: 20,
+    total: standings.length,
+    total_pages: standings.length > 0 ? 1 : 0,
+    from: null,
+    to: null,
+  };
+}
+
+const PODIUM = [
+  standing(1, "dot_mod", "24180"),
+  standing(2, "ox_va", "19820"),
+  standing(3, "geek_vape", "18400"),
+];
+const TABLE = [standing(4, "smok_tech", "12050")];
+
+describe("LeaderboardView", () => {
+  /**
+   * Each competitor appears ONCE: the top three on the podium, the rest in the
+   * table (design node 1568-30759). The winner showing up in both was the
+   * previous arrangement and read as a duplicate row.
+   */
+  it("puts the top three on the podium and everyone else in the table", async () => {
+    render(<LeaderboardView leaderboard={board(PODIUM, TABLE)} query="" />);
+
+    expect(
+      screen.getByRole("list", { name: /top three/i }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("dot_mod")).toHaveLength(1);
+
+    const table = await screen.findByRole("table");
+    expect(
+      within(table).getByText("smok_tech@example.com"),
+    ).toBeInTheDocument();
+    expect(within(table).queryByText("dot_mod")).toBeNull();
+  });
+
+  /**
+   * FR-133. The commonest state before an event opens, and by far the easiest
+   * to render as a broken table instead — so it is a sentence, and the podium
+   * and table stay away entirely rather than showing empty furniture.
+   */
+  it("renders an explicit empty state, not a blank table", () => {
+    render(<LeaderboardView leaderboard={board([])} query="" />);
+
+    expect(screen.getByText(/nobody has scored yet/i)).toBeInTheDocument();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("list", { name: /top three/i })).toBeNull();
+  });
+
+  /** The duration is always reachable, including before anyone has scored. */
+  it("offers the duration control whether or not anyone has scored", () => {
+    const { unmount } = render(
+      <LeaderboardView leaderboard={board([])} query="" />,
+    );
+    expect(
+      screen.getByRole("button", { name: /set event time/i }),
+    ).toBeInTheDocument();
+    unmount();
+
+    render(<LeaderboardView leaderboard={board(PODIUM, TABLE)} query="" />);
+    expect(
+      screen.getByRole("button", { name: /set event time/i }),
+    ).toBeInTheDocument();
+  });
+
+  /**
+   * A negative total is real: an admin adjustment is unrestricted, so a visitor
+   * can end below zero and the ranking must show it rather than clamping.
+   *
+   * Asserted on the PODIUM, which is where a lone competitor now appears.
+   */
+  it("shows a negative total", async () => {
+    render(
+      <LeaderboardView
+        leaderboard={board([standing(1, "owed_00000001", "-40")])}
+        query=""
+      />,
+    );
+
+    expect(await screen.findByText("-40")).toBeInTheDocument();
+  });
+
+  /**
+   * A search that matched nothing must NOT replace the whole screen (FR-172).
+   *
+   * The podium and the search box have to stay visible for the operator to
+   * correct themselves — and the person they searched for may well be ON the
+   * podium, which is exactly the case the table cannot show.
+   */
+  it("keeps the podium and the search box when a search matches nothing", async () => {
+    render(<LeaderboardView leaderboard={board(PODIUM, [])} query="nobody" />);
+
+    expect(
+      screen.getByRole("list", { name: /top three/i }),
+    ).toBeInTheDocument();
+    // Named by its PLACEHOLDER: the box draws no label — the design gives it a
+    // magnifier and a placeholder — and `SearchParamInput` names an unlabelled
+    // box after what it tells you to type rather than after `query` (FR-183).
+    expect(
+      screen.getByRole("searchbox", { name: /search by username or email/i }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(/nobody below the top three matches/i),
+    ).toBeInTheDocument();
+    // NOT the whole-screen empty state, which says something else entirely.
+    expect(screen.queryByText(/nobody has scored yet/i)).toBeNull();
+  });
+
+  /**
+   * The regression an acceptance run found, pinned here where it is cheap.
+   *
+   * `LiveLeaderboard` used to sit inside the non-empty branch, so a leaderboard
+   * that started empty opened NO stream — and the minutes after an event opens,
+   * when live updates matter most, were exactly when they did not work. The
+   * first sale left the screen saying "nobody has scored yet" until somebody
+   * reloaded.
+   *
+   * Asserted through the STREAM being opened rather than through markup,
+   * because the component renders nothing while there is no podium — which is
+   * correct, and is why the bug was invisible.
+   */
+  it("opens the live stream even while nobody has scored", () => {
+    render(<LeaderboardView leaderboard={board([])} query="" />);
+
+    expect(screen.getByText(/nobody has scored yet/i)).toBeInTheDocument();
+    expect(
+      FakeEventSourceOpened(),
+      "the empty state opened no stream, so the first sale would never arrive",
+    ).toBe(true);
+  });
+});

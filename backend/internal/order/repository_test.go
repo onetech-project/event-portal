@@ -613,3 +613,232 @@ func TestListQuotaHoldsByOrderIDExpandsPackageLines(t *testing.T) {
 	assert.Equal(t, int32(3), got[ttC.ID], "standalone line passes through unchanged")
 	assert.Len(t, holds, 3, "one hold per touched ticket type, package expanded, never one per package")
 }
+
+/*
+The visitor's HANDLE, stamped when the slot is created (spec 027).
+
+A visitor has no name of their own: `attendees` carries `name`, `email`, `phone`
+and a gender, and `users.username` belongs to staff accounts. The leaderboard was
+deriving a handle from the email's local part, which leaks the address it was
+meant to replace. This column is the real one.
+
+Stamped at slot CREATION rather than at checkout, so every attendee row has a
+handle from the moment it exists and no reader has to cope with a NULL.
+*/
+func TestAnAttendeeSlotIsStampedWithItsEventsHandlePrefix(t *testing.T) {
+	repo, pool := newRepo(t)
+	ctx := context.Background()
+
+	ev := testsupport.SeedEvent(t, pool, "handle-prefix", "PUBLISHED")
+	tt := testsupport.SeedTicketType(t, pool, ev.ID, "Regular", "150000.00", 10)
+	// An UPSERT, not an UPDATE. `SeedEvent` creates the event row directly and
+	// does not run the service that seeds its point settings (FR-074), so an
+	// UPDATE here matches nothing and the prefix silently stays default —
+	// which is exactly how this test first passed against the wrong value.
+	_, err := pool.Exec(ctx, `
+		INSERT INTO event_point_settings (event_id, username_prefix)
+		VALUES ($1, 'jive')
+		ON CONFLICT (event_id) DO UPDATE SET username_prefix = 'jive'`, ev.ID)
+	require.NoError(t, err)
+
+	var slotID uuid.UUID
+	require.NoError(t, db.InTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		created, err := repo.CreateBookedOrder(ctx, tx, "ORD-HANDLE",
+			decimal.NewFromInt(150000), decimal.NewFromInt(150000), time.Now().Add(time.Hour))
+		if err != nil {
+			return err
+		}
+		slotID, err = repo.CreateAttendeeSlot(ctx, tx, created.ID, order.AttendeeRef{TicketTypeID: tt.ID})
+		return err
+	}))
+
+	var username string
+	require.NoError(t, pool.QueryRow(ctx,
+		`SELECT username FROM attendees WHERE id = $1`, slotID).Scan(&username))
+
+	// The EVENT's prefix, then eight digits.
+	assert.Regexp(t, `^jive_\d{8}$`, username)
+}
+
+// `user` is the column's DEFAULT and the validator's fallback, so an event whose
+// organiser expressed no preference still produces a usable handle rather than
+// NULL — which is what every reader is written against.
+func TestAnEventWithNoChosenPrefixStampsTheDefault(t *testing.T) {
+	repo, pool := newRepo(t)
+	ctx := context.Background()
+
+	ev := testsupport.SeedEvent(t, pool, "handle-default", "PUBLISHED")
+	tt := testsupport.SeedTicketType(t, pool, ev.ID, "Regular", "150000.00", 10)
+
+	var slotID uuid.UUID
+	require.NoError(t, db.InTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		created, err := repo.CreateBookedOrder(ctx, tx, "ORD-HANDLE-DEF",
+			decimal.NewFromInt(150000), decimal.NewFromInt(150000), time.Now().Add(time.Hour))
+		if err != nil {
+			return err
+		}
+		slotID, err = repo.CreateAttendeeSlot(ctx, tx, created.ID, order.AttendeeRef{TicketTypeID: tt.ID})
+		return err
+	}))
+
+	var username string
+	require.NoError(t, pool.QueryRow(ctx,
+		`SELECT username FROM attendees WHERE id = $1`, slotID).Scan(&username))
+
+	assert.Regexp(t, `^user_\d{8}$`, username)
+}
+
+// Two slots at one event do not share a handle. Not a uniqueness GUARANTEE —
+// the column carries no constraint, deliberately, because a random collision
+// must not refuse a booking — but eight digits make a clash rare enough that
+// two in a row would mean the generator is not random at all.
+// Two EMPTY slots get different handles. They converge only when the same
+// address is filled into both — see the reconciliation tests below, which are
+// the amended half of FR-169.
+func TestTwoSlotsDoNotShareAHandle(t *testing.T) {
+	repo, pool := newRepo(t)
+	ctx := context.Background()
+
+	ev := testsupport.SeedEvent(t, pool, "handle-distinct", "PUBLISHED")
+	tt := testsupport.SeedTicketType(t, pool, ev.ID, "Regular", "150000.00", 10)
+
+	var first, second uuid.UUID
+	require.NoError(t, db.InTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
+		created, err := repo.CreateBookedOrder(ctx, tx, "ORD-HANDLE-TWO",
+			decimal.NewFromInt(300000), decimal.NewFromInt(300000), time.Now().Add(time.Hour))
+		if err != nil {
+			return err
+		}
+		if first, err = repo.CreateAttendeeSlot(ctx, tx, created.ID, order.AttendeeRef{TicketTypeID: tt.ID}); err != nil {
+			return err
+		}
+		second, err = repo.CreateAttendeeSlot(ctx, tx, created.ID, order.AttendeeRef{TicketTypeID: tt.ID})
+		return err
+	}))
+
+	var a, b string
+	require.NoError(t, pool.QueryRow(ctx, `SELECT username FROM attendees WHERE id = $1`, first).Scan(&a))
+	require.NoError(t, pool.QueryRow(ctx, `SELECT username FROM attendees WHERE id = $1`, second).Scan(&b))
+
+	assert.NotEqual(t, a, b)
+}
+
+/*
+ONE ADDRESS AT ONE EVENT HAS ONE HANDLE (spec 027 FR-169, amended).
+
+A balance is keyed on the ADDRESS. Somebody holding three tickets is ONE
+competitor whose points merge into one leaderboard row — and before this, that
+row wore whichever of three randomly-stamped names the query happened to reach.
+
+The slot cannot be stamped from the address at creation, because the address is
+not known then: a slot is created at booking and the identity is filled at
+checkout. So the handle is provisional until TX-D, which is the first moment the
+address exists and therefore the only place the rule can be applied.
+*/
+
+// fillSlot drives TX-D, the statement that fills an identity and reconciles the
+// handle. Through the repository rather than raw SQL, because the reconciliation
+// lives IN that statement and raw SQL here would test a copy of it.
+func fillSlot(t *testing.T, repo *order.Repository, pool *testsupport.Pool, slotID, orderID uuid.UUID, email string) {
+	t.Helper()
+	require.NoError(t, db.InTx(context.Background(), pool, func(ctx context.Context, tx pgx.Tx) error {
+		ok, err := repo.UpdateAttendeeDetails(ctx, tx, slotID, orderID, order.SlotDetails{
+			Name: "Ada", Email: email, Phone: "081234567890",
+			Dob: time.Date(1996, 4, 12, 0, 0, 0, 0, time.UTC), GenderID: 1,
+		})
+		if err != nil {
+			return err
+		}
+		require.True(t, ok, "no slot matched")
+		return nil
+	}))
+}
+
+func handleOf(t *testing.T, pool *testsupport.Pool, slotID uuid.UUID) string {
+	t.Helper()
+	var handle string
+	require.NoError(t, pool.QueryRow(context.Background(),
+		`SELECT username FROM attendees WHERE id = $1`, slotID).Scan(&handle))
+	return handle
+}
+
+// twoSlots books one order with two empty slots on one event.
+func twoSlots(t *testing.T, repo *order.Repository, pool *testsupport.Pool, slug, number string) (orderID, first, second uuid.UUID) {
+	t.Helper()
+	ev := testsupport.SeedEvent(t, pool, slug, "PUBLISHED")
+	tt := testsupport.SeedTicketType(t, pool, ev.ID, "Regular", "150000.00", 10)
+
+	require.NoError(t, db.InTx(context.Background(), pool, func(ctx context.Context, tx pgx.Tx) error {
+		created, err := repo.CreateBookedOrder(ctx, tx, number,
+			decimal.NewFromInt(300000), decimal.NewFromInt(300000), time.Now().Add(time.Hour))
+		if err != nil {
+			return err
+		}
+		orderID = created.ID
+		if first, err = repo.CreateAttendeeSlot(ctx, tx, created.ID, order.AttendeeRef{TicketTypeID: tt.ID}); err != nil {
+			return err
+		}
+		second, err = repo.CreateAttendeeSlot(ctx, tx, created.ID, order.AttendeeRef{TicketTypeID: tt.ID})
+		return err
+	}))
+	return orderID, first, second
+}
+
+func TestASecondTicketOnOneAddressAdoptsTheHandleAlreadyInUse(t *testing.T) {
+	repo, pool := newRepo(t)
+	orderID, first, second := twoSlots(t, repo, pool, "handle-merge", "ORD-HANDLE-MERGE")
+
+	// Distinct while empty — the provisional stamp.
+	require.NotEqual(t, handleOf(t, pool, first), handleOf(t, pool, second))
+
+	fillSlot(t, repo, pool, first, orderID, "ada@example.com")
+	kept := handleOf(t, pool, first)
+
+	fillSlot(t, repo, pool, second, orderID, "ada@example.com")
+
+	assert.Equal(t, kept, handleOf(t, pool, second),
+		"the second ticket kept its own handle; one address now has two names")
+	// And the FIRST is untouched. Adoption must not rename the row that was
+	// already there, or a visitor's handle would change as they buy more.
+	assert.Equal(t, kept, handleOf(t, pool, first))
+}
+
+func TestAdoptionIsCaseAndSpaceInsensitiveOnTheAddress(t *testing.T) {
+	// The balance canonicalises the address before keying on it, so "Ada@ " and
+	// "ada@" are one competitor. If adoption did not match the same way, that
+	// one competitor would still end up with two handles.
+	repo, pool := newRepo(t)
+	orderID, first, second := twoSlots(t, repo, pool, "handle-canon", "ORD-HANDLE-CANON")
+
+	fillSlot(t, repo, pool, first, orderID, "ada@example.com")
+	fillSlot(t, repo, pool, second, orderID, "  ADA@Example.COM  ")
+
+	assert.Equal(t, handleOf(t, pool, first), handleOf(t, pool, second))
+}
+
+func TestADifferentAddressKeepsItsOwnHandle(t *testing.T) {
+	// The control. Without it, a statement that copied SOME handle into every
+	// row would pass every test above and put the whole event under one name.
+	repo, pool := newRepo(t)
+	orderID, first, second := twoSlots(t, repo, pool, "handle-distinct-fill", "ORD-HANDLE-DIST")
+
+	fillSlot(t, repo, pool, first, orderID, "ada@example.com")
+	fillSlot(t, repo, pool, second, orderID, "grace@example.com")
+
+	assert.NotEqual(t, handleOf(t, pool, first), handleOf(t, pool, second))
+}
+
+func TestABlankAddressAdoptsNothing(t *testing.T) {
+	// Attendees with no address are NOT one person. Merging them would put every
+	// anonymous holder at an event under a single name — the same refusal
+	// `points.PlaceholderEmail` already makes in the ledger.
+	repo, pool := newRepo(t)
+	orderID, first, second := twoSlots(t, repo, pool, "handle-blank", "ORD-HANDLE-BLANK")
+
+	before := handleOf(t, pool, second)
+	fillSlot(t, repo, pool, first, orderID, "")
+	fillSlot(t, repo, pool, second, orderID, "")
+
+	assert.NotEqual(t, handleOf(t, pool, first), handleOf(t, pool, second))
+	assert.Equal(t, before, handleOf(t, pool, second), "a blank address rewrote a handle")
+}

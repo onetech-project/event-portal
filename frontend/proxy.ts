@@ -26,14 +26,28 @@ import { decide } from "@/lib/server/gatekeeper";
  * the guest journey loads — on the path the Constitution makes guest-first by
  * principle.
  *
- * Scoped to `/admin` rather than to "everything except assets", so a public route
+ * Scoped to `/super-admin` rather than to "everything except assets", so a public route
  * added tomorrow is outside it by construction rather than by someone
  * remembering to exclude it (FR-010c). Public routes therefore have no session
  * evaluated at all, which is the requirement — not merely permitted, but never
  * asked (FR-010a).
  */
 export const config = {
-  matcher: ["/admin", "/admin/:path*"],
+  matcher: [
+    "/super-admin",
+    "/super-admin/:path*",
+    // The four role workspaces spec 027 adds. Declared here before their pages
+    // exist, so each arrives guarded rather than being retrofitted — a page
+    // that ships unmatched is a page nobody notices is unguarded.
+    "/admin",
+    "/admin/:path*",
+    "/tenant",
+    "/tenant/:path*",
+    "/game-master",
+    "/game-master/:path*",
+    "/gate-keeper",
+    "/gate-keeper/:path*",
+  ],
 };
 
 export function proxy(request: NextRequest): NextResponse {

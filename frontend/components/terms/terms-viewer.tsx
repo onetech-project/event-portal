@@ -140,7 +140,29 @@ export function TermsViewer({
     if (typeof IntersectionObserver === "undefined") return;
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting)) fire();
+        // `evaluate()`, NOT `fire()` directly — fixed 2026-09-02 after a real
+        // failure, and the distinction is a consent guarantee rather than a
+        // refinement.
+        //
+        // The observer answers "the sentinel became visible", which is NOT the
+        // same as "the reader reached the bottom". The sentinel is a 1px box
+        // sitting inside this container's bottom padding, and at `threshold: 0`
+        // it intersects the root whenever the overflow is small — measured in a
+        // failing acceptance run: scrollTop 0, clientHeight 475, scrollHeight
+        // 481. Six pixels clears TOLERANCE, so fire()'s overflow guard admitted
+        // it, and a guest who had not scrolled a single pixel had the box ticked
+        // for them.
+        //
+        // That is the same defect the TOLERANCE comment above already describes,
+        // one size up again. fire() asks "does this overflow"; only evaluate()
+        // asks "is the reader at the bottom", and BOTH questions have to be
+        // answered before anything is agreed to on someone's behalf.
+        //
+        // This costs FR-046 nothing. The observer is still the primary trigger
+        // and still catches the reader who never scrolls — reaching the end IS
+        // the position check being satisfied, however they got there. What it no
+        // longer does is treat "visible" as "read".
+        if (entries.some((e) => e.isIntersecting)) evaluate();
       },
       { root, threshold: 0 },
     );

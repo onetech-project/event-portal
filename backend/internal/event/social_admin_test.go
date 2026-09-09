@@ -51,7 +51,7 @@ func newPlatformAPI(t *testing.T, actor func(echo.Context) *string) (*echo.Echo,
 	e.HTTPErrorHandler = httpx.ErrorHandler(testsupport.DiscardLogger())
 	event.NewHandler(event.NewService(pool, event.NewRepository(pool), nil, testsupport.DiscardLogger())).
 		WithActor(actor).
-		RegisterAdminSocialRoutes(e.Group("/api/v1"))
+		RegisterAdminSocialRoutes(e.Group("/api/v1/super-admin"))
 	return e, pool
 }
 
@@ -89,7 +89,7 @@ func decodePlatforms(t *testing.T, rec *httptest.ResponseRecorder) []event.Socia
 // createPlatform is the arrange step for tests about something else.
 func createPlatform(t *testing.T, e *echo.Echo, name, icon string) event.SocialPlatformDTO {
 	t.Helper()
-	rec := doJSON(t, e, http.MethodPost, "/api/v1/admin/social-media", platformJSON(name, icon))
+	rec := doJSON(t, e, http.MethodPost, "/api/v1/super-admin/social-media", platformJSON(name, icon))
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	return decodePlatform(t, rec)
 }
@@ -104,13 +104,13 @@ func TestSocialPlatformCRUDRoundTrips(t *testing.T) {
 	assert.Equal(t, "Threads", created.Name)
 	assert.True(t, created.IsActive, "a new platform is offered immediately")
 
-	rec := doJSON(t, e, http.MethodPut, "/api/v1/admin/social-media/"+itoa(created.ID),
+	rec := doJSON(t, e, http.MethodPut, "/api/v1/super-admin/social-media/"+itoa(created.ID),
 		platformJSON("Threads by Meta", "lucide:link-2"))
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.JSONEq(t, `{"code":200000,"message":"Success","data":null}`, rec.Body.String(),
 		"content.go's convention: 200 with a null data field, never 204")
 
-	rec = doJSON(t, e, http.MethodGet, "/api/v1/admin/social-media", "")
+	rec = doJSON(t, e, http.MethodGet, "/api/v1/super-admin/social-media", "")
 	require.Equal(t, http.StatusOK, rec.Code)
 	got := byPlatformID(decodePlatforms(t, rec))
 	require.Contains(t, got, created.ID)
@@ -120,7 +120,7 @@ func TestSocialPlatformCRUDRoundTrips(t *testing.T) {
 	// Retirement withholds the platform from the authoring dropdown while the
 	// management screen keeps showing it, because restoring it is the only way
 	// back and a row it cannot see cannot be restored.
-	rec = doJSON(t, e, http.MethodPut, "/api/v1/admin/social-media/"+itoa(created.ID)+"/active",
+	rec = doJSON(t, e, http.MethodPut, "/api/v1/super-admin/social-media/"+itoa(created.ID)+"/active",
 		`{"is_active":false}`)
 	require.Equal(t, http.StatusOK, rec.Code)
 
@@ -134,7 +134,7 @@ func TestSocialPlatformCRUDRoundTrips(t *testing.T) {
 	require.Contains(t, byPlatformID(all), created.ID, "and stays on the management screen")
 	assert.False(t, byPlatformID(all)[created.ID].IsActive)
 
-	rec = doJSON(t, e, http.MethodPut, "/api/v1/admin/social-media/"+itoa(created.ID)+"/active",
+	rec = doJSON(t, e, http.MethodPut, "/api/v1/super-admin/social-media/"+itoa(created.ID)+"/active",
 		`{"is_active":true}`)
 	require.Equal(t, http.StatusOK, rec.Code)
 
@@ -157,7 +157,7 @@ func TestSocialPlatformWritesRecordTheActingAdmin(t *testing.T) {
 		`SELECT created_by FROM master_social_media WHERE id = $1`, created.ID).Scan(&createdBy))
 	assert.Equal(t, who, createdBy)
 
-	rec := doJSON(t, e, http.MethodPut, "/api/v1/admin/social-media/"+itoa(created.ID),
+	rec := doJSON(t, e, http.MethodPut, "/api/v1/super-admin/social-media/"+itoa(created.ID),
 		platformJSON("Bluesky Social", "lucide:link-2"))
 	require.Equal(t, http.StatusOK, rec.Code)
 
@@ -214,7 +214,7 @@ func TestSocialPlatformBodiesAreValidated(t *testing.T) {
 		{"unknown catalog", `{"name":"Vero","icon":"emoji:sparkles"}`, 400004},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rec := doJSON(t, e, http.MethodPost, "/api/v1/admin/social-media", tc.body)
+			rec := doJSON(t, e, http.MethodPost, "/api/v1/super-admin/social-media", tc.body)
 			require.Equal(t, http.StatusBadRequest, rec.Code)
 			assert.Equal(t, tc.code, errorBody(t, rec.Body.Bytes()).Code)
 		})
@@ -223,13 +223,13 @@ func TestSocialPlatformBodiesAreValidated(t *testing.T) {
 	// The same validation runs on update, so an existing row cannot be edited
 	// into a state a create would have refused.
 	created := createPlatform(t, e, "Vero", "lucide:link-2")
-	rec := doJSON(t, e, http.MethodPut, "/api/v1/admin/social-media/"+itoa(created.ID),
+	rec := doJSON(t, e, http.MethodPut, "/api/v1/super-admin/social-media/"+itoa(created.ID),
 		`{"name":"Vero","icon":"brand:not-a-real-mark"}`)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Equal(t, 400004, errorBody(t, rec.Body.Bytes()).Code)
 
 	// A name of exactly 100 characters is the boundary, and is accepted.
-	rec = doJSON(t, e, http.MethodPost, "/api/v1/admin/social-media",
+	rec = doJSON(t, e, http.MethodPost, "/api/v1/super-admin/social-media",
 		platformJSON(strings.Repeat("y", 100), "lucide:link-2"))
 	assert.Equal(t, http.StatusCreated, rec.Code, "100 is the limit, not the first value over it")
 }
@@ -242,19 +242,19 @@ func TestSocialPlatformNameMustBeUnique(t *testing.T) {
 
 	created := createPlatform(t, e, "Discord", "lucide:link-2")
 
-	rec := doJSON(t, e, http.MethodPost, "/api/v1/admin/social-media",
+	rec := doJSON(t, e, http.MethodPost, "/api/v1/super-admin/social-media",
 		platformJSON("Discord", "brand:github"))
 	require.Equal(t, http.StatusConflict, rec.Code)
 	assert.Equal(t, 409009, errorBody(t, rec.Body.Bytes()).Code)
 
 	// Renaming onto a seeded platform's name collides the same way.
-	rec = doJSON(t, e, http.MethodPut, "/api/v1/admin/social-media/"+itoa(created.ID),
+	rec = doJSON(t, e, http.MethodPut, "/api/v1/super-admin/social-media/"+itoa(created.ID),
 		platformJSON("Instagram", "lucide:link-2"))
 	require.Equal(t, http.StatusConflict, rec.Code)
 	assert.Equal(t, 409009, errorBody(t, rec.Body.Bytes()).Code)
 
 	// And the row is unchanged by the refused rename.
-	rec = doJSON(t, e, http.MethodGet, "/api/v1/admin/social-media", "")
+	rec = doJSON(t, e, http.MethodGet, "/api/v1/super-admin/social-media", "")
 	assert.Equal(t, "Discord", byPlatformID(decodePlatforms(t, rec))[created.ID].Name)
 }
 
@@ -266,7 +266,7 @@ func TestSocialPlatformNameIsStoredTrimmed(t *testing.T) {
 	created := createPlatform(t, e, "  Kick  ", "lucide:link-2")
 	assert.Equal(t, "Kick", created.Name)
 
-	rec := doJSON(t, e, http.MethodPost, "/api/v1/admin/social-media",
+	rec := doJSON(t, e, http.MethodPost, "/api/v1/super-admin/social-media",
 		platformJSON("Kick", "lucide:link-2"))
 	assert.Equal(t, http.StatusConflict, rec.Code, "the trimmed name is what the unique index sees")
 }
@@ -274,13 +274,13 @@ func TestSocialPlatformNameIsStoredTrimmed(t *testing.T) {
 func TestSocialPlatformWritesAnswer404ForAnUnknownPlatform(t *testing.T) {
 	e, _ := newPlatformAPI(t, nil)
 
-	rec := doJSON(t, e, http.MethodPut, "/api/v1/admin/social-media/32767",
+	rec := doJSON(t, e, http.MethodPut, "/api/v1/super-admin/social-media/32767",
 		platformJSON("Ghost", "lucide:link-2"))
 	require.Equal(t, http.StatusNotFound, rec.Code)
 	assert.Equal(t, 404001, errorBody(t, rec.Body.Bytes()).Code)
 	assert.Contains(t, errorBody(t, rec.Body.Bytes()).Message, "Social platform")
 
-	rec = doJSON(t, e, http.MethodPut, "/api/v1/admin/social-media/32767/active", `{"is_active":false}`)
+	rec = doJSON(t, e, http.MethodPut, "/api/v1/super-admin/social-media/32767/active", `{"is_active":false}`)
 	require.Equal(t, http.StatusNotFound, rec.Code)
 	assert.Contains(t, errorBody(t, rec.Body.Bytes()).Message, "Social platform")
 }
@@ -293,12 +293,12 @@ func TestSocialPlatformRoutesRejectAMalformedID(t *testing.T) {
 
 	for _, raw := range []string{"abc", "0", "-1", "40000", "1.5", "%20"} {
 		t.Run(raw, func(t *testing.T) {
-			rec := doJSON(t, e, http.MethodPut, "/api/v1/admin/social-media/"+raw,
+			rec := doJSON(t, e, http.MethodPut, "/api/v1/super-admin/social-media/"+raw,
 				platformJSON("Ghost", "lucide:link-2"))
 			require.Equal(t, http.StatusBadRequest, rec.Code)
 			assert.Equal(t, 400001, errorBody(t, rec.Body.Bytes()).Code)
 
-			rec = doJSON(t, e, http.MethodPut, "/api/v1/admin/social-media/"+raw+"/active",
+			rec = doJSON(t, e, http.MethodPut, "/api/v1/super-admin/social-media/"+raw+"/active",
 				`{"is_active":true}`)
 			require.Equal(t, http.StatusBadRequest, rec.Code)
 		})
@@ -312,15 +312,15 @@ func TestSocialPlatformWritesRejectMalformedJSON(t *testing.T) {
 	created := createPlatform(t, e, "Twitch", "lucide:link-2")
 
 	for _, path := range []string{
-		"/api/v1/admin/social-media/" + itoa(created.ID),
-		"/api/v1/admin/social-media/" + itoa(created.ID) + "/active",
+		"/api/v1/super-admin/social-media/" + itoa(created.ID),
+		"/api/v1/super-admin/social-media/" + itoa(created.ID) + "/active",
 	} {
 		rec := doJSON(t, e, http.MethodPut, path, `{"name":`)
 		require.Equal(t, http.StatusBadRequest, rec.Code)
 		assert.Equal(t, 400001, errorBody(t, rec.Body.Bytes()).Code)
 	}
 
-	rec := doJSON(t, e, http.MethodPost, "/api/v1/admin/social-media", `not json`)
+	rec := doJSON(t, e, http.MethodPost, "/api/v1/super-admin/social-media", `not json`)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
@@ -330,7 +330,7 @@ func TestSocialPlatformWritesRejectMalformedJSON(t *testing.T) {
 func TestARetiredPlatformCannotBeChosenForANewLinkButKeepsResolving(t *testing.T) {
 	e, pool := newPlatformAPI(t, nil)
 	ev := testsupport.SeedEvent(t, pool, "social-retired", "PUBLISHED")
-	base := "/api/v1/admin/events/" + ev.ID.String() + "/social-media"
+	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/social-media"
 
 	created := createPlatform(t, e, "Plurk", "lucide:link-2")
 
@@ -338,7 +338,7 @@ func TestARetiredPlatformCannotBeChosenForANewLinkButKeepsResolving(t *testing.T
 		`{"platform_id":`+itoa(created.ID)+`,"url":"https://plurk.com/jive"}`)
 	require.Equal(t, http.StatusCreated, rec.Code)
 
-	rec = doJSON(t, e, http.MethodPut, "/api/v1/admin/social-media/"+itoa(created.ID)+"/active",
+	rec = doJSON(t, e, http.MethodPut, "/api/v1/super-admin/social-media/"+itoa(created.ID)+"/active",
 		`{"is_active":false}`)
 	require.Equal(t, http.StatusOK, rec.Code)
 
@@ -353,7 +353,7 @@ func TestARetiredPlatformCannotBeChosenForANewLinkButKeepsResolving(t *testing.T
 
 	// A second event cannot pick it up.
 	other := testsupport.SeedEvent(t, pool, "social-retired-other", "PUBLISHED")
-	rec = doJSON(t, e, http.MethodPost, "/api/v1/admin/events/"+other.ID.String()+"/social-media",
+	rec = doJSON(t, e, http.MethodPost, "/api/v1/super-admin/events/"+other.ID.String()+"/social-media",
 		`{"platform_id":`+itoa(created.ID)+`,"url":"https://plurk.com/other"}`)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Equal(t, 400006, errorBody(t, rec.Body.Bytes()).Code)
@@ -371,7 +371,7 @@ func TestARetiredPlatformCannotBeChosenForANewLinkButKeepsResolving(t *testing.T
 func TestSocialLinkUpdateValidatesBeforeWriting(t *testing.T) {
 	e, pool := newPlatformAPI(t, nil)
 	ev := testsupport.SeedEvent(t, pool, "social-update-validate", "PUBLISHED")
-	base := "/api/v1/admin/events/" + ev.ID.String() + "/social-media"
+	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/social-media"
 
 	rec := doJSON(t, e, http.MethodPost, base, `{"platform_id":2,"url":"https://instagram.com/keep"}`)
 	require.Equal(t, http.StatusCreated, rec.Code)
@@ -408,7 +408,7 @@ func TestSocialLinkUpdateValidatesBeforeWriting(t *testing.T) {
 func TestSocialLinkUpdateOntoAnAlreadyLinkedPlatformIs409(t *testing.T) {
 	e, pool := newPlatformAPI(t, nil)
 	ev := testsupport.SeedEvent(t, pool, "social-update-dupe", "PUBLISHED")
-	base := "/api/v1/admin/events/" + ev.ID.String() + "/social-media"
+	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/social-media"
 
 	rec := doJSON(t, e, http.MethodPost, base, `{"platform_id":1,"url":"https://wa.me/62811"}`)
 	require.Equal(t, http.StatusCreated, rec.Code)
@@ -428,15 +428,15 @@ func TestSocialLinkRoutesRejectMalformedIDs(t *testing.T) {
 	e, pool := newPlatformAPI(t, nil)
 	ev := testsupport.SeedEvent(t, pool, "social-bad-ids", "PUBLISHED")
 
-	rec := doJSON(t, e, http.MethodGet, "/api/v1/admin/events/not-a-uuid/social-media", "")
+	rec := doJSON(t, e, http.MethodGet, "/api/v1/super-admin/events/not-a-uuid/social-media", "")
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Contains(t, errorBody(t, rec.Body.Bytes()).Message, "event id")
 
-	rec = doJSON(t, e, http.MethodPost, "/api/v1/admin/events/not-a-uuid/social-media",
+	rec = doJSON(t, e, http.MethodPost, "/api/v1/super-admin/events/not-a-uuid/social-media",
 		`{"platform_id":2,"url":"https://instagram.com/x"}`)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 
-	base := "/api/v1/admin/events/" + ev.ID.String() + "/social-media/"
+	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/social-media/"
 	rec = doJSON(t, e, http.MethodPut, base+"not-a-uuid",
 		`{"platform_id":2,"url":"https://instagram.com/x"}`)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
@@ -450,7 +450,7 @@ func TestSocialLinkRoutesRejectMalformedIDs(t *testing.T) {
 func TestSocialLinkWritesRejectMalformedJSON(t *testing.T) {
 	e, pool := newPlatformAPI(t, nil)
 	ev := testsupport.SeedEvent(t, pool, "social-bad-json", "PUBLISHED")
-	base := "/api/v1/admin/events/" + ev.ID.String() + "/social-media"
+	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/social-media"
 
 	rec := doJSON(t, e, http.MethodPost, base, `{"platform_id":`)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
@@ -465,7 +465,7 @@ func TestSocialLinkWritesRejectMalformedJSON(t *testing.T) {
 func TestSocialLinkWritesAnswer404ForAnUnknownLink(t *testing.T) {
 	e, pool := newPlatformAPI(t, nil)
 	ev := testsupport.SeedEvent(t, pool, "social-unknown-link", "PUBLISHED")
-	base := "/api/v1/admin/events/" + ev.ID.String() + "/social-media/" + uuid.NewString()
+	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/social-media/" + uuid.NewString()
 
 	rec := doJSON(t, e, http.MethodPut, base, `{"platform_id":2,"url":"https://instagram.com/x"}`)
 	require.Equal(t, http.StatusNotFound, rec.Code)

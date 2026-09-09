@@ -49,16 +49,19 @@ describe("createContentBlock", () => {
       status: "success",
       invalidates: [queryKeys.adminEventContent("evt-1", "activities")],
     });
-    expect(adminFetch).toHaveBeenCalledWith("/admin/events/evt-1/activities", {
-      method: "POST",
-      body: {
-        title: "Doors open",
-        description: "Gates at 18:00",
-        icon: "door-open",
-        position: 1,
+    expect(adminFetch).toHaveBeenCalledWith(
+      "/super-admin/events/evt-1/activities",
+      {
+        method: "POST",
+        body: {
+          title: "Doors open",
+          description: "Gates at 18:00",
+          icon: "door-open",
+          position: 1,
+        },
       },
-    });
-    expect(revalidatePath).toHaveBeenCalledWith("/admin/events/evt-1");
+    );
+    expect(revalidatePath).toHaveBeenCalledWith("/super-admin/events/evt-1");
   });
 
   /**
@@ -81,7 +84,7 @@ describe("createContentBlock", () => {
     });
 
     expect(adminFetch).toHaveBeenCalledWith(
-      "/admin/events/evt-1/guest-stars",
+      "/super-admin/events/evt-1/guest-stars",
       expect.objectContaining({ body: { name: "Tulus", position: 2 } }),
     );
   });
@@ -123,7 +126,7 @@ describe("updateContentBlock and deleteContentBlock", () => {
     await updateContentBlock("evt-1", "blk-1", ACTIVITY);
 
     expect(adminFetch).toHaveBeenCalledWith(
-      "/admin/events/evt-1/activities/blk-1",
+      "/super-admin/events/evt-1/activities/blk-1",
       expect.objectContaining({ method: "PUT" }),
     );
   });
@@ -132,7 +135,7 @@ describe("updateContentBlock and deleteContentBlock", () => {
     await deleteContentBlock("evt-1", "guidelines", "blk-9");
 
     expect(adminFetch).toHaveBeenCalledWith(
-      "/admin/events/evt-1/guidelines/blk-9",
+      "/super-admin/events/evt-1/guidelines/blk-9",
       { method: "DELETE" },
     );
   });

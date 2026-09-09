@@ -26,12 +26,12 @@ const maxPackageBody = 1 << 20 // 1 MiB
 // independent identity, so it is carried inside the package body rather than
 // given a sub-resource of its own.
 func (h *Handler) RegisterPackageRoutes(g *echo.Group) {
-	g.GET("/admin/packages", h.adminListPackages)
-	g.POST("/admin/packages", h.adminCreatePackage)
-	g.GET("/admin/packages/:id", h.adminGetPackage)
-	g.PUT("/admin/packages/:id", h.adminUpdatePackage)
-	g.DELETE("/admin/packages/:id", h.adminDeletePackage)
-	g.GET("/admin/packages/:id/availability", h.adminPackageAvailability)
+	g.GET("/packages", h.adminListPackages)
+	g.POST("/packages", h.adminCreatePackage)
+	g.GET("/packages/:id", h.adminGetPackage)
+	g.PUT("/packages/:id", h.adminUpdatePackage)
+	g.DELETE("/packages/:id", h.adminDeletePackage)
+	g.GET("/packages/:id/availability", h.adminPackageAvailability)
 }
 
 func (h *Handler) adminListPackages(c echo.Context) error {

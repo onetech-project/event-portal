@@ -186,7 +186,7 @@ describe("records", () => {
   it("records a server error without the request that carried it", () => {
     logServerError({
       method: "POST",
-      route: "/admin/events?token=secret",
+      route: "/super-admin/events?token=secret",
       message: "boom",
       digest: "1234567890",
       source: "app:action",
@@ -196,7 +196,7 @@ describe("records", () => {
     expect(record).toMatchObject({
       level: "ERROR",
       msg: "server error",
-      route: "/admin/events",
+      route: "/super-admin/events",
       digest: "1234567890",
       source: "app:action",
     });

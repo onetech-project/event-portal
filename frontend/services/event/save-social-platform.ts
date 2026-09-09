@@ -26,7 +26,7 @@ export async function createSocialPlatform(
   input: SocialPlatformInput,
 ): Promise<ActionResult> {
   return write(() =>
-    adminFetch<unknown>("/admin/social-media", {
+    adminFetch<unknown>("/super-admin/social-media", {
       method: "POST",
       body: toBody(input),
     }),
@@ -43,7 +43,7 @@ export async function updateSocialPlatform(
   }
 
   return write(() =>
-    adminFetch<void>(`/admin/social-media/${id}`, {
+    adminFetch<void>(`/super-admin/social-media/${id}`, {
       method: "PUT",
       body: toBody(input),
     }),
@@ -67,7 +67,7 @@ export async function setSocialPlatformActive(
   }
 
   return write(() =>
-    adminFetch<void>(`/admin/social-media/${id}/active`, {
+    adminFetch<void>(`/super-admin/social-media/${id}/active`, {
       method: "PUT",
       body: { is_active: isActive },
     }),
@@ -91,8 +91,8 @@ async function write(call: () => Promise<unknown>): Promise<ActionResult> {
 
   // The FRAMEWORK's cache, never the browser's. What reaches a query cache is
   // the `invalidates` this action returns (FR-005b-i).
-  revalidatePath("/admin/social-media");
-  revalidatePath("/admin/events", "layout");
+  revalidatePath("/super-admin/social-media");
+  revalidatePath("/super-admin/events", "layout");
   // Both surfaces, for the reason above: the catalogue, and the per-event
   // links whose authoring dropdown renders the same list.
   return {

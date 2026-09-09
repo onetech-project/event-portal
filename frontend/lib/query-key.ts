@@ -15,7 +15,7 @@
  */
 
 /**
- * The admin child-collection route shape: `/admin/events/{id}/{kind}`.
+ * The admin child-collection route shape: `/super-admin/events/{id}/{kind}`.
  *
  * "social-media" (spec 024) joins the three content-block kinds because it is
  * the same shape end to end — same nesting, same 201-on-create, same 200-with-
@@ -95,6 +95,18 @@ export const queryKeys = {
    * also what builds the request, so the two cannot diverge.
    */
   adminEvents: (query: string) => [...ADMIN_EVENTS, query] as const,
+  /**
+   * The organisation pickers in the staff wizard and edit dialog (FR-198).
+   *
+   * Keyed on the query STRING, like `adminEvents` and for the same reason: the
+   * key has to carry everything that changes the answer, and the query string is
+   * that set by construction. It carries the search term AND the `event_id` a
+   * Super Admin chose, so two events' options can never share a cache entry.
+   */
+  adminTenantOptions: (query: string) =>
+    ["admin", "tenants", "options", query] as const,
+  adminBoothOptions: (query: string) =>
+    ["admin", "booths", "options", query] as const,
   /** The whole catalogue in selector form — not a page, so it has no paging key. */
   adminEventOptions: ["admin", "events", "options"] as const,
   adminEvent: (id: string) => ["admin", "events", id] as const,

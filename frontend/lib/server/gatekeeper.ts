@@ -22,8 +22,17 @@
  */
 
 import { ADMIN_LOGIN_PATH, safeDestination } from "@/lib/admin/destination";
+import {
+  isLoginPath,
+  loginPathFor,
+  workspaceForPath,
+} from "@/lib/staff/workspace";
 
-import { SESSION_COOKIE, SESSION_EXPIRY_COOKIE } from "./session";
+import {
+  SESSION_COOKIE,
+  SESSION_EXPIRY_COOKIE,
+  WORKSPACE_COOKIE,
+} from "./session";
 
 /** What the gatekeeper needs from a request, and nothing more. */
 export type GatekeeperRequest = {
@@ -50,16 +59,35 @@ export function decide(
   const token = request.cookie(SESSION_COOKIE);
   const signedIn = Boolean(token) && !hasExpired(token, now);
 
-  // An authenticated requester has no business on the login screen (FR-009).
+  // Which workspace is being asked for, and which one this account owns. Both
+  // may be null: a path outside every workspace, and a session from before the
+  // workspace cookie existed.
+  const requested = workspaceForPath(request.pathname);
+  const owned = request.cookie(WORKSPACE_COOKIE);
+
+  // An authenticated requester has no business on a login screen (FR-009).
   // Honour their `next` if they carried one — arriving from a stale link with a
   // destination still attached is the ordinary way this happens.
-  if (request.pathname === ADMIN_LOGIN_PATH) {
+  if (isLoginPath(request.pathname)) {
     return signedIn
       ? { kind: "redirect", to: safeDestination(request.next) }
       : { kind: "continue" };
   }
 
-  if (signedIn) return { kind: "continue" };
+  if (signedIn) {
+    // Spec 027 FR-037: a workspace the role does not own is refused before any
+    // of its markup, data or code is produced. Sent to their OWN workspace
+    // rather than to a sign-in screen — they are signed in, and asking them to
+    // authenticate again would be a lie about what went wrong.
+    //
+    // Absent cookie means "cannot tell", and cannot-tell continues: the API
+    // refuses anything they should not have anyway, and refusing here on a
+    // missing hint would lock out every session issued before this shipped.
+    if (requested && owned && owned !== requested) {
+      return { kind: "redirect", to: owned };
+    }
+    return { kind: "continue" };
+  }
 
   // Remember where they were headed, so signing in does not dump them on the
   // admin home, and say why the session ended when it can be known.
@@ -70,7 +98,11 @@ export function decide(
     parameters.set("reason", "expired");
   }
 
-  return { kind: "redirect", to: `${ADMIN_LOGIN_PATH}?${parameters}` };
+  // To the sign-in screen of the workspace they were reaching for, so a tenant
+  // cashier is not sent to the Super Admin's — and so the screen can name the
+  // role it admits.
+  const login = requested ? loginPathFor(requested) : ADMIN_LOGIN_PATH;
+  return { kind: "redirect", to: `${login}?${parameters}` };
 }
 
 /**

@@ -1,0 +1,90 @@
+"use client";
+
+import { useState } from "react";
+
+import { AsyncCombobox } from "@/components/ui/async-combobox";
+import { useAdminEventOptions } from "@/hooks/admin/useAdminEventOptions";
+
+/**
+ * The event picker: lazy, searched on the server, and paged (spec 027 FR-208).
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * ONE CONTROL, TWO CALLERS.
+ *
+ * The roster's event FILTER and the create wizard's event PICKER were separately
+ * built — an `AsyncCombobox` filtering a whole catalogue in the browser, and a
+ * plain `Select` that fetched every event eagerly. The same question deserves
+ * the same control, and two implementations drift on exactly the parts that
+ * matter: when they fetch, what they show for a value they have not loaded, and
+ * whether they can reach the hundredth event at all.
+ * ─────────────────────────────────────────────────────────────────────────────
+ *
+ * NOTHING IS FETCHED UNTIL IT IS OPENED, and then only a page of ten. Scrolling
+ * asks for the next. The endpoint was unpaginated and unsearchable until FR-208;
+ * its original callers — the admin order and attendee filters — still send no
+ * `limit` and still receive every event, because a truncated plain select would
+ * be a filter that quietly lies.
+ *
+ * It reports the NAME alongside the id because both callers need it: the wizard
+ * shows the event on its Confirm summary, and this owns the only list that knows
+ * it.
+ */
+export function EventCombobox({
+  value,
+  onChange,
+  placeholder = "Choose an event",
+  clearLabel,
+}: Readonly<{
+  /** The chosen event id, or "" for none. */
+  value: string;
+  onChange: (id: string, name: string) => void;
+  placeholder?: string;
+  /**
+   * When given, a row that CLEARS the choice is offered while one is made.
+   *
+   * The roster's filter needs it — every row a combobox offers sets a filter, so
+   * without one the reader can narrow and never widen again. The wizard's picker
+   * does not: an account must be placed on an event, so "no event" is not an
+   * answer it may give.
+   */
+  clearLabel?: string;
+}>) {
+  const [search, setSearch] = useState("");
+  const [asked, setAsked] = useState(false);
+
+  const events = useAdminEventOptions(asked, search);
+
+  const rows = events.options.map((e) => ({
+    id: e.id,
+    name: e.name,
+    code: "",
+  }));
+  const offered =
+    clearLabel && value
+      ? [{ id: "", name: clearLabel, code: "" }, ...rows]
+      : rows;
+
+  return (
+    <AsyncCombobox
+      value={value}
+      options={offered}
+      // `loadingMore` has its own line in the list, so the whole control must not
+      // read as "Searching…" while page two arrives under an already-usable page
+      // one.
+      loading={events.isPending || (events.isFetching && !events.loadingMore)}
+      placeholder={placeholder}
+      emptyLabel="No events match that search."
+      // Never the raw id: a UUID names nothing, and a value restored from the
+      // address arrives before any page has loaded.
+      fallbackLabel="Selected event"
+      hasMore={events.hasMore}
+      loadingMore={events.loadingMore}
+      onLoadMore={events.loadMore}
+      onOpenChange={(open) => open && setAsked(true)}
+      onSearch={setSearch}
+      onChange={(id) =>
+        onChange(id, events.options.find((e) => e.id === id)?.name ?? "")
+      }
+    />
+  );
+}

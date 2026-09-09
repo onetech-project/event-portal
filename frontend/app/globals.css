@@ -77,10 +77,30 @@
   --color-ink: var(--ink);
   --color-terms-heading: var(--terms-heading);
   --color-terms-ink: var(--terms-ink);
+  /* Declared here so the utilities exist; the VALUES are at :root below,
+     alongside the note on why neither is the brand. */
+  --color-highlight: var(--highlight);
+  --color-success: var(--success);
 }
 
 :root {
   /* JIVE booking-step palette, taken from the Figma booking frames. */
+  /* Two accents that are NOT the brand, and must not be.
+     ─────────────────────────────────────────────────────────────────────────
+     `--brand` above is the EVENT's, replaced at runtime by whatever colour an
+     organiser chose. These two are fixed, because they carry meaning the brand
+     cannot be trusted with:
+
+     - `--highlight` (the design's cyan, node 628-4953 and 1109-7764) marks
+       second and third place, a scanned ticket, an attached proof.
+     - `--success` confirms a completed sale or award. An event whose primary
+       is green would otherwise make "confirm this?" and "done" look identical,
+       on the two screens where confusing them costs the most.
+
+     At `:root` rather than inside the operator theme, because the admin
+     console uses both and does not wear that theme. */
+  --highlight: #00d2ff;
+  --success: #10b981;
   --brand: #cb1c4f;
   --brand-foreground: #ffffff;
   /* Fill and rule colour of a SELECTED ticket card. */
@@ -110,7 +130,7 @@
   --muted-foreground: oklch(0.556 0 0);
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
+  --destructive: oklch(0.5858 0.222 17.58);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
@@ -145,7 +165,7 @@
   --muted-foreground: oklch(0.708 0 0);
   --accent: oklch(0.269 0 0);
   --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
+  --destructive: oklch(0.5858 0.222 17.58);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.556 0 0);
@@ -165,6 +185,102 @@
 }
 
 @layer base {
+  /*
+   * The staff workspaces' dark surface (spec 027 FR-149).
+   *
+   * Values taken from the Figma operator frames, mapped onto the tokens shadcn's
+   * components already consume — so `Input`, `Button`, `Card` and `Dialog` wear
+   * this without a single component being forked. That is the whole reason it is
+   * a token override and not a set of utility classes sprinkled per screen.
+   *
+   * ─────────────────────────────────────────────────────────────────────────
+   * WHY THIS SITS INSIDE `@layer base` — it is load-bearing, not tidiness.
+   *
+   * An event's brand colour is injected as an UNLAYERED `<style>` on `body`
+   * (`lib/event/brand.ts`). Unlayered rules beat layered ones no matter what
+   * their specificity is, so a `body` selector there still wins over this
+   * `.staff-theme` class here. Move this out of the layer and the class
+   * out-specifies `body` — every event's colour silently stops applying, with
+   * nothing failing to say so.
+   * ─────────────────────────────────────────────────────────────────────────
+   *
+   * The guest journey does NOT get this. It has its own designs and its own
+   * acceptance coverage asserting its appearance (FR-103, SC-017).
+   *
+   * ─────────────────────────────────────────────────────────────────────────
+   * AND WHY IT IS `body:has(...)` RATHER THAN THE CLASS ITSELF.
+   *
+   * Base UI portals every overlay to `<body>` — dialogs, popovers, selects, the
+   * sidebar's mobile sheet. Tokens declared on a wrapper never reach them, so a
+   * confirmation dialog would render in the LIGHT palette over a dark page.
+   * Declaring on `body` covers in-flow and portalled content alike; `:has` is
+   * what lets a nested layout opt `body` in without touching the root layout,
+   * which Principle X keeps free of request-time reads.
+   * ─────────────────────────────────────────────────────────────────────────
+   */
+  /*
+   * Split in two on 2026-09-03, when staff screens gained a theme switch.
+   *
+   * What is BRAND, and what is DARK, are different things. The brand mapping
+   * and the radii belong to every staff screen whatever the theme; the palette
+   * below them is the dark design and applies only when `.dark` is on the
+   * document. Before the split these were one block, so a staff surface was
+   * dark unconditionally and a switch had nothing to switch.
+   *
+   * Dark remains the DEFAULT (`ThemeProvider`), so this is a new option rather
+   * than a change of appearance — and the acceptance suite still asserts the
+   * operator ground is `rgb(11, 13, 20)` — `#0B0D14` below.
+   *
+   * KEEP THESE HEX. The same colour written as `oklch()` computes to `lab(...)`
+   * in Chromium, and that assertion compares strings: it then fails on a page
+   * that is exactly the right colour.
+   */
+  body:has(.staff-theme) {
+    --ring: var(--brand);
+
+    /* The default when no event has set a colour (FR-148). An event's own
+       `brand_primary_color` replaces it through the unlayered rule above. */
+    --primary: var(--brand);
+    --primary-foreground: var(--brand-foreground);
+    --sidebar-primary: var(--brand);
+
+    /* 12px controls, 24px panels — the Figma radii. */
+    --radius: 0.75rem;
+  }
+
+  .dark body:has(.staff-theme) {
+    --background: #0b0d14;
+    --foreground: #f3f4f6;
+
+    /* The lifted panel every operator card is drawn on. */
+    --card: #151a26;
+    --card-foreground: #f3f4f6;
+    --popover: #151a26;
+    --popover-foreground: #f3f4f6;
+
+    /* Inputs sit DARKER than the card they are on, not lighter: the Figma
+       frames inset them into the panel rather than raising them off it. */
+    --input: #262a36;
+    --border: rgb(255 255 255 / 0.08);
+
+    --muted: #1b2230;
+    --muted-foreground: #9ca3af;
+    --secondary: #1b2230;
+    --secondary-foreground: #f3f4f6;
+    --accent: #1b2230;
+    --accent-foreground: #f3f4f6;
+
+    --destructive: oklch(0.5858 0.222 17.58);
+
+    --sidebar: #151a26;
+    --sidebar-foreground: #f3f4f6;
+    --sidebar-border: rgb(255 255 255 / 0.08);
+    --sidebar-accent: #1b2230;
+    --sidebar-accent-foreground: #f3f4f6;
+
+    color-scheme: dark;
+  }
+
   * {
     @apply border-border outline-ring/50;
   }

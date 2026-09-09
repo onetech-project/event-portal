@@ -6,14 +6,12 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/manjo/ticketing/backend/internal/admin"
 	"github.com/manjo/ticketing/backend/internal/notification"
 	"github.com/manjo/ticketing/backend/internal/testsupport"
 	"github.com/manjo/ticketing/backend/pkg/apperr"
@@ -28,14 +26,14 @@ func newResendAPI(t *testing.T) (*echo.Echo, deliveryFixture) {
 	e.HTTPErrorHandler = httpx.ErrorHandler(testsupport.DiscardLogger())
 	// Registered without the JWT middleware: authentication has its own tests in
 	// the admin package.
-	notification.NewHandler(f.svc).RegisterAdminRoutes(e.Group("/api/v1"))
+	notification.NewHandler(f.svc).RegisterAdminRoutes(e.Group("/api/v1/super-admin"))
 	return e, f
 }
 
 func resend(t *testing.T, e *echo.Echo, orderID string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost,
-		"/api/v1/admin/orders/"+orderID+"/resend-email", strings.NewReader(""))
+		"/api/v1/super-admin/orders/"+orderID+"/resend-email", strings.NewReader(""))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
@@ -142,7 +140,7 @@ func keysOfBody(m map[string]any) []string {
 
 func download(t *testing.T, e *echo.Echo, orderID, doc string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/orders/"+orderID+"/"+doc, nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/super-admin/orders/"+orderID+"/"+doc, nil)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	return rec
@@ -262,126 +260,15 @@ func TestRepeatedDownloadsChangeNothing(t *testing.T) {
 // ---------------------------------------------------------------------------
 // Spec 026 US3: authenticated access only.
 //
-// The routes get their 401 by being mounted on the JWT-protected admin group in
-// the composition root, not from anything in this handler — so what these tests
-// check is that the mounting is right and that a refusal leaks no document. They
-// wire the REAL RequireAuth middleware rather than a stand-in: a fake that always
-// refuses would pass here while the routes sat unprotected in production.
+// These endpoints get their refusal from the middleware chain they are mounted
+// on in the composition root, not from anything in this handler. That chain is
+// now auth.Authenticate + auth.Authorize (spec 027 event-scoped RBAC), and an
+// Actor carrying route grants cannot be built from outside internal/auth — the
+// only constructor lives in that package's export_test.go, and the fixture here
+// is fake-backed, with no pool to seed a real session against.
 //
-// Importing internal/admin from a _test file is the exemption cmd/api's
-// TestNoDomainImportsAnotherDomain grants explicitly ("test files legitimately
-// wire domains together"); handler.go itself imports no other domain.
+// So the assertion lives where AGENTS.md says an assembled-system defect
+// belongs: frontend/__test__/specs/admin-console.spec.ts, "neither document is
+// obtainable without a session", which drives the real chain with a real
+// session. auth's own middleware_test.go covers the refusals generically.
 // ---------------------------------------------------------------------------
-
-func newGuardedAPI(t *testing.T) (*echo.Echo, deliveryFixture) {
-	t.Helper()
-	f := newDeliveryFixture(t)
-
-	e := echo.New()
-	e.HTTPErrorHandler = httpx.ErrorHandler(testsupport.DiscardLogger())
-	guarded := e.Group("/api/v1",
-		admin.RequireAuth(admin.NewTokenIssuer("test-secret", time.Hour)))
-	notification.NewHandler(f.svc).RegisterAdminRoutes(guarded)
-	return e, f
-}
-
-// FR-013. No session, a malformed header, and a forged token are each refused —
-// and none of them returns a single byte of the document.
-func TestDownloadEndpointsRefuseAnUnauthenticatedRequest(t *testing.T) {
-	headers := map[string]string{
-		"no header at all":                  "",
-		"not a bearer scheme":               "Basic YWRtaW46YWRtaW4=",
-		"bearer, empty token":               "Bearer ",
-		"a token signed by no one we trust": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZG1pbiJ9.not-our-signature",
-	}
-
-	for _, route := range []string{"tickets", "receipt"} {
-		for name, header := range headers {
-			t.Run(route+"/"+name, func(t *testing.T) {
-				e, f := newGuardedAPI(t)
-
-				req := httptest.NewRequest(http.MethodGet,
-					"/api/v1/admin/orders/"+f.orderID.String()+"/"+route, nil)
-				if header != "" {
-					req.Header.Set(echo.HeaderAuthorization, header)
-				}
-				rec := httptest.NewRecorder()
-				e.ServeHTTP(rec, req)
-
-				require.Equal(t, http.StatusUnauthorized, rec.Code)
-
-				var body apperr.Body
-				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-				assert.Equal(t, apperr.Numeric(http.StatusUnauthorized, apperr.CodeUnauthorized), body.Code)
-
-				// The refusal must be a refusal, not a document with a 401 on it.
-				assert.NotContains(t, rec.Body.String(), "%PDF-",
-					"an unauthenticated caller must receive no document bytes")
-				assert.Empty(t, rec.Header().Get(echo.HeaderContentDisposition))
-			})
-		}
-	}
-}
-
-// The guard is what refuses, not a missing order: a valid session reaches the
-// handler through exactly the same wiring.
-func TestDownloadEndpointsServeAnAuthenticatedRequest(t *testing.T) {
-	e, f := newGuardedAPI(t)
-	token, _, err := admin.NewTokenIssuer("test-secret", time.Hour).Issue(uuid.New(), "ops@example.com")
-	require.NoError(t, err)
-
-	req := httptest.NewRequest(http.MethodGet,
-		"/api/v1/admin/orders/"+f.orderID.String()+"/tickets", nil)
-	req.Header.Set(echo.HeaderAuthorization, "Bearer "+token)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	require.Equal(t, http.StatusOK, rec.Code)
-	assert.True(t, strings.HasPrefix(rec.Body.String(), "%PDF-"))
-}
-
-// An expired session is refused like any other invalid one. Issued with a
-// negative TTL so it is already past by the time it is presented.
-func TestDownloadEndpointsRefuseAnExpiredSession(t *testing.T) {
-	e, f := newGuardedAPI(t)
-	expired, _, err := admin.NewTokenIssuer("test-secret", -time.Hour).Issue(uuid.New(), "ops@example.com")
-	require.NoError(t, err)
-
-	req := httptest.NewRequest(http.MethodGet,
-		"/api/v1/admin/orders/"+f.orderID.String()+"/receipt", nil)
-	req.Header.Set(echo.HeaderAuthorization, "Bearer "+expired)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	assert.Equal(t, http.StatusUnauthorized, rec.Code)
-	assert.NotContains(t, rec.Body.String(), "%PDF-")
-}
-
-// FR-015. An authenticated operator asking for an order that does not exist gets
-// a plain 404 — the same answer for "never existed" as for "not yours", so the
-// route cannot be walked to learn which order ids are real.
-func TestDownloadEndpointsDiscloseNothingAboutAnUnknownOrder(t *testing.T) {
-	for _, route := range []string{"tickets", "receipt"} {
-		t.Run(route, func(t *testing.T) {
-			e, f := newGuardedAPI(t)
-			f.orders.getErr = apperr.NotFound(apperr.CodeOrderNotFound, "Order not found.")
-			token, _, err := admin.NewTokenIssuer("test-secret", time.Hour).Issue(uuid.New(), "ops@example.com")
-			require.NoError(t, err)
-
-			req := httptest.NewRequest(http.MethodGet,
-				"/api/v1/admin/orders/"+uuid.New().String()+"/"+route, nil)
-			req.Header.Set(echo.HeaderAuthorization, "Bearer "+token)
-			rec := httptest.NewRecorder()
-			e.ServeHTTP(rec, req)
-
-			require.Equal(t, http.StatusNotFound, rec.Code)
-
-			var body apperr.Body
-			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-			assert.Equal(t, apperr.Numeric(http.StatusNotFound, apperr.CodeOrderNotFound), body.Code)
-			assert.Equal(t, "Order not found.", body.Message,
-				"the message says the order was not found and nothing else")
-			assert.Nil(t, body.Data)
-		})
-	}
-}

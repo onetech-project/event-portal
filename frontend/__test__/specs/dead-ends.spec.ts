@@ -51,9 +51,20 @@ test.describe("Dead ends keep their chrome and offer a way out", () => {
       page.getByRole("heading", { name: /doesn't exist/i }),
     ).toBeVisible();
 
-    // Whose site this is, still visible above and below the message.
-    await expect(page.getByRole("link", { name: "JIVE home" })).toBeVisible();
-    await expect(page.getByText(/All rights reserved/i)).toBeVisible();
+    /*
+      NO site chrome here, as of 2026-09-03 — and the absence is the assertion.
+
+      This page used to carry the header and footer so a mistyped URL still
+      looked like this site. It is now the last resort for addresses belonging
+      to NO area, staff paths included, and wrapping those in the guest site's
+      chrome asserts they are part of the guest journey. Each area supplies its
+      own instead.
+
+      What a dead end still owes the visitor is a way OUT, which is asserted
+      immediately below and is the part that must never regress.
+    */
+    await expect(page.getByRole("img", { name: "JIVE" })).toHaveCount(0);
+    await expect(page.getByText(/All rights reserved/i)).toHaveCount(0);
 
     // And a way out that actually goes somewhere — straight there, without
     // bouncing through `/` (FR-026b, SC-005c).
@@ -87,14 +98,14 @@ test.describe("Dead ends keep their chrome and offer a way out", () => {
     expect(hop, "expected `/` to answer a real redirect").not.toBeNull();
     expect((await hop!.response())?.status()).toBe(307);
 
-    // ...and nothing in the application routinely traverses it. The logo counts:
-    // it means "home", and home is the listing.
-    for (const name of ["JIVE home", "Events"]) {
-      await expect(page.getByRole("link", { name }).first()).toHaveAttribute(
-        "href",
-        "/events",
-      );
-    }
+    // ...and nothing in the application routinely traverses it.
+    //
+    // The logo used to be checked here too, on the reasoning that it means
+    // "home" and home is the listing. It is no longer a link at all
+    // (2026-09-03), so the nav tab is the only thing left that means it.
+    await expect(
+      page.getByRole("link", { name: "Events" }).first(),
+    ).toHaveAttribute("href", "/events");
   });
 
   test("an event that does not exist is a dead end, not an empty journey", async ({
@@ -123,7 +134,10 @@ test.describe("Dead ends keep their chrome and offer a way out", () => {
     ).toHaveCount(0);
 
     // Site chrome survives — it belongs to the site, not to the event.
-    await expect(page.getByRole("link", { name: "JIVE home" })).toBeVisible();
+    // The mark, not a link: the logo stopped being one on 2026-09-03. What this
+    // scenario is about is unchanged — a dead end still says whose site it is —
+    // and the way OUT is asserted separately, just below.
+    await expect(page.getByRole("img", { name: "JIVE" })).toBeVisible();
 
     await page.getByRole("link", { name: "Browse events" }).click();
     await expect(page.getByText("A Real Event")).toBeVisible();
@@ -133,11 +147,11 @@ test.describe("Dead ends keep their chrome and offer a way out", () => {
     page,
   }) => {
     const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.signIn(config.admin.username, config.admin.password);
 
     // Well-formed but absent: a malformed id is a different failure, and this
     // scenario is about the record being gone rather than the link being junk.
-    await page.goto("/admin/events/00000000-0000-0000-0000-000000000000");
+    await page.goto("/super-admin/events/00000000-0000-0000-0000-000000000000");
 
     await expect(
       page.getByRole("heading", { name: /couldn't find that record/i }),
@@ -150,7 +164,7 @@ test.describe("Dead ends keep their chrome and offer a way out", () => {
     ).toBeVisible();
 
     await page.getByRole("link", { name: "Back to events" }).click();
-    await expect(page).toHaveURL(/\/admin\/events$/);
+    await expect(page).toHaveURL(/\/super-admin\/events$/);
   });
 
   /**
@@ -196,7 +210,10 @@ test.describe("Dead ends keep their chrome and offer a way out", () => {
 
     // Raised from inside the journey, so the event's own chrome frames it and
     // the way out leads back to the event rather than to the site root.
-    await expect(page.getByRole("link", { name: "JIVE home" })).toBeVisible();
+    // The mark, not a link: the logo stopped being one on 2026-09-03. What this
+    // scenario is about is unchanged — a dead end still says whose site it is —
+    // and the way OUT is asserted separately, just below.
+    await expect(page.getByRole("img", { name: "JIVE" })).toBeVisible();
     await expect(
       page.getByRole("link", { name: /back to the event/i }),
     ).toHaveAttribute("href", `/events/${event.slug}`);

@@ -1,5 +1,5 @@
 import { Skeleton } from "@/components/ui/skeleton";
-import { SkeletonPage } from "@/components/ui/page-skeleton";
+import { SkeletonPage } from "@/components/layout/skeletons/skeleton-page";
 
 /**
  * The visitor area's default shell (frontend-architecture-refactor FR-024b).

@@ -1,0 +1,12 @@
+-- Deliberately a no-op, and that is the honest answer rather than a missing one.
+--
+-- The up migration changes no schema — it rewrites DATA, collapsing several
+-- randomly-generated handles onto one per address. The handles it overwrote
+-- were random and are not recorded anywhere, so there is nothing to restore
+-- them from; inventing fresh random ones would not be a reversal, it would be a
+-- different scramble presented as one.
+--
+-- Rolling back past this point therefore leaves addresses sharing a handle,
+-- which the schema has always permitted (`attendees.username` carries no UNIQUE
+-- constraint, by FR-169's own decision).
+SELECT 1;

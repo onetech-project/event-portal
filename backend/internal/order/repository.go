@@ -567,7 +567,7 @@ func (r *Repository) UpdateAttendeeDetails(ctx context.Context, tx pgx.Tx, slotI
 		ID:       slotID,
 		OrderID:  orderID,
 		Name:     &d.Name,
-		Email:    &d.Email,
+		Email:    d.Email,
 		Phone:    &d.Phone,
 		Dob:      pgtype.Date{Time: d.Dob, Valid: true},
 		GenderID: &d.GenderID,

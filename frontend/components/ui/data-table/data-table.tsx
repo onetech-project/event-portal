@@ -1,0 +1,215 @@
+"use client";
+
+import {
+  type ColumnDef,
+  type ColumnFiltersState,
+  type ColumnVisibilityState,
+  type OnChangeFn,
+  type PaginationState,
+  type Row,
+  type RowData,
+  type SortingState,
+  useTable,
+} from "@tanstack/react-table";
+
+import { features, type DataTableFeatures } from "@/lib/data-table/features";
+
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import React from "react";
+import DataTablePagination from "./data-table-pagination";
+import DataTableViewOptions from "@/components/ui/data-table/data-table-view-options";
+
+/*
+ * Ported from TanStack Table v8 to v9 (2026-09-03).
+ *
+ * `package.json` already pinned ^9.2.4 while these files were written against
+ * v8's API, so they did not compile at all: v9 removed `useReactTable`,
+ * `get*RowModel` options and the standalone `flexRender`, and every `Column`
+ * type now takes the feature set as its first generic. The registered features
+ * live in `data-table-features.ts`.
+ */
+interface DataTableProps<TData extends RowData, TValue> {
+  columns: ColumnDef<DataTableFeatures, TData, TValue>[];
+  data: TData[];
+  headerContent?: React.ReactNode;
+  onRowClick?: (row: Row<DataTableFeatures, TData>) => void;
+  selectedRowId?: string;
+  getRowId?: (row: TData) => string;
+  pageCount?: number;
+  manualPagination?: boolean;
+  pagination?: PaginationState;
+  onPaginationChange?: OnChangeFn<PaginationState>;
+  showRowSelected?: boolean;
+  initialColumnVisibility?: ColumnVisibilityState;
+  useUrlPagination?: boolean;
+  hidePagination?: boolean;
+  hideViewOptions?: boolean;
+  footerContent?: React.ReactNode;
+  /**
+   * What the body says when there are no rows.
+   *
+   * A prop rather than a hardcoded "No results." because an empty table is not
+   * always a failed search: the leaderboard's is often "only the top three have
+   * scored", and a list told "no results" reads as broken when it is simply
+   * early (spec 027 FR-172).
+   */
+  emptyContent?: React.ReactNode;
+  /**
+   * A class for one row, decided by the caller from its own data.
+   *
+   * A function rather than a static class because the interesting cases are
+   * per-row and transient — the leaderboard uses it to animate a row that just
+   * moved (spec 027 FR-177). The table stays ignorant of why.
+   */
+  rowClassName?: (row: TData) => string | undefined;
+}
+
+export default function DataTable<TData extends RowData, TValue>({
+  columns,
+  data,
+  headerContent,
+  onRowClick,
+  selectedRowId,
+  getRowId,
+  pageCount,
+  manualPagination,
+  pagination,
+  onPaginationChange,
+  showRowSelected = true,
+  initialColumnVisibility = {},
+  useUrlPagination = true,
+  hidePagination = false,
+  hideViewOptions = false,
+  footerContent,
+  emptyContent,
+  rowClassName,
+}: DataTableProps<TData, TValue>) {
+  const [sorting, setSorting] = React.useState<SortingState>([]);
+  const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>(
+    [],
+  );
+  const [columnVisibility, setColumnVisibility] =
+    React.useState<ColumnVisibilityState>(initialColumnVisibility);
+  const [rowSelection, setRowSelection] = React.useState({});
+
+  const table = useTable({
+    features,
+    data,
+    columns: columns as ColumnDef<DataTableFeatures, TData, unknown>[],
+    onSortingChange: setSorting,
+    onColumnFiltersChange: setColumnFilters,
+    onColumnVisibilityChange: setColumnVisibility,
+    onRowSelectionChange: setRowSelection,
+    rowCount: pageCount,
+    manualPagination,
+    onPaginationChange,
+    state: {
+      sorting,
+      columnFilters,
+      columnVisibility,
+      rowSelection,
+      ...(pagination !== undefined && { pagination }),
+    },
+  });
+
+  return (
+    <div className="flex flex-col gap-4 min-w-0">
+      {headerContent || !hideViewOptions ? (
+        <div className="flex items-end justify-between gap-4">
+          {/*
+            `min-w-0`: this is a flex item, so it defaults to `min-width: auto`
+            and will not shrink below its content — a header with a search box
+            and three filters then widens the card instead of wrapping inside it.
+          */}
+          <div className="min-w-0 flex-1">{headerContent}</div>
+          {!hideViewOptions ? <DataTableViewOptions table={table} /> : null}
+        </div>
+      ) : null}
+      {/*
+        `bg-background`, NOT `bg-card` (spec 027 FR-183).
+
+        The raised tone belongs to the HEADER ROW alone; the body sits on the
+        page ground. Painting the whole container `bg-card` — which this did —
+        gives header and body the same tone, and a header that matches its rows
+        does not read as a header at all.
+      */}
+      <div className="overflow-x-auto rounded-xl border border-border bg-background">
+        <Table>
+          <TableHeader>
+            {table.getHeaderGroups().map((headerGroup) => (
+              <TableRow key={headerGroup.id} className="bg-card">
+                {headerGroup.headers.map((header) => {
+                  return (
+                    <TableHead
+                      key={header.id}
+                      // Uppercase, small, letterspaced — the design's column
+                      // labels. `text-muted-foreground` rather than a literal
+                      // grey so the light theme is not an afterthought.
+                      className="text-xs font-bold uppercase tracking-wider text-muted-foreground"
+                    >
+                      {header.isPlaceholder ? null : (
+                        <table.FlexRender header={header} />
+                      )}
+                    </TableHead>
+                  );
+                })}
+              </TableRow>
+            ))}
+          </TableHeader>
+          <TableBody>
+            {table.getRowModel().rows?.length ? (
+              table.getRowModel().rows.map((row) => (
+                <TableRow
+                  key={row.id}
+                  data-state={
+                    (row.getIsSelected() ||
+                      (selectedRowId &&
+                        getRowId?.(row.original) === selectedRowId)) &&
+                    "selected"
+                  }
+                  onClick={onRowClick ? () => onRowClick(row) : undefined}
+                  className={[
+                    onRowClick ? "cursor-pointer" : "",
+                    rowClassName?.(row.original) ?? "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                >
+                  {row.getVisibleCells().map((cell) => (
+                    <TableCell key={cell.id}>
+                      <table.FlexRender cell={cell} />
+                    </TableCell>
+                  ))}
+                </TableRow>
+              ))
+            ) : (
+              <TableRow>
+                <TableCell
+                  colSpan={columns.length}
+                  className="h-24 text-center text-muted-foreground"
+                >
+                  {emptyContent ?? "No results."}
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </div>
+      {!hidePagination ? (
+        <DataTablePagination
+          table={table}
+          showRowSelected={showRowSelected}
+          useUrlPagination={useUrlPagination}
+          footerContent={footerContent}
+        />
+      ) : null}
+    </div>
+  );
+}

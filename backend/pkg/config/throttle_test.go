@@ -31,8 +31,6 @@ func TestDefaultsReproduceThePreviousConstants(t *testing.T) {
 	assert.Equal(t, 5, th.Book.Burst, "was bookBurst")
 	assert.Equal(t, 1.0, th.Availability.Rate, "was availabilityRate")
 	assert.Equal(t, 10, th.Availability.Burst, "was availabilityBurst")
-	assert.Equal(t, 5.0, th.TicketLookup.Rate, "was TICKET_LOOKUP_RATE_LIMIT's default")
-	assert.Equal(t, 10, th.TicketLookup.Burst, "was TICKET_LOOKUP_BURST's default")
 	assert.Equal(t, 0.2, th.Checkout.Rate, "was gatewayCallRate")
 	assert.Equal(t, 3, th.Checkout.Burst, "was gatewayCallBurst")
 
@@ -85,33 +83,6 @@ func TestUnsetSwitchesMeanEnabled(t *testing.T) {
 	assert.True(t, cfg.Throttle.Enabled)
 	assert.True(t, cfg.Throttle.Book.Active(cfg.Throttle.Enabled))
 	assert.True(t, cfg.Throttle.StatusStream.Active(cfg.Throttle.Enabled))
-}
-
-// FR-006a: a deployment that already tuned the one configurable throttle keeps
-// the values it set. Silently reverting it is the worst failure available here.
-func TestLegacyTicketLookupNamesStillWork(t *testing.T) {
-	t.Run("legacy alone is honoured and reported", func(t *testing.T) {
-		setRequired(t)
-		t.Setenv("TICKET_LOOKUP_RATE_LIMIT", "2.5")
-		t.Setenv("TICKET_LOOKUP_BURST", "7")
-
-		cfg, err := config.Load()
-		require.NoError(t, err)
-		assert.Equal(t, 2.5, cfg.Throttle.TicketLookup.Rate)
-		assert.Equal(t, 7, cfg.Throttle.TicketLookup.Burst)
-		assert.Len(t, cfg.DeprecatedAliases, 2, "using a legacy name must be reported, not silent")
-	})
-
-	t.Run("new name wins when both are set", func(t *testing.T) {
-		setRequired(t)
-		t.Setenv("TICKET_LOOKUP_RATE_LIMIT", "2.5")
-		t.Setenv("RATE_LIMIT_TICKET_LOOKUP_RATE", "9")
-
-		cfg, err := config.Load()
-		require.NoError(t, err)
-		assert.Equal(t, 9.0, cfg.Throttle.TicketLookup.Rate)
-		assert.Empty(t, cfg.DeprecatedAliases, "the new name was set, so nothing is deprecated")
-	})
 }
 
 // FR-013, FR-014, FR-015: every documented failure shape is refused at startup,
@@ -221,7 +192,6 @@ func TestRefillWindowMatchesTheShippedValues(t *testing.T) {
 	}{
 		{"book", cfg.Throttle.Book},
 		{"availability", cfg.Throttle.Availability},
-		{"ticket lookup", cfg.Throttle.TicketLookup},
 		{"checkout", cfg.Throttle.Checkout},
 		{"register", cfg.Throttle.Register},
 	} {

@@ -25,7 +25,7 @@ func newTicketAPI(t *testing.T) (*echo.Echo, ticketFixture) {
 	e.HTTPErrorHandler = httpx.ErrorHandler(testsupport.DiscardLogger())
 	// Registered without the JWT middleware: authentication has its own tests in
 	// the admin package, and mounting it here would only add noise.
-	ticket.NewHandler(newTicketService(t, f)).RegisterAdminRoutes(e.Group("/api/v1"))
+	ticket.NewHandler(newTicketService(t, f)).RegisterAdminRoutes(e.Group("/api/v1/super-admin"))
 	return e, f
 }
 
@@ -58,7 +58,7 @@ func TestValidateEndpointReturnsTheContractShapeForAValidTicket(t *testing.T) {
 	e, f := newTicketAPI(t)
 	testsupport.SeedTicket(t, f.pool, "DOOR234ABC", f.orderID, f.attendee, "ACTIVE")
 
-	rec := post(t, e, "/api/v1/admin/tickets/validate", `{"code":"DOOR234ABC"}`)
+	rec := post(t, e, "/api/v1/super-admin/tickets/validate", `{"code":"DOOR234ABC"}`)
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	body := objectOf(t, rec)
@@ -77,7 +77,7 @@ func TestValidateEndpointReportsAnAlreadyUsedTicket(t *testing.T) {
 	e, f := newTicketAPI(t)
 	testsupport.SeedTicket(t, f.pool, "SPENT234AB", f.orderID, f.attendee, "USED")
 
-	rec := post(t, e, "/api/v1/admin/tickets/validate", `{"code":"SPENT234AB"}`)
+	rec := post(t, e, "/api/v1/super-admin/tickets/validate", `{"code":"SPENT234AB"}`)
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "ALREADY_USED", objectOf(t, rec)["result"])
@@ -88,7 +88,7 @@ func TestValidateEndpointReportsAnAlreadyUsedTicket(t *testing.T) {
 func TestValidateEndpointReturns200WithInvalidForAnUnknownCode(t *testing.T) {
 	e, _ := newTicketAPI(t)
 
-	rec := post(t, e, "/api/v1/admin/tickets/validate", `{"code":"GHOST234AB"}`)
+	rec := post(t, e, "/api/v1/super-admin/tickets/validate", `{"code":"GHOST234AB"}`)
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	body := objectOf(t, rec)
@@ -101,7 +101,7 @@ func TestValidateEndpointAcceptsALowercasePaddedCode(t *testing.T) {
 	e, f := newTicketAPI(t)
 	testsupport.SeedTicket(t, f.pool, "SCAN234ABC", f.orderID, f.attendee, "ACTIVE")
 
-	rec := post(t, e, "/api/v1/admin/tickets/validate", `{"code":"  scan234abc \n"}`)
+	rec := post(t, e, "/api/v1/super-admin/tickets/validate", `{"code":"  scan234abc \n"}`)
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	body := objectOf(t, rec)
@@ -112,7 +112,7 @@ func TestValidateEndpointAcceptsALowercasePaddedCode(t *testing.T) {
 func TestValidateEndpointRejectsAMissingCode(t *testing.T) {
 	e, _ := newTicketAPI(t)
 
-	rec := post(t, e, "/api/v1/admin/tickets/validate", `{}`)
+	rec := post(t, e, "/api/v1/super-admin/tickets/validate", `{}`)
 
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
@@ -120,7 +120,7 @@ func TestValidateEndpointRejectsAMissingCode(t *testing.T) {
 func TestValidateEndpointRejectsMalformedJSON(t *testing.T) {
 	e, _ := newTicketAPI(t)
 
-	rec := post(t, e, "/api/v1/admin/tickets/validate", `{"code":`)
+	rec := post(t, e, "/api/v1/super-admin/tickets/validate", `{"code":`)
 
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
@@ -131,7 +131,7 @@ func TestValidateEndpointIsSideEffectFree(t *testing.T) {
 	testsupport.SeedTicket(t, f.pool, "REPEAT234A", f.orderID, f.attendee, "ACTIVE")
 
 	for range 4 {
-		rec := post(t, e, "/api/v1/admin/tickets/validate", `{"code":"REPEAT234A"}`)
+		rec := post(t, e, "/api/v1/super-admin/tickets/validate", `{"code":"REPEAT234A"}`)
 		require.Equal(t, http.StatusOK, rec.Code)
 		assert.Equal(t, "VALID", objectOf(t, rec)["result"])
 	}
@@ -143,7 +143,7 @@ func TestMarkUsedEndpointReturns200AndTheNewStatus(t *testing.T) {
 	e, f := newTicketAPI(t)
 	testsupport.SeedTicket(t, f.pool, "ENTER234AB", f.orderID, f.attendee, "ACTIVE")
 
-	rec := post(t, e, "/api/v1/admin/tickets/ENTER234AB/use", "")
+	rec := post(t, e, "/api/v1/super-admin/tickets/ENTER234AB/use", "")
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	body := objectOf(t, rec)
@@ -156,7 +156,7 @@ func TestMarkUsedEndpointNormalizesThePathSegment(t *testing.T) {
 	e, f := newTicketAPI(t)
 	testsupport.SeedTicket(t, f.pool, "LOWER234AB", f.orderID, f.attendee, "ACTIVE")
 
-	rec := post(t, e, "/api/v1/admin/tickets/lower234ab/use", "")
+	rec := post(t, e, "/api/v1/super-admin/tickets/lower234ab/use", "")
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "LOWER234AB", objectOf(t, rec)["ticket_code"])
@@ -166,7 +166,7 @@ func TestMarkUsedEndpointReturns409ForAnAlreadyUsedTicket(t *testing.T) {
 	e, f := newTicketAPI(t)
 	testsupport.SeedTicket(t, f.pool, "AGAIN234AB", f.orderID, f.attendee, "USED")
 
-	rec := post(t, e, "/api/v1/admin/tickets/AGAIN234AB/use", "")
+	rec := post(t, e, "/api/v1/super-admin/tickets/AGAIN234AB/use", "")
 
 	require.Equal(t, http.StatusConflict, rec.Code)
 	assert.Equal(t, apperr.Numeric(rec.Code, apperr.CodeAlreadyUsed), errorCode(t, rec))
@@ -176,7 +176,7 @@ func TestMarkUsedEndpointReturns409ForARevokedTicket(t *testing.T) {
 	e, f := newTicketAPI(t)
 	testsupport.SeedTicket(t, f.pool, "VOID234ABC", f.orderID, f.attendee, "REVOKED")
 
-	rec := post(t, e, "/api/v1/admin/tickets/VOID234ABC/use", "")
+	rec := post(t, e, "/api/v1/super-admin/tickets/VOID234ABC/use", "")
 
 	assert.Equal(t, http.StatusConflict, rec.Code)
 }
@@ -184,7 +184,7 @@ func TestMarkUsedEndpointReturns409ForARevokedTicket(t *testing.T) {
 func TestMarkUsedEndpointReturns404ForAnUnknownCode(t *testing.T) {
 	e, _ := newTicketAPI(t)
 
-	rec := post(t, e, "/api/v1/admin/tickets/GHOST234AB/use", "")
+	rec := post(t, e, "/api/v1/super-admin/tickets/GHOST234AB/use", "")
 
 	require.Equal(t, http.StatusNotFound, rec.Code)
 	assert.Equal(t, apperr.Numeric(rec.Code, apperr.CodeTicketNotFound), errorCode(t, rec))
@@ -195,16 +195,16 @@ func TestValidateThenMarkUsedThenRevalidate(t *testing.T) {
 	e, f := newTicketAPI(t)
 	testsupport.SeedTicket(t, f.pool, "LOOP234ABC", f.orderID, f.attendee, "ACTIVE")
 
-	before := post(t, e, "/api/v1/admin/tickets/validate", `{"code":"LOOP234ABC"}`)
+	before := post(t, e, "/api/v1/super-admin/tickets/validate", `{"code":"LOOP234ABC"}`)
 	assert.Equal(t, "VALID", objectOf(t, before)["result"])
 
-	used := post(t, e, "/api/v1/admin/tickets/LOOP234ABC/use", "")
+	used := post(t, e, "/api/v1/super-admin/tickets/LOOP234ABC/use", "")
 	require.Equal(t, http.StatusOK, used.Code)
 
-	after := post(t, e, "/api/v1/admin/tickets/validate", `{"code":"LOOP234ABC"}`)
+	after := post(t, e, "/api/v1/super-admin/tickets/validate", `{"code":"LOOP234ABC"}`)
 	assert.Equal(t, "ALREADY_USED", objectOf(t, after)["result"])
 
-	second := post(t, e, "/api/v1/admin/tickets/LOOP234ABC/use", "")
+	second := post(t, e, "/api/v1/super-admin/tickets/LOOP234ABC/use", "")
 	assert.Equal(t, http.StatusConflict, second.Code, "marking used is irreversible and one-shot")
 }
 

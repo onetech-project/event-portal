@@ -35,7 +35,7 @@ func newAdminSocialAPI(t *testing.T) (*echo.Echo, *testsupport.Pool) {
 	e := echo.New()
 	e.HTTPErrorHandler = httpx.ErrorHandler(logger.NewWithWriter(&bytes.Buffer{}, logger.LevelError))
 	event.NewHandler(event.NewService(pool, event.NewRepository(pool), nil, testsupport.DiscardLogger())).
-		RegisterAdminSocialRoutes(e.Group("/api/v1"))
+		RegisterAdminSocialRoutes(e.Group("/api/v1/super-admin"))
 	return e, pool
 }
 
@@ -62,7 +62,7 @@ type socialLinkView struct {
 func TestSocialPlatformMasterIsSeededAndServed(t *testing.T) {
 	e, _ := newAdminSocialAPI(t)
 
-	rec := doJSON(t, e, http.MethodGet, "/api/v1/admin/social-media", "")
+	rec := doJSON(t, e, http.MethodGet, "/api/v1/super-admin/social-media", "")
 	require.Equal(t, http.StatusOK, rec.Code)
 
 	var platforms []event.SocialPlatformDTO
@@ -84,7 +84,7 @@ func TestSocialPlatformMasterIsSeededAndServed(t *testing.T) {
 func TestSocialLinkCRUDRoundTripsInPlatformOrder(t *testing.T) {
 	e, pool := newAdminSocialAPI(t)
 	ev := testsupport.SeedEvent(t, pool, "social-crud", "PUBLISHED")
-	base := "/api/v1/admin/events/" + ev.ID.String() + "/social-media"
+	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/social-media"
 
 	// Created out of platform order on purpose: the read must not return save order.
 	rec := doJSON(t, e, http.MethodPost, base,
@@ -131,7 +131,7 @@ func TestSocialLinkCRUDRoundTripsInPlatformOrder(t *testing.T) {
 func TestSecondLinkForTheSamePlatformIsRefusedWith409008(t *testing.T) {
 	e, pool := newAdminSocialAPI(t)
 	ev := testsupport.SeedEvent(t, pool, "social-dupe", "PUBLISHED")
-	base := "/api/v1/admin/events/" + ev.ID.String() + "/social-media"
+	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/social-media"
 
 	rec := doJSON(t, e, http.MethodPost, base, `{"platform_id":2,"url":"https://instagram.com/a"}`)
 	require.Equal(t, http.StatusCreated, rec.Code)
@@ -153,7 +153,7 @@ func TestSecondLinkForTheSamePlatformIsRefusedWith409008(t *testing.T) {
 func TestMalformedURLsAreRefusedWith400005(t *testing.T) {
 	e, pool := newAdminSocialAPI(t)
 	ev := testsupport.SeedEvent(t, pool, "social-url", "PUBLISHED")
-	base := "/api/v1/admin/events/" + ev.ID.String() + "/social-media"
+	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/social-media"
 
 	for _, tc := range []struct{ name, body string }{
 		{"no scheme", `{"platform_id":2,"url":"instagram.com/jive"}`},
@@ -180,7 +180,7 @@ func TestMalformedURLsAreRefusedWith400005(t *testing.T) {
 func TestAMismatchedHostIsAccepted(t *testing.T) {
 	e, pool := newAdminSocialAPI(t)
 	ev := testsupport.SeedEvent(t, pool, "social-mismatch", "PUBLISHED")
-	base := "/api/v1/admin/events/" + ev.ID.String() + "/social-media"
+	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/social-media"
 
 	rec := doJSON(t, e, http.MethodPost, base, `{"platform_id":2,"url":"https://youtube.com/@someone"}`)
 	assert.Equal(t, http.StatusCreated, rec.Code,
@@ -190,7 +190,7 @@ func TestAMismatchedHostIsAccepted(t *testing.T) {
 func TestUnknownPlatformIsRefusedWith400006(t *testing.T) {
 	e, pool := newAdminSocialAPI(t)
 	ev := testsupport.SeedEvent(t, pool, "social-unknown-platform", "PUBLISHED")
-	base := "/api/v1/admin/events/" + ev.ID.String() + "/social-media"
+	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/social-media"
 
 	rec := doJSON(t, e, http.MethodPost, base, `{"platform_id":999,"url":"https://example.com/x"}`)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
@@ -205,13 +205,13 @@ func TestALinkFromAnotherEventIs404NotAnEdit(t *testing.T) {
 	owner := testsupport.SeedEvent(t, pool, "social-owner", "PUBLISHED")
 	intruder := testsupport.SeedEvent(t, pool, "social-intruder", "PUBLISHED")
 
-	rec := doJSON(t, e, http.MethodPost, "/api/v1/admin/events/"+owner.ID.String()+"/social-media",
+	rec := doJSON(t, e, http.MethodPost, "/api/v1/super-admin/events/"+owner.ID.String()+"/social-media",
 		`{"platform_id":2,"url":"https://instagram.com/owner"}`)
 	require.Equal(t, http.StatusCreated, rec.Code)
 	var created socialLinkView
 	require.NoError(t, json.Unmarshal(testsupport.UnwrapData(t, rec.Body.Bytes()), &created))
 
-	intruderPath := "/api/v1/admin/events/" + intruder.ID.String() + "/social-media/" + created.ID.String()
+	intruderPath := "/api/v1/super-admin/events/" + intruder.ID.String() + "/social-media/" + created.ID.String()
 
 	rec = doJSON(t, e, http.MethodPut, intruderPath, `{"platform_id":2,"url":"https://instagram.com/stolen"}`)
 	require.Equal(t, http.StatusNotFound, rec.Code, "a cross-event edit must be a 404, never an edit")
@@ -225,7 +225,7 @@ func TestALinkFromAnotherEventIs404NotAnEdit(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, rec.Code)
 
 	// The owner's link is untouched.
-	rec = doJSON(t, e, http.MethodGet, "/api/v1/admin/events/"+owner.ID.String()+"/social-media", "")
+	rec = doJSON(t, e, http.MethodGet, "/api/v1/super-admin/events/"+owner.ID.String()+"/social-media", "")
 	var links []socialLinkView
 	require.NoError(t, json.Unmarshal(testsupport.UnwrapData(t, rec.Body.Bytes()), &links))
 	require.Len(t, links, 1)
@@ -236,7 +236,7 @@ func TestALinkFromAnotherEventIs404NotAnEdit(t *testing.T) {
 // there — the distinction clients branch on.
 func TestSocialRoutesAnswerEventNotFoundForAnUnknownEvent(t *testing.T) {
 	e, _ := newAdminSocialAPI(t)
-	base := "/api/v1/admin/events/" + uuid.NewString() + "/social-media"
+	base := "/api/v1/super-admin/events/" + uuid.NewString() + "/social-media"
 
 	rec := doJSON(t, e, http.MethodGet, base, "")
 	require.Equal(t, http.StatusNotFound, rec.Code)
@@ -252,7 +252,7 @@ func TestDeletingAnEventRemovesItsSocialLinks(t *testing.T) {
 	e, pool := newAdminSocialAPI(t)
 	ev := testsupport.SeedEvent(t, pool, "social-cascade", "PUBLISHED")
 
-	rec := doJSON(t, e, http.MethodPost, "/api/v1/admin/events/"+ev.ID.String()+"/social-media",
+	rec := doJSON(t, e, http.MethodPost, "/api/v1/super-admin/events/"+ev.ID.String()+"/social-media",
 		`{"platform_id":2,"url":"https://instagram.com/x"}`)
 	require.Equal(t, http.StatusCreated, rec.Code)
 

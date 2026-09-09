@@ -82,7 +82,7 @@ test.describe("@preflight Deployment is reachable and signed into", () => {
     expect(token.length).toBeGreaterThan(0);
 
     const console_ = new AdminConsole(page);
-    await console_.signIn(config.admin.email, config.admin.password);
-    await expect(page).toHaveURL(/\/admin\/events/);
+    await console_.signIn(config.admin.username, config.admin.password);
+    await expect(page).toHaveURL(/\/super-admin\/events/);
   });
 });

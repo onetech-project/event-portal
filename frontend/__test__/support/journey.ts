@@ -381,17 +381,36 @@ export class GuestJourney {
 export class AdminConsole {
   constructor(private readonly page: Page) {}
 
-  async signIn(email: string, password: string): Promise<void> {
-    await this.page.goto("/admin/login");
+  /**
+   * Signs the Super Admin in at the ONE login screen.
+   *
+   * The identifier field is labelled "Username" and takes an email here — the
+   * Super Admin's identifier IS an address, and the action decides which field
+   * to send by whether the value contains an `@`. One box, because a second
+   * would ask every operator to understand an identity model that exists for
+   * exactly one account.
+   */
+  /**
+   * Sign in to the console.
+   *
+   * The parameter is a USERNAME. It was named `email` and every caller passed
+   * `config.admin.email`, which types `uat@example.com` into a field that wants
+   * `uat` — so sign-in was refused and the test sat on the login screen until
+   * `waitForURL` gave up 30 seconds later. That reads as a broken page rather
+   * than as wrong credentials, which is why the name is corrected rather than
+   * left as a comment (spec 027 FR-007/FR-016, migration 000033).
+   */
+  async signIn(username: string, password: string): Promise<void> {
+    await this.page.goto("/super-admin/login");
     const form = this.page.getByRole("form", { name: /sign in/i });
-    await form.getByLabel(/email/i).fill(email);
+    await form.getByLabel(/username/i).fill(username);
     await form.getByLabel(/password/i).fill(password);
-    await form.getByRole("button", { name: /sign in/i }).click();
-    await this.page.waitForURL(/\/admin\/events/, { timeout: 30_000 });
+    await form.getByRole("button", { name: /get started/i }).click();
+    await this.page.waitForURL(/\/super-admin\/events/, { timeout: 30_000 });
   }
 
   async openOrders(): Promise<void> {
-    await this.page.goto("/admin/orders");
+    await this.page.goto("/super-admin/orders");
   }
 
   /**
@@ -407,15 +426,15 @@ export class AdminConsole {
   }
 
   async openValidation(): Promise<void> {
-    await this.page.goto("/admin/validate");
+    await this.page.goto("/super-admin/validate");
   }
 
   async openEvents(): Promise<void> {
-    await this.page.goto("/admin/events");
+    await this.page.goto("/super-admin/events");
   }
 
   async openEvent(eventId: string): Promise<void> {
-    await this.page.goto(`/admin/events/${eventId}`);
+    await this.page.goto(`/super-admin/events/${eventId}`);
   }
 
   // --- Pagination (spec 021) -----------------------------------------------
@@ -429,42 +448,73 @@ export class AdminConsole {
     return this.page.getByRole("navigation", { name: /pagination/i });
   }
 
+  // LINKS, not buttons, since FR-183 moved every list onto `data-table-pagination`.
+  // A page is an address, so the controls are anchors — which also means a
+  // middle-click opens page 3 in a new tab, and `isEnabled()` no longer applies.
+
   async goToNextPage(): Promise<void> {
-    await this.pagination().getByRole("button", { name: /next page/i }).click();
+    await this.pagination().getByRole("link", { name: /next page/i }).click();
   }
 
   async goToPreviousPage(): Promise<void> {
-    await this.pagination().getByRole("button", { name: /previous page/i }).click();
+    await this.pagination().getByRole("link", { name: /previous page/i }).click();
   }
 
   async goToPage(n: number): Promise<void> {
-    await this.pagination().getByRole("button", { name: `Page ${n}` }).click();
+    await this.pagination().getByRole("link", { name: `Page ${n}` }).click();
   }
 
   async setPageSize(size: number): Promise<void> {
-    await this.pagination().getByLabel(/rows per page/i).click();
+    // Page-scoped for the same reason as reportedTotal(): the size control sits
+    // beside the navigation, not inside it — it resizes the list, it does not
+    // move you through it.
+    await this.page.getByLabel(/rows per page/i).click();
     await this.page.getByRole("option", { name: String(size) }).click();
   }
 
-  /** Whether a further page exists in that direction, as the controls report it. */
+  /**
+   * Whether a further page exists in that direction, as the controls report it.
+   *
+   * `aria-disabled`, not `isEnabled()`: a link cannot be disabled, so the
+   * control keeps its place in the tab order and ANNOUNCES that it does nothing
+   * rather than vanishing or going silently inert.
+   */
   async canGoForward(): Promise<boolean> {
-    return this.pagination().getByRole("button", { name: /next page/i }).isEnabled();
+    return this.stepIsAvailable(/next page/i);
   }
 
   async canGoBack(): Promise<boolean> {
-    return this.pagination().getByRole("button", { name: /previous page/i }).isEnabled();
+    return this.stepIsAvailable(/previous page/i);
   }
 
-  /** "Page 3 of 7" → { page: 3, totalPages: 7 }. */
+  private async stepIsAvailable(name: RegExp): Promise<boolean> {
+    const disabled = await this.pagination()
+      .getByRole("link", { name })
+      .getAttribute("aria-disabled");
+    return disabled === null;
+  }
+
+  /**
+   * "Page 3 of 7" → { page: 3, totalPages: 7 }.
+   *
+   * Read from screen-reader-only text in the nav. The design shows position
+   * through styling alone, which says nothing to a screen reader — so the
+   * control states it in words, and this reads the same words.
+   */
   async currentPage(): Promise<{ page: number; totalPages: number }> {
     const text = (await this.pagination().getByText(/page \d+ of \d+/i).innerText()).trim();
     const [, page, totalPages] = /page (\d+) of (\d+)/i.exec(text) ?? [];
     return { page: Number(page), totalPages: Number(totalPages) };
   }
 
-  /** The total the list reports for the current filters, from "Showing X–Y of Z". */
+  /** The total the list reports for the current filters, from "Showing X to Y of Z entries". */
   async reportedTotal(): Promise<number> {
-    const text = await this.pagination().getByText(/showing/i).innerText();
+    // Scoped to the PAGE, not the nav: the count is a sibling of the navigation
+    // rather than part of it — it reports a position, it does not move you. The
+    // phrase is specific enough to be unambiguous, and a page shows one list.
+    const text = await this.page
+      .getByText(/showing \d+ to \d+ of \d+ entries/i)
+      .innerText();
     const [, total] = /of (\d+)/.exec(text) ?? [];
     return Number(total);
   }

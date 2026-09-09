@@ -1,0 +1,154 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState, useTransition } from "react";
+
+import { Button } from "@/components/ui/button";
+import { Gift } from "lucide-react";
+import { toast } from "sonner";
+import { BackHeading } from "@/components/operator/back-heading";
+import { OperatorSuccessModal } from "@/components/operator/success-modal";
+import { VisitorCard } from "@/components/operator/visitor-card";
+import { Card, CardContent } from "@/components/ui/card";
+import { StatusAlert } from "@/components/ui/feedback";
+import { awardPoints } from "@/services/points/award-points";
+import type { AwardRecorded, BoothScan } from "@/types/points/booth";
+
+/**
+ * The booth operator's whole interaction: look, press, done.
+ *
+ * A client island because the press and its answer happen without navigating,
+ * and because the answer has three shapes the screen must tell apart — granted,
+ * allowance spent, something went wrong. The page around it is a server
+ * component that resolved the ticket.
+ *
+ * There is no amount box, no override, and no file (FR-097). The value shown is
+ * the booth's own configuration, and the operator's only choice is whether to
+ * press the button — which is what stops a booth deciding what a visitor is
+ * worth.
+ *
+ * ## One button, and both answers arrive over it
+ *
+ * A GRANT ends in the shared confirmation dialog, which dismisses itself after
+ * three seconds and returns to the workspace home — the same ending the till
+ * has, because the two workspaces do the same job and an operator moving
+ * between them should not have to learn two.
+ *
+ * A SPENT ALLOWANCE toasts (changed 2026-09-03). The inline `LimitNotice` that
+ * used to carry it was removed as off-design, and the button no longer swaps
+ * itself out for a "scan the next ticket" one. The consequence is stated rather
+ * than discovered: the API's refusal names the booth, the count and the period,
+ * and a toast shows all of it for a few seconds instead of holding it on screen
+ * until the operator leaves. That is a real loss of legibility for the one
+ * refusal an operator most needs to read — accepted, but not accidental. The
+ * alternative was worse: with nowhere to render, the press would have done
+ * nothing visible at all.
+ */
+export function AwardPanel({ scan }: Readonly<{ scan: BoothScan }>) {
+  const router = useRouter();
+  const [granted, setGranted] = useState<AwardRecorded | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+
+  /*
+    The API decides, and now it is the ONLY thing that decides.
+
+    A `spent` flag derived from the scan used to pre-empt the press. It is gone
+    with the notice it fed: the button is always live, and an operator whose
+    visitor has already had this booth's award learns so from the refusal. That
+    was always the truthful order — deciding here would be the read-then-write
+    the database guard exists to replace, and two operators scanning one
+    wristband at the same instant would both have passed it.
+  */
+  const grant = () => {
+    startTransition(async () => {
+      setFailure(null);
+
+      const outcome = await awardPoints(scan.ticket.id);
+      if (outcome.status === "success" && outcome.award) {
+        setGranted(outcome.award);
+        return;
+      }
+      // 409010 is the allowance, and its message names the booth and the limit.
+      // Anything else is a fault and must not be dressed up as a rule — so the
+      // TITLE differs even though both now toast, because "this visitor has had
+      // their turn" and "the award did not save" call for different next steps.
+      if (outcome.code === 409010) {
+        toast.warning("Award not available", {
+          description:
+            outcome.message ??
+            "This visitor has already had this booth's award.",
+        });
+        return;
+      }
+      const message =
+        outcome.message ?? "The award was not recorded. Try again.";
+      setFailure(message);
+      toast.error("Award not recorded", { description: message });
+    });
+  };
+
+  return (
+    <div className="space-y-4">
+      <BackHeading title="Player Point Sector" href="/game-master/scan" />
+
+      <VisitorCard
+        name={scan.ticket.visitor_name}
+        code={scan.ticket.code}
+        email={scan.ticket.visitor_email}
+        emailIsPlaceholder={scan.ticket.email_is_placeholder}
+      />
+
+      <Card className="border-border bg-card">
+        <CardContent className="space-y-4 p-4 text-center">
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
+            <span className="font-semibold text-foreground">
+              {scan.ticket.visitor_name}
+            </span>{" "}
+            has completed the game! Award Him / Her now to get them closer to
+            the Grand Prize.
+          </p>
+
+          {/*
+            The award is SHOWN and not chosen (FR-097). There is no control here
+            to change it, and no parameter on the request that could carry a
+            different figure — the booth's configuration decides, so an operator
+            cannot decide what a visitor is worth.
+          */}
+          <p className="inline-flex items-center gap-2 rounded-[10px] border border-highlight/40 bg-highlight/10 px-4 py-2 text-sm font-bold text-highlight">
+            <Gift aria-hidden className="size-4" />
+            REWARD: +{scan.booth.award} POINTS
+          </p>
+        </CardContent>
+      </Card>
+
+      {failure ? <StatusAlert>{failure}</StatusAlert> : null}
+
+      <Button
+        type="button"
+        className="w-full p-4.5 h-fit font-bold"
+        disabled={pending}
+        onClick={grant}
+      >
+        {pending ? "Awarding…" : "GIVE POINTS & FINISH"}
+      </Button>
+
+      <OperatorSuccessModal
+        open={granted !== null}
+        title="Success!"
+        description="The points have been credited to the visitor's account."
+        /*
+          The workspace HOME, not `/game-master/scan`. The scanner opens a live
+          camera the moment it is reached, and a dialog that closes by itself
+          would drop the operator into a viewfinder they never asked for. Home
+          carries "SCAN TICKET NOW", so the next visitor is one tap away and the
+          camera opens on an intent — the same reasoning the till follows.
+
+          `replace`, so the back button does not return them to a spent panel
+          with a stale confirmation over it.
+        */
+        onDone={() => router.replace("/game-master")}
+      />
+    </div>
+  );
+}

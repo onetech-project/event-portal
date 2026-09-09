@@ -26,7 +26,7 @@ export function useAdminEventTicketTypes(eventId: string) {
     // This application's own endpoint, never the API's (FR-001).
     queryFn: () =>
       apiFetch<TicketTypeAdminView[]>(
-        `/api/admin/events/${encodeURIComponent(eventId)}/ticket-types`,
+        `/api/super-admin/events/${encodeURIComponent(eventId)}/ticket-types`,
       ),
     staleTime: STALE_LIVE,
   });

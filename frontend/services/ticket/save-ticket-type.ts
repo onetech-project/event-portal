@@ -73,7 +73,7 @@ export async function saveTicketType(
   try {
     await requireAdminSession();
     await adminFetch<TicketTypeAdminView>(
-      id ? `/admin/ticket-types/${id}` : "/admin/ticket-types",
+      id ? `/super-admin/ticket-types/${id}` : "/super-admin/ticket-types",
       { method: id ? "PUT" : "POST", body },
     );
   } catch (error) {
@@ -82,7 +82,7 @@ export async function saveTicketType(
 
   // The FRAMEWORK's cache, never the browser's. What reaches a query cache is
   // the `invalidates` this action returns (FR-005b-i).
-  revalidatePath(`/admin/events/${eventId}`);
+  revalidatePath(`/super-admin/events/${eventId}`);
   // The hydrated inventory rows, and the event record whose detail screen
   // renders them (FR-005b-i). `revalidatePath` above reaches the framework's
   // cache; neither it nor `router.refresh()` reaches the browser's.
@@ -104,12 +104,14 @@ export async function deleteTicketType(
 
   try {
     await requireAdminSession();
-    await adminFetch<void>(`/admin/ticket-types/${id}`, { method: "DELETE" });
+    await adminFetch<void>(`/super-admin/ticket-types/${id}`, {
+      method: "DELETE",
+    });
   } catch (error) {
     return actionFailure(error);
   }
 
-  if (eventId) revalidatePath(`/admin/events/${eventId}`);
+  if (eventId) revalidatePath(`/super-admin/events/${eventId}`);
   return {
     status: "success",
     invalidates: [

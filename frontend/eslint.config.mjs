@@ -2,12 +2,12 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 
-import hookPlacement from "./eslint-rules/hook-placement.js";
-import noRequestTimeApiInRootLayout from "./eslint-rules/no-request-time-api-in-root-layout.js";
-import noServerImportsInClient from "./eslint-rules/no-server-imports-in-client.js";
-import oneComponentPerFile from "./eslint-rules/one-component-per-file.js";
-import testColocation from "./eslint-rules/test-colocation.js";
-import testRequired from "./eslint-rules/test-required.js";
+import hookPlacement from "./eslint-rules/hook-placement.cjs";
+import noRequestTimeApiInRootLayout from "./eslint-rules/no-request-time-api-in-root-layout.cjs";
+import noServerImportsInClient from "./eslint-rules/no-server-imports-in-client.cjs";
+import oneComponentPerFile from "./eslint-rules/one-component-per-file.cjs";
+import testColocation from "./eslint-rules/test-colocation.cjs";
+import testRequired from "./eslint-rules/test-required.cjs";
 
 /**
  * The directory contract, enforced (frontend-architecture-refactor FR-029 to FR-034b).
@@ -155,6 +155,48 @@ const exemptions = [
     rules: {
       "contract/one-component-per-file": "off",
       "max-lines": "off",
+      // Same category judgement: a unit test of a generated primitive asserts
+      // that upstream renders, and the acceptance suite is its real coverage.
+      // The directory earns this by holding shadcn components and nothing else
+      // — `page-skeleton`, `status-page` and a custom `pagination` moved to
+      // `components/layout/` with their tests, where the rule still applies.
+      "contract/test-required": "off",
+    },
+  },
+  {
+    // `shadcn add carousel` writes a mount effect that seeds `canScrollPrev`
+    // and `canScrollNext` from the Embla instance — a synchronous setState in
+    // an effect body, which renders twice.
+    //
+    // Scoped to the ONE FILE rather than folded into the `components/ui/**`
+    // block above, deliberately: that block turns off `test-required`,
+    // `one-component-per-file` and `max-lines`, and pointedly NOT this rule.
+    // Widening it would admit a real cascading-render bug in every primitive to
+    // accommodate one vendored file. Same judgement as `use-mobile` below —
+    // upstream's to fix, not this project's to patch in a file it does not
+    // author and will regenerate on the next `shadcn add`.
+    files: ["components/ui/carousel.tsx"],
+    rules: {
+      "react-hooks/set-state-in-effect": "off",
+    },
+  },
+  {
+    // `shadcn add` writes more than the component it is named for: `sidebar`
+    // also emits this hook. It is generated code that happens to land outside
+    // `components/ui/`, so it needs the same category judgement stated
+    // separately rather than a rule bent to fit it.
+    //
+    // Three rules, three reasons. `test-required` and `hook-placement` for the
+    // reason above — the file is regenerated, so a test beside it and a rename
+    // to match its export would both be undone by the next `shadcn add`.
+    // `set-state-in-effect` because upstream sets state in a mount effect,
+    // which renders twice and is upstream's bug to fix, not this project's to
+    // patch in a file it does not author.
+    files: ["hooks/use-mobile.ts", "hooks/useMobile.ts"],
+    rules: {
+      "contract/test-required": "off",
+      "contract/hook-placement": "off",
+      "react-hooks/set-state-in-effect": "off",
     },
   },
   {

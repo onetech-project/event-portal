@@ -24,7 +24,7 @@ describe("readListParams — correcting what a person could type", () => {
   });
 
   it("reads a valid page and size", () => {
-    const p = readListParams(params("page=3&page_size=50"));
+    const p = readListParams(params("page=3&limit=50"));
     expect(p.page).toBe(3);
     expect(p.pageSize).toBe(50);
   });
@@ -32,8 +32,8 @@ describe("readListParams — correcting what a person could type", () => {
   it("honours a size the control does not offer, rather than substituting its own", () => {
     // The server accepts 1..100. Substituting the default here would render
     // twenty rows under an address claiming two.
-    expect(readListParams(params("page_size=2")).pageSize).toBe(2);
-    expect(readListParams(params("page_size=37")).pageSize).toBe(37);
+    expect(readListParams(params("limit=2")).pageSize).toBe(2);
+    expect(readListParams(params("limit=37")).pageSize).toBe(37);
   });
 
   it.each([
@@ -48,10 +48,10 @@ describe("readListParams — correcting what a person could type", () => {
   });
 
   it.each([
-    ["page_size=0", DEFAULT_PAGE_SIZE],
-    ["page_size=abc", DEFAULT_PAGE_SIZE],
-    ["page_size=-10", DEFAULT_PAGE_SIZE],
-    ["page_size=5000", 100],
+    ["limit=0", DEFAULT_PAGE_SIZE],
+    ["limit=abc", DEFAULT_PAGE_SIZE],
+    ["limit=-10", DEFAULT_PAGE_SIZE],
+    ["limit=5000", 100],
   ])("corrects %s to size %i", (query, want) => {
     expect(readListParams(params(query)).pageSize).toBe(want);
   });
@@ -86,7 +86,7 @@ describe("toSearchString — what actually lands in the address bar", () => {
 
   it("carries a non-default size", () => {
     expect(toSearchString({ page: 1, pageSize: 50, filters: {} })).toBe(
-      "page_size=50",
+      "limit=50",
     );
   });
 
@@ -97,7 +97,7 @@ describe("toSearchString — what actually lands in the address bar", () => {
       filters: { status: "PAID", event_id: "e1" },
     });
     expect(s).toContain("page=2");
-    expect(s).toContain("page_size=50");
+    expect(s).toContain("limit=50");
     expect(s).toContain("status=PAID");
     expect(s).toContain("event_id=e1");
   });
@@ -153,7 +153,7 @@ describe("buildListQuery — what the API is asked for", () => {
       filters: {},
     });
     expect(q).toContain("page=1");
-    expect(q).toContain(`page_size=${DEFAULT_PAGE_SIZE}`);
+    expect(q).toContain(`limit=${DEFAULT_PAGE_SIZE}`);
   });
 
   it("sends set filters and omits unset ones", () => {

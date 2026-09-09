@@ -1,51 +1,46 @@
 import Link from "next/link";
 import { SearchX } from "lucide-react";
 
-import { SiteFooter } from "@/components/layout/site-footer";
-import { SiteHeader } from "@/components/layout/site-header";
+import { StatusPage } from "@/components/layout/status-page";
 import { buttonVariants } from "@/components/ui/button";
-import { StatusPage } from "@/components/ui/status-page";
 
 /**
  * The 404 for an address that matches no route at all.
  *
  * ─────────────────────────────────────────────────────────────────────────────
- * Until now there was none, so a mistyped URL got the framework's built-in
- * page: black Helvetica on white, no header, no footer, no way back. It reads
- * as a server with nothing on it rather than as this site saying "not here".
+ * DELIBERATELY BARE, AND THAT IS A CHANGE (2026-09-03).
  *
- * This one renders in the root layout, which carries no chrome of its own — so
- * unlike the route-group 404s beside it, it brings the header and footer with
- * it. Without them a guest lands somewhere that shares no visual ground with
- * the site they were just on, which is exactly the impression a 404 must avoid.
+ * It used to import `SiteHeader` and `SiteFooter` so a mistyped URL still
+ * looked like this site. That was right while it was the only 404 anyone could
+ * reach — and wrong once every workspace grew its own, because this page is now
+ * the last resort for addresses belonging to NO area: `/foo`, a stale link, a
+ * scanner probing paths. Dressing those in the guest site's chrome asserts they
+ * are part of the guest journey, and it is the reason an operator who mistyped
+ * a workspace address was shown a public header offering the event listing.
+ *
+ * The chrome now lives where it belongs: `app/(visitor)/layout.tsx` supplies it
+ * to every visitor page including `(visitor)/not-found.tsx`, and each staff
+ * workspace supplies its own. Nothing had to move — this file simply stopped
+ * claiming a chrome it does not own.
+ *
+ * What survives is the way OUT. A page with nothing to click is the framework's
+ * built-in 404 by another route.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 export default function NotFound() {
   return (
-    <>
-      <SiteHeader />
-
-      <StatusPage
-        icon={<SearchX />}
-        eyebrow="404"
-        title="This page doesn't exist"
-        description="The link may be out of date, or the address mistyped. Everything currently on sale is on the events page."
-      >
-        {/* Links, not buttons: these navigate. The shared Button stamps
-            role="button" on whatever it renders, which would announce a
-            destination as a control to anyone using a screen reader. */}
-        <Link href="/events" className={buttonVariants({ size: "lg" })}>
-          Browse events
-        </Link>
-        <Link
-          href="/tickets"
-          className={buttonVariants({ size: "lg", variant: "outline" })}
-        >
-          Validate a ticket
-        </Link>
-      </StatusPage>
-
-      <SiteFooter />
-    </>
+    <StatusPage
+      icon={<SearchX />}
+      eyebrow="404"
+      title="This page doesn't exist"
+      description="The link may be out of date, or the address mistyped. Everything currently on sale is on the events page."
+    >
+      {/* A link, not a button: it navigates. The shared Button stamps
+          role="button" on whatever it renders, which would announce a
+          destination as a control to anyone using a screen reader. */}
+      <Link href="/events" className={buttonVariants({ size: "lg" })}>
+        Browse events
+      </Link>
+    </StatusPage>
   );
 }
