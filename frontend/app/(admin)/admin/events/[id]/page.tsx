@@ -7,6 +7,7 @@ import { Controller, useForm } from "react-hook-form";
 
 import { EventStatusField } from "@/components/admin/event-status-field";
 import { PackageForm } from "@/components/admin/package-form";
+import { RegistrationLink } from "@/components/admin/registration-link";
 import { SoldBreakdown } from "@/components/admin/sold-breakdown";
 import { TicketTypeForm } from "@/components/admin/ticket-type-form";
 import { Button } from "@/components/ui/button";
@@ -322,6 +323,16 @@ function TicketTypesSection({ event }: Readonly<{ event: EventAdminDetail }>) {
                   Delete
                 </Button>
               </div>
+
+              {/* The badge above says WHICH types are invitation-only; this says
+                  where they are claimed. Such a type is reachable only through
+                  its registration address, which appears on no guest surface —
+                  so an admin who cannot produce it here has to assemble it from
+                  the slug and an id the console shows nowhere. Absent on a
+                  purchasable type, which has no such address. */}
+              {ticketType.is_visible ? null : (
+                <RegistrationLink slug={event.slug} ticketTypeId={ticketType.id} />
+              )}
             </CardContent>
           </Card>
         ))}

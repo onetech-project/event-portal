@@ -799,3 +799,75 @@ test.describe("A registration counts as settled, and says it was not a sale", ()
     await expect(card).toContainText(/Invitation only/i);
   });
 });
+
+test.describe("The admin can hand out the registration link", () => {
+  /**
+   * Spec 022 FR-004, extended.
+   *
+   * An invitation-only type is obtained ONLY through its registration address,
+   * and that address appears on no guest surface by construction — containment
+   * keeps it off every purchase list, which is the point. So the console is the
+   * only place it can come from, and before this an admin had to assemble it
+   * from the event slug and a ticket type id displayed nowhere on the page.
+   *
+   * The assertion is on the ADDRESS ITSELF, not on the presence of a button. A
+   * link with a wrong segment lands on the same single refusal panel every other
+   * failure does — deliberately indistinguishable — so an admin who pasted a
+   * broken link would get no signal that it was broken, and neither would a test
+   * that only checked a control existed.
+   */
+  test("the invitation row offers the registration address, and copying it yields an absolute URL", async ({
+    page,
+  }) => {
+    const { event, registration } = await createRegistrationEvent(token, {
+      slug: "invitation-link-handout",
+    });
+
+    // Chromium refuses `navigator.clipboard.writeText` without this, and the
+    // component treats a refusal as an outcome rather than an error — so the
+    // copy would quietly take the refusal branch and this would assert nothing.
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+
+    const admin = new AdminConsole(page);
+    await admin.signIn(config.admin.email, config.admin.password);
+    await admin.openEvent(event.id);
+
+    const expected = `${config.frontendURL}/events/${event.slug}/register/${registration.id}`;
+
+    // Scoped to the invitation type's WHOLE card. `[data-slot="card"]` rather
+    // than the `div`-and-`.last()` filter the scenario above uses: that form
+    // resolves to the innermost matching element — the details column — and the
+    // link sits BESIDE that column, so the same locator here would read a
+    // subtree the control was never in and report it as absent.
+    const card = page.locator('[data-slot="card"]').filter({ hasText: /Invitation Access/ });
+
+    await expect(card).toContainText(expected);
+
+    await card.getByRole("button", { name: /copy registration link/i }).click();
+
+    // What actually reached the clipboard, read back from the browser. The
+    // rendered text and the copied value are produced separately, so asserting
+    // only the first would miss a copy that shipped a relative path — the
+    // failure that matters, since this value is pasted somewhere else.
+    const clipboard = await page.evaluate(() => navigator.clipboard.readText());
+    expect(clipboard).toBe(expected);
+
+    // The address is real: opening it serves the form rather than the single
+    // refusal panel every unavailable registration collapses to.
+    await page.goto(clipboard);
+    await expect(page.getByRole("checkbox")).toBeVisible();
+
+    // And it is absent from the purchasable row, which has no such address —
+    // offering one there would advertise a registration path that does not exist
+    // and that the endpoint refuses.
+    await admin.openEvent(event.id);
+    const purchasableCard = page
+      .locator('[data-slot="card"]')
+      .filter({ hasText: /Sisa Kuota \/ Remaining Quota/ })
+      .filter({ hasNotText: /Invitation Access/ });
+    await expect(purchasableCard).toContainText(/Terjual \/ Sold/);
+    await expect(
+      purchasableCard.getByRole("button", { name: /copy registration link/i }),
+    ).toHaveCount(0);
+  });
+});
