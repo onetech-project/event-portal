@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
+import { RegistrationLink } from "@/components/super-admin/ticket/registration-link";
 import { SoldBreakdown } from "@/components/super-admin/ticket/sold-breakdown";
 import { useAdminEventTicketTypes } from "@/hooks/admin/useAdminEventTicketTypes";
 import { TicketTypeForm } from "@/components/super-admin/ticket/ticket-type-form";
@@ -229,6 +230,19 @@ export function TicketTypesSection({
                   Delete
                 </Button>
               </div>
+
+              {/* The badge above says WHICH types are invitation-only; this says
+                  where they are claimed. Such a type is reachable only through
+                  its registration address, which appears on no guest surface —
+                  so an admin who cannot produce it here has to assemble it from
+                  the slug and an id the console shows nowhere. Absent on a
+                  purchasable type, which has no such address. */}
+              {ticketType.is_visible ? null : (
+                <RegistrationLink
+                  slug={event.slug}
+                  ticketTypeId={ticketType.id}
+                />
+              )}
             </CardContent>
           </Card>
         ))}
