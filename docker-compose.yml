@@ -101,6 +101,20 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       ENVIRONMENT: ${ENVIRONMENT:-local}
       SERVICE_VERSION: ${SERVICE_VERSION:-dev}
+      # The zone every calendar boundary is computed in and every human-facing
+      # time is rendered in: an award period's reset, a receipt's date, an
+      # e-ticket's admission window. The API refuses to start on a name it
+      # cannot resolve, because a typo here has no symptom anyone would
+      # attribute to configuration — awards would simply reset on the wrong day.
+      #
+      # NOTE THAT `TZ` IS NOT SET, HERE OR ANYWHERE, AND MUST NOT BE.
+      # `TZ` would change the PROCESS zone, which is a different thing: pgx
+      # scans `timestamptz` into `time.Local`, so a formatter that forgot to
+      # convert would start producing correct-looking output and break the day
+      # this ran somewhere else. Leaving `time.Local` as UTC is what makes that
+      # mistake visible. Storage is unaffected either way — `timestamptz` is
+      # always UTC on disk.
+      APP_TIMEZONE: ${APP_TIMEZONE:-Asia/Jakarta}
       # Payment gateway. PG_BASE_URL and PG_CALLBACK_TOKEN have no default here
       # on purpose — the API refuses to start without them, which is the whole
       # point of FR-026. A `:-` fallback would substitute a value the operator

@@ -854,12 +854,21 @@ type FeeRecord struct {
 
 // FeeRow is one fee master row as the admin panel sees it.
 type FeeRow struct {
-	ID        uuid.UUID
-	Name      string
-	FeeType   string
-	Value     decimal.Decimal
-	Position  int32
-	IsActive  bool
+	ID       uuid.UUID
+	Name     string
+	FeeType  string
+	Value    decimal.Decimal
+	Position int32
+	IsActive bool
+	// EventID is the fee's SCOPE (spec 027 FR-228). Nil means GLOBAL — applied
+	// to every booking on every event, and writable only through
+	// /super-admin/fees. Set means EVENT-scoped.
+	//
+	// It stays a pointer rather than collapsing to a bool because the DTO layer
+	// needs to tell "global" from "this event's" WITHOUT re-reading, and a
+	// caller that only has `isGlobal` cannot check that a row belongs to the
+	// event it is about to be written on.
+	EventID   *uuid.UUID
 	CreatedAt *time.Time
 	UpdatedAt *time.Time
 }
@@ -875,8 +884,8 @@ type OrderFeeRecord struct {
 // the pool from inside TX-B would grab a second connection while the first
 // holds quota row locks — at MaxConns concurrent bookings that starves the
 // pool into a deadlock.
-func (r *Repository) ListActiveFeesTx(ctx context.Context, tx pgx.Tx) ([]FeeRecord, error) {
-	rows, err := r.queries.WithTx(tx).ListActiveFees(ctx)
+func (r *Repository) ListActiveFeesTx(ctx context.Context, tx pgx.Tx, eventID uuid.UUID) ([]FeeRecord, error) {
+	rows, err := r.queries.WithTx(tx).ListActiveFeesForEvent(ctx, eventID)
 	if err != nil {
 		return nil, fmt.Errorf("list active fees: %w", err)
 	}
@@ -887,9 +896,10 @@ func (r *Repository) ListActiveFeesTx(ctx context.Context, tx pgx.Tx) ([]FeeReco
 	return out, nil
 }
 
-// ListActiveFees returns the fee master rows booking applies, in display order.
-func (r *Repository) ListActiveFees(ctx context.Context) ([]FeeRecord, error) {
-	rows, err := r.queries.ListActiveFees(ctx)
+// ListActiveFees returns the fee rows a booking on eventID applies — the union
+// of the active global rows and that event's own — in display order.
+func (r *Repository) ListActiveFees(ctx context.Context, eventID uuid.UUID) ([]FeeRecord, error) {
+	rows, err := r.queries.ListActiveFeesForEvent(ctx, eventID)
 	if err != nil {
 		return nil, fmt.Errorf("list active fees: %w", err)
 	}
@@ -926,35 +936,98 @@ func (r *Repository) ListOrderFeesByOrderID(ctx context.Context, orderID uuid.UU
 	return out, nil
 }
 
-// ListFees returns every fee master row for the admin panel.
-func (r *Repository) ListFees(ctx context.Context, page httpx.PageRequest) ([]FeeRow, error) {
-	rows, err := r.queries.ListFees(ctx, ordersql.ListFeesParams{
+// ListGlobalFees returns the GLOBAL fee rows for /super-admin/fees — the only
+// surface that edits them (spec 027 FR-228).
+func (r *Repository) ListGlobalFees(ctx context.Context, page httpx.PageRequest) ([]FeeRow, error) {
+	rows, err := r.queries.ListGlobalFees(ctx, ordersql.ListGlobalFeesParams{
 		RowLimit:  int32(page.Limit()),
 		RowOffset: int32(page.Offset()),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list fees: %w", err)
+		return nil, fmt.Errorf("list global fees: %w", err)
 	}
 	out := make([]FeeRow, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, toFeeRow(row.ID, row.Name, row.FeeType, row.Value, row.Position, row.IsActive, row.CreatedAt, row.UpdatedAt))
+		out = append(out, toFeeRow(row.ID, row.Name, row.FeeType, row.Value, row.Position, row.IsActive, row.CreatedAt, row.UpdatedAt, row.EventID))
 	}
 	return out, nil
 }
 
-// CountFees reports how many fee master rows exist, for the paged admin read.
-func (r *Repository) CountFees(ctx context.Context) (int64, error) {
-	total, err := r.queries.CountFees(ctx)
+// CountGlobalFees reports how many global fee rows exist, for the paged read.
+func (r *Repository) CountGlobalFees(ctx context.Context) (int64, error) {
+	total, err := r.queries.CountGlobalFees(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("count fees: %w", err)
+		return 0, fmt.Errorf("count global fees: %w", err)
 	}
 	return total, nil
 }
 
-// CreateFee inserts a fee master row. ErrFeeNameTaken on a duplicate name.
-func (r *Repository) CreateFee(ctx context.Context, name, feeType string, value decimal.Decimal, position int32, isActive bool) (FeeRow, error) {
+// ListFeesForEvent returns the UNION an event's Fee tab shows: every active or
+// inactive global row, plus that event's own (spec 027 FR-228). Whether a row
+// is editable is decided above this layer, from its scope and the actor's role.
+func (r *Repository) ListFeesForEvent(ctx context.Context, eventID uuid.UUID, page httpx.PageRequest) ([]FeeRow, error) {
+	rows, err := r.queries.ListFeesForEvent(ctx, ordersql.ListFeesForEventParams{
+		EventID:   eventID,
+		RowLimit:  int32(page.Limit()),
+		RowOffset: int32(page.Offset()),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list fees for event: %w", err)
+	}
+	out := make([]FeeRow, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toFeeRow(row.ID, row.Name, row.FeeType, row.Value, row.Position, row.IsActive, row.CreatedAt, row.UpdatedAt, row.EventID))
+	}
+	return out, nil
+}
+
+// CountFeesForEvent pairs with ListFeesForEvent.
+func (r *Repository) CountFeesForEvent(ctx context.Context, eventID uuid.UUID) (int64, error) {
+	total, err := r.queries.CountFeesForEvent(ctx, eventID)
+	if err != nil {
+		return 0, fmt.Errorf("count fees for event: %w", err)
+	}
+	return total, nil
+}
+
+// GetFee reads one fee row, INCLUDING ITS SCOPE. Every write authorises against
+// `EventID`: an Admin may touch only rows carrying their own event, and no role
+// may write a global row from an event-scoped surface.
+func (r *Repository) GetFee(ctx context.Context, id uuid.UUID) (FeeRow, error) {
+	row, err := r.queries.GetFee(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return FeeRow{}, ErrNotFound
+	}
+	if err != nil {
+		return FeeRow{}, fmt.Errorf("get fee: %w", err)
+	}
+	return toFeeRow(row.ID, row.Name, row.FeeType, row.Value, row.Position, row.IsActive, row.CreatedAt, row.UpdatedAt, row.EventID), nil
+}
+
+// ActiveGlobalFeeNameTaken reports whether an ACTIVE GLOBAL fee already holds
+// this name, excluding one row id (the row being updated; pass uuid.Nil on a
+// create).
+//
+// This is the collision the partial unique indexes CANNOT refuse: an event fee
+// and a global fee of the same name are two legitimately distinct rows. Both
+// would be applied and the order would carry two lines of that name.
+func (r *Repository) ActiveGlobalFeeNameTaken(ctx context.Context, name string, excludeID uuid.UUID) (bool, error) {
+	taken, err := r.queries.ActiveGlobalFeeNameExists(ctx, ordersql.ActiveGlobalFeeNameExistsParams{
+		Name:      name,
+		ExcludeID: excludeID,
+	})
+	if err != nil {
+		return false, fmt.Errorf("check global fee name: %w", err)
+	}
+	return taken, nil
+}
+
+// CreateFee inserts a fee master row. `eventID` nil creates a GLOBAL fee; a
+// value creates an EVENT fee. ErrFeeNameTaken on a duplicate name within scope.
+func (r *Repository) CreateFee(ctx context.Context, name, feeType string, value decimal.Decimal, position int32, isActive bool, eventID *uuid.UUID) (FeeRow, error) {
 	row, err := r.queries.CreateFee(ctx, ordersql.CreateFeeParams{
 		Name: name, FeeType: feeType, Value: value, Position: position, IsActive: isActive,
+		EventID: uuidOrNil(eventID),
 	})
 	if isUniqueViolation(err) {
 		return FeeRow{}, ErrFeeNameTaken
@@ -962,7 +1035,7 @@ func (r *Repository) CreateFee(ctx context.Context, name, feeType string, value 
 	if err != nil {
 		return FeeRow{}, fmt.Errorf("create fee: %w", err)
 	}
-	return toFeeRow(row.ID, row.Name, row.FeeType, row.Value, row.Position, row.IsActive, row.CreatedAt, row.UpdatedAt), nil
+	return toFeeRow(row.ID, row.Name, row.FeeType, row.Value, row.Position, row.IsActive, row.CreatedAt, row.UpdatedAt, row.EventID), nil
 }
 
 // UpdateFee rewrites a fee master row. ErrNotFound when the id has no row.
@@ -979,7 +1052,7 @@ func (r *Repository) UpdateFee(ctx context.Context, id uuid.UUID, name, feeType 
 	if err != nil {
 		return FeeRow{}, fmt.Errorf("update fee: %w", err)
 	}
-	return toFeeRow(row.ID, row.Name, row.FeeType, row.Value, row.Position, row.IsActive, row.CreatedAt, row.UpdatedAt), nil
+	return toFeeRow(row.ID, row.Name, row.FeeType, row.Value, row.Position, row.IsActive, row.CreatedAt, row.UpdatedAt, row.EventID), nil
 }
 
 // DeleteFee removes a fee master row; existing orders keep their snapshots.
@@ -994,12 +1067,32 @@ func (r *Repository) DeleteFee(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func toFeeRow(id uuid.UUID, name, feeType string, value decimal.Decimal, position int32, isActive bool, createdAt, updatedAt pgtype.Timestamptz) FeeRow {
+func toFeeRow(id uuid.UUID, name, feeType string, value decimal.Decimal, position int32, isActive bool, createdAt, updatedAt pgtype.Timestamptz, eventID uuid.NullUUID) FeeRow {
 	return FeeRow{
 		ID: id, Name: name, FeeType: feeType, Value: value,
 		Position: position, IsActive: isActive,
+		EventID:   uuidPtr(eventID),
 		CreatedAt: tsPtr(createdAt), UpdatedAt: tsPtr(updatedAt),
 	}
+}
+
+// uuidPtr converts a nullable pgtype UUID into the *uuid.UUID the DTO layer
+// speaks. NULL means the fee is GLOBAL, which is a value rather than an
+// absence — see FeeRow.EventID.
+func uuidPtr(u uuid.NullUUID) *uuid.UUID {
+	if !u.Valid {
+		return nil
+	}
+	v := u.UUID
+	return &v
+}
+
+// uuidOrNil is uuidPtr's inverse, for writes.
+func uuidOrNil(u *uuid.UUID) uuid.NullUUID {
+	if u == nil {
+		return uuid.NullUUID{}
+	}
+	return uuid.NullUUID{UUID: *u, Valid: true}
 }
 
 // tsPtr converts a pgtype timestamp into the *time.Time the DTO layer speaks.

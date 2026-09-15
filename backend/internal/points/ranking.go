@@ -44,6 +44,15 @@ type Standing struct {
 	// tie-break (FR-129) and is carried so a caller can show why two equal
 	// scores are ordered as they are.
 	LastAt time.Time
+	// Balance is the visitor's ALL-TIME total for this event, which is NOT the
+	// same quantity as Points above — Points counts only what falls inside the
+	// leaderboard window (FR-127). They are identical until a window is set.
+	//
+	// Carried because the adjustment dialog opens from a row and may not deduct
+	// past it (FR-110, amended 2026-09-11). The number the screen shows has to be
+	// the number the endpoint caps against, or an admin is refused an amount the
+	// screen accepted.
+	Balance decimal.Decimal
 }
 
 // LeaderboardWindow is the configured duration. A nil bound is unbounded on
@@ -232,27 +241,48 @@ func (s *Service) cachedPage(ctx context.Context, eventID uuid.UUID, w Leaderboa
 // empty one. Resolved in a single lookup over the addresses actually on screen
 // rather than one query per row.
 func (s *Service) withHandles(ctx context.Context, eventID uuid.UUID, page LeaderboardPage) (LeaderboardPage, error) {
-	missing := make([]string, 0, len(page.Podium)+len(page.Standings))
+	// EVERY address on the page, not only the ones missing a handle.
+	//
+	// The handle lookup skips rows that already carry one — the ledger path
+	// resolves them on the way through. BALANCES are carried by nothing, so the
+	// early return that used to live here would have skipped them entirely on
+	// exactly the path that needs no handles. One list, both lookups.
+	all := make([]string, 0, len(page.Podium)+len(page.Standings))
+	missing := make([]string, 0, len(all))
 	for _, group := range [][]Standing{page.Podium, page.Standings} {
 		for _, standing := range group {
+			all = append(all, standing.Email)
 			if standing.Username == "" {
 				missing = append(missing, standing.Email)
 			}
 		}
 	}
-	if len(missing) == 0 {
+	if len(all) == 0 {
 		return page, nil
 	}
 
-	handles, err := s.repo.HandlesForEmails(ctx, eventID, missing)
+	handles := map[string]string{}
+	if len(missing) > 0 {
+		resolved, err := s.repo.HandlesForEmails(ctx, eventID, missing)
+		if err != nil {
+			return LeaderboardPage{}, err
+		}
+		handles = resolved
+	}
+
+	balances, err := s.repo.BalancesForEmails(ctx, eventID, all)
 	if err != nil {
 		return LeaderboardPage{}, err
 	}
+
 	for _, group := range [][]Standing{page.Podium, page.Standings} {
 		for i := range group {
 			if group[i].Username == "" {
 				group[i].Username = handles[group[i].Email]
 			}
+			// Absent means zero: a visitor with no balance row has never scored,
+			// and the map holding nothing for them says exactly that.
+			group[i].Balance = balances[CanonicalEmail(group[i].Email)]
 		}
 	}
 	return page, nil

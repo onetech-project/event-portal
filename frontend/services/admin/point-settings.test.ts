@@ -19,13 +19,19 @@ mock.module("@/lib/server/session", () => ({
 const { savePointSettings } = await import("./point-settings");
 
 const input = {
-  stepAmount: "10000",
-  pointsPerStep: "10",
-  minTransactionAmount: "10000",
+  tenantRule: {
+    // CONDITIONS is active, and the multiply branch is populated anyway. That
+    // is the shape every save has to send (FR-211), so it is the shape the
+    // fixture uses.
+    mode: "CONDITIONS" as const,
+    multiply: { amount: "10000", point: "10" },
+    conditions: [{ operator: ">" as const, amount: "20000", point: "20" }],
+  },
   defaultBoothAward: "10",
   defaultAwardLimit: 1 as number | null,
   defaultAwardPeriod: "LIFETIME" as const,
-  usernamePrefix: "jive",
+  socialPointsPerUpload: "10",
+  socialUploadLimit: 1,
 };
 
 beforeEach(() => {
@@ -40,15 +46,52 @@ describe("savePointSettings", () => {
     expect(adminFetch).toHaveBeenCalledWith("/admin/point-settings", {
       method: "PUT",
       body: {
-        step_amount: "10000",
-        points_per_step: "10",
-        min_transaction_amount: "10000",
+        tenant_rule: {
+          mode: "CONDITIONS",
+          multiply: { amount: "10000", point: "10" },
+          conditions: [{ operator: ">", amount: "20000", point: "20" }],
+        },
         default_booth_award: "10",
         default_award_limit: 1,
         default_award_period: "LIFETIME",
-        username_prefix: "jive",
+        social_points_per_upload: "10",
+        social_upload_limit: 1,
       },
     });
+  });
+
+  /*
+   * THE INACTIVE BRANCH IS SENT, and this is the assertion that observes it.
+   *
+   * The API refuses a partial document rather than merging it into what is
+   * stored (FR-211), so a save that dropped `multiply` while in CONDITIONS mode
+   * would be rejected — and, before the two modes shared one document, the same
+   * omission silently reset the step amount instead. Either way the symptom
+   * appears one mode switch later, which is why it is asserted here rather than
+   * left to a scenario.
+   */
+  it("sends the branch the mode is not using", async () => {
+    await savePointSettings(input);
+
+    const body = adminFetch.mock.calls[0][1].body as {
+      tenant_rule: { mode: string; multiply: unknown };
+    };
+    expect(body.tenant_rule.mode).toBe("CONDITIONS");
+    expect(body.tenant_rule.multiply).toEqual({
+      amount: "10000",
+      point: "10",
+    });
+  });
+
+  // The prefix left this payload with its column (migration 000039), and the
+  // minimum left with its rule (FR-068). Neither may come back by accident.
+  it("sends neither the handle prefix nor a minimum", async () => {
+    await savePointSettings(input);
+
+    const body = adminFetch.mock.calls[0][1].body as Record<string, unknown>;
+    expect(body).not.toHaveProperty("username_prefix");
+    expect(body).not.toHaveProperty("min_transaction_amount");
+    expect(body).not.toHaveProperty("step_amount");
   });
 
   // null is UNLIMITED — a real setting, not a missing one — so it must be SENT

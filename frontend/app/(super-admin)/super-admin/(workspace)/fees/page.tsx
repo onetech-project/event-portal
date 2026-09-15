@@ -10,9 +10,16 @@ import type { Page } from "@/types/common/paging";
 import type { FeeAdminView } from "@/types/payment/fee";
 
 /**
- * The fee master admin page (clarified 2026-08-05): the rows booking applies to
- * every new order's subtotal. Editing here never changes existing orders —
- * their fee lines were frozen at booking.
+ * The GLOBAL fee page (clarified 2026-08-05; scoped by spec 027 FR-228).
+ *
+ * These rows are applied to every booking on EVERY event, and this is the only
+ * surface that edits them. An event's own fees live on its detail page's Fee
+ * tab, which shows these alongside them but read-only — for every role,
+ * including a Super Admin — because editing one from inside a single event's
+ * page would reprice every other event in the product.
+ *
+ * Editing here never changes existing orders: their fee lines were frozen at
+ * booking.
  *
  * A server component (frontend-architecture-refactor FR-023). The read happens here and is dehydrated
  * into the page's query cache (FR-005r); the table and the form below are one
@@ -35,8 +42,8 @@ export default async function AdminFeesPage({
   return (
     <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-8">
       <PageHeading
-        title="Fees"
-        subtitle="Applied to the order subtotal at booking; existing orders keep the fees they were booked with."
+        title="Platform fees"
+        subtitle="Applied to every event, on top of anything an event charges of its own. Existing orders keep the fees they were booked with."
       />
 
       {failure !== null ? (

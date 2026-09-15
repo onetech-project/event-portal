@@ -3,6 +3,7 @@
 import { Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -25,7 +26,7 @@ import type { RoleCount, StaffPage, StaffRow } from "@/types/points/admin";
 import { CreateUserWizard } from "./create-user-wizard";
 import { DeleteUserDialog } from "./delete-user-dialog";
 import { EditUserDialog } from "./edit-user-dialog";
-import { EventFilter } from "./event-filter";
+import { EventFilter } from "@/components/shared/event-filter";
 import { OrganisationFilter } from "./organisation-filter";
 import { RoleIcon } from "./role-visuals";
 import { columnsFor } from "./roster-columns";
@@ -76,7 +77,6 @@ export function UserManagement({
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<StaffRow | null>(null);
   const [deleting, setDeleting] = useState<StaffRow | null>(null);
-  const [issued, setIssued] = useState<string | null>(null);
   const superAdmin = scope === "super-admin";
 
   // The list is a server component read, so re-running it is what shows the
@@ -108,19 +108,6 @@ export function UserManagement({
 
       {message ? <StatusAlert>{message}</StatusAlert> : null}
 
-      {/*
-        The password a save COMMITTED (FR-196). Shown after the dialog closes,
-        because that is the moment it became real — before Save it was only a
-        proposal, and saying "it will not be shown again" of a proposal would be
-        untrue.
-      */}
-      {issued ? (
-        <StatusAlert>
-          New password: <strong className="font-mono">{issued}</strong> — copy
-          it now. It will not be shown again.
-        </StatusAlert>
-      ) : null}
-
       <CreateUserWizard
         open={creating}
         scope={scope}
@@ -143,8 +130,27 @@ export function UserManagement({
         user={editing}
         scope={scope}
         onSaved={(password) => {
-          setIssued(password ?? null);
+          /*
+            NO PASSWORD ON THE PAGE AFTER A SAVE (spec 028 research Decision 36,
+            flagged for review).
+
+            A banner here used to repeat the committed password — "copy it now,
+            it will not be shown again". Since FR-196's 2026-09-15 revision the
+            dialog will not save a password until it has been TAKEN, so the
+            banner repeated a credential the admin already held, and left it
+            rendered until they navigated away. The create wizard retired its
+            equivalent screen for the same reason (FR-210): the account is named,
+            the credential is not.
+
+            The username is read BEFORE `done()` clears `editing`.
+          */
+          const username = editing?.username;
           done();
+          if (password && username) {
+            toast.success("Password changed", {
+              description: `${username} must sign in with the new password.`,
+            });
+          }
         }}
         onCancel={() => setEditing(null)}
         onFailed={setMessage}
@@ -189,7 +195,11 @@ export function UserManagement({
                     className={
                       filter.key === "search"
                         ? "min-w-0 flex-1 basis-64"
-                        : undefined
+                        : // FULL WIDTH ON A PHONE, natural width above it. Once
+                          // the row wraps, a control sized to its own text
+                          // leaves a ragged column of differently-sized
+                          // triggers down the left of the screen.
+                          "w-full sm:w-auto"
                     }
                   >
                     {filter.control}
@@ -353,7 +363,20 @@ function filterRow({
       ),
     },
     ...(superAdmin
-      ? [{ key: "event", control: <EventFilter value={event} /> }]
+      ? [
+          {
+            key: "event",
+            // The roster's organisation filters name tenants and booths
+            // belonging to the chosen event, so they cannot survive a change
+            // of event. The lists beside it pass nothing (FR-202).
+            control: (
+              <EventFilter
+                value={event}
+                alsoClears={["tenant_id", "booth_id"]}
+              />
+            ),
+          },
+        ]
       : []),
     {
       key: "booth",

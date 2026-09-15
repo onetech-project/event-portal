@@ -94,11 +94,51 @@ func TestAdminListEventsIncludesEveryStatus(t *testing.T) {
 	testsupport.SeedEvent(t, pool, "draft-one", "DRAFT")
 	testsupport.SeedEvent(t, pool, "done-one", "COMPLETED")
 
-	page, err := svc.ListEvents(context.Background(), httpx.NewPageRequest(1, 20))
+	page, err := svc.ListEvents(context.Background(), httpx.NewPageRequest(1, 20), event.EventFilter{})
 
 	require.NoError(t, err)
 	assert.Len(t, page.Items, 3, "the admin list is not filtered by status, unlike the guest one")
 	assert.EqualValues(t, 3, page.Total)
+}
+
+// The event list's filters (spec 027 FR-240).
+//
+// ═════════════════════════════════════════════════════════════════════════════
+// `page.Total` IS ASSERTED ALONGSIDE THE ROWS, AND THAT IS THE POINT.
+//
+// `CountEvents` and `ListEvents` are two statements carrying one WHERE clause.
+// If only the rows narrowed, the pager would promise pages that come back
+// empty — and a test checking `Items` alone passes while it does.
+// ═════════════════════════════════════════════════════════════════════════════
+func TestAdminListEventsNarrowsByStatusAndCountsTheSameRows(t *testing.T) {
+	svc, pool := newAdminService(t)
+	testsupport.SeedEvent(t, pool, "published-one", "PUBLISHED")
+	testsupport.SeedEvent(t, pool, "published-two", "PUBLISHED")
+	testsupport.SeedEvent(t, pool, "draft-one", "DRAFT")
+
+	status := "PUBLISHED"
+	page, err := svc.ListEvents(context.Background(), httpx.NewPageRequest(1, 20),
+		event.EventFilter{Status: &status})
+
+	require.NoError(t, err)
+	assert.Len(t, page.Items, 2)
+	assert.EqualValues(t, 2, page.Total, "the count must narrow with the rows, or the pager lies")
+}
+
+func TestAdminListEventsSearchesNameAndVenue(t *testing.T) {
+	svc, pool := newAdminService(t)
+	testsupport.SeedEvent(t, pool, "jazz-night", "PUBLISHED")
+	testsupport.SeedEvent(t, pool, "rock-day", "PUBLISHED")
+
+	// Partial and case-insensitive, like every other admin lookup (FR-053).
+	term := "JAZZ"
+	page, err := svc.ListEvents(context.Background(), httpx.NewPageRequest(1, 20),
+		event.EventFilter{Search: &term})
+
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1)
+	assert.Equal(t, "jazz-night", page.Items[0].Slug)
+	assert.EqualValues(t, 1, page.Total)
 }
 
 func TestCreateEventPersistsTheSubmittedFields(t *testing.T) {
@@ -615,4 +655,115 @@ func TestUpdateEventSucceedsEvenWhenItStrandsATicketWindow(t *testing.T) {
 	moved, err := svc.UpdateTicketType(ctx, tt.ID, ttReq)
 	require.NoError(t, err, "move the event, then its ticket types — the one order that works")
 	assert.WithinDuration(t, ttReq.EventStart, moved.EventStart, time.Millisecond)
+}
+
+// --- Sales may not outlive the event (spec 027 FR-247) ------------------------
+
+// salesBody is a ticket type whose SALES window ends at `salesEndOffset` days
+// from now. The admission window stays inside the seeded event (+30d..+31d), so
+// the only thing under test is the sales rule.
+func salesBody(eventID uuid.UUID, salesEndOffset int) event.TicketTypeRequest {
+	now := time.Now()
+	return event.TicketTypeRequest{
+		EventID:    eventID,
+		Name:       "Regular",
+		Price:      money.From(decimal.RequireFromString("150000.00")),
+		Quota:      5,
+		SalesStart: now.Add(-time.Hour),
+		SalesEnd:   now.AddDate(0, 0, salesEndOffset),
+		EventStart: now.AddDate(0, 0, 30).Add(time.Hour),
+		EventEnd:   now.AddDate(0, 0, 31).Add(-time.Hour),
+	}
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// SELLING A TICKET AFTER THE EVENT HAS FINISHED IS WHAT THIS REFUSES.
+//
+// A NEW rule, and its neighbour in admin_dto.go argues against something that
+// sounds like it: "Nothing relates the two windows: a ticket may stay on sale
+// after the day it admits to (spec 015 FR-003)." That is sales-versus-ADMISSION
+// and stays true — a ticket admitting on day one may sell all week. This is
+// sales-versus-EVENT-END, a different pair.
+// ═════════════════════════════════════════════════════════════════════════════
+func TestSalesMayNotEndAfterTheEventDoes(t *testing.T) {
+	svc, pool := newAdminService(t)
+	ev := testsupport.SeedEvent(t, pool, "sales-after-event", "PUBLISHED")
+
+	// The event ends at +31 days; this sells until +32.
+	_, err := svc.CreateTicketType(context.Background(), salesBody(ev.ID, 32))
+
+	require.Error(t, err)
+	assert.Equal(t, apperr.CodeInvalidDateRange, appErrOf(t, err).Code)
+}
+
+// Selling BEFORE the event is the normal case and must stay possible — an
+// organiser sells for weeks ahead of the gates opening.
+func TestSalesMayStartAndEndBeforeTheEventBegins(t *testing.T) {
+	svc, pool := newAdminService(t)
+	ev := testsupport.SeedEvent(t, pool, "sales-before-event", "PUBLISHED")
+
+	_, err := svc.CreateTicketType(context.Background(), salesBody(ev.ID, 29))
+
+	require.NoError(t, err)
+}
+
+func TestAnUpdateAlsoRefusesSalesPastTheEventsEnd(t *testing.T) {
+	svc, pool := newAdminService(t)
+	ev := testsupport.SeedEvent(t, pool, "sales-update", "PUBLISHED")
+	created, err := svc.CreateTicketType(context.Background(), salesBody(ev.ID, 29))
+	require.NoError(t, err)
+
+	_, err = svc.UpdateTicketType(context.Background(), created.ID, salesBody(ev.ID, 32))
+
+	require.Error(t, err)
+	assert.Equal(t, apperr.CodeInvalidDateRange, appErrOf(t, err).Code)
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// A ROW THAT ALREADY BREAKS THE NEW RULE MUST STILL BE CORRECTABLE.
+//
+// Nothing constrained sales against the event's end before FR-247, so rows like
+// this exist. The rule validates the SUBMITTED window, never the stored one — if
+// it read the stored value, an organiser could not fix the very row the rule is
+// complaining about, and the only way out would be deleting a ticket type that
+// may already have orders against it.
+// ═════════════════════════════════════════════════════════════════════════════
+func TestARowAlreadyBreakingTheSalesRuleCanStillBeCorrected(t *testing.T) {
+	svc, pool := newAdminService(t)
+	ev := testsupport.SeedEvent(t, pool, "sales-legacy", "PUBLISHED")
+
+	// Straight into the database, because the API now refuses to create one —
+	// which is precisely the state this test is about.
+	var id uuid.UUID
+	require.NoError(t, pool.QueryRow(context.Background(), `
+		INSERT INTO ticket_types (event_id, name, price, quota, sales_start, sales_end, event_start, event_end)
+		VALUES ($1, 'Legacy', 150000, 5, now() - interval '1 day', now() + interval '40 days',
+		        now() + interval '30 days' + interval '1 hour',
+		        now() + interval '31 days' - interval '1 hour')
+		RETURNING id`, ev.ID).Scan(&id))
+
+	// A window INSIDE the event is accepted, so the row can be brought into line.
+	_, err := svc.UpdateTicketType(context.Background(), id, salesBody(ev.ID, 29))
+
+	require.NoError(t, err, "a legacy row must be correctable, not trapped")
+}
+
+// The mirror rule is NOT enforced, and that is deliberate: enforcing it would
+// deadlock a reschedule, since neither the event nor its ticket types could move
+// first. The console warns about stranded windows instead (FR-236).
+func TestMovingAnEventEarlierIsNotRefusedBecauseSalesNowOutliveIt(t *testing.T) {
+	svc, pool := newAdminService(t)
+	ev := testsupport.SeedEvent(t, pool, "sales-reschedule", "PUBLISHED")
+	_, err := svc.CreateTicketType(context.Background(), salesBody(ev.ID, 29))
+	require.NoError(t, err)
+
+	// Pull the event in so it ends BEFORE the ticket's sales window does.
+	_, err = pool.Exec(context.Background(),
+		`UPDATE events SET start_date = now() + interval '1 day',
+		                   end_date   = now() + interval '2 days' WHERE id = $1`, ev.ID)
+	require.NoError(t, err)
+
+	detail, err := svc.GetEventDetail(context.Background(), ev.ID)
+	require.NoError(t, err, "the event is still readable, stranded windows and all")
+	assert.NotEmpty(t, detail.TicketTypes, "the ticket type survives the reschedule")
 }

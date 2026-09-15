@@ -43,7 +43,6 @@ function renderField(over: Record<string, unknown> = {}) {
   return render(
     <GeneratedPasswordField
       password="Ab3Cd4Ef5Gh6"
-      taken={false}
       onReroll={() => {}}
       onTaken={() => {}}
       {...over}
@@ -97,14 +96,40 @@ describe("GeneratedPasswordField", () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
-  /** Until it is taken, the caption says what to do about it. */
-  it("asks for a copy until one has been made", () => {
-    const { unmount } = renderField({ taken: false });
-    expect(screen.getByText(/Copy it to continue/)).toBeTruthy();
-    unmount();
+  /**
+   * The FR-210 warning, which REPLACED the neutral caption on 2026-09-09.
+   *
+   * ───────────────────────────────────────────────────────────────────────────
+   * IT IS UNCONDITIONAL, WHICH IS WHY THE FIELD STOPPED TAKING `taken`.
+   *
+   * The caption this replaces appended " Copy it to continue." while the step
+   * was locked and dropped it once the password had been taken. The warning
+   * does neither: the password is unrecoverable whether or not it has been
+   * copied, and it is now the only place in the wizard that says so — the
+   * screen that used to carry that sentence is gone.
+   *
+   * The gate itself is NOT asserted here. It never belonged to this component;
+   * the wizard reads its own `taken` state, and `create-user-wizard.test.tsx`
+   * is where the refusal to advance is covered.
+   * ───────────────────────────────────────────────────────────────────────────
+   */
+  it("warns that the password will not be shown again", () => {
+    renderField();
 
-    renderField({ taken: true });
-    expect(screen.queryByText(/Copy it to continue/)).toBeNull();
+    const warning = screen.getByText(
+      /Ensure you copy this password\. It will not be shown again\./,
+    );
+    // Destructive, not muted: the drawing colours it as a warning (node
+    // 1439-3886), and a grey line saying something is irreversible reads as
+    // help text.
+    expect(warning.className).toContain("text-destructive");
+  });
+
+  it("keeps warning after the password has been copied", async () => {
+    renderField();
+    await userEvent.click(copyButton());
+
+    expect(screen.getByText(/It will not be shown again/)).toBeTruthy();
   });
 
   it("asks the caller to reroll", async () => {

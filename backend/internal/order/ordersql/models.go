@@ -19,4 +19,6 @@ type Fee struct {
 	IsActive  bool
 	CreatedAt pgtype.Timestamptz
 	UpdatedAt pgtype.Timestamptz
+	// Fee scope (spec 027 FR-228). NULL means GLOBAL — the fee is applied to every booking on every event, and only a Super Admin may write it. A value means EVENT-scoped: applied only to bookings on that event, and writable by that event's Admin. Booking applies the UNION of both — every active global row PLUS every active row of the booking's event — so an event can never opt out of a global fee. There is no inheritance layer and no override; an event is never "using the defaults" as opposed to its own. ON DELETE CASCADE removes an event's own fee rows with the event; it does NOT reach order_fees, which is deliberately not a foreign key onto this table (migration 0010), so past orders keep their frozen lines through an event delete.
+	EventID uuid.NullUUID
 }

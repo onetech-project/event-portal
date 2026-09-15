@@ -196,7 +196,7 @@ func TestMarkUsedConsumesAValidTicket(t *testing.T) {
 	ctx := context.Background()
 	testsupport.SeedTicket(t, f.pool, "ADMIT234AB", f.orderID, f.attendee, "ACTIVE")
 
-	resp, err := svc.MarkUsed(ctx, " admit234ab ")
+	resp, err := svc.MarkUsed(ctx, " admit234ab ", uuid.NullUUID{})
 
 	require.NoError(t, err)
 	assert.Equal(t, "ADMIT234AB", resp.TicketCode)
@@ -212,7 +212,7 @@ func TestMarkUsedReturnsAConflictForAnAlreadyUsedTicket(t *testing.T) {
 	svc := newTicketService(t, f)
 	testsupport.SeedTicket(t, f.pool, "TWICE234AB", f.orderID, f.attendee, "USED")
 
-	_, err := svc.MarkUsed(context.Background(), "TWICE234AB")
+	_, err := svc.MarkUsed(context.Background(), "TWICE234AB", uuid.NullUUID{})
 
 	var appErr *apperr.Error
 	require.True(t, errors.As(err, &appErr))
@@ -225,7 +225,7 @@ func TestMarkUsedReturnsAConflictForARevokedTicket(t *testing.T) {
 	svc := newTicketService(t, f)
 	testsupport.SeedTicket(t, f.pool, "REVK234ABC", f.orderID, f.attendee, "REVOKED")
 
-	_, err := svc.MarkUsed(context.Background(), "REVK234ABC")
+	_, err := svc.MarkUsed(context.Background(), "REVK234ABC", uuid.NullUUID{})
 
 	var appErr *apperr.Error
 	require.True(t, errors.As(err, &appErr))
@@ -236,7 +236,7 @@ func TestMarkUsedReturnsNotFoundForAnUnknownCode(t *testing.T) {
 	f := newTicketFixture(t)
 	svc := newTicketService(t, f)
 
-	_, err := svc.MarkUsed(context.Background(), "GHOST234AB")
+	_, err := svc.MarkUsed(context.Background(), "GHOST234AB", uuid.NullUUID{})
 
 	var appErr *apperr.Error
 	require.True(t, errors.As(err, &appErr))
@@ -257,7 +257,7 @@ func TestConcurrentMarkUsedAdmitsExactlyOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, errs[i] = svc.MarkUsed(ctx, "RACE234ABC")
+			_, errs[i] = svc.MarkUsed(ctx, "RACE234ABC", uuid.NullUUID{})
 		}()
 	}
 	wg.Wait()
@@ -416,7 +416,7 @@ func TestMarkUsedRefusesATicketOutsideItsWindow(t *testing.T) {
 	testsupport.SeedTicket(t, f.pool, "NOADMIT001", f.orderID, f.attendee, "ACTIVE")
 	ctx := context.Background()
 
-	_, err := serviceAt(t, f, start.Add(-time.Hour)).MarkUsed(ctx, "NOADMIT001")
+	_, err := serviceAt(t, f, start.Add(-time.Hour)).MarkUsed(ctx, "NOADMIT001", uuid.NullUUID{})
 
 	var appErr *apperr.Error
 	require.True(t, errors.As(err, &appErr))
@@ -434,7 +434,7 @@ func TestMarkUsedStillAdmitsATicketInsideItsWindow(t *testing.T) {
 	testsupport.SeedTicket(t, f.pool, "ADMITOK001", f.orderID, f.attendee, "ACTIVE")
 	ctx := context.Background()
 
-	got, err := serviceAt(t, f, start.Add(time.Minute)).MarkUsed(ctx, "ADMITOK001")
+	got, err := serviceAt(t, f, start.Add(time.Minute)).MarkUsed(ctx, "ADMITOK001", uuid.NullUUID{})
 
 	require.NoError(t, err)
 	assert.Equal(t, "USED", got.Status)

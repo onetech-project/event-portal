@@ -1,20 +1,15 @@
 import { HydrationBoundary, dehydrate } from "@tanstack/react-query";
 
+import { EMPTY_ORDER_SUMMARY } from "@/lib/list-summary/empty-summaries";
+import { OrderStatusCards } from "@/components/shared/list-summary/order-status-cards";
 import { OrderTable } from "@/components/super-admin/order/order-table";
-import { SearchParamInput } from "@/components/super-admin/admin/search-param-input";
-import { SearchParamSelect } from "@/components/super-admin/admin/search-param-select";
-import { Card, CardContent } from "@/components/ui/card";
 import { PageHeading, StatusAlert } from "@/components/ui/feedback";
 import { buildListQuery, readListParamsFrom } from "@/lib/admin/list-params";
 import { STALE_LIVE, getQueryClient } from "@/lib/query-client";
 import { queryKeys } from "@/lib/query-key";
 import { ApiError, adminFetch } from "@/lib/server/api";
 import type { Page } from "@/types/common/paging";
-import type { EventOption } from "@/types/event/event";
-import type { OrderSummary } from "@/types/order/order";
-
-/** The order statuses the filter offers, in the order an operator reads them. */
-const STATUSES = ["PENDING", "PAID", "CANCELLED", "EXPIRED"] as const;
+import type { OrderListSummary, OrderSummary } from "@/types/order/order";
 
 /**
  * A server component (frontend-architecture-refactor FR-023).
@@ -38,57 +33,61 @@ export default async function AdminOrdersPage({
   const query = buildListQuery(list);
   const queryClient = getQueryClient();
 
-  const [events, failure] = await Promise.all([
-    // The selector needs every event, not the first page of them — `/super-admin/events`
-    // is paged now, so reading it here would silently shorten the dropdown. It
-    // stays a prop: a fixed filter list, not a live one.
-    adminFetch<EventOption[]>("/super-admin/events/options"),
+  // THE EVENT CATALOGUE IS NO LONGER FETCHED HERE (spec 027 FR-269).
+  //
+  // This page used to read every event on the server and hand the list down as a
+  // prop, so a console with three hundred events paid for all of them on every
+  // page load — to render a control most visits never open. The filter is a lazy
+  // combobox now: nothing until it is opened, then a page at a time, searched by
+  // the server.
+  // THE NAME OF THE EVENT THIS LIST IS FILTERED TO, and only when it is.
+  //
+  // The filter is a lazy combobox now (FR-269), so on a shared link or a reload
+  // it holds an id it has no name for until someone opens it. One lookup for one
+  // event is what lets the trigger say "JIVE Jakarta" rather than "Selected
+  // event" — and it costs nothing on the unfiltered view, which is most of them.
+  const selectedEventName = await eventNameFor(eventId);
+
+  const [failure, summary] = await Promise.all([
     loadOrders(queryClient, query),
+    loadSummary(query),
   ]);
 
   return (
-    <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-8">
+    <main className="mx-auto w-full flex-1 px-6 py-8">
       <PageHeading
         title="Orders"
         subtitle="Read-only view of every order placed."
       />
 
-      <Card className="mb-6">
-        <CardContent className="grid gap-4 sm:grid-cols-2">
-          <SearchParamSelect
-            label="Status"
-            name="status"
-            value={status}
-            allLabel="All statuses"
-            options={STATUSES.map((value) => ({ value, label: value }))}
-          />
-          <SearchParamSelect
-            label="Event"
-            name="event_id"
-            value={eventId}
-            allLabel="All events"
-            options={events.map((event) => ({
-              value: event.id,
-              label: event.name,
-            }))}
-          />
+      {/* The counts follow the search and the event filter, and ignore the
+          status filter (FR-234) — see OrderStatusCards for why. */}
+      {/*
+        ALWAYS RENDERED (spec 027 FR-255). A summary that will not load reads as
+        zeros rather than removing the row — a TRADE recorded in that
+        clarification: the zeros state "no paid orders" and "no revenue" on a
+        request that never answered. A dash-and-note treatment was declined.
 
-          {/* FR-053: partial name, email or order number — the operator's lookup. */}
-          <SearchParamInput
-            label="Find an order"
-            name="search"
-            value={search}
-            placeholder="Order number, buyer name, or part of an email"
-            className="sm:col-span-2"
-          />
-        </CardContent>
-      </Card>
+        Unchanged: the TABLE below stays independent of the summary.
+      */}
+      <OrderStatusCards
+        summary={summary ?? EMPTY_ORDER_SUMMARY}
+        basePath="/super-admin/orders"
+        activeStatus={status}
+      />
 
       {failure !== null ? (
         <StatusAlert>{failure}</StatusAlert>
       ) : (
         <HydrationBoundary state={dehydrate(queryClient)}>
-          <OrderTable query={query} />
+          <OrderTable
+            query={query}
+            status={status}
+            eventId={eventId}
+            search={search}
+            showEventFilter
+            selectedEventName={selectedEventName}
+          />
         </HydrationBoundary>
       )}
     </main>
@@ -106,7 +105,11 @@ async function loadOrders(
 ): Promise<string | null> {
   try {
     await queryClient.fetchQuery({
-      queryKey: queryKeys.adminOrders(query),
+      // The SCOPE is part of the key (spec 027 FR-231). The Admin's copy of
+      // this list answers a strict subset for the same query string, so one
+      // key serving both would let the narrower answer render here — where it
+      // would look entirely plausible.
+      queryKey: [...queryKeys.adminOrders(query), "super-admin"],
       queryFn: () =>
         adminFetch<Page<OrderSummary>>(`/super-admin/orders?${query}`),
       staleTime: STALE_LIVE,
@@ -116,5 +119,36 @@ async function loadOrders(
     return error instanceof ApiError
       ? error.message
       : "Could not load orders. Please try again.";
+  }
+}
+
+/** Null on failure — the cards are a report over the list, not the list. */
+async function loadSummary(query: string): Promise<OrderListSummary | null> {
+  try {
+    return await adminFetch<OrderListSummary>(
+      `/super-admin/orders/summary?${query}`,
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * One event's name, for the filter trigger. Undefined when nothing is filtered.
+ *
+ * SWALLOWS ITS FAILURE ON PURPOSE. The name is a label on a control; the list
+ * below it is what the operator came for. A failed lookup leaves the trigger
+ * reading "Selected event", which is worse than the name and far better than an
+ * error screen over a list that loaded perfectly well.
+ */
+async function eventNameFor(eventId?: string): Promise<string | undefined> {
+  if (!eventId) return undefined;
+  try {
+    const event = await adminFetch<{ name: string }>(
+      `/super-admin/events/${eventId}`,
+    );
+    return event.name;
+  } catch {
+    return undefined;
   }
 }

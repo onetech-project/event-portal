@@ -1,46 +1,22 @@
-import type { AwardPeriod, BoothRow } from "@/types/points/admin";
+import type { BoothRow } from "@/types/points/admin";
 
-/**
- * What the booth editor calls things (spec 027 FR-187).
+/*
+ * `BOOTH_PERIOD_LABELS` AND `BOOTH_PERIODS` WERE HERE, AND ARE GONE (2026-09-10).
  *
- * ─────────────────────────────────────────────────────────────────────────────
- * WHY THIS IS NOT `PERIOD_LABELS` FROM `settings.ts`.
+ * They existed because the two screens read the period differently: the event's
+ * point-settings form described it on its own ("Per day") while this dialog put
+ * it beside a number and read the pair as one phrase ("5 / Daily"). Two maps over
+ * the same four values was the cheaper mistake than one map wrong on one screen,
+ * and a test asserted the divergence so nobody deduplicated them by accident.
  *
- * That map reads "Once, for the whole event / Per day / Per week / Per month"
- * and is rendered by the EVENT's point-settings form, where a period is being
- * described on its own. Here it sits beside a number and is read as one phrase
- * — "5 / Daily" — so the wording differs.
+ * THAT REASON ENDED WITH THE DESIGN. Point Management now also puts the period
+ * beside a number — `5 Visit` next to `Unlimited (no reset)` (FR-217, node
+ * 2144-1396) — so both screens read it the same way and one map serves both.
+ * The surviving map is `PERIOD_LABELS` in `settings.ts`, which took this map's
+ * wording rather than the other way round.
  *
- * Editing the shared map to suit this dialog would silently restyle a screen
- * this change never touched. Two maps over the same four values is the cheaper
- * mistake than one map wrong on one of two screens.
- * ─────────────────────────────────────────────────────────────────────────────
- *
- * All FOUR stored periods are offered and no fifth is invented. `LIFETIME` is
- * the event-level default every booth inherits, so a dropdown without it could
- * not return a booth to what it started with.
- *
- * `LIFETIME` reads "Unlimited (no reset)", which is the design's own wording and
- * puts a SECOND "unlimited" on the row — an empty Limit number already means
- * unlimited awards (FR-187). The collision is accepted rather than unnoticed:
- * the parenthetical is what separates them, because it speaks about RESETTING
- * and not about the cap. Do not "fix" it by renaming one of the two without
- * checking the other; they are one row and a reader sees both at once.
+ * Use `AWARD_PERIODS` and `PERIOD_LABELS` from `@/schema/points/settings`.
  */
-export const BOOTH_PERIOD_LABELS: Record<AwardPeriod, string> = {
-  LIFETIME: "Unlimited (no reset)",
-  DAY: "Daily",
-  WEEK: "Weekly",
-  MONTH: "Monthly",
-};
-
-/** The order they are offered in: never resets first, then shortest to longest. */
-export const BOOTH_PERIODS: readonly AwardPeriod[] = [
-  "LIFETIME",
-  "DAY",
-  "WEEK",
-  "MONTH",
-];
 
 /**
  * Whether this booth sets its own points rather than following the event.

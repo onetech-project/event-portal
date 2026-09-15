@@ -82,6 +82,24 @@ func (s *Service) SetBrandColor(ctx context.Context, eventID uuid.UUID, color *s
 // handlers use cannot satisfy it.
 type BrandActor func(c echo.Context) (eventID, userID uuid.UUID, ok bool)
 
+// BrandUploader is the acting USER, with no event attached.
+//
+// ═════════════════════════════════════════════════════════════════════════════
+// A SEPARATE TYPE BECAUSE A SUPER ADMIN HAS NO EVENT, AND `BrandActor` SAYS
+// `ok=false` FOR EXACTLY THAT CASE.
+//
+// `BrandActor` answers "which event does this staff member administer, and who
+// are they" — and for a Super Admin the honest answer to the first half is
+// "none", so it reports not-ok and hands back two nil UUIDs. The Super Admin's
+// asset routes take the event from the PATH and need only the second half.
+//
+// Reading `userID` out of a not-ok `BrandActor` was the bug this type exists to
+// make unrepresentable: it yielded `uuid.Nil`, which is not a real user, and
+// `uploads.created_by` is a foreign key — so every Super Admin upload failed at
+// the database with a constraint violation rather than anywhere near the cause.
+// ═════════════════════════════════════════════════════════════════════════════
+type BrandUploader func(c echo.Context) (userID uuid.UUID, ok bool)
+
 // RegisterBrandRoutes mounts the event's brand colour on the staff surface.
 //
 // It is `/api/v1/admin/brand`, not `/super-admin/...`: an Admin brands their own
@@ -96,6 +114,42 @@ func (h *Handler) RegisterBrandRoutes(g *echo.Group, actor BrandActor) {
 		if !ok {
 			return apperr.New(http.StatusForbidden, apperr.CodeForbidden,
 				"This surface belongs to an event, and your account administers none.")
+		}
+
+		var req BrandRequest
+		if err := c.Bind(&req); err != nil {
+			return apperr.Wrap(err, http.StatusBadRequest, apperr.CodeValidation,
+				"The request body could not be parsed.")
+		}
+
+		color, err := h.svc.SetBrandColor(c.Request().Context(), eventID, req.BrandPrimaryColor)
+		if err != nil {
+			return err
+		}
+		return httpx.Respond(c, http.StatusOK, BrandResponse{BrandPrimaryColor: color})
+	})
+}
+
+// RegisterSuperAdminBrandRoutes mounts the cross-event brand write
+// (spec 027 FR-230).
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// A SECOND ROUTE, BECAUSE THE FIRST ONE CANNOT SERVE A SUPER ADMIN.
+//
+// `PUT /admin/brand` takes its event FROM THE SESSION, which is exactly what
+// makes it impossible to address another event's branding — and exactly why a
+// Super Admin, who administers no single event, has no way to use it. The event
+// detail's Brand tab exists for both roles (FR-230), so the Super Admin's needs
+// an explicit `:id`.
+//
+// The handler is the same `SetBrandColor`, so the validation and the cache
+// invalidation after commit (FR-058) are one implementation rather than two.
+// ─────────────────────────────────────────────────────────────────────────────
+func (h *Handler) RegisterSuperAdminBrandRoutes(g *echo.Group) {
+	g.PUT("/events/:id/brand", func(c echo.Context) error {
+		eventID, err := pathUUID(c, "id")
+		if err != nil {
+			return err
 		}
 
 		var req BrandRequest

@@ -6,7 +6,6 @@ import {
   amountProblem,
   compareDecimal,
   formatRupiah,
-  meetsMinimum,
   parseRupiah,
   formatAmountEntry,
   proofRejection,
@@ -39,27 +38,25 @@ describe("parseRupiah", () => {
   });
 });
 
-describe("meetsMinimum", () => {
-  it("admits an amount at or above the floor", () => {
-    expect(meetsMinimum("10000", "10000")).toBe(true);
-    expect(meetsMinimum("10001", "10000")).toBe(true);
-  });
-
-  it("refuses one below it", () => {
-    expect(meetsMinimum("9999", "10000")).toBe(false);
-  });
-
+/*
+ * `meetsMinimum`'s tests were HERE and are gone with it (FR-068, FR-079,
+ * withdrawn). It compared a parsed amount against the event's floor; there is no
+ * floor.
+ *
+ * `compareDecimal` outlives it and keeps its own coverage, because it is still
+ * how `amountProblem` refuses a zero — and its reason for existing is unchanged.
+ */
+describe("compareDecimal", () => {
   /**
    * The reason this is not `Number(a) >= Number(b)`.
    *
    * Lexicographic comparison of unequal-length digit strings gets this wrong —
    * "9999" > "10000" as text — and a naive numeric one loses exactness on the
-   * decimals the API is entitled to send. Both failure modes point the same
-   * way: a sale under the floor let through at the counter.
+   * decimals the API is entitled to send.
    */
   it("compares by magnitude, not by text length", () => {
-    expect(meetsMinimum("9999", "10000")).toBe(false);
-    expect(meetsMinimum("100000", "99999")).toBe(true);
+    expect(compareDecimal("9999", "10000")).toBe(-1);
+    expect(compareDecimal("100000", "99999")).toBe(1);
     expect(compareDecimal("10000.00", "10000")).toBe(0);
     expect(compareDecimal("10000.01", "10000")).toBe(1);
     expect(compareDecimal("9999.99", "10000")).toBe(-1);
@@ -119,24 +116,36 @@ describe("amountProblem", () => {
   // Nothing typed yet is not an error — scolding an empty box on first render
   // is how a form teaches an operator to ignore it.
   it("says nothing about an untouched field", () => {
-    expect(amountProblem("", "10000")).toBeNull();
-    expect(amountIsReady("", "10000")).toBe(false);
+    expect(amountProblem("")).toBeNull();
+    expect(amountIsReady("")).toBe(false);
   });
 
-  it("names the floor while the amount is below it", () => {
-    expect(amountProblem("5000", "10000")).toBe(
-      "The minimum sale is Rp10.000.",
-    );
-    expect(amountIsReady("5000", "10000")).toBe(false);
+  /*
+   * INVERTED (FR-068, FR-079 withdrawn). This asserted that Rp5.000 was refused
+   * against a Rp10.000 floor and that the message named the floor.
+   *
+   * There is no floor. A small sale is ACCEPTED and priced by the tenant rule;
+   * if it earns nothing it is still recorded, with a zero-delta ledger entry
+   * (FR-087). Keeping the old assertion would have kept a refusal alive in the
+   * only place an operator would meet it.
+   */
+  it("admits any positive amount, however small", () => {
+    expect(amountProblem("1")).toBeNull();
+    expect(amountIsReady("1")).toBe(true);
+    expect(amountProblem("5000")).toBeNull();
+    expect(amountIsReady("5.000")).toBe(true);
   });
 
-  it("clears once the amount reaches the floor", () => {
-    expect(amountProblem("10000", "10000")).toBeNull();
-    expect(amountIsReady("10.000", "10000")).toBe(true);
+  // What DOES remain is malformed input. Zero is refused here as it is by the
+  // API — as a data-validity rule, not as a business floor.
+  it("refuses zero", () => {
+    expect(amountProblem("0")).toBe("Enter an amount greater than zero.");
+    expect(amountIsReady("0")).toBe(false);
+    expect(amountProblem("0,00")).toBe("Enter an amount greater than zero.");
   });
 
   it("explains an entry it cannot read", () => {
-    expect(amountProblem("fifty thousand", "10000")).toMatch(/like 50\.000/);
+    expect(amountProblem("fifty thousand")).toMatch(/like 50\.000/);
   });
 });
 

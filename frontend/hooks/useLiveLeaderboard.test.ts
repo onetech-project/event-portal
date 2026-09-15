@@ -26,7 +26,16 @@ globalThis.EventSource = FakeEventSource;
 const { useLiveLeaderboard } = await import("./useLiveLeaderboard");
 
 const podium = [
-  { rank: 1, username: "a", email: "a@x.com", points: "50", last_at: "" },
+  // `balance` is the all-time total the adjust dialog caps against (FR-223);
+  // it equals `points` while no leaderboard window is set.
+  {
+    rank: 1,
+    username: "a",
+    email: "a@x.com",
+    points: "50",
+    balance: "50",
+    last_at: "",
+  },
 ];
 
 beforeEach(() => {

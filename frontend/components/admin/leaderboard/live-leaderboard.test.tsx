@@ -5,7 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
 import type { Standing } from "@/types/points/admin";
 
 const refresh = mock();
-mock.module("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
+// The full surface, not just `useRouter`. `mock.module` replaces a module for
+// the whole test PROCESS, so a partial mock here surfaces as "Export named
+// 'usePathname' not found" in a NEIGHBOURING file — a failure that never names
+// this one. The adjust dialog (FR-223) pulled `useRouter` into this tree, which
+// is what made it matter here.
+mock.module("next/navigation", () => ({
+  useRouter: () => ({ refresh, push: mock(), replace: mock() }),
+  usePathname: () => "/admin/leaderboard",
+  useSearchParams: () => new URLSearchParams(),
+}));
 
 class FakeEventSource {
   static last: FakeEventSource | null = null;
@@ -27,6 +36,10 @@ const standing = (handle: string, rank: number, points: string): Standing => ({
   username: handle,
   email: `${handle}@example.com`,
   points,
+  // The ALL-TIME total, which the adjust dialog caps deductions against
+  // (FR-110, FR-223). Defaulted to the window figure here: the two agree
+  // until a window is set, and no test in this file sets one.
+  balance: points,
   last_at: "2026-09-04T10:00:00Z",
 });
 

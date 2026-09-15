@@ -48,7 +48,10 @@ export default function RootLayout({
           render `RuntimeConfigScript`, which calls `connection()`, and all 38
           routes reported `ƒ` for months as a result. `contract/
           no-request-time-api-in-root-layout` now refuses that (FR-023b). */}
-      <body className="flex min-h-full flex-col bg-background text-foreground">
+      <body
+        className="flex min-h-full flex-col bg-background text-foreground"
+        suppressHydrationWarning
+      >
         <QueryProviders>{children}</QueryProviders>
       </body>
     </html>

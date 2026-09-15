@@ -15,11 +15,26 @@ import (
 // Handler exposes the ticket domain over HTTP.
 type Handler struct {
 	svc *Service
+	// admitter resolves WHO is admitting on the Super Admin's cross-event route.
+	// Nil until WithAdmitter is called, and a nil resolver records no scanner
+	// rather than refusing the admission — see markUsed.
+	admitter Admitter
 }
 
 // NewHandler builds the ticket HTTP handler.
 func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
+}
+
+// WithAdmitter supplies the resolver for the Super Admin's admission route.
+//
+// Separate from NewHandler and from GateActor because this route had NO actor at
+// all until spec 027 FR-268: it was mounted plainly and never consulted the echo
+// context. Threading it through the constructor would have made every existing
+// caller name a resolver for a capability most of them do not use.
+func (h *Handler) WithAdmitter(a Admitter) *Handler {
+	h.admitter = a
+	return h
 }
 
 // RegisterAdminRoutes mounts the door-side endpoints. The caller applies the JWT
@@ -34,14 +49,31 @@ func (h *Handler) RegisterAdminRoutes(g *echo.Group) {
 	g.POST("/tickets/:code/use", h.markUsed)
 }
 
-// GateActor is who is admitting, as this domain needs them.
+// Admitter is WHO is admitting, for the routes that record it (spec 027 FR-268).
 //
 // Declared here and satisfied in cmd/api, because the actor lives in the `auth`
-// domain and Principle II does not let this one import it. Only the event id is
-// taken: whether this account MAY admit was already settled by the
-// authorization middleware, and re-deciding it here would be a second,
-// divergent rule.
-type GateActor func(c echo.Context) (uuid.UUID, bool)
+// domain and Principle II does not let this one import it —
+// cmd/api/architecture_test.go fails the build if it tries.
+//
+// THE USER ID MUST COME FROM THE CREDENTIAL, NEVER FROM THE REQUEST. The cheaper
+// route — a `validated_by` field in the POST body — would let any caller holding
+// the route's permission record somebody else as the scanner. This is an audit
+// fact about who acted, so its only honest source is the session that authorised
+// the action.
+type Admitter func(c echo.Context) (uuid.UUID, bool)
+
+// GateActor is who is admitting at a gate, as this domain needs them.
+//
+// Declared here and satisfied in cmd/api, because the actor lives in the `auth`
+// domain and Principle II does not let this one import it.
+//
+// IT NOW YIELDS THE USER ID AS WELL AS THE EVENT, and the original reasoning is
+// narrowed rather than reversed. The comment here used to say only the event was
+// taken because "whether this account MAY admit was already settled by the
+// authorization middleware". That is still true, and still about AUTHORIZATION —
+// this resolver decides nothing about permission. FR-268 needs the same actor for
+// RECORDING, which the middleware does not do and cannot be asked to.
+type GateActor func(c echo.Context) (eventID uuid.UUID, userID uuid.UUID, ok bool)
 
 // RegisterGateRoutes mounts the gate keeper's admission surface (FR-141).
 //
@@ -58,7 +90,10 @@ func (h *Handler) RegisterGateRoutes(g *echo.Group, actor GateActor) {
 	// below on purpose: a page that admitted on load would let a refresh, a
 	// prefetch or a restored tab admit a holder nobody scanned.
 	g.GET("/gate/tickets/:code", func(c echo.Context) error {
-		eventID, ok := actor(c)
+		// The read needs the event to scope itself and has no use for the user:
+		// it records nothing. Discarding the id here rather than resolving a
+		// second, narrower actor keeps ONE resolver for this surface.
+		eventID, _, ok := actor(c)
 		if !ok {
 			return apperr.New(http.StatusForbidden, apperr.CodeForbidden,
 				"This surface belongs to an event, and your account is bound to none.")
@@ -72,13 +107,13 @@ func (h *Handler) RegisterGateRoutes(g *echo.Group, actor GateActor) {
 	})
 
 	g.POST("/gate/tickets/:code/use", func(c echo.Context) error {
-		eventID, ok := actor(c)
+		eventID, userID, ok := actor(c)
 		if !ok {
 			return apperr.New(http.StatusForbidden, apperr.CodeForbidden,
 				"This surface belongs to an event, and your account is bound to none.")
 		}
 
-		resp, err := h.svc.MarkUsedAtGate(c.Request().Context(), c.Param("code"), eventID)
+		resp, err := h.svc.MarkUsedAtGate(c.Request().Context(), c.Param("code"), eventID, userID)
 		if err != nil {
 			return err
 		}
@@ -116,7 +151,25 @@ func (h *Handler) validate(c echo.Context) error {
 }
 
 func (h *Handler) markUsed(c echo.Context) error {
-	resp, err := h.svc.MarkUsed(c.Request().Context(), c.Param("code"))
+	// WHO is admitting (FR-268). This route carried no actor at all until then,
+	// so the resolver is optional: a Handler built without one still admits and
+	// simply records no scanner.
+	//
+	// NOT REFUSING ON A MISSING RESOLVER IS DELIBERATE, and it is a trade. The
+	// alternative — 500 when nothing was wired — would turn a recording gap into
+	// an outage on the Super Admin's only admission path. The cost is that a
+	// wiring mistake looks exactly like a pre-migration ticket: a hyphen in the
+	// Scanner column. cmd/api/main.go wires it, and a test asserts the column
+	// fills for BOTH roles, because that assertion is the only thing standing
+	// between here and a silent half-wiring.
+	var admittedBy uuid.NullUUID
+	if h.admitter != nil {
+		if id, ok := h.admitter(c); ok {
+			admittedBy = uuid.NullUUID{UUID: id, Valid: true}
+		}
+	}
+
+	resp, err := h.svc.MarkUsed(c.Request().Context(), c.Param("code"), admittedBy)
 	if err != nil {
 		return err
 	}

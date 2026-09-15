@@ -49,15 +49,35 @@ describe("ConsoleShell", () => {
     expect(screen.getAllByRole("link").map((el) => el.textContent)).toEqual([
       "Events",
       "Orders",
-      "Attendees",
+      // Renamed by spec 027 FR-271; the route is unchanged.
+      "Attendance Overview",
       "Validate",
       "Fees",
       "Social",
       // Replaced the create-only Admins screen (spec 027 FR-182, FR-191): every
       // staff account is made in one place, Admins among them.
       "User Management",
-      "Your password",
+      /*
+        "Your password" was the last rail entry until 2026-09-11 and is
+        deliberately gone (FR-227). It moved into the PROFILE, which is reached
+        from the footer card — the link below, whose text is the identity the
+        card renders rather than a destination name.
+
+        Both halves are asserted together on purpose: deleting the entry without
+        giving this console a `profileHref` would leave a Super Admin no route to
+        changing their own password at all, and the rail would simply look one
+        item shorter.
+
+        "SASuper Admin" is the avatar initials followed by the workspace name,
+        both inside the link — the card renders an identity, not a destination.
+      */
+      "SASuper Admin",
     ]);
+
+    expect(screen.getByRole("link", { name: "Your profile" })).toHaveAttribute(
+      "href",
+      "/super-admin/profile",
+    );
   });
 
   it("labels the sections the design names", () => {

@@ -339,7 +339,7 @@ test.describe("Booth management in a browser", () => {
     await awardOnce(at);
 
     // The workspace root is a PREFIX, not a screen — the landing page redirects.
-    await signInAs(page, at.admin, "/admin", /\/admin\/tenants/);
+    await signInAs(page, at.admin, "/admin", /\/admin\/leaderboard/);
     await page.goto("/admin/booths");
 
     /*
@@ -426,7 +426,7 @@ test.describe("Booth management in a browser", () => {
       ).status,
     ).toBe(200);
 
-    await signInAs(page, at.admin, "/admin", /\/admin\/tenants/);
+    await signInAs(page, at.admin, "/admin", /\/admin\/leaderboard/);
     await page.goto("/admin/booths");
 
     // The control draws no visible label; its accessible name is derived from

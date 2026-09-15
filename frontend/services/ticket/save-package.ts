@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { queryKeys } from "@/lib/query-key";
 
 import { type ActionResult } from "@/lib/action-state";
+import { parseRupiah } from "@/lib/format/rupiah";
 import { toApiDateTime } from "@/lib/format";
 import {
   packageFormSchema,
@@ -32,6 +33,15 @@ const FIELD_NAMES = {
  */
 export async function savePackage(
   eventId: string,
+  /**
+   * Which workspace is saving — it picks the API route.
+   *
+   * SECOND, not last-and-optional, deliberately: a defaulted parameter would
+   * let a caller forget it and silently reproduce the bug this fixed, where
+   * every save from the Admin workspace went to the Super Admin's route and
+   * was refused.
+   */
+  workspace: "admin" | "super-admin",
   values: PackageForm,
   id?: string,
 ): Promise<PackageResult> {
@@ -51,20 +61,30 @@ export async function savePackage(
     event_id: eventId,
     name: parsed.data.name,
     description: parsed.data.description ?? "",
-    price: parsed.data.price,
+    // THE DISPLAY FORM BECOMES THE API'S DECIMAL HERE, at the same boundary
+    // every other field mapping lives at: the box holds `150.000,00` and the
+    // server owns exact arithmetic, so it is handed `150000.00`. `priceString`
+    // has already refused anything `parseRupiah` cannot read, so the `?? ""`
+    // is unreachable and present only to satisfy the type.
+    price: parseRupiah(parsed.data.price) ?? "",
     sales_start: toApiDateTime(parsed.data.salesStart),
     sales_end: toApiDateTime(parsed.data.salesEnd),
     is_active: parsed.data.isActive,
-    components: parsed.data.components.map((ticketTypeId) => ({
-      ticket_type_id: ticketTypeId,
-      quantity_per_unit: 1,
+    // THE REAL QUANTITY (spec 027 FR-249). This was hard-coded to 1, so every
+    // save through the console flattened `package_tickets.quantity` — a package
+    // of two adult tickets could exist in the database and could not survive an
+    // edit here.
+    components: parsed.data.components.map((component) => ({
+      ticket_type_id: component.ticketTypeId,
+      quantity_per_unit: component.quantity,
     })),
   };
 
   try {
     await requireAdminSession();
     await adminFetch<PackageAdminView>(
-      id ? `/super-admin/packages/${id}` : "/super-admin/packages",
+      // The workspace picks the route — see `deletePackage` below.
+      id ? `/${workspace}/packages/${id}` : `/${workspace}/packages`,
       { method: id ? "PUT" : "POST", body },
     );
   } catch (error) {
@@ -83,16 +103,34 @@ export async function savePackage(
   };
 }
 
-/** Removes one. */
+/**
+ * Removes one. Refused by the API where orders already reference it.
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * THE WORKSPACE PICKS THE ROUTE, AND IT IS NOT OPTIONAL.
+ *
+ * This control lives on a SHARED panel that both workspaces mount (spec 027
+ * FR-245). An event Admin holds `DELETE /admin/packages/:id` and does not hold the
+ * Super Admin's; sending every delete to the `/super-admin` route would give an
+ * Admin a button that always 403s, and `auth.Authorize` fails CLOSED so nothing
+ * about the failure would say why.
+ *
+ * The Admin's route forces the event from the session, so no id here can widen
+ * the scope.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
 export async function deletePackage(
   eventId: string,
   id: string,
+  workspace: "admin" | "super-admin",
 ): Promise<ActionResult> {
   if (!id) return { status: "error", message: "No package to delete." };
 
   try {
     await requireAdminSession();
-    await adminFetch<void>(`/super-admin/packages/${id}`, { method: "DELETE" });
+    await adminFetch<void>(`/${workspace}/packages/${id}`, {
+      method: "DELETE",
+    });
   } catch (error) {
     return actionFailure(error);
   }

@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { Info, QrCode } from "lucide-react";
 
 import { Card, CardContent } from "@/components/ui/card";
@@ -15,16 +14,30 @@ import { Card, CardContent } from "@/components/ui/card";
  * The notice is above the button on purpose. It states the precondition —
  * payment completed, game completed — and a precondition below the control it
  * gates is read after the press.
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * A BUTTON, NOT A LINK, AND THE DIFFERENCE IS THE CAMERA (2026-09-11).
+ *
+ * This was a `<Link>` to `/tenant/scan` and its two siblings. Those routes are
+ * gone: the press now opens the camera on this very screen, so the browser is
+ * asked for the device by the tap itself rather than by a page the operator
+ * has not looked at yet. Chrome remembers a camera refusal permanently, and an
+ * unbidden prompt is the one people dismiss.
+ *
+ * No directive here. It takes a callback and renders markup, so it belongs to
+ * whichever client component owns the scanner state — pushing the boundary any
+ * lower than that is what the census exists to prevent.
+ * ─────────────────────────────────────────────────────────────────────────────
  */
 export function ScanPrompt({
   title,
   instruction,
-  href,
+  onScan,
 }: Readonly<{
   title: string;
   instruction: React.ReactNode;
-  /** Where the scanner lives for this workspace. */
-  href: string;
+  /** Opens the camera. Reached from this press, which is the whole point. */
+  onScan: () => void;
 }>) {
   return (
     <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col items-center justify-center gap-6 px-6 py-10">
@@ -38,13 +51,14 @@ export function ScanPrompt({
         </CardContent>
       </Card>
 
-      <Link
-        href={href}
+      <button
+        type="button"
+        onClick={onScan}
         className="flex w-full max-w-sm flex-col items-center justify-center gap-2 rounded-[12px] bg-primary px-6 py-6 font-bold tracking-wide text-primary-foreground transition-opacity hover:opacity-90"
       >
         <QrCode aria-hidden className="size-6" />
         SCAN TICKET NOW
-      </Link>
+      </button>
     </main>
   );
 }

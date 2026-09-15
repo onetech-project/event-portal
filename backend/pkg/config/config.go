@@ -9,6 +9,8 @@ import (
 	"os"
 	"strconv"
 	"time"
+
+	"github.com/manjo/ticketing/backend/pkg/timezone"
 )
 
 // Config holds every setting the API needs. Values are read once at startup so a
@@ -19,6 +21,22 @@ type Config struct {
 	FrontendURL string
 
 	DatabaseURL string
+
+	// AppTimezone is the IANA name every calendar boundary is computed in and
+	// every human-facing time is rendered in — an award period's reset, a
+	// receipt's date, an e-ticket's admission window.
+	//
+	// It is NOT the process zone. `TZ` is deliberately left unset on the
+	// container so `time.Local` stays UTC in production: pgx scans `timestamptz`
+	// into `time.Local`, and that divergence is what makes a MISSING conversion
+	// fail visibly instead of passing locally and misstating a document in
+	// production. See pkg/timezone.
+	//
+	// Validated below rather than merely read. The value was hardcoded in two
+	// domains until 2026-09-10, each noting that a wrong zone "would silently
+	// shift a boundary rather than fail loudly" — refusing to start on a name
+	// that will not resolve is what keeps that true now it is configuration.
+	AppTimezone string
 
 	JWTSecret string
 	JWTTTL    time.Duration
@@ -295,6 +313,8 @@ func Load() (*Config, error) {
 
 		DatabaseURL: l.required("DATABASE_URL"),
 
+		AppTimezone: l.str(timezone.EnvVar, timezone.DefaultName),
+
 		JWTSecret: l.required("JWT_SECRET"),
 		JWTTTL:    l.duration("JWT_TTL", 12*time.Hour),
 
@@ -372,6 +392,14 @@ func Load() (*Config, error) {
 	// second is no longer ours to decide, and the third has nothing to drive. A
 	// check comparing values that have lost their old meaning is worse than no
 	// check, because it still looks like it is protecting something.
+	// A typo here would move every award boundary and every printed date by
+	// hours, and nothing downstream could report it as a configuration problem —
+	// the awards would simply reset on the wrong day. So it is resolved HERE,
+	// once, and a name that will not load stops the process.
+	if _, err := timezone.Resolve(cfg.AppTimezone); err != nil {
+		l.errs = append(l.errs, err)
+	}
+
 	if cfg.PaymentSweepInterval <= 0 {
 		l.errs = append(l.errs, fmt.Errorf(
 			"PAYMENT_SWEEP_INTERVAL must be positive, got %s", cfg.PaymentSweepInterval))

@@ -17,25 +17,41 @@ uniform validator gets wrong.
 
 The five rules are not the same rule five times:
 
-	step amount      MUST be positive   (zero divides by zero in PointsFor)
-	points per step  MAY be zero        (an event awarding nothing is legitimate)
-	minimum amount   MAY be zero        (that is "no minimum")
-	booth award      MAY be zero        (same reason as points per step)
+	multiply amount  MUST be positive   (zero divides by zero in PointsFor)
+	multiply point   MAY be zero        (an event awarding nothing is legitimate)
+	condition values MAY be zero        (neither may be negative)
+	booth award      MAY be zero        (same reason as the multiply point)
 	award limit      nil is UNLIMITED   (and a stated one must be at least 1)
+	social award     MAY be zero        (same reason again)
+	social limit     MAY be zero        (which switches submissions OFF; there is
+	                                     deliberately no "unlimited" — Principle
+	                                     XII makes this the only control on an
+	                                     unverified source)
 
-So a validator that treated them alike would refuse three configurations the
-specification explicitly permits, and every test asserting only on the refusals
-would still pass. Hence the permitted cases below.
+So "must be positive" applies to exactly ONE value out of seven, and a validator
+that treated them alike would refuse configurations the specification explicitly
+permits while every refusal test below still passed. Hence the permitted cases.
 */
 
 func settings() points.SettingsWrite {
 	return points.SettingsWrite{
-		StepAmount:           decimal.RequireFromString("10000"),
-		PointsPerStep:        decimal.RequireFromString("10"),
-		MinTransactionAmount: decimal.RequireFromString("10000"),
-		DefaultBoothAward:    decimal.RequireFromString("10"),
-		DefaultAwardLimit:    ptr(int32(1)),
-		DefaultAwardPeriod:   points.PeriodLifetime,
+		TenantRule:            multiplyRule(),
+		DefaultBoothAward:     decimal.RequireFromString("10"),
+		DefaultAwardLimit:     ptr(int32(1)),
+		DefaultAwardPeriod:    points.PeriodLifetime,
+		SocialPointsPerUpload: decimal.RequireFromString("10"),
+		SocialUploadLimit:     1,
+	}
+}
+
+func multiplyRule() points.TenantRule {
+	return points.TenantRule{
+		Mode: points.TenantRuleMultiply,
+		Multiply: points.TenantRuleMultiplyConfig{
+			Amount: decimal.RequireFromString("10000"),
+			Point:  decimal.RequireFromString("10"),
+		},
+		Conditions: []points.TenantRuleCondition{},
 	}
 }
 
@@ -59,25 +75,78 @@ func refusalField(t *testing.T, err error) string {
 	return ""
 }
 
-func TestAZeroOrNegativeStepIsRefused(t *testing.T) {
+func TestAZeroOrNegativeMultiplyAmountIsRefused(t *testing.T) {
 	// Zero is the dangerous one: PointsFor divides by it.
 	for _, step := range []string{"0", "-1", "-10000"} {
 		w := settings()
-		w.StepAmount = decimal.RequireFromString(step)
-		assert.Equal(t, "step_amount", refusalField(t, points.ValidateSettings(&w)), "step %s", step)
+		w.TenantRule.Multiply.Amount = decimal.RequireFromString(step)
+		assert.Equal(t, "tenant_rule.multiply.amount",
+			refusalField(t, points.ValidateSettings(&w)), "amount %s", step)
 	}
 }
 
-func TestANegativePointsPerStepIsRefused(t *testing.T) {
+func TestANegativeMultiplyPointIsRefused(t *testing.T) {
 	w := settings()
-	w.PointsPerStep = decimal.RequireFromString("-1")
-	assert.Equal(t, "points_per_step", refusalField(t, points.ValidateSettings(&w)))
+	w.TenantRule.Multiply.Point = decimal.RequireFromString("-1")
+	assert.Equal(t, "tenant_rule.multiply.point", refusalField(t, points.ValidateSettings(&w)))
 }
 
-func TestANegativeMinimumIsRefused(t *testing.T) {
+func TestAModeOutsideTheTwoIsRefused(t *testing.T) {
 	w := settings()
-	w.MinTransactionAmount = decimal.RequireFromString("-1")
-	assert.Equal(t, "min_transaction_amount", refusalField(t, points.ValidateSettings(&w)))
+	w.TenantRule.Mode = points.TenantRuleMode("TIERS")
+	assert.Equal(t, "tenant_rule.mode", refusalField(t, points.ValidateSettings(&w)))
+}
+
+// FR-214 requires a refusal to name WHICH rule was wrong. A message naming only
+// `tenant_rule` leaves an admin to bisect their own configuration, and that is
+// the whole reason this validation is in Go rather than a CHECK constraint.
+func TestARuleRefusalNamesTheRule(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		apply func(*points.TenantRuleCondition)
+		field string
+	}{
+		{"an operator outside the five", func(c *points.TenantRuleCondition) {
+			c.Operator = "GREATER_THAN"
+		}, "tenant_rule.conditions[1].operator"},
+		{"a negative transaction value", func(c *points.TenantRuleCondition) {
+			c.Amount = decimal.RequireFromString("-1")
+		}, "tenant_rule.conditions[1].amount"},
+		{"negative reward points", func(c *points.TenantRuleCondition) {
+			c.Point = decimal.RequireFromString("-1")
+		}, "tenant_rule.conditions[1].point"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := settings()
+			w.TenantRule.Conditions = []points.TenantRuleCondition{
+				{Operator: ">", Amount: decimal.RequireFromString("10000"), Point: decimal.RequireFromString("10")},
+				{Operator: ">", Amount: decimal.RequireFromString("20000"), Point: decimal.RequireFromString("20")},
+			}
+			tc.apply(&w.TenantRule.Conditions[1])
+			assert.Equal(t, tc.field, refusalField(t, points.ValidateSettings(&w)))
+		})
+	}
+}
+
+// The INACTIVE branch is validated too. It becomes active the moment an admin
+// flips the toggle (FR-211), so accepting a broken one now only defers the
+// failure to the least convenient moment.
+func TestTheInactiveBranchIsStillValidated(t *testing.T) {
+	w := settings()
+	w.TenantRule.Mode = points.TenantRuleConditions
+	w.TenantRule.Multiply.Amount = decimal.Zero
+
+	assert.Equal(t, "tenant_rule.multiply.amount", refusalField(t, points.ValidateSettings(&w)))
+}
+
+func TestANegativeSocialSettingIsRefused(t *testing.T) {
+	w := settings()
+	w.SocialPointsPerUpload = decimal.RequireFromString("-1")
+	assert.Equal(t, "social_points_per_upload", refusalField(t, points.ValidateSettings(&w)))
+
+	w = settings()
+	w.SocialUploadLimit = -1
+	assert.Equal(t, "social_upload_limit", refusalField(t, points.ValidateSettings(&w)))
 }
 
 func TestANegativeBoothAwardIsRefused(t *testing.T) {
@@ -112,9 +181,18 @@ func TestZeroIsPermittedWhereTheSpecPermitsIt(t *testing.T) {
 		name  string
 		apply func(*points.SettingsWrite)
 	}{
-		{"points per step", func(w *points.SettingsWrite) { w.PointsPerStep = decimal.Zero }},
-		{"minimum amount", func(w *points.SettingsWrite) { w.MinTransactionAmount = decimal.Zero }},
+		{"multiply point", func(w *points.SettingsWrite) { w.TenantRule.Multiply.Point = decimal.Zero }},
 		{"booth award", func(w *points.SettingsWrite) { w.DefaultBoothAward = decimal.Zero }},
+		{"social award", func(w *points.SettingsWrite) { w.SocialPointsPerUpload = decimal.Zero }},
+		// Zero here switches submissions OFF. It is a setting, not an error, and
+		// it is the only way to turn the source off at all.
+		{"social limit", func(w *points.SettingsWrite) { w.SocialUploadLimit = 0 }},
+		// FR-214 says so explicitly: an organiser clearing the rule list must not
+		// be refused, or they are stranded with rules they cannot remove.
+		{"an empty condition list", func(w *points.SettingsWrite) {
+			w.TenantRule.Mode = points.TenantRuleConditions
+			w.TenantRule.Conditions = []points.TenantRuleCondition{}
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := settings()
@@ -130,80 +208,32 @@ func TestTheShippedDefaultsAreValid(t *testing.T) {
 	// validator — a rule stricter than the seed would make every event
 	// unsaveable until edited.
 	seeded := points.SettingsWrite{
-		StepAmount:           decimal.RequireFromString("10000.00"),
-		PointsPerStep:        decimal.RequireFromString("10.00"),
-		MinTransactionAmount: decimal.RequireFromString("10000.00"),
-		DefaultBoothAward:    decimal.RequireFromString("10.00"),
-		DefaultAwardLimit:    ptr(int32(1)),
-		DefaultAwardPeriod:   points.PeriodLifetime,
-		// The handle prefix is deliberately LEFT EMPTY here, because that is
-		// what a seeded event has before an organiser expresses a preference —
-		// and the validator normalising it to the default is the behaviour the
-		// column's own DEFAULT relies on.
+		TenantRule:            multiplyRule(),
+		DefaultBoothAward:     decimal.RequireFromString("10.00"),
+		DefaultAwardLimit:     ptr(int32(1)),
+		DefaultAwardPeriod:    points.PeriodLifetime,
+		SocialPointsPerUpload: decimal.RequireFromString("10.00"),
+		SocialUploadLimit:     1,
 	}
 
 	assert.NoError(t, points.ValidateSettings(&seeded))
-	assert.Equal(t, points.DefaultUsernamePrefix, seeded.UsernamePrefix,
-		"an empty prefix must become the default rather than being refused")
 }
 
 /*
-The handle prefix (spec 027).
+THE HANDLE PREFIX IS NO LONGER VALIDATED HERE, and its tests are gone rather
+than moved.
 
-It is the one settings field where EMPTY is valid: an organiser with no opinion
-about visitor handles should not have to invent one, and the column's DEFAULT
-already says what happens then. Everything else must match the pattern the
-column's CHECK enforces — checked here so the refusal names the field and
-reaches the form, rather than surfacing as a constraint violation and a 500.
+It lived on `event_point_settings` until migration 000039 and moved to `events`.
+This package stored it, validated it and served it and NEVER READ IT — which was
+the tell that it was not a point setting at all. Its real reader builds visitor
+handles at ticket issue.
+
+There is deliberately no Go validation for it anywhere yet: nothing can write it.
+FR-219 removed its editor and Event Management has not been built, so the
+column's DEFAULT and its CHECK are the whole enforcement — which is sufficient
+precisely because there is no writer to get it wrong. The pattern comes back,
+beside the event form, when that surface arrives.
 */
-func TestAnEmptyHandlePrefixBecomesTheDefault(t *testing.T) {
-	w := validSettings()
-	w.UsernamePrefix = ""
-
-	require.NoError(t, points.ValidateSettings(&w))
-	assert.Equal(t, "user", w.UsernamePrefix)
-}
-
-func TestAHandlePrefixMayBeChosen(t *testing.T) {
-	w := validSettings()
-	w.UsernamePrefix = "jive-2026_x"
-
-	require.NoError(t, points.ValidateSettings(&w))
-	assert.Equal(t, "jive-2026_x", w.UsernamePrefix)
-}
-
-// A prefix appears in EVERY visitor handle at the event, so anything that would
-// not survive being pasted into one is refused by name.
-func TestAHandlePrefixTheColumnWouldRefuseIsNamedHere(t *testing.T) {
-	for name, prefix := range map[string]string{
-		"a space":       "jive fest",
-		"a quote":       "jive's",
-		"a slash":       "jive/2026",
-		"over 20 chars": "abcdefghijklmnopqrstuvwxyz",
-		"non-ascii":     "jivé",
-	} {
-		t.Run(name, func(t *testing.T) {
-			w := validSettings()
-			w.UsernamePrefix = prefix
-
-			assert.Equal(t, "username_prefix",
-				refusalField(t, points.ValidateSettings(&w)))
-		})
-	}
-}
-
-// The valid baseline every prefix scenario varies one field of.
-func validSettings() points.SettingsWrite {
-	return points.SettingsWrite{
-		StepAmount:           decimal.RequireFromString("10000.00"),
-		PointsPerStep:        decimal.RequireFromString("10.00"),
-		MinTransactionAmount: decimal.RequireFromString("10000.00"),
-		DefaultBoothAward:    decimal.RequireFromString("10.00"),
-		DefaultAwardLimit:    ptr(int32(1)),
-		DefaultAwardPeriod:   points.PeriodLifetime,
-		UsernamePrefix:       "jive",
-	}
-}
 
 func TestEveryResetPeriodIsAccepted(t *testing.T) {
 	// All four are legitimate configurations. A validator that admitted only

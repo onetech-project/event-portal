@@ -1,8 +1,11 @@
 import { expect, test } from "@playwright/test";
 
+import type { Page } from "@playwright/test";
+
 import { adminLogin, request } from "../support/api";
 import { resetDatabase, seedAdmin, ticketStatusOf } from "../support/db";
 import { clientIdentity, config } from "../support/env";
+import { browserSeeing, closeBrowser } from "../support/qr-video";
 import {
   admitAtGate,
   createEventAdmin,
@@ -35,6 +38,64 @@ test.use(clientIdentity("gate-keeper"));
 
 let token: string;
 
+/** What the gate's read returns (FR-151, spec 028 research Decision 29). */
+type GateRead = {
+  status: string;
+  admissible: boolean;
+  refusal: string | null;
+  admits_from: string;
+  admits_until: string;
+};
+
+/**
+ * A gate keeper on a fresh event holding one issued ticket.
+ *
+ * `admittingNow: false` issues a ticket whose admission window opens in a month
+ * — the not-yet-valid case, arranged without touching the database.
+ */
+async function gateFor(slug: string, { admittingNow = true } = {}) {
+  const { event, ticketCode } = await eventWithIssuedTicket(
+    token,
+    slug,
+    undefined,
+    { admittingNow },
+  );
+  const admin = await createEventAdmin(token, event.id);
+  const adminToken = await staffLogin(admin.username, admin.password);
+  const keeper = await createGateKeeper(adminToken);
+  const keeperToken = await staffLogin(keeper.username, keeper.password);
+  return { ticketCode, keeper, keeperToken };
+}
+
+/**
+ * Opens the camera from the gate's home.
+ *
+ * The press, as FR-146 requires since 2026-09-14. Tolerant of a camera that is
+ * already open, so a scenario run against the build BEFORE that change still
+ * reaches the refusal it is about and fails for THAT reason, rather than for a
+ * button it could not find — a red that names the wrong defect proves nothing.
+ */
+async function openScanner(page: Page): Promise<void> {
+  const button = page.getByRole("button", { name: /scan ticket now/i });
+  // Or already past it: on a build whose gate resumes the camera by itself, a
+  // decode can land on the ticket screen before this helper even looks.
+  await expect(
+    button
+      .or(page.getByLabel("Camera viewfinder"))
+      .or(page.getByRole("heading", { name: "Admit Visitor" })),
+  ).toBeVisible();
+  if (await button.isVisible()) {
+    await button.click({ timeout: 2_000 }).catch(() => undefined);
+  }
+}
+
+/** A visible toast whose text includes `text`. Dismissed ones linger in the DOM. */
+function toastWith(page: Page, text: string | RegExp) {
+  return page
+    .locator('[data-sonner-toast]:not([data-removed="true"])')
+    .filter({ hasText: text });
+}
+
 test.beforeEach(async () => {
   await resetDatabase();
   await seedAdmin();
@@ -42,7 +103,7 @@ test.beforeEach(async () => {
 });
 
 test.describe("A gate keeper admits a ticket holder", () => {
-  test("signs in and lands on the scanner, not a placeholder", async ({
+  test("signs in and lands on the scan prompt, with the camera closed", async ({
     page,
   }) => {
     const { event } = await eventWithIssuedTicket(token, "uat-gate-signin");
@@ -52,13 +113,28 @@ test.describe("A gate keeper admits a ticket holder", () => {
 
     await signInAs(page, keeper, "/gate-keeper", /\/gate-keeper/);
 
-    // FR-151: the workspace follows the operator shape — a home naming the
-    // precondition, with one control that opens the camera.
+    /*
+     * FR-146 as revised 2026-09-14: NO workspace reopens the camera on arrival,
+     * the gate included.
+     *
+     * The gate used to be the exception — it resumed an already-granted camera
+     * with no press, because its only way home was a press on "SCAN THE NEXT
+     * TICKET". That button is gone: admitting now ends in the same
+     * self-dismissing success dialog the till and the booth end on, and a
+     * dialog that closes by itself must not drop anyone into a viewfinder.
+     *
+     * The ABSENCE is what is asserted, so it is asserted after the moment the
+     * old resume would have fired: the permission query resolves within a few
+     * hundred milliseconds, and headless Chromium answers it "granted". An
+     * absence checked before that proves nothing about the resume.
+     */
     await expect(
-      page.getByRole("heading", { name: "Ticket Required" }),
+      page.getByRole("button", { name: /scan ticket now/i }),
     ).toBeVisible();
+    await page.waitForTimeout(2_000);
+    await expect(page.getByLabel("Camera viewfinder")).toHaveCount(0);
     await expect(
-      page.getByRole("link", { name: /scan ticket now/i }),
+      page.getByRole("button", { name: /scan ticket now/i }),
     ).toBeVisible();
 
     // FR-147: and nothing to type into, here or on the scanner.
@@ -86,13 +162,18 @@ test.describe("A gate keeper admits a ticket holder", () => {
     const keeperToken = await staffLogin(keeper.username, keeper.password);
 
     // The status screen READS first and admits nobody (FR-151).
-    const before = await request<{ status: string; admissible: boolean }>(
+    const before = await request<GateRead>(
       `/gate/tickets/${encodeURIComponent(ticketCode)}`,
       { token: keeperToken },
     );
     expect(before.status).toBe(200);
     expect(before.data.status).toBe("ACTIVE");
     expect(before.data.admissible).toBe(true);
+    // Spec 028 FR-151: the read names its refusal, and always carries the
+    // ticket type's admission window so a refusal can be worded from it.
+    expect(before.data.refusal).toBeNull();
+    expect(before.data.admits_from).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(before.data.admits_until).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(await ticketStatusOf(ticketCode)).toBe("ACTIVE");
 
     const admitted = await admitAtGate(keeperToken, ticketCode);
@@ -106,12 +187,13 @@ test.describe("A gate keeper admits a ticket holder", () => {
     expect(String(again.data.message ?? "")).toMatch(/\d{4}-\d{2}-\d{2}T/);
 
     // And the status screen now says so too, with no admit offered.
-    const after = await request<{ status: string; admissible: boolean }>(
+    const after = await request<GateRead>(
       `/gate/tickets/${encodeURIComponent(ticketCode)}`,
       { token: keeperToken },
     );
     expect(after.data.status).toBe("USED");
     expect(after.data.admissible).toBe(false);
+    expect(after.data.refusal).toBe("ALREADY_USED");
   });
 
   test("refuses a ticket from another event as simply not found", async () => {
@@ -162,6 +244,151 @@ test.describe("A gate keeper admits a ticket holder", () => {
 
     // And they cannot sign back in to get a fresh one.
     expect(await staffLoginAttempt(keeper.username, keeper.password)).toBe(401);
+  });
+});
+
+/**
+ * ─────────────────────────────────────────────────────────────────────────────
+ * A TICKET THE GATE CANNOT ADMIT NEVER OPENS THE TICKET SCREEN (spec 028 FR-151).
+ *
+ * THE DEFECT, 2026-09-14: `/gate-keeper/[code]` redirected home only when its
+ * read THREW. A real ticket on the wrong day, or one already used, reads back a
+ * 200 with `admissible: false` — so the screen rendered its status panel, and
+ * every scan navigated to it whatever its answer. The till and the booth have
+ * always refused at the scan; the gate now does too.
+ *
+ * Driven with a real camera and a real decode, because the redirect happens in
+ * the page's server render and the toast on the home it lands on — a unit test
+ * of either half cannot see the hop between them.
+ *
+ * A REVOKED ticket is not arranged here, deliberately: the product has no path
+ * that revokes one (see `attendance-overview.spec.ts`), and writing the status
+ * into the database is exactly the back door Principle VIII forbids. Its
+ * refusal is pinned in Go (`gate_test.go`) and its wording in the unit tier.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+test.describe("A refused scan stays on the scanner (FR-151)", () => {
+  test("a ticket whose window has not opened stays home, and says when it is valid", async () => {
+    const { ticketCode, keeper, keeperToken } = await gateFor("uat-gate-early", {
+      admittingNow: false,
+    });
+
+    const { browser, page } = await browserSeeing(ticketCode);
+    try {
+      await signInAs(page, keeper, "/gate-keeper", /\/gate-keeper/);
+      await openScanner(page);
+
+      // THE ASSERTION THE DEFECT FAILS: back home, with the reason in the
+      // address. Before the fix the decode stayed on `/gate-keeper/<code>`.
+      await page.waitForURL(
+        new RegExp(`/gate-keeper\\?refused=not_yet_valid&code=${ticketCode}(&|$)`),
+        { timeout: 30_000 },
+      );
+
+      const toast = toastWith(page, "Ticket not valid yet");
+      await expect(toast).toBeVisible();
+      await expect(toast).toContainText(ticketCode);
+      // Names the window, both ends (FR-151). The exact rendering is the
+      // device's locale and zone; the SHAPE is the requirement.
+      await expect(toast).toContainText(/valid from .+ to .+/);
+
+      await expect(
+        page.getByRole("button", { name: /admit visitor/i }),
+      ).toHaveCount(0);
+      expect(await ticketStatusOf(ticketCode)).toBe("ACTIVE");
+    } finally {
+      await closeBrowser(browser);
+    }
+
+    // And the read names why. Asserted AFTER the browser half, so a run against
+    // a build without the field still shows the redirect defect first.
+    const read = await request<GateRead>(
+      `/gate/tickets/${encodeURIComponent(ticketCode)}`,
+      { token: keeperToken },
+    );
+    expect(read.data.refusal).toBe("NOT_YET_VALID");
+  });
+
+  test("an already-used ticket stays home, and says when it was used", async () => {
+    const { ticketCode, keeper, keeperToken } = await gateFor("uat-gate-reused");
+    expect((await admitAtGate(keeperToken, ticketCode)).status).toBe(200);
+
+    const { browser, page } = await browserSeeing(ticketCode);
+    try {
+      await signInAs(page, keeper, "/gate-keeper", /\/gate-keeper/);
+      await openScanner(page);
+
+      await page.waitForURL(
+        new RegExp(`/gate-keeper\\?refused=used&code=${ticketCode}(&|$)`),
+        { timeout: 30_000 },
+      );
+
+      // FR-143: a ticket passed back over a fence is caught, and WHEN is named.
+      const toast = toastWith(page, "Already checked in");
+      await expect(toast).toBeVisible();
+      await expect(toast).toContainText(ticketCode);
+      await expect(toast).toContainText(/was used at .+/);
+      await expect(
+        page.getByRole("button", { name: /admit visitor/i }),
+      ).toHaveCount(0);
+    } finally {
+      await closeBrowser(browser);
+    }
+  });
+});
+
+test.describe("Admitting ends the way a sale does (FR-151, FR-146)", () => {
+  test("asks first, admits on confirmation, and returns home with the camera closed", async () => {
+    const { ticketCode, keeper, keeperToken } = await gateFor("uat-gate-confirm");
+
+    const { browser, page } = await browserSeeing(ticketCode);
+    try {
+      await signInAs(page, keeper, "/gate-keeper", /\/gate-keeper/);
+      await openScanner(page);
+      await page.waitForURL(new RegExp(`/gate-keeper/${ticketCode}$`), {
+        timeout: 30_000,
+      });
+
+      const admit = page.getByRole("button", { name: /admit visitor/i });
+
+      // "Not anymore" admits nobody.
+      await admit.click();
+      const confirm = page.getByRole("dialog");
+      await expect(confirm).toContainText("Budi Santoso");
+      await confirm.getByRole("button", { name: "Not anymore" }).click();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      expect(await ticketStatusOf(ticketCode)).toBe("ACTIVE");
+      const unchanged = await request<GateRead>(
+        `/gate/tickets/${encodeURIComponent(ticketCode)}`,
+        { token: keeperToken },
+      );
+      expect(unchanged.data.refusal).toBeNull();
+
+      // Confirming admits, and the success dialog says so.
+      await admit.click();
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: /sure, let's go/i })
+        .click();
+      await expect(
+        page.getByRole("dialog").getByText("Success!"),
+      ).toBeVisible();
+      expect(await ticketStatusOf(ticketCode)).toBe("USED");
+
+      // It leaves by itself, to the home — no control was pressed.
+      await page.waitForURL(/\/gate-keeper$/, { timeout: 10_000 });
+      await expect(
+        page.getByRole("button", { name: /scan ticket now/i }),
+      ).toBeVisible();
+
+      // With the camera CLOSED, asserted after the old resume would have fired.
+      // Open, it would read the admitted QR still in frame straight back as
+      // "already used" (FR-146, 2026-09-14).
+      await page.waitForTimeout(2_000);
+      await expect(page.getByLabel("Camera viewfinder")).toHaveCount(0);
+    } finally {
+      await closeBrowser(browser);
+    }
   });
 });
 

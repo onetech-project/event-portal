@@ -247,3 +247,64 @@ func (r *Repository) GetEventTermsByEventID(ctx context.Context, eventID uuid.UU
 	}
 	return TermsRow{ID: row.ID, Content: row.Content, UpdatedAt: row.UpdatedAt}, nil
 }
+
+// UpdateUsernamePrefix sets the event's visitor handle prefix (spec 028
+// FR-037). Existing `attendees.username` values are NOT restamped — see the
+// query for why that is correct rather than an omission.
+func (r *Repository) UpdateUsernamePrefix(ctx context.Context, eventID uuid.UUID, prefix string) (string, error) {
+	row, err := r.queries.UpdateEventUsernamePrefix(ctx, eventsql.UpdateEventUsernamePrefixParams{
+		ID:             eventID,
+		UsernamePrefix: prefix,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("update username prefix: %w", err)
+	}
+	return row.UsernamePrefix, nil
+}
+
+// UsernamePrefix reads the event's visitor handle prefix.
+func (r *Repository) UsernamePrefix(ctx context.Context, eventID uuid.UUID) (string, error) {
+	prefix, err := r.queries.GetEventUsernamePrefix(ctx, eventID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("get username prefix: %w", err)
+	}
+	return prefix, nil
+}
+
+// RemainingQuotaForEvents returns remaining quota per event, for the ids given.
+//
+// Events with no ticket types are ABSENT from the map rather than zero, so a
+// caller can tell "nothing to sell yet" from "sold out".
+func (r *Repository) RemainingQuotaForEvents(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]int64, error) {
+	if len(ids) == 0 {
+		return map[uuid.UUID]int64{}, nil
+	}
+	rows, err := r.queries.RemainingQuotaForEvents(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("remaining quota for events: %w", err)
+	}
+	out := make(map[uuid.UUID]int64, len(rows))
+	for _, row := range rows {
+		out[row.EventID] = row.Remaining
+	}
+	return out, nil
+}
+
+// CountEventsByStatus returns how many events hold each stored status.
+func (r *Repository) CountEventsByStatus(ctx context.Context) (map[string]int64, error) {
+	rows, err := r.queries.CountEventsByStatus(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("count events by status: %w", err)
+	}
+	out := make(map[string]int64, len(rows))
+	for _, row := range rows {
+		out[row.Status] = row.Total
+	}
+	return out, nil
+}

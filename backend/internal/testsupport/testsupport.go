@@ -244,9 +244,9 @@ func seededHandle(pool *pgxpool.Pool, ticketTypeID uuid.UUID, email string) stri
 		        AND peer_tt.event_id = (SELECT event_id FROM ticket_types WHERE id = $1)
 		        AND peer.username IS NOT NULL
 		      LIMIT 1),
-		    COALESCE((SELECT s.username_prefix
+		    COALESCE((SELECT e.username_prefix
 		                FROM ticket_types tt
-		                JOIN event_point_settings s ON s.event_id = tt.event_id
+		                JOIN events e ON e.id = tt.event_id
 		               WHERE tt.id = $1), 'user')
 		    || '_' || lpad((floor(random() * 100000000))::bigint::text, 8, '0'))`,
 		ticketTypeID, email).Scan(&handle)
@@ -477,6 +477,22 @@ func SeedFee(t *testing.T, pool *pgxpool.Pool, name, feeType, value string, posi
 	_, err := pool.Exec(context.Background(),
 		`INSERT INTO fees (name, fee_type, value, position) VALUES ($1, $2, $3::numeric, $4)`,
 		name, feeType, value, position)
+	require.NoError(t, err)
+}
+
+// SeedEventFee inserts a fee scoped to ONE event (spec 027 FR-228).
+//
+// SeedFee above leaves `event_id` NULL and therefore seeds a GLOBAL fee — one
+// applied to every booking on every event. The two are not interchangeable, and
+// a test that means "this event charges X" must use this one or it will pass
+// for the wrong reason: a global row satisfies a single-event assertion while
+// also charging every other event in the fixture.
+func SeedEventFee(t *testing.T, pool *pgxpool.Pool, eventID uuid.UUID, name, feeType, value string, position int) {
+	t.Helper()
+
+	_, err := pool.Exec(context.Background(),
+		`INSERT INTO fees (name, fee_type, value, position, event_id) VALUES ($1, $2, $3::numeric, $4, $5)`,
+		name, feeType, value, position, eventID)
 	require.NoError(t, err)
 }
 

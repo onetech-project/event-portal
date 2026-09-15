@@ -21,6 +21,20 @@ const (
 	ResultExpired     = "EXPIRED"
 )
 
+// Why the gate keeper's read found a ticket it cannot admit right now (spec 028
+// FR-151, research Decision 29).
+//
+// A separate set from the Result values above, although three names coincide:
+// those answer the Super Admin's door, where REVOKED reads as INVALID because
+// that door has no separate action for it. The gate screen tells the two apart —
+// "revoked" and "not a ticket here" are different things to say to a visitor.
+const (
+	RefusalAlreadyUsed = "ALREADY_USED"
+	RefusalRevoked     = "REVOKED"
+	RefusalNotYetValid = "NOT_YET_VALID"
+	RefusalExpired     = "EXPIRED"
+)
+
 // Ticket statuses, matching the seeded NAMES in master_ticket_status
 // (migration 000026, which replaced tickets.status and the CHECK it carried
 // with a lookup id).
@@ -51,13 +65,23 @@ type Detail struct {
 	EventID uuid.UUID
 
 	// UsedAt is meaningful ONLY when Status is USED, where it is the moment of
-	// admission. The tickets table has no used_at column, so this is
-	// updated_at, which MarkTicketUsed sets at exactly that moment.
+	// admission.
 	//
-	// A POINTER because the column is nullable: rows written before it had a
-	// default carry NULL. The gate must still refuse such a ticket — it just
-	// cannot say when, which is why the refusal message is built around a
-	// present time rather than assuming one.
+	// IT READS `tickets.validated_at` SINCE MIGRATION 000051 (spec 027 FR-263),
+	// not `updated_at`. The two were interchangeable for as long as admission was
+	// the only write that touched an attendee's ticket, and that stopped being
+	// true when the attendee list began sorting on the admission moment: any
+	// later write moves `updated_at` without admitting anybody.
+	//
+	// A POINTER because the column is nullable, and it is nil in TWO ordinary
+	// cases rather than one: a ticket never admitted, and a ticket admitted
+	// BEFORE 000051. The migration backfills nothing — `updated_at` on a revoked
+	// ticket holds the revocation, so copying it would date the admission to the
+	// moment the ticket was withdrawn — so the second set is permanent.
+	//
+	// The gate must still refuse such a ticket. It just cannot say when, which is
+	// why the refusal message is built around a present time rather than
+	// assuming one.
 	UsedAt *time.Time
 }
 

@@ -37,6 +37,13 @@ export type EventContent = {
  * Icons come from the fixed documented set; a key outside it earns a 400004 from
  * the server, so the picker only offers valid ones.
  */
+/**
+ * All five content cards in one column.
+ *
+ * RETAINED for the single-page layout; the tabbed event detail uses
+ * `EventContentTab` and `EventSocialTab` below, which are the same cards split
+ * the way FR-230 groups them.
+ */
 export function EventContentManager({
   eventId,
   content,

@@ -4,7 +4,9 @@ import {
   adminLogin,
   createRegistrationEvent,
   currentTermsUpdatedAt,
+  isoHoursFromNow,
   request,
+  requestRaw,
 } from "../support/api";
 import { resetDatabase, seedAdmin, ticketIdFor, waitFor } from "../support/db";
 import { clientIdentity } from "../support/env";
@@ -19,6 +21,8 @@ import {
   deactivateOrganisation,
   eventWithIssuedTicket,
   leaderboard,
+  ledger,
+  setLeaderboardWindow,
   setPointSettings,
   staffLogin,
 } from "../support/staff";
@@ -268,13 +272,63 @@ test.describe("A booth grants its award", () => {
   });
 });
 
+/**
+ * ─────────────────────────────────────────────────────────────────────────────
+ * THE BOOTH REFUSES OUTSIDE THE LEADERBOARD WINDOW (spec 028 FR-275, US3 §12).
+ *
+ * The till's half is in `tenant-pos.spec.ts`. What this file adds is the part
+ * only a booth has: an ALLOWANCE. The refusal is checked as the first statement
+ * of the award's transaction, before the claim, so a refused award must not
+ * consume the visitor's one go — and that is asserted by granting it afterwards,
+ * not inferred from a status code.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+test.describe("The booth refuses outside the leaderboard window (FR-275)", () => {
+  test("refuses the scan and the award while closed, and the allowance survives", async () => {
+    const at = await boothFor("uat-booth-window", {
+      awardOverride: "25",
+      awardLimitMode: "FIXED",
+      awardLimit: 1,
+      awardPeriod: "LIFETIME",
+    });
+    const ticketID = await ticketIdFor(at.ticketCode);
+    await setLeaderboardWindow(at.adminToken, isoHoursFromNow(-3), isoHoursFromNow(-1));
+
+    // `requestRaw`, because the refusal carries the window in `data` and
+    // `request` would unwrap it and lose the code.
+    const scanned = await requestRaw(
+      `/game-master/scan/${encodeURIComponent(at.ticketCode)}`,
+      { token: at.operatorToken },
+    );
+    expect(scanned.status).toBe(409);
+    expect((scanned.body as { code?: number }).code).toBe(409016);
+
+    const refused = await requestRaw("/game-master/award", {
+      method: "POST",
+      token: at.operatorToken,
+      body: JSON.stringify({ ticket_id: ticketID }),
+    });
+    expect(refused.status).toBe(409);
+    expect((refused.body as { code?: number }).code).toBe(409016);
+
+    const history = await ledger(at.adminToken, "?limit=50");
+    expect(history.data.total).toBe(0);
+
+    // Reopen the window: the booth's single award for this ticket is still
+    // there to give. Had the refusal claimed it, this would be a 409010.
+    await setLeaderboardWindow(at.adminToken, null, null);
+    const granted = await awardAtBooth(at.operatorToken, ticketID);
+    expect(granted.status, JSON.stringify(granted.data)).toBe(200);
+    expect(granted.data.points_awarded).toBe("25");
+  });
+});
+
 test.describe("The booth's award inherits the event's default", () => {
   test("a booth overriding nothing awards the event's figure", async () => {
     const at = await boothFor("uat-booth-inherit");
     await setPointSettings(at.adminToken, {
       stepAmount: "10000",
       pointsPerStep: "10",
-      minTransactionAmount: "10000",
       defaultBoothAward: "17",
     });
 

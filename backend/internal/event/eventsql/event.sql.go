@@ -40,18 +40,71 @@ func (q *Queries) CheckAndDeductQuota(ctx context.Context, arg CheckAndDeductQuo
 
 const countEvents = `-- name: CountEvents :one
 
-SELECT count(*) FROM events
+SELECT count(*)
+FROM events e
+WHERE ($1::text IS NULL OR e.status = $1::text)
+  AND (
+        $2::text IS NULL
+        OR e.name  ILIKE '%' || $2::text || '%'
+        OR e.venue ILIKE '%' || $2::text || '%'
+      )
 `
+
+type CountEventsParams struct {
+	Status *string
+	Search *string
+}
 
 // Admin event CRUD ---------------------------------------------------------
 // Pairs with ListEvents below. The admin event table is paginated (spec 021) and
 // the count runs first, because clamping an out-of-range page to the last one
 // needs the total before the slice is taken.
-func (q *Queries) CountEvents(ctx context.Context) (int64, error) {
-	row := q.db.QueryRow(ctx, countEvents)
+//
+// KEEP THE TWO WHERE CLAUSES IDENTICAL. A count that narrows differently from
+// the rows produces a pager promising pages that come back empty.
+func (q *Queries) CountEvents(ctx context.Context, arg CountEventsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countEvents, arg.Status, arg.Search)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const countEventsByStatus = `-- name: CountEventsByStatus :many
+SELECT status, COUNT(*)::bigint AS total
+  FROM events
+ GROUP BY status
+`
+
+type CountEventsByStatusRow struct {
+	Status string
+	Total  int64
+}
+
+// The event table's summary cards (spec 027 FR-233).
+//
+// COUNTS THE STORED STATUS, and nothing here derives one from a date. The only
+// values are DRAFT, PUBLISHED and COMPLETED; an event whose `end_date` has
+// passed while its status still reads PUBLISHED is NOT ended, because nobody
+// has marked it so. A date-derived count would quietly disagree with the Status
+// column beside it, and the card is the one people would believe.
+func (q *Queries) CountEventsByStatus(ctx context.Context) ([]CountEventsByStatusRow, error) {
+	rows, err := q.db.Query(ctx, countEventsByStatus)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountEventsByStatusRow{}
+	for rows.Next() {
+		var i CountEventsByStatusRow
+		if err := rows.Scan(&i.Status, &i.Total); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const countPackagesByEventID = `-- name: CountPackagesByEventID :one
@@ -68,7 +121,7 @@ func (q *Queries) CountPackagesByEventID(ctx context.Context, eventID uuid.UUID)
 const createEvent = `-- name: CreateEvent :one
 INSERT INTO events (name, slug, description, venue, address, start_date, end_date, banner_url, status, scale)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-RETURNING id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale, brand_primary_color, logo_object_key, banner_object_key
+RETURNING id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale, brand_primary_color, logo_object_key, banner_object_key, username_prefix
 `
 
 type CreateEventParams struct {
@@ -115,6 +168,7 @@ func (q *Queries) CreateEvent(ctx context.Context, arg CreateEventParams) (Event
 		&i.BrandPrimaryColor,
 		&i.LogoObjectKey,
 		&i.BannerObjectKey,
+		&i.UsernamePrefix,
 	)
 	return i, err
 }
@@ -584,7 +638,7 @@ func (q *Queries) EventHasTerms(ctx context.Context, eventID uuid.UUID) (bool, e
 }
 
 const getEventByID = `-- name: GetEventByID :one
-SELECT id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale, brand_primary_color, logo_object_key, banner_object_key
+SELECT id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale, brand_primary_color, logo_object_key, banner_object_key, username_prefix
 FROM events
 WHERE id = $1
 `
@@ -609,6 +663,7 @@ func (q *Queries) GetEventByID(ctx context.Context, id uuid.UUID) (Event, error)
 		&i.BrandPrimaryColor,
 		&i.LogoObjectKey,
 		&i.BannerObjectKey,
+		&i.UsernamePrefix,
 	)
 	return i, err
 }
@@ -653,6 +708,21 @@ func (q *Queries) GetEventTermsByEventSlug(ctx context.Context, slug string) (Ev
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const getEventUsernamePrefix = `-- name: GetEventUsernamePrefix :one
+SELECT username_prefix FROM events WHERE id = $1
+`
+
+// The Prefix tab's read. Its own statement rather than a field on the event
+// payload: `username_prefix` is deliberately NOT in any cached DTO, and adding
+// it to one would attach Principle VII's invalidation duty to a column that
+// has none today (SCHEMA.md says so at the column).
+func (q *Queries) GetEventUsernamePrefix(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, getEventUsernamePrefix, id)
+	var username_prefix string
+	err := row.Scan(&username_prefix)
+	return username_prefix, err
 }
 
 const getPackageAvailability = `-- name: GetPackageAvailability :one
@@ -1103,22 +1173,62 @@ func (q *Queries) ListEventSocialLinks(ctx context.Context, eventID uuid.UUID) (
 }
 
 const listEvents = `-- name: ListEvents :many
-SELECT id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale, brand_primary_color, logo_object_key, banner_object_key
-FROM events
+SELECT id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale, brand_primary_color, logo_object_key, banner_object_key, username_prefix
+FROM events e
+WHERE ($1::text IS NULL OR e.status = $1::text)
+  AND (
+        $2::text IS NULL
+        OR e.name  ILIKE '%' || $2::text || '%'
+        OR e.venue ILIKE '%' || $2::text || '%'
+      )
 ORDER BY start_date DESC, id DESC
-LIMIT $2::int OFFSET $1::int
+LIMIT $4::int OFFSET $3::int
 `
 
 type ListEventsParams struct {
+	Status    *string
+	Search    *string
 	RowOffset int32
 	RowLimit  int32
 }
 
+// `username_prefix` is in every full-row list below (migration 000039) and is
+// deliberately NOT mapped into `EventAdminView`. Two reasons, and the second is
+// the one that gets forgotten:
+//
+//  1. This domain OWNS the column now — it moved here from
+//     `event_point_settings` — so its queries returning it is correct, and the
+//     value is already in hand when Event Management gains its editor (FR-219).
+//  2. sqlc's `omit_unused_structs` emits the shared `Event` model ONLY for
+//     queries returning the table's full column list. Drop this column from one
+//     of them and that query silently gets a bespoke row struct instead, which
+//     breaks `toAdminView`'s single signature. That is exactly what happened
+//     when the column was added and these lists were not.
+//
 // `id` last makes the ordering total. Events sharing a start_date is the normal
 // case, not an edge one, and without a tiebreaker two OFFSET reads may order
 // them differently — duplicating one onto page 2 and hiding another entirely.
+//
+// THE FILTERS (spec 027 FR-240). `status` is matched against the STORED value —
+// DRAFT, PUBLISHED or COMPLETED — never derived from a date: an event whose
+// end_date has passed while its status still reads PUBLISHED is not COMPLETED,
+// and the event list's cards already count the stored status (FR-233).
+//
+// `search` matches name or VENUE. Venue is included because an operator running
+// several events at one hall looks for them that way, and it is the only other
+// free-text column on the row that a person would recognise.
+//
+// The full column list above is unchanged, deliberately: sqlc's
+// `omit_unused_structs` emits the shared `Event` model only for queries
+// returning every column, and narrowing it here would give this query a bespoke
+// row struct and break `toAdminView`'s single signature.
 func (q *Queries) ListEvents(ctx context.Context, arg ListEventsParams) ([]Event, error) {
-	rows, err := q.db.Query(ctx, listEvents, arg.RowOffset, arg.RowLimit)
+	rows, err := q.db.Query(ctx, listEvents,
+		arg.Status,
+		arg.Search,
+		arg.RowOffset,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -1143,6 +1253,7 @@ func (q *Queries) ListEvents(ctx context.Context, arg ListEventsParams) ([]Event
 			&i.BrandPrimaryColor,
 			&i.LogoObjectKey,
 			&i.BannerObjectKey,
+			&i.UsernamePrefix,
 		); err != nil {
 			return nil, err
 		}
@@ -1920,6 +2031,58 @@ func (q *Queries) PackageForCheckout(ctx context.Context, id uuid.UUID) (Package
 	return i, err
 }
 
+const remainingQuotaForEvents = `-- name: RemainingQuotaForEvents :many
+SELECT event_id, SUM(quota)::bigint AS remaining
+  FROM ticket_types
+ WHERE event_id = ANY($1::uuid[])
+ GROUP BY event_id
+`
+
+type RemainingQuotaForEventsRow struct {
+	EventID   uuid.UUID
+	Remaining int64
+}
+
+// Remaining quota per event, for the Super Admin's event table (spec 027
+// FR-232).
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// A SEPARATE QUERY RATHER THAN A COLUMN ON ListEvents, and the reason is
+// recorded at that query: sqlc's `omit_unused_structs` emits the shared `Event`
+// model ONLY for queries returning the table's full column list. Adding an
+// aggregate to ListEvents would silently give it a bespoke row struct and break
+// `toAdminView`'s single signature — which has happened before.
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// IT SUMS `ticket_types.quota`, WHICH IS REMAINING QUOTA — the live counter
+// checkout decrements, never an original allocation. Any sold figure shown
+// beside it is derived from `order_items` and attributed per order status, and
+// the two MUST NOT be added together: a column headed only "Quota" showing this
+// number will be read as an allocation by everyone who sees it.
+//
+// An event with no ticket types is absent from the result rather than returning
+// zero. The caller defaults it, so "no ticket types yet" and "all sold out" stay
+// distinguishable at the layer that can say which.
+func (q *Queries) RemainingQuotaForEvents(ctx context.Context, eventIds []uuid.UUID) ([]RemainingQuotaForEventsRow, error) {
+	rows, err := q.db.Query(ctx, remainingQuotaForEvents, eventIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RemainingQuotaForEventsRow{}
+	for rows.Next() {
+		var i RemainingQuotaForEventsRow
+		if err := rows.Scan(&i.EventID, &i.Remaining); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const restoreQuota = `-- name: RestoreQuota :one
 UPDATE ticket_types
 SET quota = quota + $1, updated_at = now()
@@ -1967,7 +2130,7 @@ UPDATE events
 SET name = $2, slug = $3, description = $4, venue = $5, address = $6,
     start_date = $7, end_date = $8, banner_url = $9, status = $10, scale = $11, updated_at = now()
 WHERE id = $1
-RETURNING id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale, brand_primary_color, logo_object_key, banner_object_key
+RETURNING id, name, slug, description, venue, address, start_date, end_date, banner_url, status, created_at, updated_at, scale, brand_primary_color, logo_object_key, banner_object_key, username_prefix
 `
 
 type UpdateEventParams struct {
@@ -2016,6 +2179,7 @@ func (q *Queries) UpdateEvent(ctx context.Context, arg UpdateEventParams) (Event
 		&i.BrandPrimaryColor,
 		&i.LogoObjectKey,
 		&i.BannerObjectKey,
+		&i.UsernamePrefix,
 	)
 	return i, err
 }
@@ -2162,6 +2326,46 @@ func (q *Queries) UpdateEventSocialLink(ctx context.Context, arg UpdateEventSoci
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const updateEventUsernamePrefix = `-- name: UpdateEventUsernamePrefix :one
+UPDATE events
+   SET username_prefix = $2, updated_at = now()
+ WHERE id = $1
+RETURNING id, username_prefix
+`
+
+type UpdateEventUsernamePrefixParams struct {
+	ID             uuid.UUID
+	UsernamePrefix string
+}
+
+type UpdateEventUsernamePrefixRow struct {
+	ID             uuid.UUID
+	UsernamePrefix string
+}
+
+// The visitor handle prefix (spec 028 FR-037), editable from the event detail's
+// Prefix tab (spec 027 FR-230, closing the gap FR-219 recorded).
+//
+// ITS OWN STATEMENT RATHER THAN A COLUMN ON UpdateEvent, deliberately. The
+// event editor saves name, dates, venue and status together; folding the prefix
+// into that form would let a careless save of unrelated fields change every
+// future visitor's display name at this event.
+//
+// EXISTING HANDLES ARE NOT RESTAMPED, and must never be. `attendees.username` is
+// stamped at slot CREATION, so an event that changes its prefix holds handles of
+// two shapes from that moment. That is correct — a handle already shown to a
+// visitor must not change under them — and no backfill may "tidy" it.
+//
+// The CHECK on the column is what refuses a prefix containing a space or a
+// quote; it is not decoration, and this statement relies on it rather than
+// re-validating here.
+func (q *Queries) UpdateEventUsernamePrefix(ctx context.Context, arg UpdateEventUsernamePrefixParams) (UpdateEventUsernamePrefixRow, error) {
+	row := q.db.QueryRow(ctx, updateEventUsernamePrefix, arg.ID, arg.UsernamePrefix)
+	var i UpdateEventUsernamePrefixRow
+	err := row.Scan(&i.ID, &i.UsernamePrefix)
+	return i, err
 }
 
 const updatePackage = `-- name: UpdatePackage :one

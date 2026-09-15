@@ -122,6 +122,8 @@ const limitBox = () =>
 const periodBox = () => screen.getByRole("combobox", { name: "Resets" });
 const specialSwitch = () =>
   screen.getByRole("switch", { name: "Use Special Points" });
+const limitSwitch = () =>
+  screen.getByRole("switch", { name: "Visitor Limit & Reset Period" });
 
 /** What reached the action on the one submission a test made. */
 const sent = () =>
@@ -177,24 +179,34 @@ describe("BoothForm", () => {
     expect(body.awardPeriod).toBeNull();
   });
 
-  it("reads an EMPTY limit as UNLIMITED, and never as 0 (FR-187)", async () => {
-    /*
-      An empty box is what unlimited looks like — there is no separate
-      "unlimited" control, because a number and a checkbox saying to ignore it
-      are two ways of stating one thing.
-
-      `0` is the failure this pins. Reading the empty box with `Number("")`
-      yields 0, the API refuses it (`booths_award_limit_matches_mode`), and the
-      refusal names a value the admin never typed. A booth that may be awarded
-      zero times is also not a setting anyone can have meant: it would forbid
-      the award the booth exists to grant.
-    */
+  /*
+   * UNLIMITED IS A SWITCH, NOT AN EMPTY BOX (FR-071, revised 2026-09-10).
+   *
+   * This test asserted the opposite: that leaving the Limit box blank SENT
+   * `UNLIMITED`. That encoding is what FR-071 forbids — *"'unlimited' and
+   * 'follow the event' are different answers and must not share an encoding"* —
+   * and blank also shares its encoding with "I have not typed anything yet", so
+   * an admin clearing the box to retype a number was, for that moment, looking
+   * at a form that said unlimited.
+   *
+   * `0` is still the failure worth pinning. `Number("")` yields 0, the API
+   * refuses it (`booths_award_limit_matches_mode`), and the refusal would name a
+   * value the admin never typed. A booth awardable zero times is not a setting
+   * anyone can have meant: it would forbid the award the booth exists to grant.
+   */
+  it("sends UNLIMITED when the limit switch is OFF, and never 0 (FR-071)", async () => {
     open();
 
     await userEvent.type(nameBox(), "Ring Toss");
     await userEvent.click(specialSwitch());
     await userEvent.type(pointBox(), "25");
-    expect(limitBox()).toHaveValue("");
+
+    // The limit switch stays OFF — that IS unlimited. Its controls are absent,
+    // because a value not in force must not sit on screen looking as if it were.
+    expect(limitSwitch()).toHaveAttribute("aria-checked", "false");
+    expect(
+      screen.queryByRole("textbox", { name: "Awards per ticket" }),
+    ).toBeNull();
     await submit(/^create$/i);
 
     const body = sent();
@@ -204,12 +216,35 @@ describe("BoothForm", () => {
     expect(body.awardOverride).toBe("25");
   });
 
+  /*
+   * A BLANK BOX IS AN UNFINISHED EDIT, NOT A CHOICE.
+   *
+   * With the limit switch ON and nothing typed, the form sends FIXED with no
+   * number and lets the API refuse it — rather than silently reinterpreting the
+   * blank as unlimited, which is the encoding FR-071 forbids.
+   */
+  it("does not read a blank limit as unlimited (FR-071)", async () => {
+    open();
+
+    await userEvent.type(nameBox(), "Ring Toss");
+    await userEvent.click(specialSwitch());
+    await userEvent.type(pointBox(), "25");
+    await userEvent.click(limitSwitch());
+    expect(limitBox()).toHaveValue("");
+    await submit(/^create$/i);
+
+    expect(sent().limitMode).toBe("FIXED");
+    expect(sent().awardLimit).toBeNull();
+  });
+
   it("sends FIXED and the number the admin typed (FR-187)", async () => {
     open();
 
     await userEvent.type(nameBox(), "Ring Toss");
     await userEvent.click(specialSwitch());
     await userEvent.type(pointBox(), "25");
+    // BOTH switches on: a limit that applies, with a number.
+    await userEvent.click(limitSwitch());
     await userEvent.type(limitBox(), "5");
     await submit(/^create$/i);
 
@@ -237,26 +272,43 @@ describe("BoothForm", () => {
     expect(sent().code).toBeUndefined();
   });
 
-  it("leaves the override controls VISIBLE but inert while inheriting (FR-187)", async () => {
-    /*
-      Disabled, NOT hidden. An admin has to be able to see what they would be
-      setting before deciding to set it; a control that appears only once the
-      switch is thrown asks them to throw it to find out what it does.
-    */
+  /*
+   * INVERTED 2026-09-10, and FR-187 was revised with it.
+   *
+   * This asserted the controls were VISIBLE but disabled while inheriting, on
+   * the reasoning that an admin should see what they would be setting. The
+   * design collapses the dialog instead, and the better argument won: a greyed
+   * number reads as "in force but locked", which is a worse misreading than not
+   * seeing it. What an inheriting booth actually gets is the EVENT's value, and
+   * this dialog never showed that either way.
+   */
+  it("HIDES the override controls while inheriting (FR-187, revised)", async () => {
     open();
 
-    expect(pointBox()).toBeDisabled();
-    expect(limitBox()).toBeDisabled();
-    expect(periodBox()).toBeDisabled();
+    expect(screen.queryByRole("textbox", { name: /^point/i })).toBeNull();
+    expect(
+      screen.queryByRole("switch", { name: "Visitor Limit & Reset Period" }),
+    ).toBeNull();
 
     await userEvent.click(specialSwitch());
 
     expect(pointBox()).toBeEnabled();
+    expect(limitSwitch()).toBeInTheDocument();
+
+    // The limit's own controls stay away until ITS switch is thrown — the third
+    // state (UNLIMITED) is "special points, no limit".
+    expect(
+      screen.queryByRole("textbox", { name: "Awards per ticket" }),
+    ).toBeNull();
+
+    await userEvent.click(limitSwitch());
     expect(limitBox()).toBeEnabled();
     expect(periodBox()).toBeEnabled();
   });
 
   it("offers ALL FOUR reset periods and no fifth (FR-187)", async () => {
+    // Reaching the dropdown now takes BOTH switches: special points, then the
+    // limit itself.
     /*
       `LIFETIME` is the event-level default every booth inherits, so a dropdown
       without it could not return a booth to the setting it started with. The
@@ -266,6 +318,7 @@ describe("BoothForm", () => {
     */
     open();
     await userEvent.click(specialSwitch());
+    await userEvent.click(limitSwitch());
     await userEvent.click(periodBox());
 
     const options = await screen.findAllByRole("option");
@@ -329,8 +382,13 @@ describe("BoothForm", () => {
     open(booth({ award_limit: 3, award_limit_mode: "INHERIT" }));
 
     expect(specialSwitch()).toHaveAttribute("aria-checked", "false");
-    expect(limitBox()).toHaveValue("");
+
+    // The controls are HIDDEN while inheriting (FR-187, revised), so the
+    // assertion is that nothing carries the event's 3 rather than that a visible
+    // box is empty.
+    await userEvent.click(specialSwitch());
     expect(pointBox()).toHaveValue("");
+    expect(limitSwitch()).toHaveAttribute("aria-checked", "false");
   });
 
   it("says booth everywhere — none of the design's tenant copy (FR-188)", async () => {
@@ -345,6 +403,7 @@ describe("BoothForm", () => {
       Booth" are both matched by a loose /booth/i.
     */
     open();
+    await userEvent.click(specialSwitch());
 
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("Booth name")).toBeInTheDocument();
@@ -353,8 +412,13 @@ describe("BoothForm", () => {
     expect(
       within(dialog).getByText("Override the event's points for this booth"),
     ).toBeInTheDocument();
-    expect(within(dialog).getByText("Point")).toBeInTheDocument();
-    expect(within(dialog).getByText("Limit")).toBeInTheDocument();
+    // Renamed to the drawing (2026-09-10): "Point" and "Limit" became "Points
+    // per Visitor" and "Visitor Limit & Reset Period". Both still say what they
+    // govern in booth words, which is what this test is actually about.
+    expect(within(dialog).getByText("Points per Visitor")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("Visitor Limit & Reset Period"),
+    ).toBeInTheDocument();
 
     expect(dialog.textContent).not.toMatch(/tenant/i);
     expect(dialog.textContent).not.toMatch(/super admin/i);
@@ -373,7 +437,10 @@ describe("BoothForm", () => {
     const form = screen.getByRole("form", { name: "Edit booth" });
     expect(form.textContent).not.toMatch(/awarded/i);
     expect(form.textContent).not.toMatch(/total/i);
-    expect(pointBox()).toHaveValue("");
+
+    // Nothing on the dialog carries the event's figures. With the controls
+    // hidden while inheriting, that is true before the switch is even thrown.
+    expect(form.textContent).not.toMatch(/\b10\b/);
   });
 
   it("reports a refusal to its caller and shows the field it names", async () => {

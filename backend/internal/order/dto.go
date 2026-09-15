@@ -430,17 +430,56 @@ type OrderSummary struct {
 	CreatedAt      *time.Time `json:"created_at"`
 }
 
-// AttendeeSummary is an admin read-only attendee row
-// (GET /api/v1/admin/attendees).
+// AttendeeSummary is one row of the Attendance Overview
+// (GET /api/v1/{admin,super-admin}/attendees).
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// EVERY ROW IS AN ISSUED TICKET (spec 027 FR-266).
+//
+// It was one ATTENDEE SLOT until 2026-09-14, which meant it could describe
+// somebody whose order never settled. Every field below is a property of a
+// ticket, and the surface has no vocabulary for a row holding none — a booking
+// that never settled belongs on the Orders page, which can act on it.
+//
+// Three fields left with that change: `ticket_type_name` and `order_number`
+// (no column renders them) and `is_registration` (the Origin column is gone).
+// They were REMOVED rather than left in place, because a field nothing reads is
+// how the next reader concludes the column is still there.
+// ─────────────────────────────────────────────────────────────────────────────
 type AttendeeSummary struct {
-	Name           string `json:"name"`
-	Email          string `json:"email"`
-	TicketTypeName string `json:"ticket_type_name"`
-	OrderNumber    string `json:"order_number"`
-	// IsRegistration marks an attendee who registered rather than bought
-	// (spec 022). Carried so an operator resending an undelivered e-ticket knows
-	// which document to expect — a registration has no receipt.
-	IsRegistration bool `json:"is_registration"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+	// TicketCode is the code printed on the e-ticket and presented at the gate.
+	// It renders beneath the holder's name (FR-267) and is also this row's stable
+	// identity, which the payload previously had none of.
+	TicketCode string `json:"ticket_code"`
+	// IsPackage partitions bundle rows from single ones (FR-267).
+	//
+	// A BOOLEAN, NOT A NAME, and that is the requirement rather than an
+	// optimisation. The column classifies the row's KIND; it does not identify
+	// which package or ticket type, so no name lookup enters the query at all.
+	// The client renders "Bundle" or "Single".
+	IsPackage bool `json:"is_package"`
+	// ValidatedAt is when the holder was admitted (FR-263).
+	//
+	// NIL in two ordinary cases rather than one: a ticket not yet admitted, and a
+	// ticket admitted BEFORE migration 000051, which backfills nothing. Both
+	// render a hyphen; neither is a missing row.
+	ValidatedAt *time.Time `json:"validated_at"`
+	// Scanner is the display name of whoever admitted the holder (FR-268), empty
+	// until then and for admissions predating the column.
+	//
+	// A NAME, NOT AN ID. The column renders words and nothing links from it, so
+	// sending the user id would expose an identifier no surface needs.
+	Scanner string `json:"scanner"`
+	// TicketStatus is the admission state: ACTIVE, USED or REVOKED.
+	//
+	// NEVER EMPTY NOW. It was a *string carrying nil for an attendee holding no
+	// ticket, and the surfaces had to render "No ticket yet" for it. FR-266
+	// removes those rows entirely, so the nil case — and the rendering it forced
+	// — no longer exist. The client relabels these three for display (FR-260);
+	// the wire keeps the master name.
+	TicketStatus string `json:"ticket_status"`
 }
 
 // validateItemLines checks the selected lines shared by booking and checkout:
@@ -496,29 +535,71 @@ func emailShaped(value string) bool {
 	return err == nil
 }
 
-// FeeAdminView is one fee master row on the admin panel
-// (GET /api/v1/admin/fees).
+// Fee scopes (spec 027 FR-228). Both apply to a booking: the lines are the
+// UNION of the active global rows and the event's own, never one overriding the
+// other.
+const (
+	// FeeScopeGlobal is applied to every booking on every event. Only
+	// /super-admin/fees writes one.
+	FeeScopeGlobal = "GLOBAL"
+	// FeeScopeEvent is applied to one event's bookings, and is writable by that
+	// event's Admin.
+	FeeScopeEvent = "EVENT"
+)
+
+// FeeAdminView is one fee row on a fee surface
+// (GET /api/v1/super-admin/fees, GET /api/v1/admin/fees).
 type FeeAdminView struct {
 	ID uuid.UUID `json:"id"`
 	// Name is the plain label ("PPN"); booking bakes a percentage into the
 	// order's frozen line ("PPN (11%)") itself.
 	Name string `json:"name"`
 	// FeeType is PERCENT (value% of the subtotal) or FIXED (flat rupiah).
-	FeeType   string      `json:"fee_type"`
-	Value     money.Money `json:"value"`
-	Position  int32       `json:"position"`
-	IsActive  bool        `json:"is_active"`
-	CreatedAt *time.Time  `json:"created_at"`
-	UpdatedAt *time.Time  `json:"updated_at"`
+	FeeType  string      `json:"fee_type"`
+	Value    money.Money `json:"value"`
+	Position int32       `json:"position"`
+	IsActive bool        `json:"is_active"`
+	// Scope is GLOBAL or EVENT. COMPUTED AT THIS BOUNDARY from the row's
+	// event_id, never stored as a column of its own — two representations of
+	// one fact drift (Principle III).
+	Scope string `json:"scope"`
+	// EventID is null for a global fee. It is carried so a client can tell
+	// "global" from "some other event's" without a second read.
+	EventID *uuid.UUID `json:"event_id"`
+	// Editable says whether THIS CALLER may write this row, and is likewise
+	// computed rather than stored.
+	//
+	// A global row is `false` for EVERY role on an event-scoped surface — the
+	// Super Admin included. Editing PPN from inside one event's page reprices
+	// every event in the product, and a screen scoped to one event cannot
+	// honestly present a control with that reach; /super-admin/fees is where
+	// that happens. This is why the Fee tab is ONE component rather than a
+	// role-conditional pair.
+	Editable  bool       `json:"editable"`
+	CreatedAt *time.Time `json:"created_at"`
+	UpdatedAt *time.Time `json:"updated_at"`
 }
 
-// FeeRequest is the admin create/update body for a fee master row.
+// FeeRequest is the create/update body for a fee row.
 type FeeRequest struct {
 	Name     string      `json:"name"`
 	FeeType  string      `json:"fee_type"`
 	Value    money.Money `json:"value"`
 	Position int32       `json:"position"`
 	IsActive bool        `json:"is_active"`
+	// EventID sets the SCOPE on create: absent creates a GLOBAL fee, present
+	// creates an EVENT fee. Accepted only from /super-admin/fees.
+	//
+	// On /admin/fees the scope comes from the caller's session, and a body
+	// carrying this field is REFUSED rather than ignored (Principle XIII) —
+	// see RejectScopeInBody. Ignoring an unexpected field trains a client to
+	// send it and leaves the next reader unsure whether it was honoured.
+	//
+	// It is NOT settable on update: a fee's scope is immutable after creation.
+	// Promoting an event fee to global would silently start charging every
+	// other event, and demoting one would silently stop — a pricing change
+	// wearing the shape of an edit.
+	EventID *uuid.UUID `json:"event_id"`
 }
 
 // Validate rejects a malformed fee body with a 400001 field map.
@@ -538,4 +619,104 @@ func (r FeeRequest) Validate() error {
 			"Some fields are missing or invalid.").WithData(fields)
 	}
 	return nil
+}
+
+// RejectScopeInBody refuses a body that names an event on a surface whose scope
+// comes from the session (spec 027 FR-228, Principle XIII).
+func (r FeeRequest) RejectScopeInBody() error {
+	if r.EventID == nil {
+		return nil
+	}
+	return apperr.BadRequest(apperr.CodeValidation,
+		"Some fields are missing or invalid.").WithData(map[string]string{
+		"event_id": "This fee's event comes from your sign-in and cannot be set here.",
+	})
+}
+
+// StatusCount is one bucket of a list summary (spec 027 FR-234, FR-235).
+//
+// ZERO-FILLED by the service from the master list, so a status holding nothing
+// reports 0 rather than being absent — a status that vanished from the card row
+// reads as a broken card rather than an empty bucket.
+type StatusCount struct {
+	// Status is the master-list NAME, e.g. "PAID" or "USED". Never an id.
+	Status string `json:"status"`
+	Total  int64  `json:"total"`
+}
+
+// OrderListSummary is the orders page's card row (spec 027 FR-234).
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// IT COUNTS ORDERS. `SoldBucket` breaks the SAME four statuses down by UNITS
+// against a ticket type — a three-ticket order is ONE row here and THREE units
+// there. Neither may borrow the other's vocabulary, and a screen showing both
+// must not label them alike.
+//
+// A FREE REGISTRATION IS COUNTED UNDER `PAID`, and that deliberately diverges
+// from FR-233's revenue figures, which exclude it. These count transactions and
+// a registration is an order that settled; those count money and a giveaway
+// moved none. An event may truthfully report 48 paid orders and revenue drawn
+// from 42. A change that made the two agree would have to break one of them.
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// ═════════════════════════════════════════════════════════════════════════════
+// THE COUNTS AND THE REVENUE TAKE DIFFERENT FILTER SETS, IN THIS ONE RESPONSE.
+//
+// The counts respect every filter EXCEPT the status filter, so each card keeps
+// reporting a real number while one of them is selected — that is what makes a
+// card usable as navigation. The revenue figures respect it, because they are a
+// sum of money and a status-blind total would contradict the rows printed
+// underneath them (FR-242).
+//
+// Making the two uniform is the "simplification" available here, and it breaks
+// one of them silently whichever way it goes. See `CountOrdersByStatusAdmin`
+// and `OrdersRevenueAdmin`.
+// ═════════════════════════════════════════════════════════════════════════════
+type OrderListSummary struct {
+	Statuses []StatusCount `json:"statuses"`
+	// GrossRevenue is what buyers were charged, fees included. NetRevenue is
+	// what the organiser keeps, before any fee.
+	//
+	// BOTH ARE PUBLISHED, deliberately. One number cannot answer both roles:
+	// the Super Admin reads the platform's take from the gap between them, and
+	// an organiser reads their own from the net. Publishing only gross inflates
+	// an organiser's revenue by the tax rate; publishing only net hides what
+	// the buyer was actually charged.
+	//
+	// Both EXCLUDE free registrations, which are derived from an order_items
+	// line whose ticket type is `is_visible = FALSE` — never from the PAID
+	// status alone. A surface that renders one of these must not relabel it:
+	// "revenue" unqualified, on a figure that is one of two, is the error this
+	// pair exists to prevent.
+	//
+	// MOVED HERE FROM `event.EventSummaryView` on 2026-09-12 (FR-241, FR-242),
+	// with every rule FR-233 set on them intact.
+	GrossRevenue money.Money `json:"gross_revenue"`
+	NetRevenue   money.Money `json:"net_revenue"`
+	// SettledOrders is the count behind both figures, so a card reading Rp0 can
+	// distinguish "nothing sold" from "nothing chargeable sold".
+	//
+	// It is NOT the `PAID` bucket above and must never be presented as it: this
+	// excludes free registrations and that one includes them. The gap between
+	// the two is the registrations, and both are correct (SC-029).
+	SettledOrders int64 `json:"settled_orders"`
+}
+
+// AttendeeListSummary is the attendees page's card row (spec 027 FR-235).
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// IT COUNTS TICKET HOLDERS, NOT ATTENDEE ROWS.
+//
+// A slot is created at BOOKING, so the attendee LIST legitimately contains
+// people whose order is still PENDING or has EXPIRED — they hold no ticket and
+// nobody is coming on one. `TicketHolders` is the total of the three buckets
+// below, and it is deliberately smaller than the list's own row count.
+//
+// A surface that presented the list's total as "how many are coming" would be
+// the most misleading number this page could show, which is why this type does
+// not carry one.
+// ─────────────────────────────────────────────────────────────────────────────
+type AttendeeListSummary struct {
+	TicketHolders int64         `json:"ticket_holders"`
+	Statuses      []StatusCount `json:"statuses"`
 }

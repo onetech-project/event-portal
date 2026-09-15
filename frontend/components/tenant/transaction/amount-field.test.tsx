@@ -15,29 +15,40 @@ afterEach(cleanup);
  */
 describe("AmountField", () => {
   it("says nothing about a field nobody has typed in", () => {
-    render(<AmountField value="" onChange={mock()} minimum="10000" />);
+    render(<AmountField value="" onChange={mock()} />);
 
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("names the floor while the amount is below it", () => {
-    render(<AmountField value="5000" onChange={mock()} minimum="10000" />);
+  /*
+   * INVERTED (FR-068, FR-079 withdrawn). These asserted that Rp5.000 was named
+   * as below the floor and that the objection cleared at Rp10.000.
+   *
+   * There is no floor. Any positive amount is submittable — a sale worth no
+   * points is still recorded (FR-087) — so the assertion is that SMALL amounts
+   * raise nothing at all.
+   */
+  it("says nothing about any positive amount, however small", () => {
+    render(<AmountField value="1" onChange={mock()} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    cleanup();
+    render(<AmountField value="5000" onChange={mock()} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  // What remains is malformed input, and zero is the case an operator can
+  // actually reach by typing.
+  it("refuses zero", () => {
+    render(<AmountField value="0" onChange={mock()} />);
 
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "The minimum sale is Rp10.000.",
+      "Enter an amount greater than zero.",
     );
-  });
-
-  it("clears the reason once the amount reaches the floor", () => {
-    render(<AmountField value="10.000" onChange={mock()} minimum="10000" />);
-
-    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("explains an entry it cannot read as money", () => {
-    render(
-      <AmountField value="fifty thousand" onChange={mock()} minimum="10000" />,
-    );
+    render(<AmountField value="fifty thousand" onChange={mock()} />);
 
     expect(screen.getByRole("alert")).toHaveTextContent(/like 50\.000/);
   });
@@ -54,7 +65,7 @@ describe("AmountField", () => {
       <AmountField
         value="10000"
         onChange={mock()}
-        minimum="10000"
+
         error="The minimum transaction is Rp 25000."
       />,
     );
@@ -74,7 +85,7 @@ describe("AmountField", () => {
   it("shifts a typed digit in from the right", async () => {
     const user = userEvent.setup();
     const onChange = mock();
-    render(<AmountField value="" onChange={onChange} minimum="10000" />);
+    render(<AmountField value="" onChange={onChange} />);
 
     await user.type(screen.getByRole("textbox"), "5");
 
@@ -86,9 +97,7 @@ describe("AmountField", () => {
     const onChange = mock();
     // The field is controlled, so each keystroke is reported against the value
     // it was given — this asserts the transformation, not accumulation.
-    render(
-      <AmountField value="1.000,00" onChange={onChange} minimum="10000" />,
-    );
+    render(<AmountField value="1.000,00" onChange={onChange} />);
 
     await user.type(screen.getByRole("textbox"), "0");
 
@@ -101,7 +110,7 @@ describe("AmountField", () => {
    * figure being charged.
    */
   it("is a text box with a numeric keypad, not a number input", () => {
-    render(<AmountField value="" onChange={mock()} minimum="10000" />);
+    render(<AmountField value="" onChange={mock()} />);
 
     const input = screen.getByRole("textbox");
     // `decimal` rather than `numeric`, so the phone keypad is the one carrying

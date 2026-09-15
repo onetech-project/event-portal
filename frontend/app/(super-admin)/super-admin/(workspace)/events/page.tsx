@@ -1,6 +1,7 @@
 import { HydrationBoundary, dehydrate } from "@tanstack/react-query";
 
-import { EventList } from "@/components/super-admin/event/event-list";
+import { EventListCards } from "@/components/super-admin/event/event-list-cards";
+import { EventTable } from "@/components/super-admin/event/event-table";
 import { NewEventPanel } from "@/components/super-admin/event/new-event-panel";
 import { PageHeading, StatusAlert } from "@/components/ui/feedback";
 import { buildListQuery, readListParamsFrom } from "@/lib/admin/list-params";
@@ -8,7 +9,7 @@ import { STALE_LIVE, getQueryClient } from "@/lib/query-client";
 import { queryKeys } from "@/lib/query-key";
 import { ApiError, adminFetch } from "@/lib/server/api";
 import type { Page } from "@/types/common/paging";
-import type { EventAdminView } from "@/types/event/event";
+import type { EventAdminView, EventTableStats } from "@/types/event/event";
 
 /**
  * A server component (frontend-architecture-refactor FR-023).
@@ -34,17 +35,37 @@ export default async function AdminEventsPage({
   const queryClient = getQueryClient();
   const failure = await loadEvents(queryClient, query);
 
+  // The page's rows are in the cache by now; the stats are read against THEIR
+  // ids. Uncached on purpose — see the route — so a quota that moved a second
+  // ago is right while the rows themselves stay cached.
+  const page = queryClient.getQueryData<Page<EventAdminView>>(
+    queryKeys.adminEvents(query),
+  );
+  const stats = await loadStats((page?.items ?? []).map((event) => event.id));
+
   return (
-    <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-8">
+    <main className="mx-auto w-full flex-1 px-6 py-8">
       <NewEventPanel>
         <PageHeading title="Events" subtitle="All events, in every status." />
       </NewEventPanel>
+
+      <EventListCards
+        total={page?.total ?? 0}
+        published={stats.status_counts.PUBLISHED ?? 0}
+        draft={stats.status_counts.DRAFT ?? 0}
+        completed={stats.status_counts.COMPLETED ?? 0}
+      />
 
       {failure !== null ? (
         <StatusAlert>{failure}</StatusAlert>
       ) : (
         <HydrationBoundary state={dehydrate(queryClient)}>
-          <EventList query={query} />
+          <EventTable
+            query={query}
+            quotas={stats.remaining_quota}
+            status={list.filters.status}
+            search={list.filters.search}
+          />
         </HydrationBoundary>
       )}
     </main>
@@ -75,5 +96,24 @@ async function loadEvents(
     return error instanceof ApiError
       ? error.message
       : "Could not load events. Please try again.";
+  }
+}
+
+/**
+ * The table's uncached numbers: remaining quota per event, and how many events
+ * hold each status (FR-232, FR-233).
+ *
+ * Empty on failure rather than an error screen. These are a REPORT over the
+ * list, not the list — an operator who cannot see a quota figure can still open
+ * an event and fix it.
+ */
+async function loadStats(ids: string[]): Promise<EventTableStats> {
+  const empty: EventTableStats = { remaining_quota: {}, status_counts: {} };
+  try {
+    return await adminFetch<EventTableStats>(
+      `/super-admin/events/quotas?ids=${encodeURIComponent(ids.join(","))}`,
+    );
+  } catch {
+    return empty;
   }
 }

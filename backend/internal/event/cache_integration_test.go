@@ -15,6 +15,7 @@ import (
 	"github.com/manjo/ticketing/backend/internal/order"
 	"github.com/manjo/ticketing/backend/internal/testsupport"
 	"github.com/manjo/ticketing/backend/pkg/cache"
+	"github.com/manjo/ticketing/backend/pkg/httpx"
 )
 
 // These tests assert two things about every invalidation, and the second one is
@@ -456,4 +457,47 @@ func TestUnhidingATicketTypeReturnsItToTheCachedGuestList(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, after, 1,
 		"un-hiding must be visible on the next guest read, not at TTL expiry")
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// THE EVENT LIST'S FILTERS MUST REACH THE CACHE KEY (spec 027 FR-240).
+//
+// `ListEvents` is cached. Before FR-240 its key was built from paging alone, so
+// once the list gained a status filter and a search box, a filtered read and an
+// unfiltered one asked for the SAME entry — and whichever ran first would answer
+// the other. The entry that did it would look perfectly healthy.
+//
+// THIS TEST LIVES HERE, NOT BESIDE THE OTHER ListEvents TESTS. It was written
+// there first and passed with the filters stripped out of the key, because
+// `newAdminService` builds a service with NO cache and `cache.Through` is then a
+// pass-through. A cache test without a cache proves nothing; this rig has a real
+// Redis behind it, and the assertion fails as intended when the key is wrong.
+// ═════════════════════════════════════════════════════════════════════════════
+func TestAFilteredEventPageIsNotServedToAnUnfilteredRead(t *testing.T) {
+	pool, svc, _, _ := newEventTestRig(t)
+	testsupport.SeedEvent(t, pool, "published-one", "PUBLISHED")
+	testsupport.SeedEvent(t, pool, "draft-one", "DRAFT")
+
+	// The filtered read runs FIRST, so it is the one that populates the entry
+	// the unfiltered read would wrongly hit.
+	status := "PUBLISHED"
+	filtered, err := svc.ListEvents(context.Background(), httpx.NewPageRequest(1, 20),
+		event.EventFilter{Status: &status})
+	require.NoError(t, err)
+	require.Len(t, filtered.Items, 1)
+
+	unfiltered, err := svc.ListEvents(context.Background(), httpx.NewPageRequest(1, 20),
+		event.EventFilter{})
+	require.NoError(t, err)
+
+	assert.Len(t, unfiltered.Items, 2,
+		"the unfiltered read was served the filtered entry: the filters are missing from the cache key")
+
+	// And the other direction, which a one-way test would leave open.
+	search := "draft"
+	searched, err := svc.ListEvents(context.Background(), httpx.NewPageRequest(1, 20),
+		event.EventFilter{Search: &search})
+	require.NoError(t, err)
+	assert.Len(t, searched.Items, 1,
+		"the search was served the unfiltered entry")
 }

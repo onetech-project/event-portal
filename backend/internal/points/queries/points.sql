@@ -1,9 +1,31 @@
 -- name: GetEventPointSettings :one
 -- Seeded complete at event creation and backfilled by migration 000022, so this
 -- never legitimately misses. A miss is a bug, not a state to handle.
-SELECT event_id, step_amount, points_per_step, min_transaction_amount,
+SELECT event_id, tenant_rule,
        default_booth_award, default_award_limit, default_award_period,
-       leaderboard_from, leaderboard_to, username_prefix
+       social_points_per_upload, social_upload_limit,
+       leaderboard_from, leaderboard_to
+FROM event_point_settings
+WHERE event_id = $1;
+
+-- name: LeaderboardWindowState :one
+-- Whether points may be earned RIGHT NOW (spec 028 FR-275).
+--
+-- HALF-OPEN [from, to), and a NULL bound is unlimited on that side -- exactly
+-- the predicate SumLedgerByEmail and RankLedgerPage apply to what the ranking
+-- COUNTS. Stated a fourth time with the same boundaries, because a refusal that
+-- disagreed with the ranking by one boundary would credit an entry the board
+-- then ignores, which is the defect this exists to close.
+--
+-- `now()` IS DELIBERATE, and it is not Go's clock. A ledger entry's time is
+-- `visitor_point_ledger.created_at DEFAULT now()`, and now() is constant for a
+-- whole transaction. Run as the first statement of the crediting transaction,
+-- this evaluates the window at EXACTLY the instant the entry will carry. A check
+-- against the API host's clock before BEGIN is a second clock, and it is wrong
+-- at precisely the cut-off -- the one moment anybody looks.
+SELECT leaderboard_from, leaderboard_to,
+       (leaderboard_from IS NOT NULL AND now() <  leaderboard_from)::boolean AS not_yet_open,
+       (leaderboard_to   IS NOT NULL AND now() >= leaderboard_to)::boolean   AS closed
 FROM event_point_settings
 WHERE event_id = $1;
 
@@ -148,6 +170,10 @@ SELECT l.id, l.email, l.ticket_id, l.source, l.tenant_id, l.booth_id,
        l.delta, l.balance_after, l.created_by, l.reason, l.created_at,
        l.applied_step_amount, l.applied_points_per_step,
        u.display_name AS created_by_name,
+       -- The visitor's display handle, beside the address that keys the
+       -- balance (FR-221). COALESCE keeps sqlc typing it NON-nullable, which
+       -- is what stops a scan failing on an address with no attendee row.
+       COALESCE(h.username, '')::text AS username,
        t.name AS tenant_name,
        b.name AS booth_name,
        -- NO proof id here, and that is a design decision rather than an
@@ -163,6 +189,21 @@ SELECT l.id, l.email, l.ticket_id, l.source, l.tenant_id, l.booth_id,
        l.transaction_id
 FROM visitor_point_ledger l
 JOIN users u ON u.id = l.created_by
+LEFT JOIN LATERAL (
+    -- The handle, resolved per address exactly as the leaderboard, the booth
+    -- Activity list and the tenant sales list resolve it (FR-169), so one
+    -- visitor reads the same on every surface. Correlated on `l.event_id`
+    -- rather than a parameter: the row already carries its event.
+    SELECT a.username
+      FROM attendees a
+      JOIN ticket_types tt ON tt.id = a.ticket_type_id
+      JOIN orders o        ON o.id = a.order_id
+     WHERE tt.event_id = l.event_id
+       AND a.email IS NOT NULL
+       AND lower(a.email) = l.email
+     ORDER BY o.created_at, a.id
+     LIMIT 1
+) h ON TRUE
 LEFT JOIN tenants t ON t.id = l.tenant_id
 LEFT JOIN booths b ON b.id = l.booth_id
 WHERE l.event_id = $1
@@ -171,13 +212,25 @@ WHERE l.event_id = $1
   AND (sqlc.narg('booth_id')::uuid IS NULL OR l.booth_id = sqlc.narg('booth_id')::uuid)
   AND (sqlc.narg('source')::varchar IS NULL OR l.source = sqlc.narg('source')::varchar)
   -- The free-text search (spec 027 FR-174), over this list's own searchable
-  -- columns: the visitor's ADDRESS and the REASON an admin typed. Deliberately
-  -- not the tenant or booth name — those have their own exact filters above,
-  -- and a substring that also matched them would make "kopi" mean two
-  -- different questions at once.
+  -- columns: the visitor's HANDLE and ADDRESS, and nothing else. The screen's
+  -- placeholder says exactly that, because a box that silently declines to
+  -- match what an admin typed is worse than one that never offered.
+  --
+  -- Deliberately NOT the tenant or booth name — those have their own exact
+  -- filters above, and a substring that also matched them would make "kopi"
+  -- mean two different questions at once.
+  --
+  -- Deliberately NOT the REASON either, which it DID match until 2026-09-10
+  -- (FR-221). A reason is prose an admin typed and it appears in no column of
+  -- its own; matching it made one box answer two questions. It is still SHOWN,
+  -- as the muted second line of the activity cell.
+  --
+  -- CHANGE THIS AND CountEventLedger TOGETHER. They are two queries with one
+  -- predicate, and a disagreement between them is a pager that offers pages the
+  -- list cannot serve.
   AND (sqlc.narg('query')::text IS NULL
        OR l.email ILIKE '%' || sqlc.narg('query')::text || '%'
-       OR COALESCE(l.reason, '') ILIKE '%' || sqlc.narg('query')::text || '%')
+       OR COALESCE(h.username, '') ILIKE '%' || sqlc.narg('query')::text || '%')
 ORDER BY l.created_at DESC, l.id DESC
 LIMIT sqlc.arg('row_limit')::int OFFSET sqlc.arg('row_offset')::int;
 
@@ -452,6 +505,39 @@ SELECT DISTINCT ON (lower(a.email))
    AND lower(a.email) = ANY(@emails::text[])
  ORDER BY lower(a.email), o.created_at, a.id;
 
+-- name: BalancesForEmails :many
+-- Every visitor's BALANCE, for the addresses actually on screen (spec 027
+-- FR-223).
+--
+-- ─────────────────────────────────────────────────────────────────────────────
+-- A SEPARATE QUERY, NOT A JOIN ONTO `HandlesForEmails`, AND THAT IS DELIBERATE.
+--
+-- The comment above that query says it reads `attendees` and NOT
+-- `visitor_point_balances`, because a withdrawn status feature routed it through
+-- the balances table on 2026-09-04 and taking it back out is what restored the
+-- leaderboard's sources to the LEDGER and the HANDLE. Joining a balance onto it
+-- would re-establish exactly the coupling that was removed, for a different
+-- reason — which is how a boundary erodes.
+--
+-- So the balance arrives beside the handle rather than inside it. Both are
+-- batched over the page, both are bounded lookups rather than aggregates, and
+-- `HandlesForEmails` keeps meaning what its comment says it means.
+--
+-- WHY THE BOARD NEEDS IT AT ALL: the adjustment dialog opens from a row and may
+-- not deduct past the visitor's balance (FR-110, amended). The number the screen
+-- shows has to be the number the endpoint caps against, or an admin is refused
+-- an amount the screen accepted.
+--
+-- LEFT JOIN semantics by construction: an address with no balance row yields no
+-- row here, and the caller reads a missing entry as zero. An inner join that
+-- dropped the ROW from the page would be the failure FR-183 keeps naming — a
+-- counted page that serves fewer rows than it promised.
+-- ─────────────────────────────────────────────────────────────────────────────
+SELECT email, balance
+  FROM visitor_point_balances
+ WHERE event_id = @event_id
+   AND email = ANY(@emails::text[]);
+
 -- name: RankLedgerPage :many
 -- The leaderboard's searched, paged read (spec 027 FR-171, FR-172, FR-174).
 --
@@ -615,22 +701,22 @@ SELECT event_id FROM tenant_transactions WHERE id = $1;
 -- is genuinely nullable, and NULL is UNLIMITED rather than "unset". It is passed
 -- through sqlc.narg so that null can actually be written.
 UPDATE event_point_settings
-   SET step_amount            = $2,
-       points_per_step        = $3,
-       min_transaction_amount = $4,
-       default_booth_award    = $5,
-       default_award_limit    = sqlc.narg('default_award_limit')::int,
-       default_award_period   = $6,
-       -- The visitor handle prefix (spec 027). Written with its neighbours
-       -- because it is edited on the same form; the CHECK on the column is what
-       -- refuses a prefix that would put a space or a quote in every handle.
-       username_prefix        = $7,
+   SET -- The WHOLE tenant rule, replaced as one value (FR-211). Both modes live
+       -- in this document, so there is no partial write to order and no way for
+       -- a save to drop the branch the mode does not select.
+       tenant_rule              = $2,
+       default_booth_award      = $3,
+       default_award_limit      = sqlc.narg('default_award_limit')::int,
+       default_award_period     = $4,
+       -- Configured here, awarded by spec 028 (FR-216).
+       social_points_per_upload = $5,
+       social_upload_limit      = $6,
        updated_at = now(),
        updated_by = sqlc.arg('updated_by')::uuid
  WHERE event_id = $1
-RETURNING event_id, step_amount, points_per_step, min_transaction_amount,
+RETURNING event_id, tenant_rule,
           default_booth_award, default_award_limit, default_award_period,
-          username_prefix;
+          social_points_per_upload, social_upload_limit;
 
 -- name: TotalsByTenant :many
 -- Accumulated points per tenant, for the admin's tenant list (FR-122).
@@ -682,6 +768,21 @@ WHERE b.event_id = $1;
 -- the rows rather than as silently missing pages.
 SELECT count(*)::bigint
 FROM visitor_point_ledger l
+LEFT JOIN LATERAL (
+    -- The handle, resolved per address exactly as the leaderboard, the booth
+    -- Activity list and the tenant sales list resolve it (FR-169), so one
+    -- visitor reads the same on every surface. Correlated on `l.event_id`
+    -- rather than a parameter: the row already carries its event.
+    SELECT a.username
+      FROM attendees a
+      JOIN ticket_types tt ON tt.id = a.ticket_type_id
+      JOIN orders o        ON o.id = a.order_id
+     WHERE tt.event_id = l.event_id
+       AND a.email IS NOT NULL
+       AND lower(a.email) = l.email
+     ORDER BY o.created_at, a.id
+     LIMIT 1
+) h ON TRUE
 WHERE l.event_id = $1
   AND (sqlc.narg('email')::varchar IS NULL OR l.email = sqlc.narg('email')::varchar)
   AND (sqlc.narg('tenant_id')::uuid IS NULL OR l.tenant_id = sqlc.narg('tenant_id')::uuid)
@@ -689,7 +790,7 @@ WHERE l.event_id = $1
   AND (sqlc.narg('source')::varchar IS NULL OR l.source = sqlc.narg('source')::varchar)
   AND (sqlc.narg('query')::text IS NULL
        OR l.email ILIKE '%' || sqlc.narg('query')::text || '%'
-       OR COALESCE(l.reason, '') ILIKE '%' || sqlc.narg('query')::text || '%');
+       OR COALESCE(h.username, '') ILIKE '%' || sqlc.narg('query')::text || '%');
 
 -- name: BalanceFor :one
 -- One visitor's standing at one event, for the adjustment screen.

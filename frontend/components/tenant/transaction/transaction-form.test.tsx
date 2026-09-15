@@ -11,11 +11,12 @@ import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
 import type { TicketScan } from "@/types/points/tenant";
 
 const replace = mock();
+const refresh = mock();
 const recordSale = mock();
 const mintProofUpload = mock();
 
 mock.module("next/navigation", () => ({
-  useRouter: () => ({ replace, push: mock(), refresh: mock() }),
+  useRouter: () => ({ replace, push: mock(), refresh }),
 }));
 
 mock.module("@/services/points/record-sale", () => ({
@@ -34,7 +35,6 @@ const SCAN: TicketScan = {
   visitor_name: "Budi Santoso",
   email: "budi@example.com",
   email_is_placeholder: false,
-  min_transaction_amount: "10000",
 };
 
 function fileOf(size = 2048): File {
@@ -45,6 +45,7 @@ function fileOf(size = 2048): File {
 
 beforeEach(() => {
   replace.mockReset();
+  refresh.mockReset();
   recordSale.mockReset().mockResolvedValue({
     status: "success",
     sale: {
@@ -93,21 +94,51 @@ async function fillIn(
 }
 
 describe("TransactionForm", () => {
-  it("holds the sale until the amount clears the floor, and says why", async () => {
+  /*
+   * REPLACED (FR-068, FR-079 withdrawn). This typed Rp5.000 and asserted the
+   * till refused it as below the event's floor. There is no floor.
+   *
+   * WHAT REPLACED IT IS NOT "the till refuses zero", and the reason is worth
+   * recording. `formatAmountEntry` strips every leading zero — that is what lets
+   * a mis-keyed amount be cleared — so typing `0` leaves the box EMPTY. A zero
+   * amount is structurally unreachable through this field, and a test asserting
+   * the till refuses one would be asserting against a state no operator can
+   * produce.
+   *
+   * The zero refusal still exists, in the two places it can actually be reached:
+   * `amountProblem` (unit-tested directly, for any caller that supplies a value)
+   * and the API, which is the enforcement because a till is a device other
+   * people can reach.
+   *
+   * So what this asserts is the reachable half: an EMPTY amount holds the sale,
+   * and says nothing — scolding an untouched box is how a form teaches an
+   * operator to ignore it.
+   */
+  it("holds the sale while no amount has been entered, without scolding", async () => {
     const user = userEvent.setup();
     render(<TransactionForm scan={SCAN} />);
 
-    await user.type(screen.getByLabelText(/Amount/), "5000");
     await user.upload(screen.getByLabelText("Select Document"), fileOf());
 
     expect(
       screen.getByRole("button", { name: "SEND & GIVE POINTS" }),
     ).toBeDisabled();
-    // FR-079: disabled AND explained. A dead button with no reason reads as a
-    // broken till.
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "The minimum sale is Rp10.000.",
-    );
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  // The other half of the inversion: a sale far below what used to be the floor
+  // is now perfectly submittable.
+  it("admits a sale that would have been below the old floor", async () => {
+    const user = userEvent.setup();
+    render(<TransactionForm scan={SCAN} />);
+
+    await user.type(screen.getByLabelText(/Amount/), "1");
+    await user.upload(screen.getByLabelText("Select Document"), fileOf());
+
+    expect(
+      screen.getByRole("button", { name: "SEND & GIVE POINTS" }),
+    ).toBeEnabled();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   // FR-081: the proof is required, and the operator is told which of the two
@@ -149,8 +180,10 @@ describe("TransactionForm", () => {
   /**
    * The confirmation has no control of its own (design node 1777-2410), so the
    * three-second timer is the only exit — and it has to land somewhere the
-   * operator can work. Home, not the scanner: `/tenant/scan` opens a live
-   * camera, and a sale that ends by itself would drop the operator into a
+   * operator can work — and it must arrive there with the camera CLOSED. Home
+   * is the scanner now, so what holds this is that no workspace reopens the
+   * camera on a clean arrival (the `resumeOnArrival` prop was removed on
+   * 2026-09-14); a sale that ends by itself must not drop the operator into a
    * viewfinder they never asked for.
    */
   it("confirms the sale and returns to the workspace on its own", async () => {
@@ -225,6 +258,33 @@ describe("TransactionForm", () => {
     ).toBeInTheDocument();
     // And no success modal — a refused sale must not look like a recorded one.
     expect(screen.queryByText(/has been saved/)).toBeNull();
+  });
+
+  /**
+   * Spec 028 FR-275. The leaderboard window closed between the scan and the
+   * press. The form re-reads its page, whose scan refuses and redirects home
+   * with the notice — so the form itself says nothing and confirms nothing.
+   */
+  it("re-reads the page when the leaderboard window has closed since the scan", async () => {
+    const user = userEvent.setup();
+    recordSale.mockResolvedValue({
+      status: "error",
+      code: 409016,
+      message: "Points can no longer be earned at this event.",
+    });
+    render(<TransactionForm scan={SCAN} />);
+
+    await fillIn(user, "2000000");
+    await user.click(
+      screen.getByRole("button", { name: "SEND & GIVE POINTS" }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Sure, let's go!" }),
+    );
+
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(/has been saved/)).toBeNull();
+    expect(screen.queryByText(/no longer be earned/)).toBeNull();
   });
 
   it("clears the server's objection once the amount changes", async () => {

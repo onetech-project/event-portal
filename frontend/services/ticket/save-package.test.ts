@@ -35,7 +35,10 @@ function validPackage() {
     salesStart: "2026-07-01T00:00",
     salesEnd: "2026-08-31T00:00",
     isActive: true,
-    components: [TICKET_TYPE_A, TICKET_TYPE_B],
+    components: [
+      { ticketTypeId: TICKET_TYPE_A, quantity: 2 },
+      { ticketTypeId: TICKET_TYPE_B, quantity: 1 },
+    ],
   };
 }
 
@@ -47,7 +50,7 @@ beforeEach(() => {
 
 describe("savePackage", () => {
   it("posts a new package and refreshes the event", async () => {
-    const result = await savePackage("evt-1", validPackage());
+    const result = await savePackage("evt-1", "super-admin", validPackage());
 
     // The write names what it changed; the browser applies it (FR-005b-i).
     expect(result).toEqual({
@@ -65,15 +68,25 @@ describe("savePackage", () => {
   });
 
   /**
-   * A bundle grants exactly one of each constituent per unit, which is why
-   * `quantity_per_unit` is a constant rather than an input — there is no
-   * per-type quantity for anyone to enter, and none to get wrong.
+   * ═══════════════════════════════════════════════════════════════════════════
+   * THE COMPONENT'S OWN QUANTITY REACHES THE API (spec 027 FR-249).
+   *
+   * This used to send `quantity_per_unit: 1` for every component, hard-coded,
+   * on the reasoning that "a bundle grants exactly one of each constituent per
+   * unit". `package_tickets.quantity` has always existed with
+   * `CHECK (quantity > 0)`, so a two-adult package was expressible in the
+   * database and NOT through the console — and editing such a row here rewrote
+   * it to 1, with the loss surfacing only when the seats were consumed.
+   *
+   * The fixture deliberately carries a 2 AND a 1: a mapping that sent the first
+   * component's quantity for all of them would pass a uniform fixture.
+   * ═══════════════════════════════════════════════════════════════════════════
    */
-  it("expands each constituent to one per unit", async () => {
-    await savePackage("evt-1", validPackage());
+  it("sends each constituent's own quantity", async () => {
+    await savePackage("evt-1", "super-admin", validPackage());
 
     expect(adminFetch.mock.calls[0][1].body.components).toEqual([
-      { ticket_type_id: TICKET_TYPE_A, quantity_per_unit: 1 },
+      { ticket_type_id: TICKET_TYPE_A, quantity_per_unit: 2 },
       { ticket_type_id: TICKET_TYPE_B, quantity_per_unit: 1 },
     ]);
   });
@@ -81,13 +94,13 @@ describe("savePackage", () => {
   // A bundle owns no inventory: what it can sell is derived per request from
   // its constituents' remaining quota, so there is nothing to send.
   it("sends no quota of its own", async () => {
-    await savePackage("evt-1", validPackage());
+    await savePackage("evt-1", "super-admin", validPackage());
 
     expect(adminFetch.mock.calls[0][1].body).not.toHaveProperty("quota");
   });
 
   it("refuses a bundle with no constituents", async () => {
-    const result = await savePackage("evt-1", {
+    const result = await savePackage("evt-1", "super-admin", {
       ...validPackage(),
       components: [],
     });
@@ -97,9 +110,25 @@ describe("savePackage", () => {
   });
 
   it("refuses a constituent that is not an identifier", async () => {
-    const result = await savePackage("evt-1", {
+    const result = await savePackage("evt-1", "super-admin", {
       ...validPackage(),
-      components: ["not-a-uuid"],
+      components: [{ ticketTypeId: "not-a-uuid", quantity: 1 }],
+    });
+
+    expect(result.fieldErrors?.components).toBeTruthy();
+    expect(adminFetch).not.toHaveBeenCalled();
+  });
+
+  /**
+   * The column carries `CHECK (quantity > 0)`, so zero is refused HERE rather
+   * than reaching a database that would refuse it with a constraint name.
+   */
+  it("refuses a constituent quantity below one", async () => {
+    const result = await savePackage("evt-1", "super-admin", {
+      ...validPackage(),
+      components: [
+        { ticketTypeId: "0195f2a1-0000-7000-8000-000000000001", quantity: 0 },
+      ],
     });
 
     expect(result.fieldErrors?.components).toBeTruthy();
@@ -107,7 +136,7 @@ describe("savePackage", () => {
   });
 
   it("refuses with no event to add to", async () => {
-    const result = await savePackage("", validPackage());
+    const result = await savePackage("", "super-admin", validPackage());
 
     expect(result.status).toBe("error");
     expect(adminFetch).not.toHaveBeenCalled();
@@ -116,7 +145,7 @@ describe("savePackage", () => {
   it("refuses without a session, before reaching the API", async () => {
     readSessionToken.mockResolvedValue(undefined);
 
-    const result = await savePackage("evt-1", validPackage());
+    const result = await savePackage("evt-1", "super-admin", validPackage());
 
     expect(result.status).toBe("error");
     expect(adminFetch).not.toHaveBeenCalled();
@@ -130,7 +159,7 @@ describe("savePackage", () => {
       }),
     );
 
-    const result = await savePackage("evt-1", validPackage());
+    const result = await savePackage("evt-1", "super-admin", validPackage());
 
     expect(result.fieldErrors).toEqual({
       salesEnd: "Must fall inside the event.",
@@ -141,7 +170,7 @@ describe("savePackage", () => {
 
 describe("deletePackage", () => {
   it("deletes and refreshes the event", async () => {
-    const result = await deletePackage("evt-1", "pkg-1");
+    const result = await deletePackage("evt-1", "pkg-1", "super-admin");
 
     // The write names what it changed; the browser applies it (FR-005b-i).
     expect(result).toEqual({
@@ -157,7 +186,7 @@ describe("deletePackage", () => {
   });
 
   it("refuses with no identifier", async () => {
-    const result = await deletePackage("evt-1", "");
+    const result = await deletePackage("evt-1", "", "super-admin");
 
     expect(result.status).toBe("error");
     expect(adminFetch).not.toHaveBeenCalled();
@@ -166,8 +195,26 @@ describe("deletePackage", () => {
   it("refuses without a session, before reaching the API", async () => {
     readSessionToken.mockResolvedValue(undefined);
 
-    await deletePackage("evt-1", "pkg-1");
+    await deletePackage("evt-1", "pkg-1", "super-admin");
 
     expect(adminFetch).not.toHaveBeenCalled();
+  });
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════
+   * THE WORKSPACE PICKS THE ROUTE (spec 027 FR-245).
+   *
+   * This control lives on a panel BOTH workspaces mount. An event Admin holds
+   * `DELETE /admin/packages/:id` and not the Super Admin's, so a hard-coded
+   * `/super-admin` path gives every Admin a button that always 403s — and
+   * `auth.Authorize` fails CLOSED, so nothing about the failure explains itself.
+   * ═══════════════════════════════════════════════════════════════════════════
+   */
+  it("sends an event Admin's delete to the Admin route", async () => {
+    await deletePackage("evt-1", "pkg-1", "admin");
+
+    expect(adminFetch).toHaveBeenCalledWith("/admin/packages/pkg-1", {
+      method: "DELETE",
+    });
   });
 });

@@ -1,9 +1,27 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, mock } from "bun:test";
 
 import type { Standing } from "@/types/points/admin";
 
-import { LeaderboardPodium } from "./leaderboard-podium";
+/*
+  The podium mounts the adjust dialog now (FR-223), which reaches `useRouter`.
+
+  All three exports, not just the one used: `mock.module` replaces a module for
+  the whole test PROCESS, so a partial mock surfaces as "Export named
+  'usePathname' not found" in whichever neighbouring file imports it next — a
+  failure that never names this one.
+*/
+mock.module("next/navigation", () => ({
+  useRouter: () => ({ refresh: mock(), push: mock(), replace: mock() }),
+  usePathname: () => "/admin/leaderboard",
+  useSearchParams: () => new URLSearchParams(),
+}));
+
+mock.module("@/services/points/adjust-visitor-points", () => ({
+  adjustVisitorPoints: mock(async () => ({ status: "success" })),
+}));
+
+const { LeaderboardPodium } = await import("./leaderboard-podium");
 
 afterEach(cleanup);
 
@@ -13,6 +31,10 @@ function standing(rank: number, handle: string, points: string): Standing {
     username: handle,
     email: `${handle}@example.com`,
     points,
+    // The ALL-TIME total, which the adjust dialog caps deductions against
+    // (FR-110, FR-223). Defaulted to the window figure here: the two agree
+    // until a window is set, and no test in this file sets one.
+    balance: points,
     last_at: "2026-09-03T10:00:00Z",
   };
 }

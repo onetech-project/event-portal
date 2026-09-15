@@ -238,20 +238,26 @@ func hasPendingOrdersForPackage(t *testing.T, f checkoutFixture, packageID uuid.
 // The pool-reading form, used by callers that are not inside TX-B. It must
 // agree with the transactional form booking uses, because a disagreement would
 // mean the fee an admin previews is not the fee a guest is charged.
+//
+// Both forms are EVENT-SCOPED since spec 027 FR-228. The fees seeded here are
+// GLOBAL (SeedFee leaves event_id NULL), so they apply to whichever event is
+// asked for — which is the property the next test down pins deliberately.
 func TestListActiveFeesMatchesTheTransactionalForm(t *testing.T) {
 	repo, pool := newRepo(t)
 	ctx := context.Background()
 
+	eventID := testsupport.SeedEvent(t, pool, "fee-scope-parity", "PUBLISHED").ID
+
 	testsupport.SeedFee(t, pool, "Admin Fee", "FIXED", "1200.00", 2)
 	testsupport.SeedFee(t, pool, "PPN", "PERCENT", "11.00", 1)
 
-	viaPool, err := repo.ListActiveFees(ctx)
+	viaPool, err := repo.ListActiveFees(ctx, eventID)
 	require.NoError(t, err)
 
 	var viaTx []order.FeeRecord
 	require.NoError(t, db.InTx(ctx, pool, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
-		viaTx, err = repo.ListActiveFeesTx(ctx, tx)
+		viaTx, err = repo.ListActiveFeesTx(ctx, tx, eventID)
 		return err
 	}))
 
@@ -269,12 +275,14 @@ func TestListActiveFeesSkipsAnInactiveFee(t *testing.T) {
 	repo, pool := newRepo(t)
 	ctx := context.Background()
 
+	eventID := testsupport.SeedEvent(t, pool, "fee-inactive", "PUBLISHED").ID
+
 	testsupport.SeedFee(t, pool, "PPN", "PERCENT", "11.00", 1)
 	testsupport.SeedFee(t, pool, "Retired Levy", "FIXED", "5000.00", 2)
 	_, err := pool.Exec(ctx, `UPDATE fees SET is_active = false WHERE name = 'Retired Levy'`)
 	require.NoError(t, err)
 
-	fees, err := repo.ListActiveFees(ctx)
+	fees, err := repo.ListActiveFees(ctx, eventID)
 
 	require.NoError(t, err)
 	require.Len(t, fees, 1)
@@ -283,9 +291,11 @@ func TestListActiveFeesSkipsAnInactiveFee(t *testing.T) {
 
 // Empty, not nil: booking ranges over the result to build its lines.
 func TestListActiveFeesIsEmptyWhenNoFeesAreConfigured(t *testing.T) {
-	repo, _ := newRepo(t)
+	repo, pool := newRepo(t)
 
-	fees, err := repo.ListActiveFees(context.Background())
+	eventID := testsupport.SeedEvent(t, pool, "fee-none", "PUBLISHED").ID
+
+	fees, err := repo.ListActiveFees(context.Background(), eventID)
 
 	require.NoError(t, err)
 	assert.NotNil(t, fees)

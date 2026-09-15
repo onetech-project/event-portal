@@ -24,133 +24,146 @@ mock.module("@/services/admin/point-settings", () => ({
 const { PointSettingsForm } = await import("./point-settings-form");
 
 const SETTINGS: PointSettings = {
-  step_amount: "10000",
-  points_per_step: "10",
-  min_transaction_amount: "10000",
+  tenant_rule: {
+    mode: "MULTIPLY",
+    multiply: { amount: "10000", point: "10" },
+    conditions: [],
+  },
   default_booth_award: "10",
   default_award_limit: 1,
   default_award_period: "LIFETIME",
-  username_prefix: "user",
+  social_points_per_upload: "10",
+  social_upload_limit: 1,
 };
+
+const APPLY = { name: "Apply Changes" } as const;
 
 beforeEach(() => {
   refresh.mockReset();
-  savePointSettings.mockReset().mockResolvedValue({ status: "success" });
+  savePointSettings
+    .mockReset()
+    .mockResolvedValue({ status: "success", settings: SETTINGS });
 });
 
 afterEach(cleanup);
 
+/** Types a value into a field, replacing whatever was there. */
+async function retype(
+  user: ReturnType<typeof userEvent.setup>,
+  label: RegExp | string,
+  value: string,
+) {
+  const field = screen.getByLabelText(label);
+  await user.clear(field);
+  if (value !== "") await user.type(field, value);
+}
+
 describe("PointSettingsForm", () => {
-  it("submits the configuration as decimal strings", async () => {
+  it("renders the design's three cards, in order", () => {
+    render(<PointSettingsForm settings={SETTINGS} />);
+
+    const headings = screen
+      .getAllByRole("heading", { level: 2 })
+      .map((h) => h.textContent);
+
+    expect(headings).toEqual([
+      "Activity Base Points",
+      "Social Media Validation",
+      "Tenant Spending Tiers",
+    ]);
+  });
+
+  /*
+   * THE SAVE BAR IS ABSENT UNTIL SOMETHING CHANGES, and its absence is
+   * information: it says what is on screen is what is in force (FR-217).
+   */
+  it("offers nothing to save until an edit is made", async () => {
     const user = userEvent.setup();
     render(<PointSettingsForm settings={SETTINGS} />);
 
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.queryByRole("button", APPLY)).toBeNull();
+
+    await retype(user, /Multiply points/, "20");
+
+    expect(screen.getByRole("button", APPLY)).toBeInTheDocument();
+  });
+
+  it("submits the whole configuration as decimal strings", async () => {
+    const user = userEvent.setup();
+    render(<PointSettingsForm settings={SETTINGS} />);
+
+    await retype(user, /Multiply points/, "20");
+    await user.click(screen.getByRole("button", APPLY));
 
     await waitFor(() =>
       expect(savePointSettings).toHaveBeenCalledWith({
-        stepAmount: "10000",
-        pointsPerStep: "10",
-        minTransactionAmount: "10000",
+        tenantRule: {
+          mode: "MULTIPLY",
+          multiply: { amount: "10000", point: "20" },
+          conditions: [],
+        },
         defaultBoothAward: "10",
         defaultAwardLimit: 1,
         defaultAwardPeriod: "LIFETIME",
-        // Submitted with its neighbours: this screen sends the WHOLE
-        // configuration, so a prefix nobody touched still travels rather than
-        // being dropped and silently reset to the column's default.
-        usernamePrefix: "user",
+        socialPointsPerUpload: "10",
+        socialUploadLimit: 1,
       }),
     );
   });
 
-  /**
-   * The prefix an organiser chooses reaches the API (spec 027).
+  /*
+   * DISCARD RESTORES, AND SENDS NOTHING.
    *
-   * It decides what every visitor registered from now on is CALLED, so a value
-   * typed here and lost on the way is the sort of failure nobody notices until
-   * a leaderboard is full of `user_...`.
+   * The half that matters is the second: an explicit-commit form whose Discard
+   * still fired a request would be a per-field save wearing a bar.
    */
-  it("sends a chosen handle prefix", async () => {
+  it("restores the saved values on Discard without saving", async () => {
     const user = userEvent.setup();
     render(<PointSettingsForm settings={SETTINGS} />);
 
-    const prefix = screen.getByLabelText(/visitor handle prefix/i);
-    await user.clear(prefix);
-    await user.type(prefix, "jive");
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await retype(user, /Multiply points/, "99");
+    await user.click(screen.getByRole("button", { name: "Discard" }));
 
-    await waitFor(() =>
-      expect(savePointSettings).toHaveBeenCalledWith(
-        expect.objectContaining({ usernamePrefix: "jive" }),
-      ),
-    );
+    expect(screen.getByLabelText(/Multiply points/)).toHaveValue("10");
+    expect(screen.queryByRole("button", APPLY)).toBeNull();
+    expect(savePointSettings).not.toHaveBeenCalled();
   });
 
-  // Empty is valid and means the default — an organiser with no opinion about
-  // handles must not be blocked by the field.
-  it("allows the handle prefix to be cleared", async () => {
+  // ── Validation, and the asymmetry that is easy to get wrong ────────────
+
+  // The ONE value that must be positive: the award divides by it.
+  it("refuses a zero multiply amount before submitting", async () => {
     const user = userEvent.setup();
     render(<PointSettingsForm settings={SETTINGS} />);
 
-    await user.clear(screen.getByLabelText(/visitor handle prefix/i));
-    await user.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() =>
-      expect(savePointSettings).toHaveBeenCalledWith(
-        expect.objectContaining({ usernamePrefix: "" }),
-      ),
-    );
-  });
-
-  // A prefix the column would refuse is named beside the box, not sent.
-  it("refuses a handle prefix the column would refuse", async () => {
-    const user = userEvent.setup();
-    render(<PointSettingsForm settings={SETTINGS} />);
-
-    await user.clear(screen.getByLabelText(/visitor handle prefix/i));
-    await user.type(
-      screen.getByLabelText(/visitor handle prefix/i),
-      "jive fest",
-    );
-
-    expect(
-      screen.getByText(/up to 20 letters, digits, hyphens or underscores/i),
-    ).toBeInTheDocument();
-  });
-
-  // The ONE field that must be positive: PointsFor divides by it.
-  it("refuses a zero step amount before submitting", async () => {
-    const user = userEvent.setup();
-    render(<PointSettingsForm settings={SETTINGS} />);
-
-    await user.clear(screen.getByLabelText(/Step amount/));
-    await user.type(screen.getByLabelText(/Step amount/), "0");
+    await retype(user, /Multiply amount/, "0");
 
     expect(screen.getByText(/greater than zero/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("button", APPLY)).toBeDisabled();
   });
 
   /**
-   * FR-073 is five rules, not one rule five times.
+   * FR-073 and FR-214 are several rules, not one rule several times.
    *
    * A form demanding "greater than zero" everywhere would still pass the test
-   * above while making three specification-permitted configurations
-   * unsaveable. This is what catches it.
+   * above while making specification-permitted configurations unsaveable.
    */
   it("permits zero where the specification permits it", async () => {
     const user = userEvent.setup();
     render(<PointSettingsForm settings={SETTINGS} />);
 
     for (const label of [
-      /Points per step/,
-      /Minimum transaction/,
-      /Booth award/,
+      /Multiply points/,
+      /Standard check-in points/,
+      /Points per upload/,
+      // Zero here switches submissions off — a setting, not an error, and the
+      // only way to turn the source off at all.
+      /Daily upload limit/,
     ]) {
-      await user.clear(screen.getByLabelText(label));
-      await user.type(screen.getByLabelText(label), "0");
+      await retype(user, label, "0");
     }
 
-    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(screen.getByRole("button", APPLY)).toBeEnabled();
   });
 
   // Unlimited is a real setting, so choosing it must not be blocked by whatever
@@ -159,10 +172,26 @@ describe("PointSettingsForm", () => {
     const user = userEvent.setup();
     render(<PointSettingsForm settings={SETTINGS} />);
 
-    await user.click(screen.getByLabelText(/any number of times/));
-    expect(screen.queryByLabelText(/Times per period/)).toBeNull();
+    /*
+      THE SWITCH READS "a limit applies", NOT "no limit" (FR-071, inverted
+      2026-09-10 against design nodes 2350-2095 and 2187-7107).
 
-    await user.click(screen.getByRole("button", { name: "Save" }));
+      It starts ON here because the fixture carries a limit of 1. Turning it OFF
+      is what means unlimited, and the number goes with it.
+
+      The MAPPING is the half worth asserting: a switch wired the old way round
+      still renders plausibly and silently gives every non-overriding booth at
+      the event the wrong allowance.
+    */
+    const limitSwitch = screen.getByRole("switch", {
+      name: "Limit scans per visitor",
+    });
+    expect(limitSwitch).toHaveAttribute("aria-checked", "true");
+
+    await user.click(limitSwitch);
+    expect(screen.queryByLabelText(/Visit limit/)).toBeNull();
+
+    await user.click(screen.getByRole("button", APPLY));
     await waitFor(() =>
       expect(savePointSettings.mock.calls[0][0]).toMatchObject({
         defaultAwardLimit: null,
@@ -170,12 +199,33 @@ describe("PointSettingsForm", () => {
     );
   });
 
-  it("offers every reset period", async () => {
+  /*
+   * The reset period reads in the DESIGN's words and sends the STORED value
+   * (FR-217, node 2082-4517).
+   *
+   * Both halves matter, and the second is the one a rename could break silently:
+   * the option says "Weekly" and what travels is `WEEK`. Base UI renders the raw
+   * value in the trigger unless given a render child, so a screen that looked
+   * right could still have been showing `LIFETIME` to an admin.
+   */
+  it("offers the design's reset options and sends the stored value", async () => {
     const user = userEvent.setup();
     render(<PointSettingsForm settings={SETTINGS} />);
 
-    await user.selectOptions(screen.getByLabelText(/Resets/), "WEEK");
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    const resets = screen.getByRole("combobox", { name: "Resets" });
+    expect(resets).toHaveTextContent("Unlimited (no reset)");
+
+    await user.click(resets);
+    const options = await screen.findAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual([
+      "Unlimited (no reset)",
+      "Daily",
+      "Weekly",
+      "Monthly",
+    ]);
+
+    await user.click(screen.getByRole("option", { name: "Weekly" }));
+    await user.click(screen.getByRole("button", APPLY));
 
     await waitFor(() =>
       expect(savePointSettings.mock.calls[0][0]).toMatchObject({
@@ -184,12 +234,28 @@ describe("PointSettingsForm", () => {
     );
   });
 
+  /*
+   * The two fields that LEFT this screen (FR-217).
+   *
+   * The minimum transaction went with its rule (FR-068) and the handle prefix
+   * went with its column to `events` (FR-219). Neither may reappear: one would
+   * be a withdrawn rule with a control, the other an editor for a value this
+   * API no longer accepts.
+   */
+  it("carries neither a minimum nor a handle prefix", () => {
+    render(<PointSettingsForm settings={SETTINGS} />);
+
+    expect(screen.queryByLabelText(/minimum/i)).toBeNull();
+    expect(screen.queryByLabelText(/prefix/i)).toBeNull();
+  });
+
   // FR-072: an admin changing this needs to know the past does not move.
   it("says the change is forward-only after saving", async () => {
     const user = userEvent.setup();
     render(<PointSettingsForm settings={SETTINGS} />);
 
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await retype(user, /Multiply points/, "20");
+    await user.click(screen.getByRole("button", APPLY));
 
     expect(
       await screen.findByText(/awards already granted are unchanged/),
@@ -200,11 +266,14 @@ describe("PointSettingsForm", () => {
     const user = userEvent.setup();
     savePointSettings.mockResolvedValue({
       status: "error",
-      fieldErrors: { step_amount: "must be greater than zero" },
+      fieldErrors: {
+        "tenant_rule.multiply.amount": "must be greater than zero",
+      },
     });
     render(<PointSettingsForm settings={SETTINGS} />);
 
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await retype(user, /Multiply points/, "20");
+    await user.click(screen.getByRole("button", APPLY));
 
     expect(
       await screen.findByText("must be greater than zero"),

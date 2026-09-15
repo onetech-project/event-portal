@@ -3,7 +3,11 @@
 import { type ActionResult } from "@/lib/action-state";
 import { actionFailure, requireAdminSession } from "@/lib/server/action-result";
 import { adminFetch } from "@/lib/server/api";
-import type { AwardPeriod, PointSettings } from "@/types/points/admin";
+import type {
+  AwardPeriod,
+  PointSettings,
+  TenantRule,
+} from "@/types/points/admin";
 
 /**
  * The event's point configuration (FR-065 to FR-074).
@@ -19,15 +23,23 @@ import type { AwardPeriod, PointSettings } from "@/types/points/admin";
  * screen.
  */
 export type SettingsInput = {
-  stepAmount: string;
-  pointsPerStep: string;
-  minTransactionAmount: string;
+  /**
+   * The WHOLE rule, both modes (FR-211).
+   *
+   * The inactive branch is sent on every save. That is not redundancy: the API
+   * REFUSES a partial document rather than merging it into what is stored, so a
+   * request naming a mode without the other branch is rejected — and the screen
+   * loses nothing by sending it, since it read the whole document to render.
+   */
+  tenantRule: TenantRule;
   defaultBoothAward: string;
   /** null is UNLIMITED — a real setting, not a missing one. */
   defaultAwardLimit: number | null;
   defaultAwardPeriod: AwardPeriod;
-  /** Empty is valid and means the default, `user`. */
-  usernamePrefix: string;
+  /** What one self-service submission awards (FR-216). */
+  socialPointsPerUpload: string;
+  /** Submissions one visitor may make per DAY. Zero switches them off. */
+  socialUploadLimit: number;
 };
 
 export type SettingsResult = ActionResult<SettingsInput> & {
@@ -42,13 +54,12 @@ export async function savePointSettings(
     const settings = await adminFetch<PointSettings>("/admin/point-settings", {
       method: "PUT",
       body: {
-        step_amount: input.stepAmount,
-        points_per_step: input.pointsPerStep,
-        min_transaction_amount: input.minTransactionAmount,
+        tenant_rule: input.tenantRule,
         default_booth_award: input.defaultBoothAward,
         default_award_limit: input.defaultAwardLimit,
         default_award_period: input.defaultAwardPeriod,
-        username_prefix: input.usernamePrefix,
+        social_points_per_upload: input.socialPointsPerUpload,
+        social_upload_limit: input.socialUploadLimit,
       },
     });
     return { status: "success", settings };

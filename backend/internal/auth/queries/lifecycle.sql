@@ -234,3 +234,73 @@ SELECT count(*)::bigint
   FROM users u
   JOIN user_roles ur ON ur.user_id = u.id AND ur.revoked_at IS NULL
  WHERE u.deleted_at IS NULL AND u.is_active = TRUE AND ur.role_id = 5;
+
+-- name: ListScannerOptions :many
+-- WHO could appear in the Attendance Overview's Scanner column (spec 027
+-- FR-268, research Decision 25).
+--
+-- THE EVENT IS OPTIONAL, AND NARROWS RATHER THAN GATES (decided 2026-09-14).
+-- With none, this answers every event-scoped scanner on every event plus every
+-- super admin — matching the rest of the Super Admin's workspace, where an
+-- absent filter means "all". The event Admin's copy always passes their own, so
+-- theirs is narrowed by the session rather than by a choice they could change.
+--
+-- EVERY STAFF ACCOUNT, NOT A ROLE LIST (simplified 2026-09-14).
+--
+-- It filtered on roles twice before settling here: first Gate Keeper alone, then
+-- Gate Keeper + Admin + Super Admin. Both were attempts to predict who CAN reach
+-- an admission control, and the prediction is the fragile part — a role gaining
+-- the gate route, or an account moving roles, silently leaves rows whose scanner
+-- the filter cannot name. The set is now "staff on this event", which cannot go
+-- out of date that way.
+--
+-- The cost is accepted: the list offers people who will never appear in the
+-- Scanner column. Choosing one returns an empty list, which is a true answer —
+-- the same answer a keeper who has not scanned yet gives.
+--
+-- ═════════════════════════════════════════════════════════════════════════════
+-- WHY THIS IS NOT `ListStaff` WITH A ROLE FILTER.
+--
+-- It looks like one, and the obvious reuse is a PRIVILEGE ESCALATION.
+--
+-- `ListStaff` already answers "gate keepers at event Y, searched and paged"
+-- through `GET /super-admin/users?role_id=4&event_id=…`. That route is granted
+-- to the Super Admin ALONE (migration 000034). Granting it to an event Admin so
+-- their own page could populate a filter would hand a single-event operator a
+-- cross-event roster of every account in the system.
+--
+-- And the event-scoped twin cannot answer the other half. FR-268's options are
+-- the event's Gate Keepers AND every Super Admin — whose assignment is GLOBAL
+-- with a NULL event_id, so `ur.event_id = $1` excludes them by construction.
+--
+-- So: two roles, one of them event-scoped and one of them not, in a payload
+-- shaped for a picker rather than a roster. That is this query.
+-- ═════════════════════════════════════════════════════════════════════════════
+--
+-- ORDERED BY NAME, because a picker is read alphabetically rather than by
+-- whenever an account happened to be created.
+--
+-- NO `is_active` FILTER, and that is deliberate: a deactivated keeper who
+-- admitted tickets last week still has rows on this list, and dropping them from
+-- the options would make those rows unfilterable. FR-192 retires an account; it
+-- does not erase what it did.
+SELECT u.id, u.display_name,
+       count(*) OVER ()::bigint AS matched
+FROM users u
+JOIN user_roles ur ON ur.user_id = u.id AND ur.revoked_at IS NULL
+WHERE u.deleted_at IS NULL
+  AND (
+        -- EVERY STAFF ACCOUNT, narrowed by EVENT and not by role.
+        --
+        -- An account bound to this event...
+        sqlc.narg('event_id')::uuid IS NULL
+        OR ur.event_id = sqlc.narg('event_id')::uuid
+        -- ...or bound to no event at all, which is the Super Admin: they admit
+        -- from a cross-event console (FR-142) and belong to every event's list.
+        OR ur.event_id IS NULL
+      )
+  AND (sqlc.narg('query')::text IS NULL
+       OR u.display_name ILIKE '%' || sqlc.narg('query')::text || '%')
+GROUP BY u.id, u.display_name
+ORDER BY u.display_name
+LIMIT sqlc.arg('row_limit')::int OFFSET sqlc.arg('row_offset')::int;

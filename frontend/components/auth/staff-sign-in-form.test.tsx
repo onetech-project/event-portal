@@ -176,6 +176,46 @@ describe("submitting", () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
+  /**
+   * Spec 028 FR-276, in the form's own terms. The component is unit-tested on its
+   * own; what only this file can show is that react-hook-form still receives the
+   * value through the merged ref, and that a REFUSED attempt — the form stays on
+   * screen — leaves the password masked.
+   */
+  it("masks a shown password again when the sign-in is refused", async () => {
+    signIn.mockResolvedValue({
+      status: "error",
+      message: "Those sign-in details are incorrect.",
+    });
+    const user = userEvent.setup();
+    render(
+      <StaffSignInForm subtitle="Please log in to access your game master" />,
+    );
+
+    await user.type(screen.getByLabelText("Username"), "tenant-01");
+    await user.type(screen.getByLabelText("Password"), "Xy7Kp2Qm9Rt4");
+    await user.click(screen.getByRole("button", { name: "Show password" }));
+    expect(screen.getByLabelText("Password")).toHaveAttribute("type", "text");
+
+    await user.click(screen.getByRole("button", { name: /get started/i }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByText("Those sign-in details are incorrect."),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.getByLabelText("Password")).toHaveAttribute(
+      "type",
+      "password",
+    );
+    // The value reached the action through the component — the ref merge did
+    // not detach react-hook-form.
+    expect(signIn).toHaveBeenCalledWith(
+      { username: "tenant-01", password: "Xy7Kp2Qm9Rt4" },
+      undefined,
+    );
+  });
+
   it("renders a server-reported field error like a local one", async () => {
     signIn.mockResolvedValue({
       status: "error",

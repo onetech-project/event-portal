@@ -184,3 +184,40 @@ type ChangePasswordRequest struct {
 	CurrentPassword string `json:"current_password"`
 	NewPassword     string `json:"new_password"`
 }
+
+// Profile is what GET /api/v1/auth/me answers: the caller's own account, as the
+// profile page renders it (spec 027 FR-224).
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// BOTH NULLABLE FIELDS STAY NULLABLE ALL THE WAY TO THE WIRE.
+//
+// The API reports absence; the console decides how absence reads. Substituting
+// a placeholder here would destroy the meaning of the second one: "never
+// changed" is a FACT — the account still holds the password its creator
+// generated and handed over (FR-043) — and a filled-in `created_at` would erase
+// it while looking tidier.
+// ─────────────────────────────────────────────────────────────────────────────
+type Profile struct {
+	// The ONLY sign-in identifier, held by every role (FR-007). The design this
+	// page comes from draws an EMAIL in this position, because it predates
+	// 2026-09-08 when the Super Admin's address was still a credential.
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	// Contact only, never a credential, and optional (A-19). Renders "Not set".
+	Email *string `json:"email"`
+	// The scope's NAME — the event an Admin acts on. Null for a Super Admin, who
+	// acts on no single event; the page renders no sub-line rather than a blank.
+	// RoleID travels alongside the name because the console's RoleBadge keys
+	// colour and glyph on the ID and never on `roles.name` — renaming a role is
+	// a display change and must not alter behaviour (FR-202, FR-205).
+	RoleID    int16   `json:"role_id"`
+	Role      string  `json:"role"`
+	ScopeKind string  `json:"scope_kind"`
+	EventName *string `json:"event_name"`
+	// Null means NEVER CHANGED SINCE ISSUE, not unknown (FR-226).
+	//
+	// NOTHING MAY AUTHORIZE AGAINST THIS. It is rendered, never compared to a
+	// session's age — Principle XIII admits exactly one revocation mechanism and
+	// forbids a "version column" as a second one.
+	PasswordChangedAt *time.Time `json:"password_changed_at"`
+}

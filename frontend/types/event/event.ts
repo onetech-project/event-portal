@@ -97,6 +97,16 @@ export type EventAdminView = {
   status: "DRAFT" | "PUBLISHED" | "COMPLETED";
   /** Expected visitor count for the detail info bar. */
   scale: number | null;
+  /**
+   * The event's own colour, or null for "the design system's palette" — a state
+   * that has to stay expressible (FR-057).
+   *
+   * READ-ONLY here. It is written through the brand routes, never by the event
+   * editor: that form saves name, dates and status together, and a colour
+   * folded into it would repaint every workspace at the event on a save of
+   * something else.
+   */
+  brand_primary_color: string | null;
   created_at: string | null;
   updated_at: string | null;
 };
@@ -115,4 +125,25 @@ export type EventAdminDetail = EventAdminView & {
 export type EventOption = {
   id: string;
   name: string;
+};
+
+/**
+ * The Super Admin event table's uncached numbers (spec 027 FR-232, FR-233).
+ *
+ * Read separately from the event list, which is CACHED. Remaining quota moves
+ * on every booking and the status counts move on every publish — folding either
+ * into the cached payload would attach Principle VII's invalidation duty to a
+ * cache that exists because events rarely change.
+ */
+export type EventTableStats = {
+  /**
+   * Keyed by event id. An event ABSENT from this map has no ticket types, which
+   * is a different state from a quota of zero.
+   *
+   * The figure is REMAINING quota — the live counter checkout decrements —
+   * never an original allocation.
+   */
+  remaining_quota: Record<string, number>;
+  /** Keyed by the STORED status: DRAFT, PUBLISHED, COMPLETED. */
+  status_counts: Record<string, number>;
 };

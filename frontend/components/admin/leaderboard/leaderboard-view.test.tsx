@@ -47,6 +47,10 @@ function standing(rank: number, handle: string, points: string): Standing {
     username: handle,
     email: `${handle}@example.com`,
     points,
+    // The ALL-TIME total, which the adjust dialog caps deductions against
+    // (FR-110, FR-223). Defaulted to the window figure here: the two agree
+    // until a window is set, and no test in this file sets one.
+    balance: points,
     last_at: "2026-09-03T10:00:00Z",
   };
 }

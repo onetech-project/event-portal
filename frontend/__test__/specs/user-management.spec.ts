@@ -81,7 +81,6 @@ test.describe("user management", () => {
     await setPointSettings(adminToken, {
       stepAmount: "10000",
       pointsPerStep: "10",
-      minTransactionAmount: "10000",
       defaultBoothAward: "10",
     });
 
@@ -333,7 +332,7 @@ test.describe("user management", () => {
     );
     expect(byUsername.data.items.map((u) => u.id)).not.toContain(cashier.id);
 
-    await signInAs(page, admin, "/admin", /\/admin\/tenants/);
+    await signInAs(page, admin, "/admin", /\/admin\/leaderboard/);
     await page.goto("/admin/user-management");
     await expect(
       page.getByPlaceholder("Search users by name or email"),
@@ -401,7 +400,7 @@ test.describe("user management", () => {
     );
     expect(filtered.data.items.map((u) => u.id)).toContain(cashier.id);
 
-    await signInAs(page, admin, "/admin", /\/admin\/tenants/);
+    await signInAs(page, admin, "/admin", /\/admin\/leaderboard/);
     await page.goto("/admin/user-management");
 
     // A SELECT, not tabs (FR-202, reverted 2026-09-08). Asserted negatively as
@@ -543,7 +542,7 @@ test.describe("user management", () => {
   }) => {
     const { admin } = await anEventWithACashier("um-wizard-mobile");
 
-    await signInAs(page, admin, "/admin", /\/admin\/tenants/);
+    await signInAs(page, admin, "/admin", /\/admin\/leaderboard/);
 
     // A small phone. 320 is the narrowest still worth supporting.
     for (const width of [320, 375]) {
@@ -622,7 +621,7 @@ test.describe("user management", () => {
   test("the roster does not scroll the page sideways", async ({ page }) => {
     const { admin } = await anEventWithACashier("um-responsive");
 
-    await signInAs(page, admin, "/admin", /\/admin\/tenants/);
+    await signInAs(page, admin, "/admin", /\/admin\/leaderboard/);
 
     // A laptop and a small tablet. The first is where it was reported; the
     // second is where a row of filters beside a search box stops fitting.
@@ -640,5 +639,149 @@ test.describe("user management", () => {
         clientWidth + 1,
       );
     }
+  });
+
+  /**
+   * The wizard ENDS at Confirm (FR-210).
+   *
+   * ───────────────────────────────────────────────────────────────────────────
+   * THE TOAST IS THE ASSERTION. THE CLOSED DIALOG IS NOT.
+   *
+   * A successful create closes the dialog and announces the account in a toast.
+   * "No dialog" is equally true of a wizard the reader escaped out of, so a
+   * scenario that only checked for the dialog's absence would pass against a
+   * build where the create silently failed and the dialog was dismissed. What
+   * distinguishes a create that HAPPENED is the toast naming the account, and
+   * the row arriving on the roster behind it.
+   *
+   * THE LAST FOUR LINES ARE THE ONES WORTH KEEPING. `finish()` was the only
+   * caller of `reset()` and the retired screen's Done button was its only
+   * invoker; both are gone. A success path that calls `onCreated()` without
+   * `reset()` looks entirely correct here — dialog closes, toast fires, row
+   * appears — and surfaces on the NEXT Add user, which opens on Confirm holding
+   * the previous person's name, role, and a password belonging to an account
+   * that already exists. Nothing else in any tier observes that.
+   * ───────────────────────────────────────────────────────────────────────────
+   *
+   * GATE KEEPER is the role chosen deliberately: it is held on the EVENT
+   * (FR-005), so it asks for no tenant or booth and gives the shortest honest
+   * path to Account Settings. The organisation picker is covered elsewhere.
+   */
+  /**
+   * ─────────────────────────────────────────────────────────────────────────
+   * THE EDIT DIALOG'S PASSWORD IS THE WIZARD'S CONTROL, AND SAVING WAITS FOR
+   * THE COPY (spec 028 FR-196, revised 2026-09-15; quickstart 42).
+   *
+   * THE DEFECT: FR-196 has required a copy control beside the proposed password
+   * since 2026-09-08, and the dialog drew none — a readonly box and a "Generate
+   * another" link — with Save always enabled. An admin could commit a password
+   * they had been given no way to take, leaving an account nobody could sign
+   * into until a second reset.
+   *
+   * The password is read back from the CLIPBOARD and then used to sign in, so
+   * the scenario proves the copied value is the committed one — the property a
+   * reroll-without-re-lock would break.
+   * ─────────────────────────────────────────────────────────────────────────
+   */
+  test("the edit dialog's new password must be copied before it can be saved", async ({
+    page,
+    context,
+  }) => {
+    const { admin, cashier } = await anEventWithACashier("um-edit-password");
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+
+    await signInAs(page, admin, "/admin", /\/admin\/leaderboard/);
+    await page.goto("/admin/user-management");
+
+    await page
+      .getByRole("button", { name: `Actions for ${cashier.username}` })
+      .click();
+    await page.getByRole("menuitem", { name: "Edit" }).click();
+    const dialog = page.locator('[data-slot="dialog-content"]');
+    await expect(dialog.getByText("Edit user details")).toBeVisible();
+
+    await dialog.getByRole("button", { name: /generate new password/i }).click();
+
+    const save = dialog.getByRole("button", { name: "Save changes" });
+    await expect(save).toBeDisabled();
+    const copy = dialog.getByRole("button", { name: "Copy password" });
+    await expect(copy).toBeVisible();
+
+    await copy.click();
+    await expect(save).toBeEnabled();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    // FR-036a: twelve characters from the unambiguous alphabet.
+    expect(copied).toMatch(/^[A-Za-z0-9]{12}$/);
+
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+
+    // Decision 36: the account is named, the credential is not repeated.
+    await expect(page.getByText("Password changed")).toBeVisible();
+    await expect(page.getByText(copied)).toHaveCount(0);
+
+    // The copied password is the one that was saved, and the old one is gone.
+    expect(await staffLoginAttempt(cashier.username, copied)).toBe(200);
+    expect(await staffLoginAttempt(cashier.username, cashier.password)).toBe(401);
+  });
+
+  test("a finished wizard closes and announces the account", async ({
+    page,
+    context,
+  }) => {
+    const { admin } = await anEventWithACashier("um-wizard-finish");
+
+    /*
+      The copy control is what unlocks Account Settings. A REFUSED clipboard
+      unlocks it too — that is deliberate and covered in the unit tier — but the
+      refusal raises an error toast of its own, and this scenario is about the
+      success one. Granting the permission keeps the two apart.
+    */
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+
+    await signInAs(page, admin, "/admin", /\/admin\/leaderboard/);
+    await page.goto("/admin/user-management");
+
+    const username = `gk_${Math.random().toString(36).slice(2, 8)}`;
+    const dialog = page.locator('[data-slot="dialog-content"]');
+
+    await page.getByRole("button", { name: "Add user" }).click();
+    await expect(dialog.getByText("Add New User")).toBeVisible();
+
+    // Basic Info.
+    await dialog.getByLabel("Full name").fill("Wizard Finisher");
+    await dialog.getByLabel("Username").fill(username);
+    await dialog.getByRole("button", { name: "Next" }).click();
+
+    // Role & Access. An Admin's picker offers three roles and no event step.
+    await dialog.getByRole("button", { name: "Gate Keeper" }).click();
+    await dialog.getByRole("button", { name: "Next" }).click();
+
+    // Account Settings. Next is REFUSED until the password has been taken.
+    await expect(dialog.getByRole("button", { name: "Next" })).toBeDisabled();
+    await dialog.getByRole("button", { name: "Copy password" }).click();
+    await dialog.getByRole("button", { name: "Next" }).click();
+
+    // Confirm, then write it.
+    await dialog.getByRole("button", { name: "Create User" }).click();
+
+    // There is no screen after Confirm.
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText("User created")).toBeVisible();
+    await expect(page.getByText(`${username} can sign in now`)).toBeVisible();
+    /*
+      EXACT, because the row's action cell is labelled "Edit <username> Delete"
+      and a substring match resolves to two cells. The one that proves the
+      account was written is the username cell itself.
+    */
+    await expect(
+      page.getByRole("cell", { name: username, exact: true }),
+    ).toBeVisible();
+
+    // The `reset()` half. See the header comment — this is the whole point.
+    await page.getByRole("button", { name: "Add user" }).click();
+    await expect(dialog.getByText(/Step 1 of 4/)).toBeVisible();
+    await expect(dialog.getByLabel("Full name")).toHaveValue("");
+    await expect(dialog.getByLabel("Username")).toHaveValue("");
   });
 });

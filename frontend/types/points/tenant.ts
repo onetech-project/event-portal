@@ -19,9 +19,20 @@ export type TicketScan = {
    */
   email: string;
   email_is_placeholder: boolean;
-  /** The event's floor, for FR-079's disabled submit. The API enforces it. */
-  min_transaction_amount: string;
 };
+
+/*
+ * `min_transaction_amount` WAS HERE and is gone (FR-068 and FR-079, withdrawn).
+ *
+ * The till used it to disable its own submit below the event's floor. There is
+ * no floor: any positive amount is accepted and priced by the tenant rule, and a
+ * sale worth nothing is still recorded (FR-087). The API refuses only a zero or
+ * negative amount, as malformed input.
+ *
+ * REMOVED rather than left as an optional zero — a till reading a zero minimum
+ * behaves correctly by accident, and that stops holding the moment someone
+ * repurposes the field.
+ */
 
 /** A minted direct-to-object-store upload (`POST /tenant/upload-credential`). */
 export type UploadCredential = {

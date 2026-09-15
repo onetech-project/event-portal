@@ -660,3 +660,56 @@ func (s *Service) ActiveSuperAdmins(ctx context.Context) (int64, error) {
 	}
 	return n, nil
 }
+
+// ScannerOption is one entry in the Attendance Overview's Scanner filter
+// (spec 027 FR-268).
+//
+// AN ID AND A NAME, AND NOTHING ELSE. `StaffMember` carries a role, an
+// assignment, `can_edit`, `can_delete` and a last-login time — a roster row,
+// none of which a picker renders. Reusing it would put an account's editability
+// on the wire for a control that only needs to name people.
+type ScannerOption struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+}
+
+// ListScannerOptions returns the staff accounts a Scanner filter may offer:
+// everyone on this event, plus every Super Admin, who is bound to no event and
+// admits from a cross-event console (FR-268, FR-142).
+//
+// NOT A ROLE LIST, and that is the simplification. Predicting who CAN reach an
+// admission control is the fragile part — a role gaining the gate route, or an
+// account moving roles, silently leaves rows whose scanner the filter cannot
+// name. "Staff on this event" cannot go out of date that way. The cost is that
+// the list offers people who will never appear in the column, and choosing one
+// returns an empty list — a true answer, and the same one a keeper who has not
+// scanned yet gives.
+//
+// `eventID` NARROWS rather than gates. Nil answers every event, which is what
+// the Super Admin's unfiltered list shows; the event Admin's copy always passes
+// their own, so theirs is scoped by the session rather than by a choice.
+//
+// It lists them whether or not they have ever scanned. An operator filtering by
+// a keeper who has admitted nobody should find that keeper and see an empty
+// list — deriving the options from the tickets already scanned would hide
+// exactly the person being checked on, which was offered and declined on
+// 2026-09-14.
+func (s *Service) ListScannerOptions(ctx context.Context, eventID *uuid.UUID, q ListQuery) ([]ScannerOption, int64, error) {
+	rows, err := s.repo.queries.ListScannerOptions(ctx, authsql.ListScannerOptionsParams{
+		EventID:   nullableUUID(eventID),
+		Query:     searchNeedle(q.Query),
+		RowLimit:  int32(q.Limit),
+		RowOffset: int32(q.Offset),
+	})
+	if err != nil {
+		return nil, 0, fmt.Errorf("list scanner options: %w", err)
+	}
+
+	out := make([]ScannerOption, 0, len(rows))
+	var matched int64
+	for _, row := range rows {
+		matched = row.Matched
+		out = append(out, ScannerOption{ID: row.ID, Name: row.DisplayName})
+	}
+	return out, matched, nil
+}

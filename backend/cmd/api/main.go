@@ -383,7 +383,13 @@ func run(log *logger.Logger) error {
 	// number.
 	publicOrderSvc := order.NewPublicService(orderRepo, orderEventLookupAdapter{events: eventSvc})
 
-	ticketSvc := ticket.NewService(pool, ticketRepo, orderRepo, log)
+	// `WithCache` is what makes an admission reach the admin attendee list
+	// (spec 027 FR-263). That list renders ticket status, scan time and scanner
+	// and is cached under the Orders scope; this domain invalidated nothing until
+	// 2026-09-14, so every scan left the cached list serving the previous state.
+	// The service reads nothing through the cache — a door decision is made
+	// against PostgreSQL.
+	ticketSvc := ticket.NewService(pool, ticketRepo, orderRepo, log).WithCache(listCache)
 
 	// A pointer, because payments is wired after the payment service exists —
 	// the same loop checkoutGateway closes below, for the same reason: the two
@@ -765,9 +771,39 @@ func run(log *logger.Logger) error {
 		}
 		return *actor.EventID, actor.UserID, true
 	}
+	// The acting USER alone, for the surfaces that take their event from the URL.
+	brandUploader := func(c echo.Context) (uuid.UUID, bool) {
+		actor, ok := auth.ActorFrom(c)
+		if !ok {
+			return uuid.Nil, false
+		}
+		return actor.UserID, true
+	}
 	eventAdminHandler.RegisterBrandRoutes(staffAPI, brandActor)
 	// The banner and the logo, beside the colour and on the same actor.
 	eventAdminHandler.RegisterAssetRoutes(staffAPI, brandActor)
+	// The SAME two writes for a Super Admin, on `adminAPI`, taking the event from
+	// the PATH instead of the session (spec 027 FR-252, FR-253).
+	//
+	// A SECOND MOUNT POINT rather than a widening of the one above: the Admin's
+	// reads their event from the session, which is what stops that workspace
+	// addressing another event's branding. Until this existed the Super Admin
+	// could upload NEITHER kind — their only brand route sets the colour — so
+	// the event form's banner dropzone had nothing behind it on the workspace
+	// that creates events.
+	//
+	// IT TAKES `brandUploader`, NOT `brandActor`. A Super Admin administers no
+	// event, so `brandActor` reports not-ok and hands back nil UUIDs — and
+	// `uploads.created_by` is a foreign key, so minting with that nil id failed
+	// at the database with a constraint violation rather than anywhere near the
+	// missing session. Found by the acceptance suite, 2026-09-12.
+	eventAdminHandler.RegisterSuperAdminAssetRoutes(adminAPI, brandUploader)
+	// The event Admin's own event-management surface (spec 027 FR-230, FR-232).
+	// The SAME handlers the Super Admin's registration above mounts; what
+	// differs is that the event is forced from the session rather than named by
+	// the caller. Create and delete are deliberately not among them (FR-229).
+	eventAdminHandler.RegisterAdminEventRoutes(staffAPI, brandActor)
+	eventAdminHandler.RegisterSuperAdminBrandRoutes(adminAPI)
 
 	// CMS content surface (spec 008 US4): terms + content blocks, same JWT group.
 	eventAdminHandler.RegisterAdminContentRoutes(adminAPI)
@@ -780,17 +816,44 @@ func run(log *logger.Logger) error {
 	// event catalogue and every admin order list on every boot.
 	eventAdminHandler.RegisterAdminSocialRoutes(adminAPI)
 	event.NewHandler(eventSvc).RegisterPackageRoutes(adminAPI)
-	order.NewAdminHandler(adminOrderSvc).RegisterAdminRoutes(adminAPI)
-	ticketHandler := ticket.NewHandler(ticketSvc)
+	// Two mount points, one handler (spec 027 FR-228). The Super Admin's routes
+	// carry the GLOBAL fee surface and the cross-event lists; /admin/fees takes
+	// its event from the session through `orderActor`, so an event Admin can
+	// never address another event's fees — there is no parameter to try.
+	orderAdminHandler := order.NewAdminHandler(adminOrderSvc).WithActor(orderActor)
+	orderAdminHandler.RegisterAdminRoutes(adminAPI)
+	orderAdminHandler.RegisterEventScopedFeeRoutes(staffAPI)
+	orderAdminHandler.RegisterEventScopedListRoutes(staffAPI)
+	// WHO admits, on BOTH admission routes (spec 027 FR-268).
+	//
+	// Two resolvers rather than one, because the two routes need different
+	// things: the gate is scoped to its own event and must refuse an account
+	// bound to none, while the Super Admin is bound to no event by definition and
+	// must not be refused for it. One resolver serving both would have to make
+	// the event optional, and then the gate's scoping would depend on a nil
+	// check nobody is watching.
+	//
+	// BOTH ARE WIRED HERE, DELIBERATELY AND TOGETHER. Wiring only the gate leaves
+	// every Super Admin admission recording no scanner — a hyphen in the
+	// Attendance Overview's Scanner column, indistinguishable from a ticket
+	// admitted before the column existed, and invisible to any test that drives
+	// only the gate.
+	ticketHandler := ticket.NewHandler(ticketSvc).WithAdmitter(func(c echo.Context) (uuid.UUID, bool) {
+		actor, ok := auth.ActorFrom(c)
+		if !ok {
+			return uuid.Nil, false
+		}
+		return actor.UserID, true
+	})
 	ticketHandler.RegisterAdminRoutes(adminAPI)
 	// The gate keeper admits for their OWN event; the Super Admin's console
 	// above stays cross-event and unchanged (FR-142).
-	ticketHandler.RegisterGateRoutes(staffAPI, func(c echo.Context) (uuid.UUID, bool) {
+	ticketHandler.RegisterGateRoutes(staffAPI, func(c echo.Context) (uuid.UUID, uuid.UUID, bool) {
 		actor, ok := auth.ActorFrom(c)
 		if !ok || actor.EventID == nil {
-			return uuid.Nil, false
+			return uuid.Nil, uuid.Nil, false
 		}
-		return *actor.EventID, true
+		return *actor.EventID, actor.UserID, true
 	})
 	notification.NewHandler(notificationSvc).RegisterAdminRoutes(adminAPI)
 	// The two order-scoped read views (spec 012 US6). Reads only: a payment whose

@@ -22,11 +22,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import {
-  BOOTH_PERIODS,
-  BOOTH_PERIOD_LABELS,
-  overridesEventPoints,
-} from "@/schema/points/booth";
+import { overridesEventPoints } from "@/schema/points/booth";
+// ONE period vocabulary, shared with Point Management (2026-09-10). This dialog
+// kept its own map while the two screens read a period differently; both now put
+// it beside a number, so the divergence ended and `BOOTH_PERIOD_LABELS` is gone.
+import { AWARD_PERIODS, PERIOD_LABELS } from "@/schema/points/settings";
 import { saveBooth } from "@/services/admin/organisation";
 import type { AwardPeriod, BoothRow } from "@/types/points/admin";
 
@@ -43,7 +43,7 @@ import type { AwardPeriod, BoothRow } from "@/types/points/admin";
  * a null only reaches this function while the primitive is settling.
  */
 function periodLabel(value: string | null): string {
-  return BOOTH_PERIOD_LABELS[(value ?? "LIFETIME") as AwardPeriod];
+  return PERIOD_LABELS[(value ?? "LIFETIME") as AwardPeriod];
 }
 
 /**
@@ -123,11 +123,26 @@ export function BoothForm({
     force, so an inheriting booth arrives here with the event's number in it —
     seeding the box from that would silently copy the event's limit onto the
     booth the moment the switch was thrown, which is the opposite of inheriting.
-    An empty box is also what UNLIMITED looks like, and that is the same box.
   */
   const [limit, setLimit] = useState(
     booth?.award_limit_mode === "FIXED" ? String(booth.award_limit ?? "") : "",
   );
+  /*
+    THE LIMIT IS ITS OWN FLAG, not an empty box (FR-071, 2026-09-10).
+
+    It used to be inferred from `limit.trim() === ""`, which made UNLIMITED share
+    an encoding with "I have not typed anything yet" — so an admin who cleared
+    the box to retype a number was, for that moment, looking at a form that said
+    unlimited, and `submit()` read the same blank as a deliberate choice. FR-071
+    is explicit that the three states must not share an encoding, and this was
+    the case it was written about.
+
+    ON MEANS A LIMIT APPLIES, the same direction as the event card's. A new booth
+    starts with it OFF: pressing Save on an untouched form should inherit, and
+    inheriting is the "Use Special Points" switch being off — this one only
+    chooses between UNLIMITED and FIXED once that is on.
+  */
+  const [limited, setLimited] = useState(booth?.award_limit_mode === "FIXED");
   const [period, setPeriod] = useState<AwardPeriod>(
     booth?.award_period ?? "LIFETIME",
   );
@@ -137,6 +152,7 @@ export function BoothForm({
 
   const switchLabelId = useId();
   const switchHintId = useId();
+  const limitLabelId = useId();
 
   const editing = booth !== null;
 
@@ -148,23 +164,24 @@ export function BoothForm({
         `undefined`: the action omits an undefined key and SENDS a null one,
         which is what separates "leave this alone" from "clear this".
 
-        An EMPTY limit box is UNLIMITED with no number, never `0`. The API
-        refuses zero — `booths_award_limit_matches_mode` does — and a zero limit
-        is not a setting anyone can have meant: it would forbid the award the
-        booth exists to grant. Reading the empty box as a number is how `0`
-        would get there, so the box is read as a string and only converted once
-        it holds something.
+        THE THREE STATES COME FROM TWO SWITCHES, never from a blank box:
+
+          special OFF            -> INHERIT
+          special ON, limited OFF -> UNLIMITED
+          special ON, limited ON  -> FIXED, with the number
+
+        A zero limit is still not a setting anyone can have meant — it would
+        forbid the award the booth exists to grant, and the API refuses it
+        (`booths_award_limit_matches_mode`) — so the box is still read as a
+        string and only converted once it holds something.
       */
       const outcome = await saveBooth({
         id: booth?.id,
         name,
         awardOverride: special ? award : null,
-        limitMode: special
-          ? limit.trim() === ""
-            ? "UNLIMITED"
-            : "FIXED"
-          : "INHERIT",
-        awardLimit: special && limit.trim() !== "" ? Number(limit) : null,
+        limitMode: special ? (limited ? "FIXED" : "UNLIMITED") : "INHERIT",
+        awardLimit:
+          special && limited && limit.trim() !== "" ? Number(limit) : null,
         awardPeriod: special ? period : null,
       });
 
@@ -216,8 +233,9 @@ export function BoothForm({
                 autoFocus
               />
             </Field>
+            <hr />
 
-            <div className="space-y-4 rounded-lg border border-border p-4">
+            <div className="flex flex-col gap-4">
               {/*
                 A DIV, not a wrapping <label>, and that is deliberate.
 
@@ -250,91 +268,135 @@ export function BoothForm({
               </div>
 
               {/*
-                `required` follows the switch because the requirement does: a
-                booth that overrides the event MUST state a Point value, while
-                one that inherits has nothing to state. The refusal itself stays
-                the API's — a second copy of the rule here would be a second
-                answer to one question — so this marks the field rather than
-                blocking the submit.
+                EVERYTHING BELOW IS HIDDEN WHILE "Use Special Points" IS OFF
+                (nodes 2350-2629, 2350-2656, 2350-2693). The dialog collapses to
+                the name and this switch — a booth that inherits has nothing to
+                state, and a greyed-out number reads as "in force but locked"
+                where an absent one cannot be misread.
               */}
-              <Field
-                label="Point"
-                required={special}
-                error={fieldErrors.award_override}
-              >
-                <div className="relative">
-                  <Input
-                    value={award}
-                    onChange={(e) => setAward(e.target.value)}
-                    inputMode="numeric"
-                    disabled={!special}
-                    className="pr-10"
-                  />
-                  <span
-                    aria-hidden
-                    className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-xs text-muted-foreground"
+              {special ? (
+                <>
+                  <Field
+                    label="Points per Visitor"
+                    required
+                    error={fieldErrors.award_override}
                   >
-                    pts
-                  </span>
-                </div>
-              </Field>
+                    <div className="relative">
+                      <Input
+                        value={award}
+                        onChange={(e) => setAward(e.target.value)}
+                        inputMode="numeric"
+                        className="pr-10"
+                      />
+                      <span
+                        aria-hidden
+                        className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-xs text-muted-foreground"
+                      >
+                        pts
+                      </span>
+                    </div>
+                  </Field>
 
-              {/*
-                One Field, two controls, read as one phrase — "5 / Daily". They
-                are one setting: a number without a period does not say how
-                often it refills, and a period without a number governs nothing.
+                  {/*
+                    THE SECOND SWITCH, AND THE THIRD STATE.
 
-                Each carries its OWN accessible name, because "Limit" announced
-                twice would leave a screen-reader user unable to tell which of
-                the two they had landed on.
+                    Two switches express FR-071's three states exactly:
 
-                The API's objection to either half surfaces here. `award_limit`,
-                `award_limit_mode` and `award_period` are three keys over one
-                visible control, and a refusal naming any of them has nowhere
-                else to go — an error with no field to attach to is an error
-                nobody reads.
-              */}
-              <Field
-                label="Limit"
-                error={
-                  fieldErrors.award_limit ??
-                  fieldErrors.award_limit_mode ??
-                  fieldErrors.award_period
-                }
-              >
-                <div className="flex items-center gap-2">
-                  <Input
-                    value={limit}
-                    onChange={(e) => setLimit(e.target.value)}
-                    inputMode="numeric"
-                    disabled={!special}
-                    aria-label="Awards per ticket"
-                    placeholder="Unlimited"
-                    className="w-24"
-                  />
-                  <Select
-                    value={period}
-                    onValueChange={(next) =>
-                      setPeriod((next ?? "LIFETIME") as AwardPeriod)
-                    }
-                    disabled={!special}
-                  >
-                    <SelectTrigger
-                      aria-label="Resets"
-                      className="h-8 flex-1 bg-background"
-                    >
-                      <SelectValue>{periodLabel}</SelectValue>
-                    </SelectTrigger>
-                    <SelectContent alignItemWithTrigger={false}>
-                      {BOOTH_PERIODS.map((option) => (
-                        <SelectItem key={option} value={option}>
-                          {BOOTH_PERIOD_LABELS[option]}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </Field>
+                      Special OFF            -> INHERIT
+                      Special ON,  limit OFF -> UNLIMITED
+                      Special ON,  limit ON  -> FIXED, with a number and a period
+
+                    ON MEANS A LIMIT APPLIES — the same direction as the event
+                    card's (2026-09-10). It replaced an EMPTY number box meaning
+                    unlimited, which shared its encoding with "I have not typed
+                    anything yet": an admin clearing the box to retype was, for
+                    that moment, looking at a form that said unlimited.
+                  */}
+                  <div className="flex items-start justify-between gap-4">
+                    <span id={limitLabelId} className="text-sm font-medium">
+                      Visitor Limit &amp; Reset Period
+                    </span>
+                    <Switch
+                      checked={limited}
+                      onCheckedChange={setLimited}
+                      aria-labelledby={limitLabelId}
+                      className="mt-0.5"
+                    />
+                  </div>
+
+                  {limited ? (
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <div className="relative">
+                          <Input
+                            value={limit}
+                            onChange={(e) => setLimit(e.target.value)}
+                            inputMode="numeric"
+                            aria-label="Awards per ticket"
+                            className="w-32 pr-12"
+                          />
+                          <span
+                            aria-hidden
+                            className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-xs text-muted-foreground"
+                          >
+                            visits
+                          </span>
+                        </div>
+
+                        <Select
+                          value={period}
+                          onValueChange={(next) =>
+                            setPeriod((next ?? "LIFETIME") as AwardPeriod)
+                          }
+                        >
+                          <SelectTrigger
+                            aria-label="Resets"
+                            className="h-9 flex-1 bg-background"
+                          >
+                            <SelectValue>{periodLabel}</SelectValue>
+                          </SelectTrigger>
+                          <SelectContent alignItemWithTrigger={false}>
+                            {AWARD_PERIODS.map((option) => (
+                              <SelectItem key={option} value={option}>
+                                {PERIOD_LABELS[option]}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      {/*
+                        The API's objection to any of the three keys lands here:
+                        `award_limit`, `award_limit_mode` and `award_period` are
+                        three names over one visible control, and a refusal with
+                        no field to attach to is a refusal nobody reads.
+                      */}
+                      {(fieldErrors.award_limit ??
+                      fieldErrors.award_limit_mode ??
+                      fieldErrors.award_period) ? (
+                        <p role="alert" className="text-xs text-destructive">
+                          {fieldErrors.award_limit ??
+                            fieldErrors.award_limit_mode ??
+                            fieldErrors.award_period}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {/*
+                    RECONSTRUCTED COPY. The drawing truncates this line at
+                    "...visitors get 0 points until t" in both the render and the
+                    node metadata, so the closing words are inferred rather than
+                    read. Worth knowing before anyone treats it as verbatim.
+                  */}
+                  {limited ? (
+                    <p className="text-xs text-muted-foreground">
+                      If limit is reached, visitors get 0 points until the next
+                      reset.
+                    </p>
+                  ) : null}
+                </>
+              ) : null}
             </div>
           </div>
 

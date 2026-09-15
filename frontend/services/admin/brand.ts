@@ -26,15 +26,32 @@ export type BrandResult = ActionResult<{ brandPrimaryColor: string }> & {
   brand?: Brand;
 };
 
+/**
+ * Which surface the write goes through (spec 027 FR-230).
+ *
+ * `admin` is the caller's own event, taken from their session — that is what
+ * makes another event's branding unaddressable from it. `super-admin` names the
+ * event, because a Super Admin administers none and would otherwise have no
+ * route to the Brand tab at all.
+ */
+export type BrandSurface =
+  { workspace: "admin" } | { workspace: "super-admin"; eventId: string };
+
 export async function saveBrandColor(
   color: string | null,
+  surface: BrandSurface = { workspace: "admin" },
 ): Promise<BrandResult> {
   try {
     await requireAdminSession();
-    const brand = await adminFetch<Brand>("/admin/brand", {
-      method: "PUT",
-      body: { brand_primary_color: color },
-    });
+    const brand = await adminFetch<Brand>(
+      surface.workspace === "admin"
+        ? "/admin/brand"
+        : `/super-admin/events/${encodeURIComponent(surface.eventId)}/brand`,
+      {
+        method: "PUT",
+        body: { brand_primary_color: color },
+      },
+    );
     return { status: "success", brand };
   } catch (error) {
     return actionFailure<{ brandPrimaryColor: string }>(error, {

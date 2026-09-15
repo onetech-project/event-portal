@@ -67,71 +67,31 @@ function megabytes(bytes: number): string {
  * number: the value goes on to be divided by the step amount, and a binary
  * float is the wrong type to hand an exact-arithmetic server.
  */
-/**
- * Formats keystrokes the way a card terminal does: every digit shifts in from
- * the right, so `1000000` becomes `10.000,00`.
+/*
+ * ═════════════════════════════════════════════════════════════════════════════
+ * `formatAmountEntry` AND `parseRupiah` NOW LIVE IN `lib/format/rupiah.ts`.
  *
- * ─────────────────────────────────────────────────────────────────────────────
- * WHY CENTS-FIRST AND NOT "GROUP WHAT THEY TYPED".
+ * They moved so the ticket and package price fields could share the till's
+ * formatting without the event detail importing from the tenant surface. They
+ * are re-exported here because every existing caller names this module, and the
+ * till's behaviour is unchanged.
  *
- * There is no decimal key, so there is no decimal to mis-key. An operator
- * cannot produce Rp5.000.000 by slipping on a comma while entering Rp50.000 —
- * the only way to be wrong is to type the wrong number of digits, which is
- * visible in the field as they go.
- *
- * The cost is real and worth stating: someone typing `50000` and meaning
- * Rp50.000 gets `500,00`. That is the trade — a wrong amount that is obvious
- * on screen, in exchange for making a 100× error impossible.
- * ─────────────────────────────────────────────────────────────────────────────
- *
- * Everything that is not a digit is discarded, so pasting `Rp 50.000,00`
- * behaves the same as typing it. Empty input stays empty rather than becoming
- * `0,00`, so the field can show its placeholder.
+ * `amountProblem` below did NOT move, and must not: it refuses ZERO, which is
+ * right for a sale and wrong for a price.
+ * ═════════════════════════════════════════════════════════════════════════════
  */
-export function formatAmountEntry(raw: string): string {
-  // ALL leading zeros go, not just the ones before another digit — and that is
-  // what lets the field be emptied. Backspacing `0,05` leaves `0,0`, whose
-  // digits are `00`; keeping one of them padded straight back to `0,00`, so the
-  // box could never be cleared once anything had been typed. An operator who
-  // mis-keys an amount has to be able to start again.
-  const digits = raw.replace(/\D/g, "").replace(/^0+/, "");
-  if (digits === "") return "";
+export { formatAmountEntry, parseRupiah } from "@/lib/format/rupiah";
 
-  // Held as a STRING, never a number: rupiah amounts run past what a float
-  // represents exactly, and a till is the last place to discover that.
-  const padded = digits.padStart(3, "0");
-  const whole = padded.slice(0, -2);
-  const cents = padded.slice(-2);
+// Also imported, not only re-exported: `amountProblem` below reads it.
+import { parseRupiah } from "@/lib/format/rupiah";
 
-  return `${groupThousands(whole)},${cents}`;
-}
-
-/** `1234567` to `1.234.567`, the Indonesian grouping. */
-function groupThousands(digits: string): string {
-  return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-}
-
-export function parseRupiah(input: string): string | null {
-  const trimmed = input.trim();
-  if (trimmed === "") return null;
-
-  // Dots group thousands here; a comma is the decimal mark.
-  const normalised = trimmed.replace(/\./g, "").replace(",", ".");
-  if (!/^\d+(\.\d{1,2})?$/.test(normalised)) return null;
-
-  return normalised;
-}
-
-/**
- * Whether the parsed amount clears the event's floor.
- *
- * Compared as decimal strings rather than as numbers, using the same
- * left-padded digit comparison money deserves. Both sides come from the API or
- * from `parseRupiah`, so both are already `\d+(\.\d{1,2})?`.
+/*
+ * `meetsMinimum` WAS HERE and is gone with the rule it enforced (FR-068 and
+ * FR-079, withdrawn). It compared a parsed amount against the event's floor.
+ * There is no floor: the tenant rule expresses any an organiser wants, and what
+ * remains is a zero-or-negative check, which `amountProblem` does through
+ * `compareDecimal` below.
  */
-export function meetsMinimum(amount: string, minimum: string): boolean {
-  return compareDecimal(amount, minimum) >= 0;
-}
 
 /** -1, 0 or 1. Both arguments must be unsigned decimal strings. */
 export function compareDecimal(a: string, b: string): number {
@@ -168,25 +128,31 @@ export function formatRupiah(amount: string): string {
 /**
  * Why this entry cannot be submitted yet, or null when it can.
  *
- * FR-079 requires the reason to be STATED, not merely for the button to be
- * dead — an operator facing a disabled control with no explanation concludes
- * the till is broken. So the disabling and the wording come from one function:
- * the field renders what it returns, and the form disables on the same value.
- * They cannot disagree.
+ * The reason is STATED, never merely a dead button — an operator facing a
+ * disabled control with no explanation concludes the till is broken. So the
+ * disabling and the wording come from one function: the field renders what it
+ * returns, and the form disables on the same value. They cannot disagree.
+ *
+ * THERE IS NO MINIMUM ANY MORE (FR-068 and FR-079, withdrawn). This used to take
+ * the event's configured floor and refuse anything below it; the tenant rule
+ * expresses any floor an organiser wants, so the scalar is gone and any positive
+ * amount is submittable. What remains is malformed input — and ZERO, which the
+ * API refuses as malformed rather than as too small.
  */
-export function amountProblem(raw: string, minimum: string): string | null {
+export function amountProblem(raw: string): string | null {
   if (raw.trim() === "") return null;
 
   const amount = parseRupiah(raw);
   if (amount === null) return "Enter the amount in rupiah, like 50.000.";
 
-  if (!meetsMinimum(amount, minimum)) {
-    return `The minimum sale is ${formatRupiah(minimum)}.`;
+  if (compareDecimal(amount, "0") <= 0) {
+    return "Enter an amount greater than zero.";
   }
+
   return null;
 }
 
 /** Whether this entry is a complete, submittable amount. */
-export function amountIsReady(raw: string, minimum: string): boolean {
-  return raw.trim() !== "" && amountProblem(raw, minimum) === null;
+export function amountIsReady(raw: string): boolean {
+  return raw.trim() !== "" && amountProblem(raw) === null;
 }

@@ -1,5 +1,29 @@
 import type { SoldBucket } from "@/types/ticket/ticket-type";
 
+/*
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * NOTHING RENDERS THIS AS OF 2026-09-12, AND IT IS KEPT ON PURPOSE.
+ *
+ * Its last caller was the ticket-type edit form, deleted when FR-246 replaced it
+ * with `TicketFormDialog` — a dialog that shows fields and nothing else. Before
+ * that, FR-243 had already replaced the inventory table's expandable row with
+ * flat per-status columns.
+ *
+ * So the QUOTA-HOLDING SPLIT this component draws — the line between buckets
+ * that still reserve inventory and buckets that returned it — is no longer shown
+ * anywhere. That split exists because an operator subtracted released seats from
+ * remaining quota a SECOND time (spec 025 FR-007). Retiring it was the accepted
+ * trade of the clarifications of 2026-09-12, recorded in spec 027.
+ *
+ * The file and its tests stay because the REASONING is the valuable part. If the
+ * split is ever wanted back, this is what it looked like and why — and rewriting
+ * it from scratch would mean rediscovering FR-007 the same way it was learned.
+ *
+ * It is deliberately NOT in `eslint-rules/untested-baseline.json`: it has its own
+ * tests, and they still pass.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+
 /**
  * The per-status breakdown of units ordered against a ticket type or package.
  *

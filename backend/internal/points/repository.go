@@ -47,17 +47,60 @@ func (r *Repository) Settings(ctx context.Context, eventID uuid.UUID) (Settings,
 	if err != nil {
 		return Settings{}, fmt.Errorf("get point settings: %w", err)
 	}
+	// The tenant rule is stored as JSONB and arrives as bytes: sqlc's
+	// `numeric -> decimal.Decimal` override maps COLUMNS and cannot reach inside
+	// a document. Decoding here puts it at the same boundary as every other
+	// row-to-domain mapping, which is where it belongs — `payments.raw_response`
+	// is the existing precedent for a JSONB column in this codebase.
+	rule, err := decodeTenantRule(row.TenantRule)
+	if err != nil {
+		return Settings{}, err
+	}
+
 	return Settings{
-		EventID:              row.EventID,
-		StepAmount:           row.StepAmount,
-		PointsPerStep:        row.PointsPerStep,
-		MinTransactionAmount: row.MinTransactionAmount,
-		DefaultBoothAward:    row.DefaultBoothAward,
-		DefaultAwardLimit:    row.DefaultAwardLimit,
-		DefaultAwardPeriod:   row.DefaultAwardPeriod,
-		UsernamePrefix:       row.UsernamePrefix,
-		LeaderboardFrom:      row.LeaderboardFrom,
-		LeaderboardTo:        row.LeaderboardTo,
+		EventID:               row.EventID,
+		TenantRule:            rule,
+		DefaultBoothAward:     row.DefaultBoothAward,
+		DefaultAwardLimit:     row.DefaultAwardLimit,
+		DefaultAwardPeriod:    row.DefaultAwardPeriod,
+		SocialPointsPerUpload: row.SocialPointsPerUpload,
+		SocialUploadLimit:     row.SocialUploadLimit,
+		LeaderboardFrom:       row.LeaderboardFrom,
+		LeaderboardTo:         row.LeaderboardTo,
+	}, nil
+}
+
+// EarningWindow is whether an event's leaderboard window admits a credit
+// right now, and what the window is (spec 028 FR-275).
+//
+// The two booleans are PostgreSQL's answer, evaluated against its own `now()` —
+// see the query for why that clock and no other. From and To are carried so a
+// refusal can name the window without a second read.
+type EarningWindow struct {
+	From       *time.Time
+	To         *time.Time
+	NotYetOpen bool
+	Closed     bool
+}
+
+// LeaderboardWindowState reads whether points may be earned at an event now.
+//
+// Call it on a repository bound by WithTx when the answer must be the crediting
+// transaction's: inside one, `now()` is the instant the ledger entry receives.
+// A miss is a bug for the reason Settings gives.
+func (r *Repository) LeaderboardWindowState(ctx context.Context, eventID uuid.UUID) (EarningWindow, error) {
+	row, err := r.queries.LeaderboardWindowState(ctx, eventID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return EarningWindow{}, fmt.Errorf("%w: no point settings for event %s", ErrNotFound, eventID)
+	}
+	if err != nil {
+		return EarningWindow{}, fmt.Errorf("get leaderboard window state: %w", err)
+	}
+	return EarningWindow{
+		From:       row.LeaderboardFrom,
+		To:         row.LeaderboardTo,
+		NotYetOpen: row.NotYetOpen,
+		Closed:     row.Closed,
 	}, nil
 }
 
@@ -635,6 +678,45 @@ func (r *Repository) HandlesForEmails(ctx context.Context, eventID uuid.UUID, em
 	out := make(map[string]string, len(rows))
 	for _, row := range rows {
 		out[row.Email] = row.Username
+	}
+	return out, nil
+}
+
+// BalancesForEmails reads the stored balance for the addresses on one page
+// (spec 027 FR-223).
+//
+// A SEPARATE query from HandlesForEmails rather than a join onto it: that one
+// reads `attendees` and deliberately not `visitor_point_balances`, because a
+// withdrawn status feature routed it through the balances table on 2026-09-04
+// and taking it back out is what restored the leaderboard's sources to the
+// ledger and the handle. See the SQL comment.
+//
+// An address with NO balance row is simply ABSENT from the map, and a caller
+// reads absence as zero. That is the honest shape: a visitor who has never
+// scored has no row, not a row holding nothing.
+func (r *Repository) BalancesForEmails(ctx context.Context, eventID uuid.UUID, emails []string) (map[string]decimal.Decimal, error) {
+	if len(emails) == 0 {
+		return map[string]decimal.Decimal{}, nil
+	}
+
+	// Canonicalised for the same reason HandlesForEmails canonicalises: the
+	// ledger's keys already are, and doing it at the call sites is one more
+	// place to forget.
+	keys := make([]string, 0, len(emails))
+	for _, email := range emails {
+		keys = append(keys, CanonicalEmail(email))
+	}
+
+	rows, err := r.queries.BalancesForEmails(ctx, pointssql.BalancesForEmailsParams{
+		EventID: eventID, Emails: keys,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("balances for emails: %w", err)
+	}
+
+	out := make(map[string]decimal.Decimal, len(rows))
+	for _, row := range rows {
+		out[row.Email] = row.Balance
 	}
 	return out, nil
 }

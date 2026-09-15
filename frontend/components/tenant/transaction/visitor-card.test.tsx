@@ -12,7 +12,6 @@ const SCAN: TicketScan = {
   visitor_name: "Budi Santoso",
   email: "budi@example.com",
   email_is_placeholder: false,
-  min_transaction_amount: "10000",
 };
 
 afterEach(cleanup);

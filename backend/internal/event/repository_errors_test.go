@@ -83,11 +83,11 @@ func TestEventReadsNameTheirOperationWhenStorageIsGone(t *testing.T) {
 
 		// --- admin events ---
 		{"count events", "count events", func() error {
-			_, err := repo.CountEvents(ctx)
+			_, err := repo.CountEvents(ctx, event.EventFilter{})
 			return err
 		}},
 		{"list events", "list events", func() error {
-			_, err := repo.ListEvents(ctx, httpx.NewPageRequest(1, 20))
+			_, err := repo.ListEvents(ctx, httpx.NewPageRequest(1, 20), event.EventFilter{})
 			return err
 		}},
 		{"list event options", "list event options", func() error {

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { adminLogin } from "../support/api";
+import { adminLogin, isoHoursFromNow, request, requestRaw } from "../support/api";
 import { resetDatabase, seedAdmin } from "../support/db";
 import { clientIdentity } from "../support/env";
 import {
@@ -11,6 +11,7 @@ import {
   eventWithIssuedTicket,
   ledger,
   recordSale,
+  setLeaderboardWindow,
   setPointSettings,
   signInAs,
   staffLogin,
@@ -22,11 +23,11 @@ test.use(clientIdentity("tenant-pos"));
 /**
  * The tenant till: scan a ticket, record a sale, credit the visitor (US2).
  *
- * The arithmetic is FR-066/FR-067 and is covered in Go. What needs the
- * assembled system is everything around it: that the API refuses a
- * below-minimum sale on its own rather than trusting a disabled button, that a
- * cashier on one event cannot reach another's ticket, and that the amount the
- * cashier typed reaches the database and nothing else.
+ * The arithmetic is FR-066/FR-212/FR-213 and is covered in Go. What needs the
+ * assembled system is everything around it: that the API judges an amount on
+ * its own rather than trusting a disabled button, that a cashier on one event
+ * cannot reach another's ticket, and that the amount the cashier typed reaches
+ * the database and nothing else.
  */
 
 let token: string;
@@ -74,7 +75,6 @@ test.describe("A tenant records a sale", () => {
     await setPointSettings(till.adminToken, {
       stepAmount: "10000",
       pointsPerStep: "10",
-      minTransactionAmount: "10000",
       defaultBoothAward: "10",
     });
 
@@ -96,34 +96,65 @@ test.describe("A tenant records a sale", () => {
     expect(scanned.data.ticket_code).toBe(till.ticketCode);
     expect(scanned.data.visitor_name).toBe("Budi Santoso");
 
-    // The minimum rides along with the scan, so the till can refuse an amount
-    // before spending a round trip on it — while the API refuses it too.
-    expect(scanned.data.min_transaction_amount).toBeDefined();
+    /*
+     * The scan carries NO minimum (FR-068 withdrawn, FR-079 withdrawn).
+     *
+     * It used to: the till read `min_transaction_amount` off the scan so it
+     * could disable its own submit. There is no minimum any more, so the field
+     * is REMOVED rather than left returning zero — a till reading a zero
+     * minimum behaves correctly by accident, and that stops holding the moment
+     * someone repurposes the field.
+     *
+     * That field was also the only reason `scan` read the settings row, so its
+     * removal takes a database round trip off the hottest operator path.
+     */
+    expect(scanned.data.min_transaction_amount).toBeUndefined();
   });
 
-  test("refuses a below-minimum sale AT THE API", async () => {
-    // FR-080. The browser disables the button, and that is not enforcement: a
-    // till is a device other people can reach, and this is the assertion that
-    // the refusal does not depend on the button.
-    const till = await tillFor("uat-pos-minimum");
-    await setPointSettings(till.adminToken, {
-      stepAmount: "10000",
-      pointsPerStep: "10",
-      minTransactionAmount: "25000",
-      defaultBoothAward: "10",
-    });
+  /*
+   * There is NO minimum transaction, and a malformed amount is still refused.
+   *
+   * This test used to assert the opposite — that a Rp5.000 sale was refused
+   * against a configured Rp25.000 floor. FR-068 is withdrawn and FR-080 is
+   * revised, so the assertion is INVERTED rather than deleted: what replaces a
+   * business floor is a data-validity refusal, and both halves need holding.
+   *
+   * Why the rule went away: the tenant rule already expresses any floor an
+   * organiser wants. Under MULTIPLY, `floor(amount / step)` pays nothing below
+   * one step. Under CONDITIONS, the thresholds ARE the minimum, written where a
+   * reader can see them. A separate scalar was a second way to say the same
+   * thing, and the two could disagree.
+   *
+   * It runs on the SEEDED configuration deliberately — it calls no
+   * `setPointSettings`. That keeps it honest about the shipped default rather
+   * than about a floor the test itself installed, and it is why this scenario
+   * could be written and confirmed RED before any code moved.
+   */
+  test("accepts any positive amount, and refuses a malformed one", async () => {
+    const till = await tillFor("uat-pos-no-minimum");
 
-    const refused = await recordSale(till.cashierToken, till.ticketCode, "5000");
+    // Rp1. Accepted and RECORDED. Whatever it earns — nothing, at the seeded
+    // step — is a zero-delta ledger entry (FR-087), never a refusal.
+    const tiny = await recordSale(till.cashierToken, till.ticketCode, "1");
+    expect(tiny.status).toBe(200);
 
-    expect(refused.status).toBe(400);
-    expect(String(refused.data.message ?? "")).toContain("25");
-
-    // Nothing was credited, which is the half a status code does not prove.
+    // Recorded is the half a status code does not prove. `total`, not just an
+    // empty array: `(x ?? [])` has length 0 when the field is MISSING too, so a
+    // renamed key would pass a length check silently.
     const history = await ledger(till.adminToken, "?limit=50");
-    // `total`, not just an empty array: `(x ?? [])` is length 0 when the field
-    // is MISSING too, so a renamed key would pass this silently.
-    expect(history.data.total).toBe(0);
-    expect(history.data.items).toEqual([]);
+    expect(history.data.total).toBe(1);
+
+    // Zero and negative are refused as malformed input — a data-validity rule,
+    // not a business floor (FR-080 revised).
+    const zero = await recordSale(till.cashierToken, till.ticketCode, "0");
+    expect(zero.status).toBe(400);
+
+    const negative = await recordSale(till.cashierToken, till.ticketCode, "-5000");
+    expect(negative.status).toBe(400);
+
+    // Neither refusal moved anything: still the one sale from above.
+    const after = await ledger(till.adminToken, "?limit=50");
+    expect(after.data.total).toBe(1);
   });
 
   test("refuses a ticket that does not exist", async () => {
@@ -170,7 +201,6 @@ test.describe("A tenant records a sale", () => {
     await setPointSettings(till.adminToken, {
       stepAmount: "10000",
       pointsPerStep: "10",
-      minTransactionAmount: "10000",
       defaultBoothAward: "10",
     });
 
@@ -210,7 +240,6 @@ test.describe("A tenant records a sale", () => {
     await setPointSettings(till.adminToken, {
       stepAmount: "10000",
       pointsPerStep: "10",
-      minTransactionAmount: "10000",
       defaultBoothAward: "10",
     });
 
@@ -237,7 +266,6 @@ test.describe("A tenant records a sale", () => {
     await setPointSettings(till.adminToken, {
       stepAmount: "10000",
       pointsPerStep: "10",
-      minTransactionAmount: "10000",
       defaultBoothAward: "10",
     });
 
@@ -253,6 +281,123 @@ test.describe("A tenant records a sale", () => {
     // Nor on the surface the admin actually reads.
     const history = await ledger(till.adminToken, "?limit=50");
     expect(JSON.stringify(history.data)).not.toContain(distinctive);
+  });
+});
+
+/**
+ * The refusal's envelope, intact.
+ *
+ * `request` unwraps to `body.data ?? body`, which loses `code` and `message`
+ * whenever `data` is not null — and a leaderboard-window refusal carries the
+ * window IN `data`. Reading its code through `request` would read `undefined`.
+ */
+type Envelope = { code?: number; message?: string; data?: { from?: string | null; to?: string | null } };
+
+/**
+ * ─────────────────────────────────────────────────────────────────────────────
+ * NOBODY EARNS OUTSIDE THE LEADERBOARD WINDOW (spec 028 FR-275, US2 §12).
+ *
+ * THE DEFECT, 2026-09-14: neither the scan nor the sale read the window. A sale
+ * after the leaderboard closed was credited, moved a balance, and was excluded
+ * from the ranking — a credit nobody was competing for. Editing a ticket type's
+ * dates changed nothing either, correctly: the till ignores the ADMISSION
+ * window (A-07). The LEADERBOARD window is what ends earning.
+ *
+ * The boundary itself — scanned inside, submitted after — is pinned in Go
+ * (`leaderboard_window_test.go`), where the window can be closed between the two
+ * calls deterministically. This rig has no clock control, and a seconds-wide
+ * window in a browser run is a flaky test rather than a stricter one.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+test.describe("The till refuses outside the leaderboard window (FR-275)", () => {
+  test("a closed window refuses the scan and the sale, and credits nothing", async () => {
+    const till = await tillFor("uat-pos-window-closed");
+    await setPointSettings(till.adminToken, {
+      stepAmount: "10000",
+      pointsPerStep: "10",
+      defaultBoothAward: "10",
+    });
+    await setLeaderboardWindow(till.adminToken, isoHoursFromNow(-3), isoHoursFromNow(-1));
+
+    const scanned = await requestRaw(
+      `/tenant/scan/${encodeURIComponent(till.ticketCode)}`,
+      { token: till.cashierToken },
+    );
+    const scanBody = scanned.body as Envelope;
+    expect(scanned.status).toBe(409);
+    expect(scanBody.code).toBe(409016);
+    expect(scanBody.data?.from).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(scanBody.data?.to).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    const sold = await requestRaw("/tenant/transaction", {
+      method: "POST",
+      token: till.cashierToken,
+      body: JSON.stringify({ ticket_code: till.ticketCode, amount: "55000", proof_uploads: [] }),
+    });
+    expect(sold.status).toBe(409);
+    expect((sold.body as Envelope).code).toBe(409016);
+
+    // Nothing was credited — `total`, not an empty array, for the reason the
+    // gated scenario above gives.
+    const history = await ledger(till.adminToken, "?limit=50");
+    expect(history.data.total).toBe(0);
+  });
+
+  test("a window not yet open refuses with its own code", async () => {
+    const till = await tillFor("uat-pos-window-early");
+    await setLeaderboardWindow(till.adminToken, isoHoursFromNow(24), null);
+
+    const scanned = await requestRaw(
+      `/tenant/scan/${encodeURIComponent(till.ticketCode)}`,
+      { token: till.cashierToken },
+    );
+    expect(scanned.status).toBe(409);
+    expect((scanned.body as Envelope).code).toBe(409015);
+    expect((scanned.body as Envelope).data?.to ?? null).toBeNull();
+  });
+
+  test("an event with no window set is never refused", async () => {
+    // The NORMAL state of a new event: both bounds are nullable with no default.
+    // Refusing on NULL would stop every till until an admin found the dialog.
+    const till = await tillFor("uat-pos-window-unset");
+    await setLeaderboardWindow(till.adminToken, null, null);
+
+    const scanned = await tenantScan(till.cashierToken, till.ticketCode);
+    expect(scanned.status).toBe(200);
+  });
+
+  test("an unrecognised code is still 'not recognised' after the window closes", async () => {
+    // FR-275's precedence keeps FR-078 true: a QR that is not a ticket reads as
+    // not recognised whatever the window. Checking the window before the ticket
+    // lookup would answer a cereal box with "points have closed".
+    const till = await tillFor("uat-pos-window-ghost");
+    await setLeaderboardWindow(till.adminToken, isoHoursFromNow(-3), isoHoursFromNow(-1));
+
+    const scanned = await requestRaw("/tenant/scan/GHOST234AB", {
+      token: till.cashierToken,
+    });
+    expect(scanned.status).toBe(404);
+  });
+
+  test("an admin adjustment still succeeds while the window is closed", async () => {
+    // FR-275 names the till and the booth. An adjustment after close is written
+    // at its own time and moves the balance, not the ranking (2026-09-10).
+    const till = await tillFor("uat-pos-window-adjust");
+    await setLeaderboardWindow(till.adminToken, isoHoursFromNow(-3), isoHoursFromNow(-1));
+
+    const adjusted = await request("/admin/points/adjust", {
+      method: "POST",
+      token: till.adminToken,
+      body: JSON.stringify({
+        email: till.holderEmail,
+        delta: "40",
+        reason: "Correction after the leaderboard closed",
+      }),
+    });
+    expect(adjusted.status).toBe(201);
+
+    const history = await ledger(till.adminToken, "?limit=50");
+    expect(history.data.total).toBe(1);
   });
 });
 

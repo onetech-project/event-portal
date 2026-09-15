@@ -3,7 +3,6 @@
 import {
   BadgeCheck,
   CalendarDays,
-  KeyRound,
   Receipt,
   Share2,
   ShieldCheck,
@@ -55,6 +54,11 @@ export function ConsoleShell({ children }: Readonly<{ children: ReactNode }>) {
       <SidebarShell
         workspace="Super Admin"
         links={LINKS}
+        // The footer card becomes the way to the profile (FR-224). This console
+        // passed no href while its rail carried "Your password"; that entry is
+        // gone, so without this the Super Admin would have no route to changing
+        // their own password at all.
+        profileHref="/super-admin/profile"
         signOut={logout.bind(null, "/super-admin")}
       >
         {children}
@@ -73,7 +77,11 @@ export function ConsoleShell({ children }: Readonly<{ children: ReactNode }>) {
 const LINKS = [
   { href: "/super-admin/events", label: "Events", icon: <CalendarDays /> },
   { href: "/super-admin/orders", label: "Orders", icon: <Receipt /> },
-  { href: "/super-admin/attendees", label: "Attendees", icon: <Users /> },
+  {
+    href: "/super-admin/attendees",
+    label: "Attendance Overview",
+    icon: <Users />,
+  },
   { href: "/super-admin/validate", label: "Validate", icon: <BadgeCheck /> },
   // The design's second section. Grouping is presentation only — every one of
   // these is refused by the API unless the actor's role holds the route.
@@ -99,10 +107,10 @@ const LINKS = [
     icon: <ShieldCheck />,
     group: "System",
   },
-  {
-    href: "/super-admin/password",
-    label: "Your password",
-    icon: <KeyRound />,
-    group: "System",
-  },
+  // "Your password" was HERE until 2026-09-11 and is deliberately gone
+  // (FR-227). It moved under the PROFILE — the footer card already naming the
+  // signed-in user — which is where FR-219 put the Admin's a fortnight earlier.
+  // Leaving the entry would be a second route to one control, and FR-219's own
+  // rule against that is why `/super-admin/password` is deleted rather than
+  // redirected.
 ];

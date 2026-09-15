@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode } from "react";
 
+import { ContentColumn } from "@/components/layout/content-column";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { Button } from "@/components/ui/button";
 import {
@@ -54,6 +55,27 @@ type SidebarShellProps = {
   /** Secondary line under the workspace — the event, usually. Optional. */
   context?: string;
   links: readonly ShellLink[];
+  /**
+   * The workspace's profile page — where changing your own password lives
+   * (FR-219, FR-224).
+   *
+   * OPTIONAL, and supplied only by the workspace that has one. The Admin's rail
+   * is FR-218's list and carries no password entry, so the route needs a home:
+   * losing it would leave FR-020's "no self-service recovery" as the only path,
+   * which is a different product.
+   *
+   * BOTH CONSOLES NOW PASS ONE (2026-09-11). The Super Admin's used to pass
+   * nothing, because its own rail still carried a "Your password" entry and an
+   * unconditional link here would have given that console two routes to one
+   * screen. FR-227 deleted the entry and the page behind it, so the asymmetry
+   * went with them.
+   *
+   * The three operator workspaces pass nothing and have no profile page: they
+   * are scanning surfaces with no sidebar, so there is no footer card to hang
+   * one on (FR-224). Their accounts are re-credentialled by an admin reset
+   * (FR-051) — a known open gap, recorded in the spec's Out of Scope.
+   */
+  profileHref?: string;
   /** The sign-out server action. Passed in, never imported here — see below. */
   signOut: () => void | Promise<void>;
   children: ReactNode;
@@ -90,6 +112,7 @@ export function SidebarShell({
   primaryGroup = "Main Menu",
   context,
   links,
+  profileHref,
   signOut,
   children,
 }: SidebarShellProps) {
@@ -114,13 +137,13 @@ export function SidebarShell({
           than the product wordmark: a Super Admin acts on no single event and
           an event that has not uploaded a logo is ordinary, so both land here.
         */}
-        <SidebarHeader className="h-20 justify-center border-b border-sidebar-border px-6 group-data-[collapsible=icon]:hidden">
+        <SidebarHeader className="h-20 items-start justify-center border-b border-sidebar-border px-6 group-data-[collapsible=icon]:hidden">
           {logoUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={logoUrl}
               alt={workspace}
-              className="h-10 w-auto max-w-full object-contain"
+              className="h-10 object-contain"
             />
           ) : (
             /*
@@ -257,8 +280,20 @@ export function SidebarShell({
 
         {/*
           The identity card the design puts at the foot of the sidebar: who is
-          signed in, and which event they are acting on. It is not a control —
-          signing out lives in the header, where the design puts it.
+          signed in, and which event they are acting on. Signing out lives in the
+          header, where the design puts it.
+
+          IT BECOMES A LINK when `profileHref` is given (FR-219), because that is
+          where "Your password" went when it left the Admin's rail. Without one
+          it stays a `div`: an identity rather than a control, kept out of the
+          tab order rather than offering a press that does nothing.
+
+          The label says "Your profile" since 2026-09-11, and the change is not
+          cosmetic. This pointed at a bare password form until FR-224 built the
+          page FR-219 had assumed existed; the destination now carries the
+          account's identity as well as its credential, and a link announcing
+          only the password would understate where it goes to anyone using a
+          screen reader.
 
           COLLAPSED it becomes the avatar alone, inside a `SidebarMenuButton` so
           it collapses to the same `size-8` square as every nav row and lands on
@@ -269,11 +304,23 @@ export function SidebarShell({
           <SidebarMenu>
             <SidebarMenuItem>
               <SidebarMenuButton
-                // Not a link and not an action: it is an identity. `div` keeps
+                // A link where one was given, an identity otherwise. `div` keeps
                 // it out of the tab order rather than offering a control that
                 // does nothing when pressed.
-                render={<div />}
-                tooltip={context ? `${workspace} — ${context}` : workspace}
+                render={
+                  profileHref ? (
+                    <Link href={profileHref} aria-label="Your profile" />
+                  ) : (
+                    <div />
+                  )
+                }
+                tooltip={
+                  profileHref
+                    ? "Your profile"
+                    : context
+                      ? `${workspace} — ${context}`
+                      : workspace
+                }
                 /*
                   `p-0!` when collapsed, which the nav rows do not need.
 
@@ -284,7 +331,7 @@ export function SidebarShell({
                   centre line as every icon above. It is the same trick
                   `SidebarMenuButton`'s own `lg` size uses.
                 */
-                className="h-auto gap-3 py-3 group-data-[collapsible=icon]:p-0!"
+                className="h-auto gap-3 py-3 group-data-[collapsible=icon]:p-0! bg-muted! hover:bg-brand/20! hover:border hover:border-brand! transition-all"
               >
                 <span
                   aria-hidden
@@ -343,7 +390,7 @@ export function SidebarShell({
         the one holding the upper bound.
         ─────────────────────────────────────────────────────────────────────
       */}
-      <div className="relative flex w-full min-w-0 flex-1 flex-col bg-background">
+      <ContentColumn>
         <header className="flex h-20 shrink-0 items-center justify-between gap-2 border-b border-border px-6">
           <div className="flex items-center gap-3">
             {/*
@@ -378,7 +425,7 @@ export function SidebarShell({
           </div>
         </header>
         <div className="flex flex-1 flex-col">{children}</div>
-      </div>
+      </ContentColumn>
     </SidebarProvider>
   );
 }

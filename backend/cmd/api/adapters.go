@@ -165,16 +165,38 @@ func pointsActor(c echo.Context) (points.Acting, bool) {
 	return acting, true
 }
 
+// --- order.ActorResolver: the Fee tab learning which event it is on --------
+
+// The acting event lives on the `auth` actor, which `order` may not import.
+// Narrowed to the one id it needs — no display name, no role, no tenant.
+//
+// A Super Admin resolves to `uuid.Nil` here and the /admin fee routes refuse
+// them, which is correct: they reach every fee through /super-admin/fees, and
+// giving them an event-scoped twin would put one capability behind two routes
+// and leave cmd/api/permissions_test.go unable to say which authorises what.
+func orderActor(c echo.Context) (order.Acting, bool) {
+	actor, ok := auth.ActorFrom(c)
+	if !ok || actor.EventID == nil {
+		return order.Acting{}, false
+	}
+	return order.Acting{EventID: *actor.EventID}, true
+}
+
 // --- points.Tickets: a booth or a till reaching the ticket domain ----------
 
 // The points domain must know who a scanned ticket belongs to, and Principle II
 // does not let it import internal/ticket to find out. This is the hop, in the
 // one package allowed to see both — the same shape order reaches event through.
 //
-// Note what it does NOT forward: the ticket's admission status. Points asks
-// whether this is a real ticket at this event, not whether its holder may come
-// through the gate; a used ticket still earns at a booth, and a scanner that
-// refused one would be enforcing the door's rules where they do not apply.
+// It forwards whether the holder has been ADMITTED — the one piece of the
+// ticket's state points acts on (spec 027 FR-170: nobody earns before the gate).
+// (This comment said the opposite until 2026-09-15 — "what it does NOT forward:
+// the ticket's admission status" — which stopped being true when migration 000026
+// added `Admitted` below.) What it still does not forward is the ADMISSION
+// WINDOW: the till and the booth ignore a ticket's dates (A-07), and a scanner
+// that refused a ticket on its date would be enforcing the door's rules where
+// they do not apply. When earning ends is the leaderboard window's decision
+// (spec 028 FR-275), which points reads from its own table.
 
 type pointsTicketsAdapter struct{ tickets *ticket.Service }
 

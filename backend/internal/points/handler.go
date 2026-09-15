@@ -86,17 +86,20 @@ type ScanResponse struct {
 	// rather than as something a visitor would recognise.
 	EmailIsPlaceholder bool `json:"email_is_placeholder"`
 
-	// MinTransactionAmount is the event's floor, sent so the till can disable
-	// its own submit with a stated reason (FR-079).
+	// `MinTransactionAmount` WAS HERE, and is gone with the rule (FR-068 and
+	// FR-079, withdrawn). The till used it to disable its own submit below the
+	// event's floor; there is no floor, so there is nothing to disable for.
 	//
-	// It rides on the SCAN rather than on a settings endpoint of its own for
-	// two reasons. It is read at the moment a sale starts, so an admin editing
-	// the floor reaches the next sale rather than the next sign-in; and it adds
-	// no route, so it adds no permission to seed and nothing for the seeder
-	// guard to ratchet. It is a CONVENIENCE and stated as one: FR-080 makes
-	// RecordSale refuse below the floor independently, because a till is a
-	// device other people can reach.
-	MinTransactionAmount decimal.Decimal `json:"min_transaction_amount"`
+	// REMOVED rather than left returning zero: a till reading a zero minimum
+	// behaves correctly by accident, and accidental correctness stops holding
+	// the moment someone repurposes the field.
+	//
+	// It was also the ONLY reason this handler read the settings row, so its
+	// removal takes a database round trip off the hottest operator path.
+	//
+	// Do NOT put the tenant rule here so the till can preview an award. FR-077
+	// and FR-083 say what the cashier sees, and a projected point total is in
+	// neither — pricing is FR-085's business, at submission.
 }
 
 func (h *Handler) scan(c echo.Context) error {
@@ -110,18 +113,12 @@ func (h *Handler) scan(c echo.Context) error {
 		return err
 	}
 
-	settings, err := h.svc.repo.Settings(c.Request().Context(), acting.EventID)
-	if err != nil {
-		return err
-	}
-
 	return httpx.Respond(c, http.StatusOK, ScanResponse{
-		TicketID:             holder.TicketID,
-		TicketCode:           holder.TicketCode,
-		VisitorName:          holder.Name,
-		Email:                holder.Email,
-		EmailIsPlaceholder:   IsPlaceholderEmail(holder.Email),
-		MinTransactionAmount: settings.MinTransactionAmount,
+		TicketID:           holder.TicketID,
+		TicketCode:         holder.TicketCode,
+		VisitorName:        holder.Name,
+		Email:              holder.Email,
+		EmailIsPlaceholder: IsPlaceholderEmail(holder.Email),
 	})
 }
 
@@ -411,18 +408,20 @@ func (h *Handler) RegisterAdminRoutes(g *echo.Group) {
 // a JSON number is an IEEE double, and a step amount that rounds changes what
 // every future sale is worth.
 type SettingsResponse struct {
-	StepAmount           decimal.Decimal `json:"step_amount"`
-	PointsPerStep        decimal.Decimal `json:"points_per_step"`
-	MinTransactionAmount decimal.Decimal `json:"min_transaction_amount"`
-	DefaultBoothAward    decimal.Decimal `json:"default_booth_award"`
+	// TenantRule carries BOTH modes and the selector, exactly as stored. A
+	// client rendering the inactive editor reads it from here rather than
+	// remembering what it sent.
+	TenantRule        TenantRule      `json:"tenant_rule"`
+	DefaultBoothAward decimal.Decimal `json:"default_booth_award"`
 	// DefaultAwardLimit null means UNLIMITED — a real setting, not a missing one.
 	DefaultAwardLimit *int32 `json:"default_award_limit"`
 	// DefaultAwardPeriod is the global every booth follows until it overrides.
 	DefaultAwardPeriod string `json:"default_award_period"`
-	// UsernamePrefix begins every visitor handle at this event (spec 027) —
-	// `jive` gives `jive_04817263`. Never empty on the way out; an empty prefix
-	// on the way in means "the default".
-	UsernamePrefix string `json:"username_prefix"`
+	// The self-service submission source (FR-216). The limit is a DAILY
+	// allowance; there is no period field because the period is fixed, and a
+	// client must not infer one is coming.
+	SocialPointsPerUpload decimal.Decimal `json:"social_points_per_upload"`
+	SocialUploadLimit     int32           `json:"social_upload_limit"`
 }
 
 func (h *Handler) getSettings(c echo.Context) error {
@@ -444,15 +443,44 @@ func (h *Handler) getSettings(c echo.Context) error {
 // where null means unlimited, which is why it is a pointer rather than a zero
 // standing in for "none".
 type SettingsRequest struct {
-	StepAmount           string `json:"step_amount"`
-	PointsPerStep        string `json:"points_per_step"`
-	MinTransactionAmount string `json:"min_transaction_amount"`
-	DefaultBoothAward    string `json:"default_booth_award"`
-	DefaultAwardLimit    *int32 `json:"default_award_limit"`
-	DefaultAwardPeriod   string `json:"default_award_period"`
-	// Empty means "leave it as the default" rather than being refused — an
-	// organiser with no opinion about handles should not have to invent one.
-	UsernamePrefix string `json:"username_prefix"`
+	// TenantRule REPLACES the stored document whole; it is never merged into it.
+	//
+	// A request naming a mode without the branch it selects is REFUSED, not
+	// completed from what is stored. Merging would make "what did I just save?"
+	// unanswerable from the request alone — and a client keeping the other
+	// branch loses nothing by sending it back, since it read the whole document
+	// to render the screen.
+	TenantRule         *TenantRuleRequest `json:"tenant_rule"`
+	DefaultBoothAward  string             `json:"default_booth_award"`
+	DefaultAwardLimit  *int32             `json:"default_award_limit"`
+	DefaultAwardPeriod string             `json:"default_award_period"`
+
+	SocialPointsPerUpload string `json:"social_points_per_upload"`
+	SocialUploadLimit     int32  `json:"social_upload_limit"`
+}
+
+// TenantRuleRequest is the rule as it arrives: decimals are STRINGS, like every
+// other money and point value on this wire.
+//
+// `Multiply` is a pointer so that its ABSENCE is distinguishable from a
+// zero-valued object — absent is refused, zero is a number an admin may have
+// meant. `Conditions` is a slice whose nil and empty forms mean the same thing:
+// no rules, which prices every sale at zero and is a valid configuration.
+type TenantRuleRequest struct {
+	Mode       string                       `json:"mode"`
+	Multiply   *TenantRuleMultiplyRequest   `json:"multiply"`
+	Conditions []TenantRuleConditionRequest `json:"conditions"`
+}
+
+type TenantRuleMultiplyRequest struct {
+	Amount string `json:"amount"`
+	Point  string `json:"point"`
+}
+
+type TenantRuleConditionRequest struct {
+	Operator string `json:"operator"`
+	Amount   string `json:"amount"`
+	Point    string `json:"point"`
 }
 
 func (h *Handler) saveSettings(c echo.Context) error {
@@ -470,7 +498,7 @@ func (h *Handler) saveSettings(c echo.Context) error {
 	write := SettingsWrite{
 		DefaultAwardLimit:  req.DefaultAwardLimit,
 		DefaultAwardPeriod: req.DefaultAwardPeriod,
-		UsernamePrefix:     strings.TrimSpace(req.UsernamePrefix),
+		SocialUploadLimit:  req.SocialUploadLimit,
 	}
 	for _, field := range []struct {
 		name  string
@@ -478,10 +506,8 @@ func (h *Handler) saveSettings(c echo.Context) error {
 		into  *decimal.Decimal
 		label string
 	}{
-		{"step_amount", req.StepAmount, &write.StepAmount, "step amount"},
-		{"points_per_step", req.PointsPerStep, &write.PointsPerStep, "points per step"},
-		{"min_transaction_amount", req.MinTransactionAmount, &write.MinTransactionAmount, "minimum transaction"},
 		{"default_booth_award", req.DefaultBoothAward, &write.DefaultBoothAward, "booth award"},
+		{"social_points_per_upload", req.SocialPointsPerUpload, &write.SocialPointsPerUpload, "points per upload"},
 	} {
 		value, err := decimal.NewFromString(field.raw)
 		if err != nil {
@@ -495,6 +521,12 @@ func (h *Handler) saveSettings(c echo.Context) error {
 		*field.into = value
 	}
 
+	rule, err := req.TenantRule.decode()
+	if err != nil {
+		return err
+	}
+	write.TenantRule = rule
+
 	settings, err := h.svc.SaveSettings(c.Request().Context(), acting.EventID, acting.UserID, write)
 	if err != nil {
 		return err
@@ -502,15 +534,81 @@ func (h *Handler) saveSettings(c echo.Context) error {
 	return httpx.Respond(c, http.StatusOK, settingsResponse(settings))
 }
 
+// decode turns the wire rule into the domain one, refusing an INCOMPLETE
+// document rather than completing it from what is stored (FR-211).
+//
+// A nil receiver — the key absent altogether — is that same refusal. The whole
+// document is the unit of save, so "no rule" is not a partial update; it is a
+// request that cannot be honoured.
+func (r *TenantRuleRequest) decode() (TenantRule, error) {
+	if r == nil {
+		return TenantRule{}, apperr.BadRequest(apperr.CodeValidation,
+			"Send the whole tenant rule, including the mode it is not using.").
+			WithData(map[string]string{"tenant_rule": "is required"})
+	}
+	if r.Multiply == nil {
+		return TenantRule{}, apperr.BadRequest(apperr.CodeValidation,
+			"Send the multiply rule as well, so switching back to it keeps its values.").
+			WithData(map[string]string{"tenant_rule.multiply": "is required"})
+	}
+
+	rule := TenantRule{
+		Mode:       TenantRuleMode(strings.TrimSpace(r.Mode)),
+		Conditions: make([]TenantRuleCondition, 0, len(r.Conditions)),
+	}
+
+	amount, err := ruleDecimal(r.Multiply.Amount, "tenant_rule.multiply.amount", "multiply amount")
+	if err != nil {
+		return TenantRule{}, err
+	}
+	point, err := ruleDecimal(r.Multiply.Point, "tenant_rule.multiply.point", "multiply points")
+	if err != nil {
+		return TenantRule{}, err
+	}
+	rule.Multiply = TenantRuleMultiplyConfig{Amount: amount, Point: point}
+
+	for i, condition := range r.Conditions {
+		field := fmt.Sprintf("tenant_rule.conditions[%d]", i)
+		value, err := ruleDecimal(condition.Amount, field+".amount",
+			fmt.Sprintf("transaction value for rule %d", i+1))
+		if err != nil {
+			return TenantRule{}, err
+		}
+		reward, err := ruleDecimal(condition.Point, field+".point",
+			fmt.Sprintf("reward points for rule %d", i+1))
+		if err != nil {
+			return TenantRule{}, err
+		}
+		rule.Conditions = append(rule.Conditions, TenantRuleCondition{
+			// TRIMMED, NOT TRANSLATED. The operator is the ASCII symbol itself;
+			// there is no name-to-symbol mapping here, deliberately, because a
+			// second spelling is a second thing to keep in step.
+			Operator: TenantRuleOperator(strings.TrimSpace(condition.Operator)),
+			Amount:   value,
+			Point:    reward,
+		})
+	}
+	return rule, nil
+}
+
+func ruleDecimal(raw, field, label string) (decimal.Decimal, error) {
+	value, err := decimal.NewFromString(strings.TrimSpace(raw))
+	if err != nil {
+		return decimal.Decimal{}, apperr.BadRequest(apperr.CodeValidation,
+			fmt.Sprintf("Enter a valid %s.", label)).
+			WithData(map[string]string{field: "must be a number"})
+	}
+	return value, nil
+}
+
 func settingsResponse(s Settings) SettingsResponse {
 	return SettingsResponse{
-		StepAmount:           s.StepAmount,
-		PointsPerStep:        s.PointsPerStep,
-		MinTransactionAmount: s.MinTransactionAmount,
-		DefaultBoothAward:    s.DefaultBoothAward,
-		DefaultAwardLimit:    s.DefaultAwardLimit,
-		DefaultAwardPeriod:   s.DefaultAwardPeriod,
-		UsernamePrefix:       s.UsernamePrefix,
+		TenantRule:            s.TenantRule,
+		DefaultBoothAward:     s.DefaultBoothAward,
+		DefaultAwardLimit:     s.DefaultAwardLimit,
+		DefaultAwardPeriod:    s.DefaultAwardPeriod,
+		SocialPointsPerUpload: s.SocialPointsPerUpload,
+		SocialUploadLimit:     s.SocialUploadLimit,
 	}
 }
 
@@ -538,14 +636,18 @@ const proofReadTTL = 5 * time.Minute
 // before the transaction row existed (FR-090). A dispute is settled by the
 // proof image, not by arithmetic against a stored sum.
 type LedgerEntryResponse struct {
-	ID      uuid.UUID       `json:"id"`
-	Email   string          `json:"email"`
-	Source  string          `json:"source"`
-	Delta   decimal.Decimal `json:"delta"`
-	Balance decimal.Decimal `json:"balance_after"`
-	Reason  string          `json:"reason"`
-	Author  string          `json:"created_by"`
-	At      time.Time       `json:"created_at"`
+	ID    uuid.UUID `json:"id"`
+	Email string    `json:"email"`
+	// The visitor's display handle (FR-221). An empty string is a handle that
+	// was never chosen, never a missing value — a client branching on null to
+	// draw an avatar's initials would get it wrong once.
+	Username string          `json:"username"`
+	Source   string          `json:"source"`
+	Delta    decimal.Decimal `json:"delta"`
+	Balance  decimal.Decimal `json:"balance_after"`
+	Reason   string          `json:"reason"`
+	Author   string          `json:"created_by"`
+	At       time.Time       `json:"created_at"`
 
 	TenantName string `json:"tenant_name"`
 	BoothName  string `json:"booth_name"`
@@ -557,7 +659,12 @@ type LedgerEntryResponse struct {
 	AppliedStepAmount    *decimal.Decimal `json:"applied_step_amount"`
 	AppliedPointsPerStep *decimal.Decimal `json:"applied_points_per_step"`
 
-	HasProof bool `json:"has_proof"`
+	// There is NO `has_proof`, removed 2026-09-10 with FR-221. It said whether
+	// a per-row proof CONTROL should be drawn, and this screen became read-only
+	// — the proof opens from the tenant Overview now, through the unchanged
+	// `/admin/ledger/:id/proofs`. `balance_after` above is deliberately KEPT
+	// though this screen no longer renders it: it states a ledger FACT (FR-104,
+	// FR-106) rather than describing a control (research Decision 15).
 }
 
 // LedgerPage is a page of history with its total, for the pager.
@@ -586,13 +693,13 @@ func (h *Handler) ledger(c echo.Context) error {
 	entries := make([]LedgerEntryResponse, 0, len(rows))
 	for _, row := range rows {
 		entries = append(entries, LedgerEntryResponse{
-			ID: row.ID, Email: row.Email, Source: row.Source,
-			Delta: row.Delta, Balance: row.Balance,
+			ID: row.ID, Email: row.Email, Username: row.Username,
+			Source: row.Source,
+			Delta:  row.Delta, Balance: row.Balance,
 			Reason: row.Reason, Author: row.Author, At: row.At,
 			TenantName: row.TenantName, BoothName: row.BoothName,
 			AppliedStepAmount:    row.AppliedStepAmount,
 			AppliedPointsPerStep: row.AppliedPointsPerStep,
-			HasProof:             row.HasProof,
 		})
 	}
 	// Clamped AFTER the read, against what the filter matched (spec 021 FR-013).
@@ -663,13 +770,14 @@ func (h *Handler) adjust(c echo.Context) error {
 		return apperr.BadRequest(apperr.CodeValidation, "Enter an amount of points.").
 			WithData(map[string]string{"delta": "must be a number"})
 	}
-	// Note what is NOT checked: magnitude, sign, or a cap. FR-110 is explicit
-	// that there is none, and the control is accountability — the entry names
-	// its author — rather than restriction.
-	if delta.IsZero() {
-		return apperr.BadRequest(apperr.CodeValidation, "An adjustment of zero changes nothing.").
-			WithData(map[string]string{"delta": "must not be zero"})
-	}
+	// Note what is NOT checked HERE: magnitude, sign, or a cap. FR-110 is
+	// explicit that there is none, and the control is accountability — the entry
+	// names its author — rather than restriction.
+	//
+	// The two things that ARE refused — a zero delta and a blank reason — live in
+	// `Adjust` rather than here, so they hold for every caller and not only for
+	// this route. Moved 2026-09-10 when a service-level test showed a zero
+	// adjustment committing straight past the handler's guard.
 
 	entry, err := h.svc.Adjust(c.Request().Context(), AdjustRequest{
 		EventID: acting.EventID,
@@ -770,6 +878,14 @@ type StandingResponse struct {
 	// LastAt is the tie-break made visible: two equal scores are ordered by who
 	// reached it first, and a screen that hid this could not explain the order.
 	LastAt time.Time `json:"last_at"`
+	// Balance is the ALL-TIME total for this event and is NOT `points`, which
+	// counts only what falls inside the leaderboard window (FR-127). The two are
+	// identical until a window is set.
+	//
+	// Carried so the adjustment dialog can refuse a deduction past it before the
+	// round trip (FR-110, amended). The endpoint refuses it too — this field is
+	// the courtesy, not the rule.
+	Balance decimal.Decimal `json:"balance"`
 }
 
 // LeaderboardResponse is the screen: a podium, a page of the table, and the
@@ -1060,6 +1176,7 @@ func standingResponses(standings []Standing) []StandingResponse {
 		rows = append(rows, StandingResponse{
 			Rank: standing.Rank, Email: standing.Email, Username: standing.Username,
 			Points: standing.Points, LastAt: standing.LastAt,
+			Balance: standing.Balance,
 		})
 	}
 	return rows

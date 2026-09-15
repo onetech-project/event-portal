@@ -2,8 +2,9 @@ package points
 
 import (
 	"fmt"
-	"sync"
 	"time"
+
+	"github.com/manjo/ticketing/backend/pkg/timezone"
 )
 
 // The reset period a booth's award limit is counted over (FR-071).
@@ -29,30 +30,27 @@ var lifetimeStart = time.Date(1, time.January, 1, 0, 0, 0, 0, time.UTC)
 // jakarta is the zone every period boundary is computed in (FR-071).
 //
 // ─────────────────────────────────────────────────────────────────────────────
-// THE SERVER RUNS TZ=UTC. THIS CONVERSION IS THE WHOLE REQUIREMENT.
+// MOVED TO pkg/timezone AND MADE CONFIGURABLE (2026-09-10).
 //
-// A boundary taken from the process clock lands at 07:00 WIB — mid-morning,
-// during an event — so a visitor's daily allowance would refill while the gates
-// were open and an admin who set "5 per day" would not get the day they meant.
+// This was a hardcoded `LoadLocation("Asia/Jakarta")`, duplicated verbatim in
+// `internal/notification/time.go`, and the note here asked for exactly this:
+// "a THIRD caller should extract it to pkg/ rather than continue the pattern".
+// The duplication existed because Principle II forbids one domain importing
+// another, so the shared value belongs under pkg/.
 //
-// Hardcoded rather than configured, for the reason `internal/notification`
-// gives for the identical value: pkg/config exists for what an operator changes
-// without an engineer, and a wrong zone here would silently shift a boundary
-// rather than fail loudly.
+// THE ORIGINAL OBJECTION IS ANSWERED, NOT OVERRULED. The zone was hardcoded
+// because "a wrong zone here would silently shift a boundary rather than fail
+// loudly". It is now APP_TIMEZONE (default Asia/Jakarta), and `config.Load()`
+// resolves it at startup and REFUSES TO START on a name it cannot load — so a
+// wrong value is loud, which is what the note was protecting.
 //
-// DUPLICATED from that package rather than shared, because Principle II forbids
-// one domain importing another. That is now the second copy; a THIRD caller
-// should extract it to pkg/ rather than continue the pattern.
+// THE SERVER STILL RUNS TZ=UTC, and this conversion is still the whole
+// requirement. A boundary taken from the process clock lands at 07:00 WIB —
+// mid-morning, during an event — so a visitor's daily allowance would refill
+// while the gates were open and an admin who set "5 per day" would not get the
+// day they meant.
 // ─────────────────────────────────────────────────────────────────────────────
-var jakarta = sync.OnceValue(func() *time.Location {
-	if loc, err := time.LoadLocation("Asia/Jakarta"); err == nil {
-		return loc
-	}
-	// Indonesia has not observed DST since 1964 and WIB has been a fixed +07:00
-	// throughout, so this renders identically to the loaded zone for every date
-	// this system will ever compute.
-	return time.FixedZone("WIB", 7*60*60)
-})
+func jakarta() *time.Location { return timezone.Current() }
 
 // PeriodStart is the calendar date the period containing `at` opens.
 //

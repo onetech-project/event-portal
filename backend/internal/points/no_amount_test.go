@@ -75,17 +75,21 @@ func TestNoAmountReachesTheLogsWhenTheCacheFails(t *testing.T) {
 }
 
 func TestNoAmountReachesTheLogsWhenTheSaleIsRefused(t *testing.T) {
-	// A refusal names the CONFIGURED MINIMUM, which is a rule and not a
-	// customer's figure. The amount that was submitted must not appear.
+	// The refusal that remains is a malformed amount (FR-080, revised) — the
+	// configured minimum this used to drive is withdrawn (FR-068).
+	//
+	// The GUARANTEE is unchanged and is the reason this test survives the
+	// rewrite: whatever a refusal says, the submitted figure must not appear in
+	// it or in a log line. That half of Principle XI has never been weakened.
 	var emitted bytes.Buffer
 	f := newFixtureLogging(t, &emitted)
 
-	_, err := f.sale(t, "500") // below the seeded 10.000 minimum
+	_, err := f.sale(t, "-5000")
 	require.Error(t, err)
 
-	assert.NotContains(t, emitted.String(), "500")
-	assert.NotContains(t, err.Error(), "500",
-		"the refusal must name the minimum, never what was submitted")
+	assert.NotContains(t, emitted.String(), "5000")
+	assert.NotContains(t, err.Error(), "5000",
+		"the refusal must state the rule, never what was submitted")
 }
 
 func TestNoEmitterInThisDomainNamesAnAmount(t *testing.T) {

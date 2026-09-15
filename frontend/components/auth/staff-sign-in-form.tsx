@@ -7,6 +7,7 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 
 import { StatusAlert } from "@/components/ui/feedback";
+import { PasswordInput } from "@/components/ui/password-input";
 import {
   staffSignInSchema,
   type StaffSignInForm as Values,
@@ -167,9 +168,15 @@ export function StaffSignInForm({ subtitle }: Props) {
             error={errors.password?.message}
             icon={<Lock aria-hidden className="size-3.5" />}
           >
-            <input
+            {/*
+              The show/hide control is the COMPONENT's (spec 028 FR-276): it
+              starts masked, and masks itself again when this form is submitted,
+              so a refused sign-in never leaves a readable password on screen.
+              `SignInField` labels it by `htmlFor`, which is what keeps the eye
+              button out of a `<label>`.
+            */}
+            <PasswordInput
               id="password"
-              type="password"
               placeholder="Enter your Password"
               autoComplete="current-password"
               className={FIELD_CLASS}

@@ -394,3 +394,49 @@ func TestTheRankingMayLiveOnAnotherServerEntirely(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "redis://ranking.internal:6379/0", cfg.RedisRankingURL)
 }
+
+/*
+───────────────────────────────────────────────────────────────────────────────
+APP_TIMEZONE IS RESOLVED AT STARTUP, NOT AT FIRST USE.
+
+The zone was hardcoded in `internal/points` and `internal/notification` until
+2026-09-10, each carrying the same objection to configuring it: a wrong value
+"would silently shift a boundary rather than fail loudly". Making it
+configuration is only safe while that stays untrue, and this is what keeps it
+untrue.
+
+The failure it prevents has no symptom anyone would attribute to configuration:
+`Asia/Jakata` is seven characters from correct, and a deployment carrying it
+would reset award periods on the wrong day and print the wrong date on every
+receipt, indefinitely, with nothing in a log to say why.
+───────────────────────────────────────────────────────────────────────────────
+*/
+func TestLoadDefaultsTheTimezoneToJakarta(t *testing.T) {
+	setRequired(t)
+
+	cfg, err := config.Load()
+
+	require.NoError(t, err)
+	assert.Equal(t, "Asia/Jakarta", cfg.AppTimezone)
+}
+
+func TestLoadAcceptsAnotherKnownZone(t *testing.T) {
+	setRequired(t)
+	t.Setenv("APP_TIMEZONE", "Asia/Makassar")
+
+	cfg, err := config.Load()
+
+	require.NoError(t, err)
+	assert.Equal(t, "Asia/Makassar", cfg.AppTimezone)
+}
+
+func TestLoadRefusesAnUnknownTimezone(t *testing.T) {
+	setRequired(t)
+	t.Setenv("APP_TIMEZONE", "Asia/Jakata")
+
+	_, err := config.Load()
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "APP_TIMEZONE",
+		"the refusal must name the variable an operator has to fix")
+}

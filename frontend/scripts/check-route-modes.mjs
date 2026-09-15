@@ -39,8 +39,16 @@
  * ─────────────────────────────────────────────────────────────────────────────
  *
  * Usage:
- *   node scripts/check-route-modes.mjs            # build, then assert
- *   node scripts/check-route-modes.mjs --write    # build, then RESEED the list
+ *   bun run build:check               # build, then assert
+ *   bun run build:check -- --write    # build, then RESEED the list
+ *
+ * ALWAYS THROUGH `bun run`, NEVER `node scripts/…` and never a bare
+ * `bun scripts/…`. This spawns `node_modules/.bin/next`, whose shebang is
+ * `#!/usr/bin/env node`, and there is no Node in this toolchain (FR-065). Only
+ * `bun run` puts the local binaries — Bun's own `node` shim among them — on
+ * PATH, so any other spelling dies with `env: 'node': No such file or
+ * directory` and an exit 127 that reads as a broken build rather than a broken
+ * invocation.
  */
 
 import { spawn } from "node:child_process";
@@ -132,7 +140,7 @@ if (write) {
       "partial = static shell with request-time regions streamed behind <Suspense>.",
       "dynamic = nothing prerenderable. Correct for route handlers, a DEFECT for a page:",
       "          it means no boundary let anything be built ahead of time (FR-024g).",
-      "Regenerate with: node scripts/check-route-modes.mjs --write",
+      "Regenerate with: bun run build:check -- --write",
       "Do not regenerate to silence a failure. The diff is the point.",
     ],
     routes: Object.fromEntries([...actual].sort(([a], [b]) => a.localeCompare(b))),
@@ -172,7 +180,7 @@ console.error(
     "  place (FR-024g) — not a property of the route. Check whether a request-time\n" +
     "  read moved above a boundary, or into a layout, or into app/layout.tsx.\n\n" +
     "  If the change is intended, reseed with:\n" +
-    "    node scripts/check-route-modes.mjs --write\n" +
+    "    bun run build:check -- --write\n" +
     "  and let the diff be reviewed. That is the mechanism, not a workaround.",
 );
 process.exit(1);

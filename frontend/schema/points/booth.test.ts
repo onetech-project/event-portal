@@ -1,24 +1,32 @@
 import { describe, expect, it } from "bun:test";
 
-import {
-  BOOTH_PERIODS,
-  BOOTH_PERIOD_LABELS,
-  overridesEventPoints,
-} from "./booth";
+import { overridesEventPoints } from "./booth";
 import { AWARD_PERIODS, PERIOD_LABELS } from "./settings";
 
 /**
- * The booth editor's own vocabulary and its override flag (spec 027 FR-124,
- * FR-187).
+ * The period vocabulary, and the booth's override flag (spec 027 FR-124, FR-187).
  *
- * Two things worth holding in place here, and neither is about the strings
- * themselves: that this map covers exactly the four STORED periods and invents
- * no fifth, and that it is a SEPARATE map from the point-settings form's — a
- * grep-and-rename that collapsed them would silently restyle a screen this
- * feature never touched.
+ * ─────────────────────────────────────────────────────────────────────────────
+ * `BOOTH_PERIODS` AND `BOOTH_PERIOD_LABELS` ARE GONE (2026-09-10), AND THE TEST
+ * THAT DEFENDED THEM WAS WRONG RATHER THAN STALE.
+ *
+ * It asserted the two maps must READ DIFFERENTLY, and gave a reason:
+ *
+ *   "There the period is described on its own ('Per day'); here it sits beside
+ *    a number and is read as one phrase ('5 / Daily')."
+ *
+ * That reason ended with the design. Point Management now also puts the period
+ * beside a number — `5 Visit` next to `Unlimited (no reset)` (FR-217, node
+ * 2144-1396) — so both screens read it the same way, one map serves both, and
+ * `PERIOD_LABELS` took the booth map's wording rather than the reverse.
+ *
+ * The assertion is not deleted quietly: a test that enshrines a divergence is
+ * worth replacing with one that enshrines the convergence, or the next reader
+ * finds two maps' worth of history and no record of why there is now one.
+ * ─────────────────────────────────────────────────────────────────────────────
  */
 
-describe("BOOTH_PERIODS", () => {
+describe("the period vocabulary", () => {
   it("offers every stored period and invents none", () => {
     /*
       FR-187 fixes the set at the four the column accepts. A fifth would need a
@@ -26,8 +34,7 @@ describe("BOOTH_PERIODS", () => {
       period computation, so a dropdown quietly offering one would be refused by
       the database rather than by anything the admin can see.
     */
-    expect([...BOOTH_PERIODS].sort()).toEqual([...AWARD_PERIODS].sort());
-    expect(Object.keys(BOOTH_PERIOD_LABELS).sort()).toEqual(
+    expect(Object.keys(PERIOD_LABELS).sort()).toEqual(
       [...AWARD_PERIODS].sort(),
     );
   });
@@ -36,22 +43,34 @@ describe("BOOTH_PERIODS", () => {
     // The event-level default. A dropdown without it could not return a booth
     // to the setting it started with — which is the operation FR-187's switch
     // exists to make possible.
-    expect(BOOTH_PERIODS).toContain("LIFETIME");
-    expect(BOOTH_PERIOD_LABELS.LIFETIME).toBe("Unlimited (no reset)");
+    expect(AWARD_PERIODS).toContain("LIFETIME");
   });
 
-  it("reads differently from the point-settings form's labels", () => {
-    /*
-      Deliberate, and asserted so nobody "deduplicates" the two maps.
+  it("reads in the design's words", () => {
+    // Node 2082-4517. These are the strings both screens show; changing one
+    // now changes both, which is the point of there being one map.
+    expect(PERIOD_LABELS).toEqual({
+      LIFETIME: "Unlimited (no reset)",
+      DAY: "Daily",
+      WEEK: "Weekly",
+      MONTH: "Monthly",
+    });
+  });
 
-      There the period is described on its own ("Per day"); here it sits beside
-      a number and is read as one phrase ("5 / Daily"). One map serving both
-      reads badly in at least one of them, and editing the shared one to suit
-      this dialog changes a screen nobody was looking at.
+  it("says 'Unlimited' about the RESET, beside a switch that says it about the CAP", () => {
+    /*
+      The one collision on that row, asserted so it stays deliberate.
+
+      `LIFETIME` reads "Unlimited (no reset)" — the allowance never refills. The
+      switch next to it lifts the CEILING on how many times. They are
+      independent: "5 per day" and "unlimited, never resets" are both real
+      configurations, and an admin sees both controls at once.
+
+      The parenthetical is what separates them. If either is ever reworded, the
+      other has to be read at the same time — hence this test rather than a
+      comment.
     */
-    expect(BOOTH_PERIOD_LABELS).not.toEqual(PERIOD_LABELS);
-    expect(BOOTH_PERIOD_LABELS.DAY).toBe("Daily");
-    expect(PERIOD_LABELS.DAY).toBe("Per day");
+    expect(PERIOD_LABELS.LIFETIME).toContain("no reset");
   });
 });
 

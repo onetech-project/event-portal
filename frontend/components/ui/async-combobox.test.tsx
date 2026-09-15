@@ -55,7 +55,7 @@ describe("AsyncCombobox", () => {
   it("distinguishes searching from finding nothing", async () => {
     const { unmount } = renderBox({ options: [], loading: true });
     await userEvent.click(screen.getByRole("button"));
-    expect(screen.getByText(/Searching/)).toBeTruthy();
+    expect(screen.getByText(/Loading/)).toBeTruthy();
     expect(screen.queryByText(/No tenants match/)).toBeNull();
     unmount();
 

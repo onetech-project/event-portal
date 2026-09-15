@@ -1,8 +1,18 @@
+import { useState } from "react";
+
+import {
+  AdjustPointsDialog,
+  type AdjustTarget,
+} from "@/components/admin/leaderboard/adjust-points-dialog";
+import { Pencil } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
 import { Crown, ShieldHalf } from "lucide-react";
 
 import { useRankTransition, type RankMove } from "@/hooks/useRankTransition";
 import { initialsOf } from "@/lib/points/visitor-name";
 import type { Standing } from "@/types/points/admin";
+import { cn } from "@/lib/utils";
 
 /**
  * The top three, on a podium (design nodes 1109-7764, 1568-30759).
@@ -48,7 +58,16 @@ import type { Standing } from "@/types/points/admin";
  */
 export function LeaderboardPodium({
   standings,
-}: Readonly<{ standings: Standing[] }>) {
+}: Readonly<{
+  standings: Standing[];
+}>) {
+  /*
+    Its OWN dialog, like the table's (FR-223). The common ancestor is
+    `LeaderboardView`, which is a SERVER component — hoisting the state there
+    would need a `"use client"` on the whole composition to hold one boolean.
+    Two instances, at most one open.
+  */
+  const [adjusting, setAdjusting] = useState<AdjustTarget>(null);
   const top = standings.slice(0, 3);
   // Called BEFORE the early return, because hooks cannot be conditional. It
   // costs nothing on an empty podium — an empty ranking produces no moves.
@@ -61,7 +80,7 @@ export function LeaderboardPodium({
       // screen. `order-*` moves the winner to the middle visually; a screen
       // reader and the tab sequence still get the actual ranking.
       aria-label="Top three"
-      className="mx-auto flex w-full max-w-[600px] items-end justify-center gap-3 sm:gap-6"
+      className="mx-auto flex w-full max-w-150 items-end justify-center gap-3 sm:gap-6"
     >
       {top.map((standing, index) => (
         <Plinth
@@ -73,8 +92,15 @@ export function LeaderboardPodium({
           // Written as an order class rather than by reordering the array,
           // because the array order is what a screen reader reads.
           className={PLACE_ORDER[index]}
+          onAdjust={setAdjusting}
         />
       ))}
+      <AdjustPointsDialog
+        // Keyed by visitor: a new target is a new instance with empty boxes.
+        key={adjusting?.email ?? "none"}
+        target={adjusting}
+        onClose={() => setAdjusting(null)}
+      />
     </ol>
   );
 }
@@ -121,11 +147,13 @@ function Plinth({
   place,
   className,
   move,
+  onAdjust,
 }: Readonly<{
   standing: Standing;
   place: 1 | 2 | 3;
   className: string;
   move: RankMove;
+  onAdjust: (target: NonNullable<AdjustTarget>) => void;
 }>) {
   const winner = place === 1;
 
@@ -140,8 +168,39 @@ function Plinth({
       //
       // `motion-safe:` throughout — somebody who has asked their system for
       // reduced motion gets the new ranking without the movement.
-      className={`relative isolate flex w-[30%] max-w-[184px] flex-col items-center ${PODIUM_MOTION[move]} ${className}`}
+      className={`relative isolate flex w-[30%] max-w-46 flex-col items-center ${PODIUM_MOTION[move]} ${className}`}
     >
+      {/*
+        THE PENCIL IS THIS SPEC'S ADDITION, NOT THE DESIGN'S (FR-223).
+
+        Node `1568-30759` draws the adjust control on table rows only. Without
+        one here the top three — the visitors whose scores are most likely to be
+        argued about — would be the three an admin cannot correct.
+
+        `z-10` because the plinth's ground below creates its own stacking
+        context; without it the button sits underneath the gradient panel and is
+        unclickable while looking perfectly fine.
+      */}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        onClick={() =>
+          onAdjust({
+            email: standing.email,
+            username: standing.username,
+            // The BALANCE, for the same reason the row passes its (2026-09-11).
+            points: standing.balance,
+          })
+        }
+        // NAMES THE VISITOR: three identical pencils otherwise announce
+        // themselves identically, and whose points move is the one thing a
+        // reader must be sure of.
+        aria-label={`Adjust points for ${standing.username || standing.email}`}
+        className="absolute right-0 top-0 z-10 size-7"
+      >
+        <Pencil aria-hidden className="size-3.5" />
+      </Button>
       {/*
         The ground (design node 1109:7946 / 1109:7964) — a tinted gradient panel
         with a wide rounded top, which is what makes this read as a podium
@@ -168,11 +227,12 @@ function Plinth({
       */}
       <div
         aria-hidden
-        className={
+        className={cn(
+          "absolute inset-x-0 bottom-0 rounded-t-[54px] bg-linear-to-b opacity-60",
           winner
-            ? "absolute inset-x-0 bottom-0 top-5 rounded-t-[54px] bg-linear-to-b from-primary/25 to-primary/[0.04] opacity-60"
-            : "absolute inset-x-0 bottom-0 top-3 rounded-t-[54px] bg-linear-to-b from-highlight/25 to-highlight/[0.04] opacity-60"
-        }
+            ? "top-5 from-primary/25 to-primary/4 "
+            : "top-3 from-highlight/25 to-highlight/4 ",
+        )}
       />
 
       <div className="relative flex w-full flex-col items-center">
@@ -184,11 +244,12 @@ function Plinth({
         <div className="relative">
           <span
             aria-hidden
-            className={
+            className={cn(
+              "flex items-center justify-center rounded-full border-[3px] font-bold uppercase text-foreground",
               winner
-                ? "flex size-20 items-center justify-center rounded-full border-[3px] border-primary bg-foreground/10 text-[28px] font-bold uppercase text-foreground shadow-[0_10px_20px_color-mix(in_srgb,var(--primary)_40%,transparent)] sm:size-24 sm:text-[32px]"
-                : "flex size-14 items-center justify-center rounded-full border-[3px] border-highlight bg-foreground/10 text-base font-bold uppercase text-foreground shadow-[0_10px_20px_color-mix(in_srgb,var(--highlight)_25%,transparent)] sm:size-[72px] sm:text-xl"
-            }
+                ? "size-20 border-primary bg-foreground/10 text-[28px]  shadow-[0_10px_20px_color-mix(in_srgb,var(--primary)_40%,transparent)] sm:size-24 sm:text-[32px]"
+                : "size-14 border-highlight bg-foreground/10 text-base shadow-[0_10px_20px_color-mix(in_srgb,var(--highlight)_25%,transparent)] sm:size-18 sm:text-xl",
+            )}
           >
             {initialsOf(standing.username || standing.email)}
           </span>
@@ -212,11 +273,12 @@ function Plinth({
 
         <span
           aria-hidden
-          className={
+          className={cn(
+            "mt-4 flex size-7 items-center justify-center rounded-full text-sm font-extrabold",
             winner
-              ? "mt-4 flex size-7 items-center justify-center rounded-full bg-primary text-sm font-extrabold text-primary-foreground"
-              : "mt-4 flex size-7 items-center justify-center rounded-full bg-highlight text-sm font-extrabold text-black"
-          }
+              ? "bg-primary text-primary-foreground"
+              : "bg-highlight text-black",
+          )}
         >
           {place}
         </span>
@@ -228,18 +290,18 @@ function Plinth({
         its neighbour's.
       */}
         <div
-          className={
+          className={cn(
+            "mt-3 w-full rounded-[12px] border px-1 py-4 text-center shadow-[0_8px_8px_rgba(0,0,0,0.5)]",
             winner
-              ? "mt-3 w-full rounded-[12px] border border-primary/60 bg-linear-to-b from-primary/25 to-primary/5 px-1 pb-10 pt-3 text-center shadow-[0_8px_8px_rgba(0,0,0,0.5)]"
-              : "mt-3 w-full rounded-[12px] border border-highlight/50 bg-linear-to-b from-highlight/20 to-highlight/5 px-1 pb-4 pt-3 text-center shadow-[0_8px_8px_rgba(0,0,0,0.5)]"
-          }
+              ? "border-primary/60 bg-linear-to-b from-primary/25 to-primary/5"
+              : "border-highlight/50 bg-linear-to-b from-highlight/20 to-highlight/5",
+          )}
         >
           <span
-            className={
-              winner
-                ? "text-[22px] font-bold tabular-nums text-primary"
-                : "text-lg font-bold tabular-nums text-highlight"
-            }
+            className={cn(
+              "font-bold tabular-nums",
+              winner ? "text-[22px] text-primary" : "text-lg text-highlight",
+            )}
           >
             {Number(standing.points).toLocaleString("en-US")}
           </span>

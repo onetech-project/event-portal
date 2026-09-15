@@ -27,6 +27,7 @@ type Event struct {
 	BrandPrimaryColor *string
 	LogoObjectKey     *string
 	BannerObjectKey   *string
+	UsernamePrefix    string
 }
 
 type EventActivity struct {

@@ -109,6 +109,13 @@ func TestNumericRegistry(t *testing.T) {
 		// Spec 027 FR-143: registered, so the gate keeper's "already used, at
 		// <time>" survives the frontend's speakable-code filter.
 		{http.StatusConflict, apperr.CodeAlreadyUsed, 409011},
+		// 409012 to 409014 existed untested until spec 028 walked past them.
+		{http.StatusConflict, apperr.CodeTicketNotAdmitted, 409012},
+		{http.StatusConflict, apperr.CodeSaleAlreadyVoided, 409013},
+		{http.StatusConflict, apperr.CodeAwardAlreadyReversed, 409014},
+		// Spec 028 FR-275: the two leaderboard-window refusals.
+		{http.StatusConflict, apperr.CodeLeaderboardNotOpen, 409015},
+		{http.StatusConflict, apperr.CodeLeaderboardClosed, 409016},
 	}
 	for _, tc := range tests {
 		t.Run(tc.code, func(t *testing.T) {

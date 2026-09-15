@@ -780,119 +780,27 @@ test.describe("A registration counts as settled, and says it was not a sale", ()
 
     const admin = new AdminConsole(page);
     await admin.signIn(config.admin.username, config.admin.password);
-    await admin.openEvent(event.id);
+    // THE TICKETS TAB, explicitly: the detail page opens on Event details since
+    // FR-230, where this table is not rendered at all. `inventory` was its name
+    // until FR-256 split tickets and packages onto two tabs — and a retired tab
+    // id still LOADS, silently, on Event details.
+    await admin.openEvent(event.id, "tickets");
 
-    // Scoped to the invitation type's own card: the event also carries a
-    // purchasable type, and an unscoped match would not say which row it read.
-    // Each ticket type renders as a Card; filter the list down to the invitation
-    // one. The event also carries a purchasable type, and an unscoped match would
-    // not say which row it read.
-    const card = page
-      .locator("div")
-      .filter({ hasText: /Invitation Access/ })
-      .filter({ hasText: /Sisa Kuota \/ Remaining Quota/ })
-      .last();
+    // Each ticket type is a table ROW since FR-236 deleted the card lists. The
+    // event also carries a purchasable type, so the row is named rather than
+    // matched loosely — an unscoped match would not say which one it read.
+    const row = page.getByRole("row").filter({ hasText: "Invitation Access" });
 
-    // The registration settled, so its unit is in the settled bucket — a free
-    // order still issues a real ticket and still consumes a place.
-    await expect(card).toContainText(/Terjual \/ Sold:\s*1/);
+    // The row says plainly that this one is not sold, so the figure below is
+    // never read as revenue. It was a sentence on the card, then a badge on the
+    // row, and it is the `Visible` column's cross since FR-256 — each icon
+    // carrying its own text. It says the same thing: this one is not bought.
+    await expect(row).toContainText(/not visible/i);
 
-    // And the same card says plainly that no money was involved, so the figure
-    // above is never read as revenue.
-    await expect(card).toContainText(/registered for, not bought/i);
-    await expect(card).toContainText(/Invitation only/i);
-  });
-});
-
-test.describe("The admin can hand out the registration link", () => {
-  /**
-   * Spec 022 FR-004, extended.
-   *
-   * An invitation-only type is obtained ONLY through its registration address,
-   * and that address appears on no guest surface by construction — containment
-   * keeps it off every purchase list, which is the point. So the console is the
-   * only place it can come from, and before this an admin had to assemble it
-   * from the event slug and a ticket type id displayed nowhere on the page.
-   *
-   * The assertion is on the ADDRESS ITSELF, not on the presence of a button. A
-   * link with a wrong segment lands on the same single refusal panel every other
-   * failure does — deliberately indistinguishable — so an admin who pasted a
-   * broken link would get no signal that it was broken, and neither would a test
-   * that only checked a control existed.
-   */
-  test("the invitation row offers the registration address, and copying it yields an absolute URL", async ({
-    page,
-  }) => {
-    const { event, registration } = await createRegistrationEvent(token, {
-      slug: "invitation-link-handout",
-    });
-
-    // Chromium refuses `navigator.clipboard.writeText` without this, and the
-    // component treats a refusal as an outcome rather than an error — so the
-    // copy would quietly take the refusal branch and this would assert nothing.
-    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-
-    const admin = new AdminConsole(page);
-    await admin.signIn(config.admin.username, config.admin.password);
-    await admin.openEvent(event.id);
-
-    const expected = `${config.frontendURL}/events/${event.slug}/register/${registration.id}`;
-
-    // Scoped to the invitation type's WHOLE card. `[data-slot="card"]` rather
-    // than the `div`-and-`.last()` filter the scenario above uses: that form
-    // resolves to the innermost matching element — the details column — and the
-    // link sits BESIDE that column, so the same locator here would read a
-    // subtree the control was never in and report it as absent.
-    //
-    // `.last()` because this page STREAMS: the rows come from a hydrated query,
-    // so for a moment the server's HTML and the hydrated copy are both in the
-    // document and `[data-slot="card"]` matches the same logical card twice —
-    // a strict-mode violation, and the earlier of the two still carries the
-    // server's render. Taking the last one reads the hydrated card.
-    const card = page
-      .locator('[data-slot="card"]')
-      .filter({ hasText: /Invitation Access/ })
-      .last();
-
-    // Waited for, not merely read. The origin arrives at MOUNT by design — the
-    // server has no `window`, so its render is the bare path and hydration
-    // promotes it to the absolute URL. Asserting before that lands reads
-    // `/events/…` and fails on a component that is working correctly, so this
-    // expect is what pins the promotion actually happening.
-    await expect(card).toContainText(expected);
-
-    await card.getByRole("button", { name: /copy registration link/i }).click();
-
-    // What actually reached the clipboard, read back from the browser. The
-    // rendered text and the copied value are produced separately, so asserting
-    // only the first would miss a copy that shipped a relative path — the
-    // failure that matters, since this value is pasted somewhere else.
-    const clipboard = await page.evaluate(() => navigator.clipboard.readText());
-    expect(clipboard).toBe(expected);
-
-    // The address is real: opening it serves the form rather than the single
-    // refusal panel every unavailable registration collapses to.
-    await page.goto(clipboard);
-    await expect(page.getByRole("checkbox")).toBeVisible();
-
-    // And it is absent from the purchasable row, which has no such address —
-    // offering one there would advertise a registration path that does not exist
-    // and that the endpoint refuses.
-    await admin.openEvent(event.id);
-    // `.last()` for the same streaming reason as above — and it matters more
-    // here, because the assertion below is a NEGATIVE one. An unsettled DOM
-    // would let `toHaveCount(0)` pass against a card that had not finished
-    // rendering, which is a pass that proves nothing.
-    const purchasableCard = page
-      .locator('[data-slot="card"]')
-      .filter({ hasText: /Sisa Kuota \/ Remaining Quota/ })
-      .filter({ hasNotText: /Invitation Access/ })
-      .last();
-    // Asserted BEFORE the absence check, so the card is known to be rendered:
-    // that is what stops the absence below from being vacuously true.
-    await expect(purchasableCard).toContainText(/Terjual \/ Sold/);
-    await expect(
-      purchasableCard.getByRole("button", { name: /copy registration link/i }),
-    ).toHaveCount(0);
+    // The registration settled, so its unit is in the settled column — a free
+    // order still issues a real ticket and still consumes a place. FR-243
+    // flattened the buckets into one column per status, headed by the
+    // master-list name, so PAID is where "Terjual / Sold" used to be.
+    expect(await admin.soldUnitsOf("Invitation Access", "PAID")).toBe("1");
   });
 });

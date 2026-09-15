@@ -1,9 +1,6 @@
 "use client";
 
-import { Check, Copy, RefreshCw } from "lucide-react";
-import { toast } from "sonner";
-
-import { useCopyToClipboard } from "@/hooks/useCopyToClipboard";
+import { GeneratedPasswordControl } from "@/components/shared/generated-password-control";
 
 import { WizardField } from "./wizard-field";
 
@@ -34,75 +31,36 @@ import { WizardField } from "./wizard-field";
  * imagined threat.
  * ─────────────────────────────────────────────────────────────────────────────
  *
- * REROLLING RE-LOCKS, which the caller does by clearing `taken`: copying one
- * password and then generating another would hand over a credential the account
- * does not have — the same failure, arrived at from the other direction.
+ * REROLLING RE-LOCKS, which the CALLER does by clearing its own `taken`:
+ * copying one password and then generating another would hand over a credential
+ * the account does not have — the same failure, arrived at from the other
+ * direction.
+ *
+ * This component no longer takes `taken` as a prop (2026-09-09). It stopped
+ * having anything to say about it when the neutral caption became the FR-210
+ * warning: the warning is unconditional, because the password is unrecoverable
+ * whether or not it has been copied yet. The gate itself was always the
+ * caller's — `answered.password` reads its own state.
  */
 export function GeneratedPasswordField({
   password,
-  taken,
   error,
   onReroll,
   onTaken,
 }: Readonly<{
   password: string;
-  /** Whether the admin has been given it — see `onTaken` for what counts. */
-  taken: boolean;
   error?: string;
   onReroll: () => void;
   /** Fired once the password has been taken, successfully copied or not. */
   onTaken: () => void;
 }>) {
-  const { copied, copy, reset } = useCopyToClipboard();
-
   return (
     <WizardField label="System generated password" error={error} group>
-      <div className="flex items-center gap-2 rounded-md border border-input px-3 py-2">
-        <span className="min-w-0 flex-1 truncate font-mono text-sm">
-          {password || "Loading…"}
-        </span>
-        <button
-          type="button"
-          aria-label="Generate a different password"
-          className="text-muted-foreground hover:text-foreground"
-          onClick={() => {
-            reset();
-            onReroll();
-          }}
-        >
-          <RefreshCw aria-hidden className="size-4" />
-        </button>
-        <button
-          type="button"
-          aria-label="Copy password"
-          className="text-muted-foreground hover:text-foreground"
-          onClick={() => {
-            void copy(password).then((ok) => {
-              onTaken();
-              if (ok) {
-                toast.success("Password copied", {
-                  description: "Hand it over — it will not be shown again.",
-                });
-                return;
-              }
-              toast.error("Could not copy automatically", {
-                description:
-                  "Select the password above and copy it by hand before continuing.",
-              });
-            });
-          }}
-        >
-          {copied ? (
-            <Check aria-hidden className="size-4" />
-          ) : (
-            <Copy aria-hidden className="size-4" />
-          )}
-        </button>
-      </div>
-      <p className="pt-1 text-xs text-muted-foreground">
-        A secure password has been generated for this user.
-        {taken ? null : " Copy it to continue."}
-      </p>
+      <GeneratedPasswordControl
+        password={password}
+        onReroll={onReroll}
+        onTaken={onTaken}
+      />
     </WizardField>
   );
 }

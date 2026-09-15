@@ -13,7 +13,7 @@ import {
 } from "@/lib/admin/roles";
 import { cn } from "@/lib/utils";
 
-import { EventCombobox } from "./event-combobox";
+import { EventCombobox } from "@/components/shared/event-combobox";
 import { RoleIcon, roleVisual } from "./role-visuals";
 import { WizardField } from "./wizard-field";
 

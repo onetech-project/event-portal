@@ -3,11 +3,12 @@
 import {
   Award,
   Building2,
+  CalendarCog,
   History,
-  KeyRound,
-  Palette,
+  Receipt,
   Store,
   Trophy,
+  Users,
   UsersRound,
 } from "lucide-react";
 import { type ReactNode } from "react";
@@ -38,7 +39,25 @@ import { logout } from "@/services/login/logout";
  * workspace group — so this layout never wraps it and there is no exception
  * left to make.
  */
-export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
+export function AdminShell({
+  children,
+  logoUrl = null,
+}: Readonly<{
+  children: ReactNode;
+  /**
+   * The event's own logo, worn by the rail (FR-253).
+   *
+   * Read by the LAYOUT above and passed down rather than fetched here: this is
+   * a client component, and the read belongs on the server beside the session
+   * it is scoped by. Null is the ordinary case — an event that has not uploaded
+   * one — and the shell falls back to its generic mark.
+   *
+   * NOT carried on the session beside the brand COLOUR, deliberately. That
+   * colour is a six-character value settled at sign-in; a logo URL changes the
+   * moment someone uploads, and a cookie would be stale exactly then.
+   */
+  logoUrl?: string | null;
+}>) {
   return (
     /*
       Wrapped in `StaffTheme`, which is what makes the console DARK.
@@ -53,6 +72,15 @@ export function AdminShell({ children }: Readonly<{ children: ReactNode }>) {
       <SidebarShell
         workspace="Event Admin"
         links={LINKS}
+        logoUrl={logoUrl}
+        // "Your password" left the rail with FR-218 and lives under the PROFILE
+        // instead (FR-219). Until 2026-09-11 this pointed at `/admin/password`,
+        // a bare form wearing the word "profile" in a comment — FR-224 built the
+        // page that sentence described, and FR-227 deleted the old route.
+        //
+        // The Super Admin's console now passes one too: the asymmetry that
+        // justified its rail entry is gone with the page it pointed at.
+        profileHref="/admin/profile"
         signOut={logout.bind(null, "/admin")}
       >
         {children}
@@ -76,7 +104,33 @@ const LINKS = [
   },
   { href: "/admin/tenants", label: "Tenant Management", icon: <Store /> },
   { href: "/admin/booths", label: "Booth Management", icon: <Building2 /> },
-  { href: "/admin/brand", label: "Branding", icon: <Palette /> },
+  /*
+    STORY MANAGEMENT IS NOT HERE, and its absence is deliberate.
+
+    The design draws it between Booth Management and Event Management. FR-218
+    forbids rendering a nav entry with no screen behind it: a link to a route
+    that does not exist is a dead end an admin has to discover by pressing it.
+    It arrives with its screen, not before.
+  */
+  {
+    href: "/admin/event",
+    label: "Event Management",
+    icon: <CalendarCog />,
+  },
+  /*
+    ORDERS AND ATTENDEES ARE PAGES, NOT TABS ON THE EVENT DETAIL (FR-231).
+
+    They were tabs for part of 2026-09-11 and the decision was reversed the same
+    afternoon. Both are SINGLE-EVENT BY DEFINITION here — an Admin holds one
+    event — so neither renders an event column or an event filter, and the
+    scoping comes from the session rather than from anything on screen.
+
+    Rendering these links is not what grants access: the API refuses each route
+    unless the role holds it (FR-218), and their permissions were seeded by
+    migration 000042.
+  */
+  { href: "/admin/orders", label: "Orders", icon: <Receipt /> },
+  { href: "/admin/attendees", label: "Attendance Overview", icon: <Users /> },
   // The design's second section. Grouping is presentation only — every one of
   // these is refused by the API unless the actor's role holds the route.
   // User Management (spec 027 FR-182, FR-191). The 2026-09-04 clarification
@@ -90,20 +144,26 @@ const LINKS = [
   },
   {
     href: "/admin/point-settings",
-    label: "Points",
+    label: "Point Management",
     icon: <Award />,
     group: "System",
   },
   {
     href: "/admin/ledger",
-    label: "Points history",
+    label: "Visitor History",
     icon: <History />,
     group: "System",
   },
-  {
-    href: "/admin/password",
-    label: "Your password",
-    icon: <KeyRound />,
-    group: "System",
-  },
+  /*
+    "BRANDING" AND "YOUR PASSWORD" ARE BOTH GONE FROM THIS LIST (FR-218), and
+    neither screen was deleted — deleting a nav entry takes away the only route
+    to a working screen, which is the rule that governed the 2026-09-04 menu and
+    still governs this one.
+
+    Branding was re-parented into Event Management above: same controls, same
+    rules (FR-059 to FR-064), one route in.
+
+    "Your password" moved under the PROFILE card, which is what `profileHref`
+    above wires up.
+  */
 ];

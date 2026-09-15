@@ -6,7 +6,7 @@ import { clientIdentity } from "../support/env";
 import { chromium } from "@playwright/test";
 
 import { config } from "../support/env";
-import { browserSeeing } from "../support/qr-video";
+import { browserSeeing, closeBrowser } from "../support/qr-video";
 import {
   admitHolder,
   createEventAdmin,
@@ -52,7 +52,6 @@ async function cashierAtTheScanner(token: string, slug: string) {
   await setPointSettings(adminToken, {
     stepAmount: "10000",
     pointsPerStep: "10",
-    minTransactionAmount: "10000",
     defaultBoothAward: "10",
   });
   // Through the gate, because the decode lands on the ticket page and that page
@@ -99,7 +98,11 @@ test.describe("The viewfinder actually shows the camera", () => {
       const page = await context.newPage();
 
       await signInAs(page, cashier, "/tenant", /\/tenant$/);
-      await page.goto("/tenant/scan");
+      // The press, not a navigation. `/tenant/scan` no longer exists — the
+      // viewfinder is a view of this same page, opened by this control.
+      await page
+        .getByRole("button", { name: /scan ticket now/i })
+        .click();
       await page.waitForSelector("video", { timeout: 15_000 });
 
       const painting = await page.waitForFunction(
@@ -120,7 +123,7 @@ test.describe("The viewfinder actually shows the camera", () => {
       // all, and the operator would be watching the wrong one.
       expect(await page.locator("video").count()).toBe(1);
     } finally {
-      await browser.close();
+      await closeBrowser(browser);
     }
   });
 });
@@ -140,7 +143,6 @@ test.describe("A cashier scans a ticket with the camera", () => {
     await setPointSettings(adminToken, {
       stepAmount: "10000",
       pointsPerStep: "10",
-      minTransactionAmount: "10000",
       defaultBoothAward: "10",
     });
     await admitHolder(adminToken, ticketCode);
@@ -159,9 +161,11 @@ test.describe("A cashier scans a ticket with the camera", () => {
       await expect(
         page.getByRole("heading", { name: "QRIS Manjo Required" }),
       ).toBeVisible();
-      await page.getByRole("link", { name: /scan ticket now/i }).click();
+      await page.getByRole("button", { name: /scan ticket now/i }).click();
 
-      // FR-146: the camera is live on arrival — no button to press here.
+      // FR-146 as revised 2026-09-11: the camera opens from THIS press, on this
+      // same page. It used to be a link to `/tenant/scan`, which opened the
+      // camera on arrival — see the scenario below for why that mattered.
       await expect(page.getByLabel("Camera viewfinder")).toBeVisible();
 
       // FR-147: and there is nothing to type into.
@@ -198,7 +202,236 @@ test.describe("A cashier scans a ticket with the camera", () => {
         "rgb(11, 13, 20)",
       );
     } finally {
-      await browser.close();
+      await closeBrowser(browser);
+    }
+  });
+});
+
+/**
+ * ─────────────────────────────────────────────────────────────────────────────
+ * THE ANDROID DEFECT OF 2026-09-11, AND THE SHAPE THAT PREVENTS IT.
+ *
+ * Reported as "the QR scanner always blocks the camera on Android". The device
+ * showed NO permission prompt at all; the same build prompted normally on an
+ * iPhone.
+ *
+ * Cause: Chrome persists a camera refusal per origin PERMANENTLY (Safari and
+ * Firefox forget when the tab closes). "SCAN TICKET NOW" was a `<Link>` to
+ * `/tenant/scan`, and that page opened the camera on arrival — so the prompt
+ * landed on a screen the operator had not looked at yet, which is exactly the
+ * prompt people dismiss by reflex. One dismissal, and scanning was dead on that
+ * handset with no prompt ever offered again.
+ *
+ * The fix is structural: no `/scan` route, and the camera opens from the press.
+ *
+ * WHAT THIS ASSERTS, AND WHY EACH PART WOULD HAVE BEEN RED BEFORE THE FIX:
+ *
+ *   - the control is a BUTTON — it was a link, so `getByRole("button")` failed;
+ *   - the URL does not change — it navigated to `/tenant/scan`;
+ *   - the viewfinder appears anyway — proving the view switched in place.
+ *
+ * A permission prompt cannot be observed from Playwright (the browser is
+ * launched with `--use-fake-ui-for-media-stream`, which answers it silently),
+ * so the ROUTE SHAPE is what is pinned here. That is the thing that decides
+ * whether the ask is attached to a gesture, and it is the thing a later
+ * refactor could quietly undo.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+test.describe("The camera is asked for by the press, not by an arriving page", () => {
+  test("switches the view in place instead of navigating to a scanner route", async () => {
+    await resetDatabase();
+    await seedAdmin();
+    const token = await adminLogin();
+    const { cashier } = await cashierAtTheScanner(token, "uat-scan-in-place");
+
+    const browser = await chromium.launch({
+      args: [
+        "--use-fake-device-for-media-stream",
+        "--use-fake-ui-for-media-stream",
+      ],
+    });
+    try {
+      const context = await browser.newContext({
+        baseURL: config.frontendURL,
+        permissions: ["camera"],
+      });
+      const page = await context.newPage();
+      await signInAs(page, cashier, "/tenant", /\/tenant$/);
+
+      // Nothing has been asked of the browser yet: the home is a card and a
+      // control, and no video element exists to attach a stream to.
+      await expect(page.locator("video")).toHaveCount(0);
+      const before = page.url();
+
+      // A BUTTON. A link here is the defect returning — it would mean the
+      // camera is opened by whatever page the link lands on.
+      await expect(
+        page.getByRole("link", { name: /scan ticket now/i }),
+      ).toHaveCount(0);
+      await page.getByRole("button", { name: /scan ticket now/i }).click();
+
+      await expect(page.getByLabel("Camera viewfinder")).toBeVisible();
+      // Same address. `/tenant/scan` is gone, and a navigation appearing here
+      // would put the camera back on an arriving page.
+      expect(page.url()).toBe(before);
+      expect(new URL(before).pathname).toBe("/tenant");
+
+      // And closing it returns to the card WITHOUT leaving the page, which is
+      // what releases the device now that nothing unmounts.
+      await page.getByRole("button", { name: /close the scanner/i }).click();
+      await expect(page.locator("video")).toHaveCount(0);
+      await expect(
+        page.getByRole("button", { name: /scan ticket now/i }),
+      ).toBeVisible();
+      expect(page.url()).toBe(before);
+    } finally {
+      await closeBrowser(browser);
+    }
+  });
+
+  /**
+   * `/tenant/scan` and its two siblings are GONE, not merely unlinked.
+   *
+   * An operator's browser may have one bookmarked, and a route left behind
+   * would keep opening a camera on arrival for whoever still had the address —
+   * the very thing this change removed.
+   *
+   * It does NOT 404. `[code]` sits at the same level and now matches, so the
+   * address is read as a ticket code called "scan", fails to resolve, and
+   * bounces to the workspace with FR-078's notice. That is a fine landing — the
+   * operator ends up somewhere they can work — and it is asserted rather than
+   * assumed, because "the route is gone" and "the route renders a scanner" look
+   * identical from the outside if nobody checks.
+   */
+  test("no longer serves the scanner as a route of its own", async () => {
+    await resetDatabase();
+    await seedAdmin();
+    const token = await adminLogin();
+    const { cashier } = await cashierAtTheScanner(token, "uat-scan-route-gone");
+
+    const browser = await chromium.launch();
+    try {
+      const context = await browser.newContext({
+        baseURL: config.frontendURL,
+      });
+      const page = await context.newPage();
+      await signInAs(page, cashier, "/tenant", /\/tenant$/);
+
+      await page.goto("/tenant/scan");
+
+      // The ADDRESS is the assertion. A scanner route of its own would have
+      // rendered and stayed put; instead the segment is read as a ticket code,
+      // fails to resolve, and FR-078 returns the operator to the workspace.
+      //
+      // One bounce address since 2026-09-14 (spec 028 research Decision 28):
+      // the reason, the code, and `t` — a per-refusal change marker, so a
+      // second refusal of the same code is a DIFFERENT address.
+      await page.waitForURL(/\/tenant\?refused=not_found&code=scan&t=\d+$/);
+      await expect(page.getByText("Tenant Cashier Area")).toBeVisible();
+
+      /*
+       * Which VIEW the workspace then shows is deliberately not asserted.
+       *
+       * A bounce-back means a scan was already under way, so the camera
+       * resumes wherever the permission is granted — and headless Chromium
+       * reports the camera as granted without being asked, which is how this
+       * scenario first failed while the behaviour was correct. The routing
+       * claim is what this test is for; the view is covered by the unit tests,
+       * where the permission state can actually be controlled.
+       */
+    } finally {
+      await closeBrowser(browser);
+    }
+  });
+});
+
+/**
+ * ─────────────────────────────────────────────────────────────────────────────
+ * A REFUSED QR HELD UP TO THE CAMERA IS READ ONCE, NOT IN A LOOP (spec 028 FR-274).
+ *
+ * THE DEFECT, 2026-09-14: a refusal returns the operator to the workspace home,
+ * and a bounce-back reopens the camera. The QR that was just refused is still in
+ * front of the lens — the visitor is still holding it up — so it decoded again,
+ * was refused again and toasted again, once per round trip, for as long as they
+ * held it. The toasts stacked in the persistent layout's Toaster.
+ *
+ * ONLY A REAL CAMERA CAN REPRODUCE IT, which is why this is not a unit test: the
+ * fake capture device loops one QR forever, exactly as a held-up phone does.
+ *
+ * WHAT IS ASSERTED, AND WHY BOTH HALVES:
+ *
+ *   - no more than ONE toast is ever visible — the flicker the report was about;
+ *   - EXACTLY TWO lookups in 4.5 s, the second no sooner than 3 s after the first.
+ *
+ * The second lookup is not tolerance. A scanner that has stopped reading
+ * altogether also makes one lookup and shows one toast, so "one of each" would
+ * pass against a dead camera — and could pass against the unfixed build, on a
+ * path where Next does not remount the screen and `leaving` blocks every later
+ * decode. Two lookups spaced by the interval prove the scanner is alive AND that
+ * the ignore ends (SC-044).
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+test.describe("A refused code is read once, not in a loop (FR-274)", () => {
+  test("ignores the same refused QR for three seconds, then reads it once more", async () => {
+    await resetDatabase();
+    await seedAdmin();
+    const token = await adminLogin();
+    const { cashier } = await cashierAtTheScanner(token, "uat-scan-held-up");
+
+    const code = "NOTATICKET";
+    const { browser, page } = await browserSeeing(code);
+
+    try {
+      // Every lookup of that code is a navigation to its ticket route, which is
+      // a request whose PATH is `/tenant/<code>` — the RSC fetch included.
+      const lookups: number[] = [];
+      page.on("request", (req) => {
+        if (new URL(req.url()).pathname === `/tenant/${code}`) {
+          lookups.push(Date.now());
+        }
+      });
+
+      await signInAs(page, cashier, "/tenant", /\/tenant$/);
+      await page.getByRole("button", { name: /scan ticket now/i }).click();
+
+      // The first refusal, recognised by its TOAST rather than its address. The
+      // address's shape is the scenario above's subject; this one is about what
+      // happens next, and waiting on the address would stop a run against the
+      // old `?invalid=` build before it ever showed the loop.
+      const visible = page.locator(
+        '[data-sonner-toast]:not([data-removed="true"])',
+      );
+      await expect(visible.filter({ hasText: code }).first()).toBeVisible({
+        timeout: 30_000,
+      });
+
+      // Watch from the first lookup, sampling how many toasts are on screen.
+      expect(lookups.length, "the first scan never looked the code up").toBeGreaterThan(0);
+      const first = lookups[0];
+      let mostToastsAtOnce = 0;
+      while (Date.now() < first + 4_500) {
+        mostToastsAtOnce = Math.max(mostToastsAtOnce, await visible.count());
+        await page.waitForTimeout(100);
+      }
+      const inWindow = lookups.filter((at) => at <= first + 4_500);
+
+      // Lookups first: their timings are the diagnosis — a remount re-reads
+      // every round trip, a stuck `leaving` ref reads once and never again.
+      expect(
+        inWindow.length,
+        `lookups in 4.5 s at +${inWindow.map((at) => at - first).join("ms, +")}ms; ` +
+          `at most ${mostToastsAtOnce} toast(s) visible at once`,
+      ).toBe(2);
+      expect(mostToastsAtOnce, "refusal toasts stacked").toBeLessThanOrEqual(1);
+      expect(
+        inWindow[1] - first,
+        "the same code was read again before its three seconds were up",
+      ).toBeGreaterThanOrEqual(3_000);
+
+      // And the camera stayed open throughout (FR-274).
+      await expect(page.getByLabel("Camera viewfinder")).toBeVisible();
+    } finally {
+      await closeBrowser(browser);
     }
   });
 });

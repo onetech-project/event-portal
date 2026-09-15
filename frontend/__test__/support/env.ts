@@ -387,6 +387,11 @@ export const CLIENT_SUBNETS = {
   "operator-scan": 24,
   "booth-management": 25,
   "user-management": 26,
+  "point-settings": 27,
+  profile: 28,
+  "event-fees": 29,
+  "admin-event": 30,
+  "attendance-overview": 31,
 } as const;
 
 /** Scenarios issued so far per file, so each gets its own fourth octet. */

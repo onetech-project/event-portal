@@ -193,34 +193,70 @@ func TestAdminListOrdersForAnEventWithNoTicketTypesReturnsNothing(t *testing.T) 
 
 // --- Attendees ------------------------------------------------------------
 
-func TestAdminListAttendeesResolvesTheTicketTypeName(t *testing.T) {
+// THIS TEST REPLACED `...ResolvesTheTicketTypeName`, WHOSE SUBJECT NO LONGER
+// EXISTS (spec 027 FR-266, FR-267).
+//
+// That test seeded two attendees holding NO tickets and asserted the list
+// resolved each one's ticket-type name and order number. All three of those
+// things are gone: the rows (every row is an issued ticket now), the Ticket type
+// NAME (the column carries a kind, so no name lookup happens at all) and the
+// order number (nothing renders it).
+//
+// It is rewritten rather than deleted because the underlying question — does a
+// row carry what the screen renders — is still worth asking.
+func TestAdminListAttendeesCarriesWhatTheRowRenders(t *testing.T) {
 	f := newAdminOrderFixture(t)
 	ord := testsupport.SeedOrder(t, f.pool, "ORD-ATT", "PAID")
-	testsupport.SeedAttendee(t, f.pool, ord.ID, f.reg.ID, "Andi", "andi@example.com")
-	testsupport.SeedAttendee(t, f.pool, ord.ID, f.vip.ID, "Sari", "sari@example.com")
+	andi := testsupport.SeedAttendee(t, f.pool, ord.ID, f.reg.ID, "Andi", "andi@example.com")
+	testsupport.SeedTicket(t, f.pool, "ANDI234ABC", ord.ID, andi, "ACTIVE")
 
 	page, err := f.svc.ListAttendees(context.Background(), order.AttendeeFilter{})
 
 	require.NoError(t, err)
-	require.Len(t, page.Items, 2)
+	require.Len(t, page.Items, 1)
+	row := page.Items[0]
 
-	byName := map[string]order.AttendeeSummary{}
-	for _, a := range page.Items {
-		byName[a.Name] = a
-	}
+	assert.Equal(t, "Andi", row.Name)
+	assert.Equal(t, "andi@example.com", row.Email)
+	assert.Equal(t, "ANDI234ABC", row.TicketCode)
+	assert.Equal(t, "ACTIVE", row.TicketStatus)
+	assert.False(t, row.IsPackage, "a plain ticket type is a Single, not a Bundle")
+	assert.Nil(t, row.ValidatedAt, "nobody admitted this holder")
+	assert.Empty(t, row.Scanner, "and so there is no scanner to name")
+}
 
-	assert.Equal(t, "Regular", byName["Andi"].TicketTypeName)
-	assert.Equal(t, "VIP", byName["Sari"].TicketTypeName)
-	assert.Equal(t, "ORD-ATT", byName["Andi"].OrderNumber)
-	assert.Equal(t, "andi@example.com", byName["Andi"].Email)
+func TestAdminListAttendeesOmitsBookingsThatHoldNoTicket(t *testing.T) {
+	// FR-266. An attendee slot is created at BOOKING, so this list used to return
+	// people whose order never settled. Every column the surface renders is a
+	// property of a ticket, and a booking that never settled belongs on Orders.
+	f := newAdminOrderFixture(t)
+	ord := testsupport.SeedOrder(t, f.pool, "ORD-MIXED", "PAID")
+	withTicket := testsupport.SeedAttendee(t, f.pool, ord.ID, f.reg.ID, "Holder", "holder@example.com")
+	testsupport.SeedTicket(t, f.pool, "HOLD234ABC", ord.ID, withTicket, "ACTIVE")
+
+	pending := testsupport.SeedOrder(t, f.pool, "ORD-PENDING", "PENDING")
+	testsupport.SeedAttendee(t, f.pool, pending.ID, f.reg.ID, "Nobody", "nobody@example.com")
+
+	page, err := f.svc.ListAttendees(context.Background(), order.AttendeeFilter{})
+
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1, "only the issued ticket is a row")
+	assert.Equal(t, "Holder", page.Items[0].Name)
+
+	// AND THE COUNT AGREES WITH THE ROWS. The pager reads `total`, so a count
+	// still measuring slots would claim a second row the list cannot produce.
+	assert.EqualValues(t, 1, page.Total)
 }
 
 func TestAdminListAttendeesFiltersByOrder(t *testing.T) {
 	f := newAdminOrderFixture(t)
 	first := testsupport.SeedOrder(t, f.pool, "ORD-A1", "PAID")
 	second := testsupport.SeedOrder(t, f.pool, "ORD-A2", "PAID")
-	testsupport.SeedAttendee(t, f.pool, first.ID, f.reg.ID, "Andi", "andi@example.com")
-	testsupport.SeedAttendee(t, f.pool, second.ID, f.reg.ID, "Sari", "sari@example.com")
+	// Each slot needs an ISSUED TICKET to be a row at all (FR-266).
+	andi := testsupport.SeedAttendee(t, f.pool, first.ID, f.reg.ID, "Andi", "andi@example.com")
+	sari := testsupport.SeedAttendee(t, f.pool, second.ID, f.reg.ID, "Sari", "sari@example.com")
+	testsupport.SeedTicket(t, f.pool, "ANDI234ABC", first.ID, andi, "ACTIVE")
+	testsupport.SeedTicket(t, f.pool, "SARI234ABC", second.ID, sari, "ACTIVE")
 
 	page, err := f.svc.ListAttendees(context.Background(),
 		order.AttendeeFilter{OrderID: &first.ID})
@@ -235,8 +271,10 @@ func TestAdminListAttendeesFiltersByEvent(t *testing.T) {
 	otherType := testsupport.SeedTicketType(t, f.pool, f.other.ID, "Other", "100000.00", 10)
 
 	ord := testsupport.SeedOrder(t, f.pool, "ORD-EV", "PAID")
-	testsupport.SeedAttendee(t, f.pool, ord.ID, f.reg.ID, "Mine", "mine@example.com")
-	testsupport.SeedAttendee(t, f.pool, ord.ID, otherType.ID, "Theirs", "theirs@example.com")
+	mine := testsupport.SeedAttendee(t, f.pool, ord.ID, f.reg.ID, "Mine", "mine@example.com")
+	theirs := testsupport.SeedAttendee(t, f.pool, ord.ID, otherType.ID, "Theirs", "theirs@example.com")
+	testsupport.SeedTicket(t, f.pool, "MINE234ABC", ord.ID, mine, "ACTIVE")
+	testsupport.SeedTicket(t, f.pool, "THRS234ABC", ord.ID, theirs, "ACTIVE")
 
 	page, err := f.svc.ListAttendees(context.Background(),
 		order.AttendeeFilter{EventID: &f.event.ID})
@@ -313,22 +351,80 @@ func TestAdminListOrdersDoesNotMarkAPurchaseAsARegistration(t *testing.T) {
 // their e-ticket went to (FR-039), so an operator helping someone who never
 // received it has a NAME and at best a guess at the address. A lookup demanding
 // the exact address is not a recovery route.
-func TestOperatorCanFindARegistrationByPartialNameOrEmail(t *testing.T) {
+// THE SURFACE MOVED; THE REQUIREMENT DID NOT (spec 027 FR-270).
+//
+// This test used to search the ATTENDEE list by "example.com" and assert the
+// registrant came back. FR-270 narrows that list to the holder's NAME and the
+// TICKET CODE, so the email half of spec 022 FR-053's recovery route now runs
+// through the ORDERS list — whose search already covers `buyer_email`, and whose
+// registration orders carry the registrant as their buyer.
+//
+// Both halves are asserted here, together, because the requirement is only met
+// if the route survives SOMEWHERE. A version of this test that only checked the
+// attendee list had stopped matching would pass while FR-053 was broken.
+func TestOperatorCanStillFindARegistrationByPartialNameOrEmail(t *testing.T) {
 	f, _ := newAdminRegistrationFixture(t)
 
-	for _, term := range []string{"Halo", "halo", "example.com", "REGISTRANT"} {
-		t.Run(term, func(t *testing.T) {
+	// The registration fixture writes the attendee slot but issues no ticket —
+	// fulfilment runs through a service this fixture does not wire. Since FR-266
+	// only issued tickets are rows, the ticket is seeded here so the registrant
+	// has one. The subject is the SEARCH, not how the ticket came to exist.
+	var orderID, attendeeID uuid.UUID
+	require.NoError(t, f.pool.QueryRow(context.Background(),
+		`SELECT a.order_id, a.id FROM attendees a LIMIT 1`).Scan(&orderID, &attendeeID))
+	testsupport.SeedTicket(t, f.pool, "REGT234ABC", orderID, attendeeID, "ACTIVE")
+
+	// The name still finds them on the Attendance Overview.
+	for _, term := range []string{"Halo", "halo", "REGISTRANT"} {
+		t.Run("attendees/"+term, func(t *testing.T) {
 			search := term
 			page, err := f.svc.ListAttendees(context.Background(),
 				order.AttendeeFilter{Search: &search})
 
 			require.NoError(t, err)
-			require.Len(t, page.Items, 1, "a partial, case-insensitive match must find the registrant")
+			require.Len(t, page.Items, 1, "a partial, case-insensitive name must find the registrant")
 			assert.Equal(t, "Halo Registrant", page.Items[0].Name)
-			assert.True(t, page.Items[0].IsRegistration,
-				"and the operator must be able to see it has no receipt to resend")
 		})
 	}
+
+	// The ADDRESS no longer does, and that is the intended answer rather than a
+	// regression.
+	t.Run("attendees/email is no longer matched", func(t *testing.T) {
+		search := "example.com"
+		page, err := f.svc.ListAttendees(context.Background(),
+			order.AttendeeFilter{Search: &search})
+
+		require.NoError(t, err)
+		assert.Empty(t, page.Items, "FR-270 removed email matching from this list")
+	})
+
+	// And this is where FR-053 lives now.
+	t.Run("orders/email still finds the registration", func(t *testing.T) {
+		search := "example.com"
+		page, err := f.svc.ListOrders(context.Background(), order.OrderFilter{Search: &search})
+
+		require.NoError(t, err)
+		require.NotEmpty(t, page.Items,
+			"spec 022 FR-053 requires an operator to find a registration by partial email")
+		assert.True(t, page.Items[0].IsRegistration,
+			"and to see it has no receipt to resend")
+	})
+}
+
+func TestAttendeeSearchMatchesTheTicketCode(t *testing.T) {
+	// FR-270's other half: the code an operator can read off a ticket or a
+	// screenshot is the identifier this list is searched by.
+	f := newAdminOrderFixture(t)
+	ord := testsupport.SeedOrder(t, f.pool, "ORD-CODE", "PAID")
+	holder := testsupport.SeedAttendee(t, f.pool, ord.ID, f.reg.ID, "Codey", "codey@example.com")
+	testsupport.SeedTicket(t, f.pool, "FINDME234A", ord.ID, holder, "ACTIVE")
+
+	partial := "FINDME"
+	page, err := f.svc.ListAttendees(context.Background(), order.AttendeeFilter{Search: &partial})
+
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1)
+	assert.Equal(t, "FINDME234A", page.Items[0].TicketCode)
 }
 
 func TestOperatorSearchExcludesNonMatchingRegistrants(t *testing.T) {

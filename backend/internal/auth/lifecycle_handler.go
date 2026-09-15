@@ -32,6 +32,11 @@ func (h *Handler) RegisterUserRoutes(g *echo.Group) {
 	g.POST("/admin/gate-keepers", h.createGateKeeper)
 	g.POST("/admin/users/:id/reset-password", h.resetPassword)
 	g.PATCH("/admin/users/:id/deactivate", h.deactivateUser)
+	// WHO could have scanned a ticket at this event (FR-268). Under /attendees
+	// because that is the surface it serves; the DATA is staff, which is why it
+	// is answered here rather than by the order domain — that one may not read
+	// `users` (Principle II).
+	g.GET("/admin/attendees/scanners", h.scannerOptions)
 }
 
 // RegisterSuperAdminUserRoutes mounts the one action reserved to a Super Admin
@@ -41,6 +46,9 @@ func (h *Handler) RegisterSuperAdminUserRoutes(g *echo.Group) {
 	g.PATCH("/users/:id/deactivate", h.deactivateAnywhere)
 	g.GET("/users", h.listStaffAnywhere)
 	g.GET("/users/username-available", h.usernameAvailable)
+	// The Super Admin's copy of the Scanner filter's options (FR-268). Requires
+	// an explicit `event_id`: see scannerOptionsAnywhere.
+	g.GET("/attendees/scanners", h.scannerOptionsAnywhere)
 	// The organisations a Super Admin places an account on, for ONE named event
 	// (FR-199). The first two routes to make true the contract's standing
 	// sentence about this prefix: every /admin route, on every event, with an
@@ -888,4 +896,42 @@ func roleNameFor(role int16) string {
 	default:
 		return ""
 	}
+}
+
+// scannerOptions answers the Attendance Overview's Scanner filter for the
+// caller's OWN event (spec 027 FR-268).
+//
+// `actingEvent` is what scopes it, so an event Admin and a Gate Keeper both get
+// their own event and neither can name another — there is no parameter to try.
+func (h *Handler) scannerOptions(c echo.Context) error {
+	_, eventID, err := actingEvent(c)
+	if err != nil {
+		return err
+	}
+	return h.respondScannerOptions(c, &eventID)
+}
+
+// scannerOptionsAnywhere is the Super Admin's copy.
+//
+// `event_id` NARROWS and is OPTIONAL, exactly like their other lists: absent
+// means every event. An earlier draft required one and refused without it, on
+// the grounds that the column names who admitted on ONE event — but a Super
+// Admin arriving on an unfiltered list has chosen no event yet, and a filter
+// that refuses to open until another filter is set reads as broken (decided
+// 2026-09-14).
+func (h *Handler) scannerOptionsAnywhere(c echo.Context) error {
+	return h.respondScannerOptions(c, optionalUUIDParam(c, "event_id"))
+}
+
+func (h *Handler) respondScannerOptions(c echo.Context, eventID *uuid.UUID) error {
+	page := httpx.BindPage(c)
+	options, matched, err := h.svc.ListScannerOptions(c.Request().Context(), eventID, ListQuery{
+		Query:  httpx.BindSearch(c),
+		Limit:  page.Size,
+		Offset: page.Offset(),
+	})
+	if err != nil {
+		return err
+	}
+	return httpx.Respond(c, http.StatusOK, httpx.NewPage(options, page, matched))
 }

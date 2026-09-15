@@ -1,16 +1,9 @@
 "use client";
 
-import { FaShieldHalved } from "react-icons/fa6";
 import { useState } from "react";
 
+import { OperatorConfirmDialog } from "@/components/operator/confirm-dialog";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { formatRupiah } from "@/schema/points/transaction";
 
 /**
@@ -66,56 +59,28 @@ export function ConfirmSaleDialog({
         {pending ? "Sending…" : "SEND & GIVE POINTS"}
       </Button>
 
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent
-          showCloseButton={false}
-          className="gap-6 rounded-[24px] border border-border bg-card p-6 shadow-[0_20px_20px_rgba(0,0,0,0.5)]"
-        >
-          <div className="flex flex-col items-center gap-4">
-            <span
-              aria-hidden
-              className="flex size-16 items-center justify-center rounded-full bg-primary/10 text-[28px] text-primary"
-            >
-              <FaShieldHalved />
-            </span>
-
-            <div className="flex flex-col gap-2 text-center">
-              <DialogTitle className="text-[18px] font-bold text-foreground">
-                Confirm Sales Details?
-              </DialogTitle>
-
-              <DialogDescription className="text-[13px] leading-[19.5px] text-muted-foreground">
-                Confirm sale of{" "}
-                <span className="font-bold text-white">
-                  {formatRupiah(amount)}
-                </span>{" "}
-                and award points to {visitorName}?
-              </DialogDescription>
-            </div>
-          </div>
-
-          <DialogFooter className="grid grid-cols-2 gap-3">
-            <Button
-              type="button"
-              variant="outline"
-              className="h-11.75 rounded-[12px] border-border bg-background text-[14px] font-semibold text-foreground"
-              onClick={() => setOpen(false)}
-            >
-              Not anymore
-            </Button>
-            <Button
-              type="button"
-              className="h-11.75 rounded-[12px] text-[14px] font-semibold"
-              onClick={() => {
-                setOpen(false);
-                onConfirm();
-              }}
-            >
-              {"Sure, let's go!"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/*
+        The SHAPE and the two answers are the shared operator confirmation's
+        (spec 028 research Decision 33) — the gate asks its question in the same
+        dialog. What stays here is what only a sale says: the title, and the
+        amount set in bold inside the sentence.
+      */}
+      <OperatorConfirmDialog
+        open={open}
+        title="Confirm Sales Details?"
+        description={
+          <>
+            Confirm sale of{" "}
+            <span className="font-bold text-white">{formatRupiah(amount)}</span>{" "}
+            and award points to {visitorName}?
+          </>
+        }
+        onCancel={() => setOpen(false)}
+        onConfirm={() => {
+          setOpen(false);
+          onConfirm();
+        }}
+      />
     </>
   );
 }

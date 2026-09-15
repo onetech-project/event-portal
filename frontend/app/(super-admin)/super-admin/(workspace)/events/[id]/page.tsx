@@ -1,18 +1,22 @@
 import { HydrationBoundary, dehydrate } from "@tanstack/react-query";
 import { notFound } from "next/navigation";
 
-import {
-  EventContentManager,
-  type EventContent,
-} from "@/components/super-admin/event/content-block-form";
-import { EventDangerZone } from "@/components/super-admin/event/event-danger-zone";
-import { EventEditor } from "@/components/super-admin/event/event-editor";
-import { PackagesSection } from "@/components/super-admin/ticket/packages-section";
-import { TicketTypesSection } from "@/components/super-admin/ticket/ticket-types-section";
-import { PageHeading, StatusAlert } from "@/components/ui/feedback";
+import { DeleteEventButton } from "@/components/shared/event-detail/delete-event-button";
+import { EventDetailShell } from "@/components/shared/event-detail/event-detail-shell";
+import { FeeTabPanel } from "@/components/shared/event-detail/fee-tab-panel";
+import { PackagesPanel } from "@/components/shared/event-detail/packages-panel";
+import { TicketsPanel } from "@/components/shared/event-detail/tickets-panel";
+import { OthersTab } from "@/components/shared/event-detail/others-tab";
+import { resolveEventTab } from "@/lib/event-detail/tabs";
+import { type EventContent } from "@/components/super-admin/event/content-block-form";
+import { EventContentTab } from "@/components/super-admin/event/event-content-tab";
+import { EventDetailsTab } from "@/components/super-admin/event/event-details-tab";
+import { EventSocialTab } from "@/components/super-admin/event/event-social-tab";
+import { StatusAlert } from "@/components/ui/feedback";
 import { getQueryClient } from "@/lib/query-client";
 import { queryKeys } from "@/lib/query-key";
 import { API_CODES, ApiError, adminFetch } from "@/lib/server/api";
+import type { Page } from "@/types/common/paging";
 import type {
   ActivityBlock,
   GuestStarBlock,
@@ -24,24 +28,57 @@ import type {
   EventTerms,
   SocialPlatform,
 } from "@/types/event/event";
+import type { FeeAdminView } from "@/types/payment/fee";
 import type { PackageAdminView } from "@/types/ticket/package";
 import type { TicketTypeAdminView } from "@/types/ticket/ticket-type";
 
 /**
+ * The Super Admin's event detail, as summary cards over a tab set
+ * (spec 027 FR-230, FR-233).
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * IT WAS ONE LONG PAGE: editor, content, ticket types, packages, danger zone,
+ * all stacked. The tabs are not decoration — the page grew a Fee tab, a brand
+ * tab and a prefix tab in this change, and eight sections in one column is a
+ * page an organiser scrolls rather than uses.
+ *
+ * THE ACTIVE TAB COMES FROM `searchParams`, so it is linkable, reloadable and
+ * reachable by the back button (FR-230). That is also what lets an acceptance
+ * scenario `goto` a tab rather than clicking through to it.
+ *
+ * ONLY THE ACTIVE TAB'S BODY IS RENDERED. The reads below are still issued
+ * together because they are independent and cheap; what is avoided is mounting
+ * six editors' worth of client islands to show one.
+ * ─────────────────────────────────────────────────────────────────────────────
+ *
  * A server component (frontend-architecture-refactor FR-023).
- *
- * It was 532 lines and five components in one file. The sections below are now
- * separate modules, which FR-033a and FR-033b would have required anyway — and
- * splitting them is what let each become a client island only as far as its own
- * interaction needs, with everything else rendered on the server.
- *
- * Six reads, issued together. They are independent, and awaiting them in
- * sequence would make the page cost their sum for no reason.
  */
 export default async function AdminEventDetailPage({
   params,
-}: Readonly<{ params: Promise<{ id: string }> }>) {
+  searchParams,
+}: Readonly<{
+  params: Promise<{ id: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}>) {
   const { id } = await params;
+  const query = await searchParams;
+  const tab = resolveEventTab(query.tab, { isAdmin: false });
+
+  /*
+    Where Back returns to (spec 027 FR-250). `from` is the list's own query
+    string, carried on the link the row rendered.
+
+    A STRING, and only ever used as a query on the events list — so the worst a
+    crafted value can do is produce a list URL with junk parameters, which
+    `readListParams` already corrects rather than rejects. It can never redirect
+    anywhere else, because the path is written here and not taken from the
+    parameter.
+  */
+  const from = typeof query.from === "string" ? query.from : "";
+  // Prefixed per table (FR-257) — see the Admin page for why.
+  const one = (key: string) =>
+    typeof query[key] === "string" ? (query[key] as string) : undefined;
+  const backHref = from ? `/super-admin/events?${from}` : "/super-admin/events";
 
   let event: EventAdminDetail;
   try {
@@ -51,7 +88,7 @@ export default async function AdminEventDetailPage({
       notFound();
     }
     return (
-      <main className="mx-auto w-full max-w-4xl flex-1 px-6 py-8">
+      <main className="mx-auto w-full flex-1 px-6 py-8">
         <StatusAlert>
           {error instanceof ApiError
             ? error.message
@@ -64,26 +101,91 @@ export default async function AdminEventDetailPage({
   // The inventory is hydrated, the record is not (FR-005r-ii). Quota and the
   // sold buckets move because guests act, so the browser must be able to renew
   // them; the event's own fields move only when this admin writes, and putting
-  // them on a focus-refetching query would replace the record that EventEditor
+  // them on a focus-refetching query would replace the record that EventForm
   // and the ticket-type form are open forms OVER.
   const queryClient = getQueryClient();
-  const [, content] = await Promise.all([
+  const [, content, fees, prefix, logoUrl] = await Promise.all([
     prefetchInventory(queryClient, id),
     loadContent(id),
+    loadFees(id),
+    loadPrefix(id),
+    loadLogo(id),
   ]);
 
   return (
-    <main className="mx-auto w-full max-w-4xl flex-1 space-y-8 px-6 py-8">
-      <PageHeading title={event.name} subtitle={`/${event.slug}`} />
-      <EventEditor event={event} />
-      {/* CMS content (spec 008 US4): T&C + the guest detail page's blocks. */}
-      <EventContentManager eventId={event.id} content={content} />
-      <HydrationBoundary state={dehydrate(queryClient)}>
-        <TicketTypesSection event={event} />
-        <PackagesSection event={event} />
-      </HydrationBoundary>
-      <EventDangerZone event={event} />
-    </main>
+    <EventDetailShell
+      title={event.name}
+      subtitle={`/${event.slug}`}
+      basePath={`/super-admin/events/${id}`}
+      active={tab}
+      isAdmin={false}
+      status={event.status}
+      backHref={backHref}
+      headerAction={
+        <DeleteEventButton
+          eventId={event.id}
+          eventName={event.name}
+          ticketTypeCount={event.ticket_types.length}
+        />
+      }
+    >
+      {tab === "edit" ? (
+        <EventDetailsTab
+          event={event}
+          workspace="super-admin"
+          content={content}
+        />
+      ) : null}
+      {tab === "content" ? (
+        <EventContentTab eventId={event.id} content={content} />
+      ) : null}
+      {tab === "social" ? (
+        <EventSocialTab eventId={event.id} content={content} />
+      ) : null}
+      {/*
+        TWO TABS NOW (FR-256), replacing the single merged table. Both keep the
+        HydrationBoundary: the ticket-type and package queries are prefetched on
+        the server and the panels read them from that cache (FR-005r-ii).
+      */}
+      {tab === "tickets" ? (
+        <HydrationBoundary state={dehydrate(queryClient)}>
+          <TicketsPanel
+            event={event}
+            workspace="super-admin"
+            search={one("tkt_q")}
+            offered={one("tkt_offered")}
+          />
+        </HydrationBoundary>
+      ) : null}
+      {tab === "packages" ? (
+        <HydrationBoundary state={dehydrate(queryClient)}>
+          <PackagesPanel
+            event={event}
+            workspace="super-admin"
+            search={one("pkg_q")}
+            active={one("pkg_active")}
+          />
+        </HydrationBoundary>
+      ) : null}
+      {tab === "fees" ? (
+        <FeeTabPanel
+          fees={fees}
+          surface={{ workspace: "super-admin", eventId: id }}
+          search={one("fee_q")}
+          scope={one("fee_scope")}
+          feeType={one("fee_type")}
+        />
+      ) : null}
+      {tab === "others" ? (
+        <OthersTab
+          eventId={id}
+          workspace="super-admin"
+          color={event.brand_primary_color}
+          logoUrl={logoUrl}
+          prefix={prefix}
+        />
+      ) : null}
+    </EventDetailShell>
   );
 }
 
@@ -96,12 +198,6 @@ export default async function AdminEventDetailPage({
  * two only seed. `prefetchQuery` never throws, which is what keeps a failed
  * inventory read from turning the whole editor into an error screen (research
  * R14); the sections render their own empty state instead.
- *
- * The ticket types are read from the LIST endpoint rather than out of
- * `event.ticket_types`, and that costs nothing upstream: `GetEventDetail`
- * delegates to the same `ListTicketTypes` this calls, so the embedded array and
- * this endpoint were always one value from one code path (research R20). What it
- * buys is FR-005r's no-two-sources rule — the sections now have exactly one.
  */
 async function prefetchInventory(
   queryClient: ReturnType<typeof getQueryClient>,
@@ -123,6 +219,47 @@ async function prefetchInventory(
         ),
     }),
   ]);
+}
+
+async function loadFees(eventId: string): Promise<Page<FeeAdminView>> {
+  try {
+    return await adminFetch<Page<FeeAdminView>>(
+      `/super-admin/fees?event_id=${encodeURIComponent(eventId)}&limit=100`,
+    );
+  } catch {
+    return { items: [], page: 1, limit: 100, total: 0, total_pages: 0 };
+  }
+}
+
+async function loadPrefix(eventId: string): Promise<string> {
+  try {
+    const view = await adminFetch<{ username_prefix: string }>(
+      `/super-admin/events/${eventId}/prefix`,
+    );
+    return view.username_prefix;
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The event's current logo, or null.
+ *
+ * A read the Super Admin did not have until migration 000050: the event payload
+ * carries neither object key, so without this the logo control could offer no
+ * current value and the only sign an upload had worked was that it did not
+ * error. Failure is NULL rather than an error — a missing logo must not stop
+ * the tab rendering.
+ */
+async function loadLogo(eventId: string): Promise<string | null> {
+  try {
+    const view = await adminFetch<{ url: string | null }>(
+      `/super-admin/events/${eventId}/brand/logo`,
+    );
+    return view.url ?? null;
+  } catch {
+    return null;
+  }
 }
 
 async function loadContent(eventId: string): Promise<EventContent> {

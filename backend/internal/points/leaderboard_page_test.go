@@ -217,3 +217,20 @@ func TestASearchMatchesTheHandleAndNotOnlyTheAddress(t *testing.T) {
 	require.Len(t, found.Standings, 1)
 	assert.Equal(t, f.email, found.Standings[0].Email)
 }
+
+func TestAStandingCarriesTheVisitorsBalance(t *testing.T) {
+	// FR-223. The adjust dialog opens from a row and caps deductions against
+	// this figure, so a row that arrives without it silently disables Save for
+	// every visitor — a failure that looks like a broken button.
+	f := newFixture(t, &noRanking{})
+	_, err := f.sale(t, "25000")
+	require.NoError(t, err)
+
+	page := f.board(t, "", 20, 0)
+
+	require.Len(t, page.Podium, 1)
+	assert.True(t, page.Podium[0].Balance.IsPositive(),
+		"the standing arrived with no balance")
+	assert.True(t, page.Podium[0].Balance.Equal(page.Podium[0].Points),
+		"with no window configured the balance and the in-window total must agree")
+}

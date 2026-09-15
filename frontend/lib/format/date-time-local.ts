@@ -3,7 +3,7 @@
  *
  * `YYYY-MM-DDTHH:mm` is what `<input type="datetime-local">` reads and writes,
  * and what `toDateTimeLocal` / `toApiDateTime` already convert between and the
- * API's shape. Keeping `DateTimePicker` on the same string means it drops in
+ * API's shape. Keeping `DatePicker` on the same string means it drops in
  * where an input was, and no call site gains a timezone conversion.
  *
  * ─────────────────────────────────────────────────────────────────────────────
@@ -61,3 +61,72 @@ export function mergeDateAndTime(date: Date, current: string): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${time}`;
 }
+
+/**
+ * The `{period}` in the Attendance Overview's caption (spec 028 FR-264).
+ *
+ * ═════════════════════════════════════════════════════════════════════════════
+ * A CAPTION THAT NEVER READS EMPTY.
+ *
+ * With a range applied it names the range — "3 Sep – 10 Sep". With none applied
+ * it names the CURRENT MONTH rather than saying nothing, because the caption is
+ * a sentence ("Total Registrations — JIVE Jakarta — September 2026") and a
+ * sentence with a hole in it reads as a bug. The unfiltered list is still every
+ * row, whatever month it is; the month is context for the reader, not a claim
+ * about what is shown.
+ * ═════════════════════════════════════════════════════════════════════════════
+ *
+ * THE YEAR APPEARS ONLY WHEN IT IS NOT THIS ONE. "3 Sep – 10 Sep" is the
+ * compact pair the design asks for, and it is unambiguous for the ~99% of ranges
+ * that sit inside the year the reader is in. A range in another year is exactly
+ * the case where dropping the year turns a correct caption into a wrong one, so
+ * that case keeps it.
+ */
+export function formatPeriodLabel(
+  start: string,
+  end: string,
+  now: Date = new Date(),
+): string {
+  const from = parseDateTimeLocal(start);
+  const to = parseDateTimeLocal(end);
+  if (!from || !to) {
+    return `${MONTHS[now.getMonth()]} ${now.getFullYear()}`;
+  }
+
+  const thisYear = now.getFullYear();
+  const showYear =
+    from.getFullYear() !== thisYear || to.getFullYear() !== thisYear;
+  return `${compactDay(from, showYear)} – ${compactDay(to, showYear)}`;
+}
+
+/** "3 Sep", or "3 Sep 2025" when the year is carrying meaning. */
+function compactDay(date: Date, withYear: boolean): string {
+  const base = `${date.getDate()} ${SHORT_MONTHS[date.getMonth()]}`;
+  return withYear ? `${base} ${date.getFullYear()}` : base;
+}
+
+/*
+  SPELLED OUT RATHER THAN TAKEN FROM `Intl.DateTimeFormat`.
+
+  `toLocaleString` reads the RUNTIME's locale, which is the server's on a server
+  component and the reader's in the browser — so the same caption renders
+  "September" on one and "septembre" on the other, and React reports a hydration
+  mismatch for a string nobody chose to translate. This console is written in
+  English; when it is not, the words move to wherever the rest of them live.
+*/
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+const SHORT_MONTHS = MONTHS.map((m) => m.slice(0, 3));

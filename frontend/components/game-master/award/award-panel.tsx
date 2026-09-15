@@ -11,6 +11,7 @@ import { OperatorSuccessModal } from "@/components/operator/success-modal";
 import { VisitorCard } from "@/components/operator/visitor-card";
 import { Card, CardContent } from "@/components/ui/card";
 import { StatusAlert } from "@/components/ui/feedback";
+import { isLeaderboardWindowRefusal } from "@/lib/ticket/scan-refusal";
 import { awardPoints } from "@/services/points/award-points";
 import type { AwardRecorded, BoothScan } from "@/types/points/booth";
 
@@ -69,6 +70,14 @@ export function AwardPanel({ scan }: Readonly<{ scan: BoothScan }>) {
         setGranted(outcome.award);
         return;
       }
+      // Spec 028 FR-275: points closed, or had not opened, since the scan. The
+      // award can never be granted, so re-read the page — its scan now refuses
+      // too and returns the operator to the scanner with the notice naming the
+      // window. No toast here, or the refusal would be said twice.
+      if (isLeaderboardWindowRefusal(outcome.code)) {
+        router.refresh();
+        return;
+      }
       // 409010 is the allowance, and its message names the booth and the limit.
       // Anything else is a fault and must not be dressed up as a rule — so the
       // TITLE differs even though both now toast, because "this visitor has had
@@ -90,7 +99,7 @@ export function AwardPanel({ scan }: Readonly<{ scan: BoothScan }>) {
 
   return (
     <div className="space-y-4">
-      <BackHeading title="Player Point Sector" href="/game-master/scan" />
+      <BackHeading title="Player Point Sector" href="/game-master" />
 
       <VisitorCard
         name={scan.ticket.visitor_name}
@@ -138,11 +147,15 @@ export function AwardPanel({ scan }: Readonly<{ scan: BoothScan }>) {
         title="Success!"
         description="The points have been credited to the visitor's account."
         /*
-          The workspace HOME, not `/game-master/scan`. The scanner opens a live
-          camera the moment it is reached, and a dialog that closes by itself
-          would drop the operator into a viewfinder they never asked for. Home
-          carries "SCAN TICKET NOW", so the next visitor is one tap away and the
-          camera opens on an intent — the same reasoning the till follows.
+          The workspace HOME, and it must arrive there CLOSED (2026-09-11).
+
+          `/game-master/scan` no longer exists — home IS the scanner. What keeps
+          the original decision alive is that `ScanWorkspace` reopens the camera
+          on NO clean arrival (the `resumeOnArrival` prop that allowed one was
+          removed on 2026-09-14): a dialog that closes by itself would otherwise
+          drop the operator into a viewfinder they never asked for. Home carries
+          "SCAN TICKET NOW", so the next visitor is one tap away and the camera
+          opens on an intent — the same reasoning the till follows.
 
           `replace`, so the back button does not return them to a spent panel
           with a stale confirmation over it.

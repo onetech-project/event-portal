@@ -3,6 +3,27 @@
 @import "shadcn/tailwind.css";
 
 /*
+  Hides the scrollbar while leaving the element scrollable (spec 027 FR-239).
+
+  DEFINED HERE BECAUSE IT WAS BEING USED AND DID NOT EXIST: `no-scrollbar`
+  appears in `components/ui/sidebar.tsx`, copied in from a template that assumed
+  a plugin this project does not have, so it has been a dead class — the sidebar
+  has shown a scrollbar all along and nobody noticed because the class LOOKED
+  like it was doing something.
+
+  The event detail's mobile tab rail needs it for real: the strip scrolls, and a
+  scrollbar under a seven-item rail is most of the rail's height.
+*/
+@utility no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/*
   The acceptance suite now lives at frontend/__test__ (spec 018 T017). Its specs
   are tracked files, so automatic source detection would scan roughly 3,500 lines
   of Playwright selector strings and class assertions, which can mint utilities
@@ -81,6 +102,8 @@
      alongside the note on why neither is the brand. */
   --color-highlight: var(--highlight);
   --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
 }
 
 :root {
@@ -101,6 +124,32 @@
      console uses both and does not wear that theme. */
   --highlight: #00d2ff;
   --success: #10b981;
+  /* Two more status colours, added 2026-09-12 for spec 027 FR-244.
+     ─────────────────────────────────────────────────────────────────────────
+     THEY EXIST FOR THE SAME REASON `--success` DOES, which is why they are here
+     and not a palette class written into a badge.
+
+     A status is read at a glance down a column, and `--brand` is replaced at
+     runtime by whatever colour an organiser chose. An event branded amber would
+     otherwise make "waiting on someone" indistinguishable from the event's own
+     chrome, on the screen where an operator is deciding what to chase.
+
+     - `--warning` marks a state WAITING ON SOMEONE: an order still PENDING —
+       and, since 2026-09-14, a ticket WITHDRAWN (REVOKED). Two meanings on one
+       colour, across two vocabularies no surface renders together (FR-273).
+     - `--info` marks a state that is SETTLED BUT NOT YET SPENT: an event
+       COMPLETED.
+
+       IT NAMED A TICKET TOO — "a ticket ACTIVE and not admitted" — until
+       FR-273 moved that status to grey on 2026-09-14. The token stays because
+       COMPLETED still uses it; the example was removed rather than left to
+       describe a mapping that no longer exists.
+
+     `EXPIRED` and `CANCELLED` deliberately take different colours — grey and
+     the existing `--destructive` — because one lapsed on a timer and is
+     recoverable and the other was somebody's decision (FR-244). */
+  --warning: #d97706;
+  --info: #2563eb;
   --brand: #cb1c4f;
   --brand-foreground: #ffffff;
   /* Fill and rule colour of a SELECTED ticket card. */
