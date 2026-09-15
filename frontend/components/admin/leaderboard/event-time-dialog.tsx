@@ -15,7 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { StatusAlert } from "@/components/ui/feedback";
-import { DateTimePicker } from "@/components/ui/date-time-picker";
+import { DatePicker } from "@/components/ui/date-picker";
 import { toApiDateTime, toDateTimeLocal } from "@/lib/format";
 import { setLeaderboardWindow } from "@/services/admin/leaderboard";
 
@@ -92,8 +92,8 @@ export function EventTimeDialog({
         <DialogTitle>Set Time</DialogTitle>
 
         <DialogDescription>
-          Set the start and end times for the leaderboard. This decides which
-          points are counted — it moves no points and changes no history.
+          Set the start and end times for the leaderboard. This controls the
+          countdown timer shown on the visitor page.
         </DialogDescription>
 
         <form
@@ -106,19 +106,15 @@ export function EventTimeDialog({
         >
           {message ? <StatusAlert>{message}</StatusAlert> : null}
 
-          <Field
-            label="Start Time"
-            hint="Leave empty to count from the beginning."
-          >
-            <DateTimePicker value={from} onChange={setFrom} />
+          <Field label="Start Time">
+            <DatePicker type="single" value={from} onChange={setFrom} />
           </Field>
 
           <Field
             label="End Time"
             error={backwards ? "The end must come after the start." : undefined}
-            hint="Leave empty to count up to now."
           >
-            <DateTimePicker value={to} onChange={setTo} />
+            <DatePicker type="single" value={to} onChange={setTo} />
           </Field>
 
           <DialogFooter>

@@ -1,7 +1,12 @@
 import { redirect } from "next/navigation";
 
 import { AwardPanel } from "@/components/game-master/award/award-panel";
-import { adminFetch, API_CODES, ApiError } from "@/lib/server/api";
+import { adminFetch } from "@/lib/server/api";
+import {
+  refusalFromScanError,
+  type ScanRefusal,
+} from "@/lib/server/scan-refusal";
+import { refusalAddress } from "@/lib/ticket/scan-refusal";
 import type { BoothScan } from "@/types/points/booth";
 
 /**
@@ -27,7 +32,7 @@ export default async function GameMasterTicketPage({
 }) {
   const { code: raw } = await params;
   const code = decodeURIComponent(raw).trim();
-  if (code === "") redirect("/game-master/scan");
+  if (code === "") redirect("/game-master");
 
   // `redirect` throws a control-flow signal the framework catches, so it must
   // not be issued from inside this try — a catch here would swallow it and the
@@ -37,26 +42,32 @@ export default async function GameMasterTicketPage({
    * Why the refusal's KIND is carried back and not just the fact of it.
    *
    * Spec 027 makes admission the precondition for earning anything, so a real
-   * ticket whose holder has not passed the gate now fails this lookup too. It
-   * is not "not recognised": the visitor is standing right there with a valid
-   * ticket, and the only useful thing to tell the operator is to send them to
-   * the entrance. Collapsing it into `?invalid=` would have a cashier turn a
-   * paying customer away.
+   * ticket whose holder has not passed the gate fails this lookup too — and
+   * spec 028 FR-275 adds a leaderboard window that nobody can earn outside. None
+   * of those is "not recognised": the visitor is standing right there with a
+   * valid ticket, and the operator needs to be told what actually stands in the
+   * way. Collapsing them would have a cashier turn a paying customer away.
+   *
+   * The address is built by `refusalAddress`, so every refusal carries the `t`
+   * that lets the scanner re-arm its ignore interval (FR-274).
    */
-  let notAdmitted = false;
+  let refusal: ScanRefusal | null = null;
   try {
     scan = await adminFetch<BoothScan>(
       `/game-master/scan/${encodeURIComponent(code)}`,
     );
   } catch (error) {
     scan = null;
-    notAdmitted =
-      error instanceof ApiError && error.code === API_CODES.ticketNotAdmitted;
+    refusal = refusalFromScanError(error);
   }
 
   if (!scan) {
-    const reason = notAdmitted ? "notAdmitted" : "invalid";
-    redirect(`/game-master/scan?${reason}=${encodeURIComponent(code)}`);
+    const { reason, from, until } = refusal ?? {
+      reason: "not_found" as const,
+      from: null,
+      until: null,
+    };
+    redirect(refusalAddress("/game-master", reason, code, { from, until }));
   }
 
   return (

@@ -217,7 +217,10 @@ func TestAttendeesSharingAnOrderAndANameStillWalkCleanly(t *testing.T) {
 	f := newAdminOrderFixture(t)
 	ord := testsupport.SeedOrder(t, f.pool, "ORD-DUPES", "PAID")
 	for i := 0; i < 6; i++ {
-		testsupport.SeedAttendee(t, f.pool, ord.ID, f.reg.ID, "Budi", "budi@example.com")
+		// One ticket each: a slot with none is no longer a row (FR-266), and the
+		// tie this test is about is between ROWS.
+		a := testsupport.SeedAttendee(t, f.pool, ord.ID, f.reg.ID, "Budi", "budi@example.com")
+		testsupport.SeedTicket(t, f.pool, fmt.Sprintf("DUPE23400%d", i), ord.ID, a, "ACTIVE")
 	}
 	ctx := context.Background()
 
@@ -294,8 +297,11 @@ func TestAttendeePageReportsItsOwnTotal(t *testing.T) {
 	f := newAdminOrderFixture(t)
 	ord := testsupport.SeedOrder(t, f.pool, "ORD-ATT-PAGE", "PAID")
 	for i := 0; i < 5; i++ {
-		testsupport.SeedAttendee(t, f.pool, ord.ID, f.reg.ID,
+		a := testsupport.SeedAttendee(t, f.pool, ord.ID, f.reg.ID,
 			fmt.Sprintf("Guest %02d", i), fmt.Sprintf("g%02d@example.com", i))
+		// A ticket each: only issued tickets are rows (FR-266), and this test is
+		// about how those rows PAGE.
+		testsupport.SeedTicket(t, f.pool, fmt.Sprintf("PAGE23400%d", i), ord.ID, a, "ACTIVE")
 	}
 
 	p, err := f.svc.ListAttendees(context.Background(), order.AttendeeFilter{Page: page(1, 2)})
@@ -311,8 +317,10 @@ func TestAttendeeCountRespectsTheEventFilter(t *testing.T) {
 	otherType := testsupport.SeedTicketType(t, f.pool, f.other.ID, "Other", "100000.00", 10)
 	ord := testsupport.SeedOrder(t, f.pool, "ORD-ATT-EV", "PAID")
 
-	testsupport.SeedAttendee(t, f.pool, ord.ID, f.reg.ID, "Mine", "mine@example.com")
-	testsupport.SeedAttendee(t, f.pool, ord.ID, otherType.ID, "Theirs", "theirs@example.com")
+	mine := testsupport.SeedAttendee(t, f.pool, ord.ID, f.reg.ID, "Mine", "mine@example.com")
+	theirs := testsupport.SeedAttendee(t, f.pool, ord.ID, otherType.ID, "Theirs", "theirs@example.com")
+	testsupport.SeedTicket(t, f.pool, "EVMINE234A", ord.ID, mine, "ACTIVE")
+	testsupport.SeedTicket(t, f.pool, "EVTHRS234A", ord.ID, theirs, "ACTIVE")
 
 	p, err := f.svc.ListAttendees(context.Background(),
 		order.AttendeeFilter{EventID: &f.event.ID, Page: page(1, 20)})
@@ -324,6 +332,10 @@ func TestAttendeeCountRespectsTheEventFilter(t *testing.T) {
 }
 
 // --- Fees -------------------------------------------------------------------
+//
+// These page the GLOBAL fee list — /super-admin/fees, the only surface that
+// edits a global fee (spec 027 FR-228). `SeedFee` leaves event_id NULL, so
+// every row below is global and the page totals count exactly them.
 
 func TestFeesPaginateAndReportTheirTotal(t *testing.T) {
 	f := newAdminOrderFixture(t)
@@ -331,7 +343,7 @@ func TestFeesPaginateAndReportTheirTotal(t *testing.T) {
 		testsupport.SeedFee(t, f.pool, fmt.Sprintf("Fee %02d", i), "FIXED", "1000.00", i)
 	}
 
-	p, err := f.svc.Fees(context.Background(), page(2, 2))
+	p, err := f.svc.GlobalFees(context.Background(), page(2, 2))
 
 	require.NoError(t, err)
 	assert.Len(t, p.Items, 2)
@@ -346,7 +358,7 @@ func TestFeesClampAPageBeyondTheEnd(t *testing.T) {
 		testsupport.SeedFee(t, f.pool, fmt.Sprintf("F%02d", i), "FIXED", "1000.00", i)
 	}
 
-	p, err := f.svc.Fees(context.Background(), page(99, 2))
+	p, err := f.svc.GlobalFees(context.Background(), page(99, 2))
 
 	require.NoError(t, err)
 	assert.Equal(t, 2, p.Page)

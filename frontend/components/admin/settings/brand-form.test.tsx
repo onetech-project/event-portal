@@ -36,7 +36,14 @@ describe("BrandForm", () => {
     await user.type(screen.getByLabelText(/Primary colour/), "#1E88E5");
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    await waitFor(() => expect(saveBrandColor).toHaveBeenCalledWith("#1E88E5"));
+    // The SURFACE is asserted alongside the colour (spec 027 FR-230). Without
+    // it this passes whichever event the form happened to write — and the Super
+    // Admin's copy of this form writes a different one.
+    await waitFor(() =>
+      expect(saveBrandColor).toHaveBeenCalledWith("#1E88E5", {
+        workspace: "admin",
+      }),
+    );
   });
 
   /**
@@ -54,7 +61,11 @@ describe("BrandForm", () => {
     });
     await user.click(button);
 
-    await waitFor(() => expect(saveBrandColor).toHaveBeenCalledWith(null));
+    await waitFor(() =>
+      expect(saveBrandColor).toHaveBeenCalledWith(null, {
+        workspace: "admin",
+      }),
+    );
   });
 
   it("refuses a malformed colour before submitting", async () => {

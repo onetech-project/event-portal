@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { toast } from "sonner";
 
 import { PhoneInput } from "@/components/shared/phone-input";
 import { Button } from "@/components/ui/button";
@@ -29,9 +30,9 @@ import { WizardStepBar } from "./wizard-step-bar";
  * 1439-1987, 1439-3886, 1439-818; spec 027 FR-190, FR-194, FR-200).
  *
  * ─────────────────────────────────────────────────────────────────────────────
- * FOUR NAMED STEPS, FIVE FOR A SUPER ADMIN.
+ * FOUR NAMED STEPS, ON BOTH SURFACES.
  *
- *   Basic Info · [Event] · Role & Access · Account Settings · Confirm
+ *   Basic Info · Role & Access · Account Settings · Confirm
  *
  * The bar across the top NAMES them and marks the ones reached, which is the
  * design's and is why the steps are a list of `{ key, label }` rather than a
@@ -39,11 +40,21 @@ import { WizardStepBar } from "./wizard-step-bar";
  * third segment is two facts that can disagree, and they did while the label was
  * assembled separately from the flow.
  *
- * The EVENT step is a Super Admin's alone (FR-200) and sits SECOND, before the
- * role. The order is the requirement rather than a layout choice: the role step
- * names the tenant or booth, and those options belong to the chosen event
- * (FR-199). An Admin gets no such step — their role names exactly one event
- * (FR-044), so the question has a single possible answer.
+ * The EVENT is a Super Admin's question alone and lives INSIDE Role & Access, as
+ * a picker above the role chips that stay disabled until it is answered
+ * (FR-207, superseding FR-200's fifth step). It sits above them for the reason
+ * it used to sit before them: the role names a tenant or booth, and those belong
+ * to the chosen event (FR-199). An Admin sees no such picker — their role names
+ * exactly one event (FR-044), so the question has a single possible answer.
+ *
+ * AND IT ENDS AT CONFIRM (FR-210). A successful Create User closes the dialog
+ * and announces the account in a toast; there is no screen after it. The one
+ * that used to be there repeated the USERNAME — which the admin typed (FR-194)
+ * and already knew — and warned that the password was unrecoverable. That
+ * warning was the only thing on it not held elsewhere, so it moved to Account
+ * Settings, where the password still is and where the reader can still act on
+ * it. `reset()` therefore runs on SUCCESS rather than on a Done button: drop it
+ * and the next Add user opens on Confirm holding the last person's answers.
  *
  * ACCOUNT SETTINGS GENERATES THE PASSWORD AND SHOWS IT (design node 1439-3886).
  * Until 2026-09-08 this step collected nothing and the credential appeared only
@@ -101,7 +112,6 @@ export function CreateUserWizard({
     holds that reasoning and reports the outcome here.
   */
   const [taken, setTaken] = useState(false);
-  const [createdUsername, setCreatedUsername] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [pending, startTransition] = useTransition();
@@ -173,7 +183,6 @@ export function CreateUserWizard({
     setAssignment("");
     setPassword("");
     setTaken(false);
-    setCreatedUsername(null);
     setMessage(null);
     setFieldErrors({});
   };
@@ -197,17 +206,27 @@ export function CreateUserWizard({
         scope,
       );
       if (outcome.status === "success" && outcome.credential) {
-        setCreatedUsername(outcome.credential.username);
+        /*
+          The SERVER's username, not the `username` state. They should be
+          identical — the admin typed it and the API echoes it — but the create
+          path may normalise, and announcing the form's copy would name an
+          account that does not exist under that spelling. That is worst exactly
+          when it matters: the reader hands over a name that will not sign in.
+        */
+        const created = outcome.credential.username;
+        // RESET BEFORE `onCreated`, which closes the dialog. Without it the next
+        // open lands on Confirm carrying this account's answers and a password
+        // that already belongs to somebody.
+        reset();
+        onCreated();
+        toast.success("User created", {
+          description: `${created} can sign in now.`,
+        });
         return;
       }
       setFieldErrors(outcome.fieldErrors ?? {});
       setMessage(outcome.message ?? "That account could not be created.");
     });
-  };
-
-  const finish = () => {
-    reset();
-    onCreated();
   };
 
   const dismiss = () => {
@@ -225,207 +244,172 @@ export function CreateUserWizard({
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle className="text-xl">Add New User</DialogTitle>
-          {createdUsername ? null : (
-            <p className="text-sm text-muted-foreground">
-              Step {step + 1} of {steps.length} — {current.label}
-            </p>
-          )}
+          <p className="text-sm text-muted-foreground">
+            Step {step + 1} of {steps.length} — {current.label}
+          </p>
         </DialogHeader>
 
-        {createdUsername ? (
-          /*
-            The account exists. The PASSWORD is not repeated here: it was shown,
-            rerolled and copied on Account Settings, and showing the same secret
-            twice invites the reader to believe the second one is different.
-          */
-          <div className="space-y-3">
-            <p className="text-sm text-muted-foreground">
-              The account is created and can sign in now.
-            </p>
-            <WizardField label="Username">
-              <Input
-                readOnly
-                value={createdUsername}
-                className="font-mono h-auto px-3 py-4"
-              />
-            </WizardField>
-            <p className="text-sm text-destructive">
-              Hand over the password you copied. It cannot be shown again — a
-              forgotten one is replaced, never recovered.
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            <WizardStepBar steps={steps} at={step} />
+        <div className="space-y-4">
+          <WizardStepBar steps={steps} at={step} />
 
-            {message ? (
-              <p className="text-sm text-destructive">{message}</p>
-            ) : null}
+          {message ? (
+            <p className="text-sm text-destructive">{message}</p>
+          ) : null}
 
-            {current.key === "info" ? (
-              <>
-                <WizardField
-                  label="Full name"
-                  error={fieldErrors.display_name}
-                  required
-                >
-                  <Input
-                    value={displayName}
-                    placeholder="e.g. Ahmad Bin Ali"
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    className="h-auto px-3 py-4"
-                  />
-                </WizardField>
-                {/*
-                  Not in the design, and required anyway: FR-194 makes the
-                  username TYPED rather than generated, so there has to be
-                  somewhere to type it — and, being unique across every event,
-                  somewhere to learn it is taken before the last step (FR-204).
-                */}
-                <UsernameField
-                  value={username}
-                  onChange={setUsername}
-                  superAdmin={superAdmin}
-                  error={fieldErrors.username}
+          {current.key === "info" ? (
+            <>
+              <WizardField
+                label="Full name"
+                error={fieldErrors.display_name}
+                required
+              >
+                <Input
+                  value={displayName}
+                  placeholder="e.g. Ahmad Bin Ali"
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  className="h-auto px-3 py-4"
                 />
-                <WizardField label="Email address" error={fieldErrors.email}>
-                  <Input
-                    type="email"
-                    value={email}
-                    placeholder="user@example.com"
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="h-auto px-3 py-4"
-                  />
-                </WizardField>
-                {/*
-                  The SAME control the guest buyer form uses (2026-09-08):
-                  digits only, capped at 15, no country code offered. A staff
-                  phone and a buyer phone are the same kind of value, and two
-                  fields with two rules is how they end up stored two ways.
-                */}
-                <WizardField label="Phone number" error={fieldErrors.phone}>
-                  <PhoneInput
-                    value={phone}
-                    onChange={setPhone}
-                    className="h-auto px-3 py-4"
-                  />
-                </WizardField>
-              </>
-            ) : null}
-
-            {current.key === "role" ? (
-              <RoleAssignmentFields
+              </WizardField>
+              {/*
+                Not in the design, and required anyway: FR-194 makes the
+                username TYPED rather than generated, so there has to be
+                somewhere to type it — and, being unique across every event,
+                somewhere to learn it is taken before the last step (FR-204).
+              */}
+              <UsernameField
+                value={username}
+                onChange={setUsername}
                 superAdmin={superAdmin}
-                roleID={roleID}
-                tenantID={tenantID}
-                boothID={boothID}
-                eventID={eventID || undefined}
-                onEvent={(id, name) => {
-                  setEventID(id);
-                  setEventName(name);
-                  // The organisations belong to the OLD event. Keeping one would
-                  // submit a cross-event pairing that
-                  // `user_roles_scope_columns_match_kind` refuses at the
-                  // database, after a form that looked complete (FR-201).
-                  setTenantID("");
-                  setBoothID("");
-                  setAssignment("");
-                }}
-                onRole={(next) => {
-                  setRoleID(next);
-                  // A role change abandons the old destination: leaving a booth
-                  // id set while the role became Tenant would submit a pairing
-                  // the CHECK constraint refuses.
-                  setTenantID("");
-                  setBoothID("");
-                  setAssignment("");
-                }}
-                onTenant={(id, name) => {
-                  setTenantID(id);
-                  setAssignment(name);
-                }}
-                onBooth={(id, name) => {
-                  setBoothID(id);
-                  setAssignment(name);
-                }}
-                error={fieldErrors.role_id}
+                error={fieldErrors.username}
               />
-            ) : null}
+              <WizardField label="Email address" error={fieldErrors.email}>
+                <Input
+                  type="email"
+                  value={email}
+                  placeholder="user@example.com"
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="h-auto px-3 py-4"
+                />
+              </WizardField>
+              {/*
+                The SAME control the guest buyer form uses (2026-09-08):
+                digits only, capped at 15, no country code offered. A staff
+                phone and a buyer phone are the same kind of value, and two
+                fields with two rules is how they end up stored two ways.
+              */}
+              <WizardField label="Phone number" error={fieldErrors.phone}>
+                <PhoneInput
+                  value={phone}
+                  onChange={setPhone}
+                  className="h-auto px-3 py-4"
+                />
+              </WizardField>
+            </>
+          ) : null}
 
-            {current.key === "password" ? (
-              <GeneratedPasswordField
-                password={password}
-                taken={taken}
-                error={fieldErrors.password}
-                onReroll={() => {
-                  setPassword(proposePassword());
-                  setTaken(false);
-                }}
-                onTaken={() => setTaken(true)}
-              />
-            ) : null}
+          {current.key === "role" ? (
+            <RoleAssignmentFields
+              superAdmin={superAdmin}
+              roleID={roleID}
+              tenantID={tenantID}
+              boothID={boothID}
+              eventID={eventID || undefined}
+              onEvent={(id, name) => {
+                setEventID(id);
+                setEventName(name);
+                // The organisations belong to the OLD event. Keeping one would
+                // submit a cross-event pairing that
+                // `user_roles_scope_columns_match_kind` refuses at the
+                // database, after a form that looked complete (FR-201).
+                setTenantID("");
+                setBoothID("");
+                setAssignment("");
+              }}
+              onRole={(next) => {
+                setRoleID(next);
+                // A role change abandons the old destination: leaving a booth
+                // id set while the role became Tenant would submit a pairing
+                // the CHECK constraint refuses.
+                setTenantID("");
+                setBoothID("");
+                setAssignment("");
+              }}
+              onTenant={(id, name) => {
+                setTenantID(id);
+                setAssignment(name);
+              }}
+              onBooth={(id, name) => {
+                setBoothID(id);
+                setAssignment(name);
+              }}
+              error={fieldErrors.role_id}
+            />
+          ) : null}
 
-            {current.key === "confirm" ? (
-              <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-4">
-                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Access summary
-                </p>
-                <dl className="divide-y divide-border text-sm">
-                  <Summary label="Name" value={displayName} />
-                  <Summary label="Username" value={username} />
-                  <Summary label="Email" value={email || "-"} />
-                  <Summary label="Phone Number" value={phone || "-"} />
-                  <Summary
-                    label="Role"
-                    value={roleID === null ? "-" : (ROLE_LABELS[roleID] ?? "-")}
-                    // The role wears its own colour here, as it does on the chip
-                    // and on the roster's cards (FR-202).
-                    className={roleVisual(roleID)?.text}
-                  />
-                  <Summary label="Assignment" value={assignmentLabel} />
-                  {superAdmin ? (
-                    <Summary label="Event" value={eventName || "-"} />
-                  ) : null}
-                </dl>
-              </div>
-            ) : null}
+          {current.key === "password" ? (
+            <GeneratedPasswordField
+              password={password}
+              error={fieldErrors.password}
+              onReroll={() => {
+                setPassword(proposePassword());
+                setTaken(false);
+              }}
+              onTaken={() => setTaken(true)}
+            />
+          ) : null}
 
-            {current.key === "confirm" ? (
-              <p className="text-center text-xs text-muted-foreground">
-                Review the details above before creating the account.
+          {current.key === "confirm" ? (
+            <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-4">
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Access summary
               </p>
-            ) : null}
-          </div>
-        )}
+              <dl className="divide-y divide-border text-sm">
+                <Summary label="Name" value={displayName} />
+                <Summary label="Username" value={username} />
+                <Summary label="Email" value={email || "-"} />
+                <Summary label="Phone Number" value={phone || "-"} />
+                <Summary
+                  label="Role"
+                  value={roleID === null ? "-" : (ROLE_LABELS[roleID] ?? "-")}
+                  // The role wears its own colour here, as it does on the chip
+                  // and on the roster's cards (FR-202).
+                  className={roleVisual(roleID)?.text}
+                />
+                <Summary label="Assignment" value={assignmentLabel} />
+                {superAdmin ? (
+                  <Summary label="Event" value={eventName || "-"} />
+                ) : null}
+              </dl>
+            </div>
+          ) : null}
+
+          {current.key === "confirm" ? (
+            <p className="text-center text-xs text-muted-foreground">
+              Review the details above before creating the account.
+            </p>
+          ) : null}
+        </div>
 
         <DialogFooter className="sm:justify-between">
-          {createdUsername ? (
-            <Button type="button" onClick={finish}>
-              Done
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => (step === 0 ? dismiss() : setStep(step - 1))}
+          >
+            {step === 0 ? "Cancel" : "Back"}
+          </Button>
+          {step < last ? (
+            <Button
+              type="button"
+              disabled={!answered[current.key]}
+              onClick={() => advance()}
+            >
+              Next
             </Button>
           ) : (
-            <>
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => (step === 0 ? dismiss() : setStep(step - 1))}
-              >
-                {step === 0 ? "Cancel" : "Back"}
-              </Button>
-              {step < last ? (
-                <Button
-                  type="button"
-                  disabled={!answered[current.key]}
-                  onClick={() => advance()}
-                >
-                  Next
-                </Button>
-              ) : (
-                <Button type="button" disabled={pending} onClick={submit}>
-                  {pending ? "Creating…" : "Create User"}
-                </Button>
-              )}
-            </>
+            <Button type="button" disabled={pending} onClick={submit}>
+              {pending ? "Creating…" : "Create User"}
+            </Button>
           )}
         </DialogFooter>
       </DialogContent>

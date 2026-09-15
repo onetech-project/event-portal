@@ -125,6 +125,21 @@ WHERE id = $1 AND deleted_at IS NULL;
 -- producing a params struct with an `UpdatedBy` where the caller means an id.
 UPDATE users
    SET password_hash = sqlc.arg(password_hash),
+       -- Spec 027 FR-226. THE SAME STATEMENT as the hash, never a second one:
+       -- two statements can diverge under failure and leave a stamp with no
+       -- matching hash change, or the reverse.
+       --
+       -- STAMPING IT HERE COVERS EVERY PASSWORD WRITE IN THE SYSTEM, and that
+       -- is why it is here rather than in the three callers. All three funnel
+       -- through this query: the self-service change (repository.SetPassword,
+       -- FR-050), the admin reset (lifecycle.ResetPassword, FR-051) and the
+       -- edit dialog's proposed password (lifecycle's edit path, FR-196). A
+       -- caller added later gets the stamp for free, which a per-caller
+       -- approach could not promise.
+       --
+       -- NOTHING MAY AUTHORIZE AGAINST THIS COLUMN -- see its comment in
+       -- SCHEMA.md and migration 000040. It renders one row on one screen.
+       password_changed_at = now(),
        updated_at = now(),
        -- Self-service, so the user IS the updater. That is why this is the same
        -- id the WHERE names rather than a second parameter.
@@ -132,3 +147,51 @@ UPDATE users
        -- type this shared parameter as a NullUUID that the WHERE cannot take.
        updated_by = sqlc.arg(user_id)::uuid
  WHERE id = sqlc.arg(user_id);
+
+-- name: GetProfile :one
+-- Spec 027 FR-224: everything the profile page renders, for the caller's own
+-- account. One round trip, no parameters but the user id -- the session names
+-- the subject, so there is nothing to address.
+--
+-- FOUR OF THESE SIX FACTS ARE CARRIED BY NOTHING ELSE. `ActingContext` has the
+-- display name, the role and the scope KIND; it does not have the username, the
+-- email, the event's NAME or `password_changed_at`, and the console's cookies
+-- have none of them either. That is why this query exists rather than the page
+-- rendering from what the session already holds (research Decision 20).
+--
+-- It is deliberately NOT cached, and that is Principle XIII rather than a
+-- preference: only a session's existence and expiry may be cached, and
+-- `password_changed_at` changes DURING a session -- a cached copy would show
+-- the old date immediately after the change that produced it.
+SELECT
+    u.username,
+    u.display_name,
+    -- Nullable, and stays nullable all the way to the wire: contact only, never
+    -- a credential (A-19), so an account without one is ordinary rather than
+    -- broken. The console renders the absence as "Not set".
+    u.email,
+    -- NULL means NEVER CHANGED SINCE ISSUE, not unknown (FR-226). The console
+    -- renders it as "Never changed", which says the account still holds the
+    -- password its creator generated and handed over.
+    u.password_changed_at,
+    -- The ID, not only the name, and the console's RoleBadge is why: it keys
+    -- colour and glyph on `role_id` and never on `roles.name`, because renaming
+    -- a role is a display change that must not alter behaviour. A badge keyed on
+    -- the name loses its colour the day someone edits the row (FR-202, FR-205).
+    ur.role_id,
+    -- The name comes too, as the label fallback for a role outside the seeded
+    -- five: the page shows what the server sent rather than nothing.
+    r.name AS role_name,
+    ur.scope_kind,
+    -- The event's NAME, for the profile's scope sub-line. NULL for a Super
+    -- Admin, who acts on no single event -- the same shape `brand_primary_color`
+    -- takes in ResolveActor, and for the same reason. A LEFT JOIN's own column
+    -- is inferred nullable correctly by sqlc; a COALESCE here would be inferred
+    -- NOT NULL and fail the scan for exactly the role that has no event.
+    e.name AS event_name
+FROM users u
+JOIN user_roles ur ON ur.user_id = u.id AND ur.revoked_at IS NULL
+JOIN roles r ON r.id = ur.role_id
+LEFT JOIN events e ON e.id = ur.event_id
+-- A deleted account has no profile, consistent with every other user read.
+WHERE u.id = $1 AND u.deleted_at IS NULL;

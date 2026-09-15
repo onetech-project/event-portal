@@ -12,6 +12,31 @@ import { config } from "./env";
 
 export type ApiResult<T> = { status: number; data: T };
 
+
+/*
+  ═══════════════════════════════════════════════════════════════════════════════
+  THE SEEDED BANNER IS SERVED BY THE FRONTEND UNDER TEST, NOT BY THE INTERNET.
+
+  `event-detail-view.tsx` renders `banner_url` as a plain `<img>`, and
+  `GuestJourney.openEvent` navigates with `page.goto`, whose default
+  `waitUntil: "load"` does not fire until every image has settled. A third-party
+  image host therefore sat on the critical path of EVERY guest navigation in the
+  13 spec files that seed an event through these helpers.
+
+  Measured 2026-09-12, from the trace of a failed `event-social.spec.ts` run:
+  the external banner took 7,213ms while every localhost resource took under
+  27ms, and it was the only non-localhost request on the page. When it runs
+  slower still the navigation hits the 30s `goto` timeout — and it fails in a way
+  that reads like a broken page and is not one. The page had rendered completely,
+  heading and countdown and all; only the `load` event was outstanding.
+
+  Any locally served asset does. The column is stored verbatim — "a plain URL
+  string" (`admin_dto.go`) — nothing validates it, and no spec asserts on the
+  image itself.
+  ═══════════════════════════════════════════════════════════════════════════════
+*/
+const SEEDED_BANNER_URL = `${config.frontendURL}/next.svg`;
+
 export async function request<T>(
   path: string,
   init: RequestInit & { token?: string } = {},
@@ -85,6 +110,35 @@ export function defaultEventWindow(): { start: string; end: string } {
 }
 
 /**
+ * The standard sales window's end, held inside an event that ends sooner.
+ *
+ * Spec 027 FR-247 (backend, 2026-09-12) refuses a ticket type still on sale
+ * after its parent event has FINISHED. The flat +29d the seeding helpers used to
+ * send outlives every event seeded to run now — `createRegistrationEvent({
+ * admittingNow })` ends in EIGHT HOURS — so 123 scenarios died in their fixture
+ * with a 400 naming `event_end_date`, none of them about sales windows at all.
+ *
+ * ══════════════════════════════════════════════════════════════════════════
+ * THE ARGUMENT IS THE EVENT'S OWN END DATE. NOT THE TICKET'S ADMISSION END.
+ *
+ * Capping on admission instead looks equivalent — admission already sits inside
+ * the event (spec 015 FR-005), so it satisfies FR-247 too — and it silently
+ * breaks the scenarios whose admission window is deliberately BEHIND them while
+ * sales stay open (spec 015 FR-003, admin-console's expired-gate ticket). It
+ * closes a window they need open, and where sales_start is the standard -1d it
+ * inverts the window outright: `sales_end must not be before sales_start`.
+ * ══════════════════════════════════════════════════════════════════════════
+ *
+ * Applied by the seeding helpers, which are the only callers that know the
+ * event's dates. `createTicketType` keeps the flat default: called directly it
+ * is handed an event on the standard +30d/+31d span, which outlives it anyway.
+ */
+function standardSalesEndWithin(eventEndDate: string): string {
+  const standard = isoDaysFromNow(29);
+  return Date.parse(standard) <= Date.parse(eventEndDate) ? standard : eventEndDate;
+}
+
+/**
  * Creates a published event with terms and one ticket type — the minimum a guest
  * needs to complete a purchase.
  *
@@ -131,6 +185,9 @@ export async function createSellableEvent(
     name: options.ticketName ?? "Regular",
     price: options.price ?? "150000.00",
     quota: options.quota ?? 10,
+    // Sales may not outlive the event (FR-247), and `endDate` is frequently
+    // hours away rather than the standard month.
+    salesEnd: standardSalesEndWithin(endDate),
     eventStart: options.eventStart ?? startDate,
     eventEnd: options.eventEnd ?? endDate,
   });
@@ -159,7 +216,7 @@ export async function createEvent(
       address: "1 Test Street",
       start_date: options.startDate ?? isoDaysFromNow(30),
       end_date: options.endDate ?? isoDaysFromNow(31),
-      banner_url: "https://placehold.co/1200x400/png",
+      banner_url: SEEDED_BANNER_URL,
       status: options.status ?? "PUBLISHED",
     }),
   });
@@ -185,7 +242,7 @@ export async function updateEvent(
       address: "1 Test Street",
       start_date: isoDaysFromNow(30),
       end_date: isoDaysFromNow(31),
-      banner_url: "https://placehold.co/1200x400/png",
+      banner_url: SEEDED_BANNER_URL,
       ...patch,
     }),
   });
@@ -603,6 +660,12 @@ export type SeededFee = {
   name: string;
   fee_type: "PERCENT" | "FIXED";
   value: string;
+  /** GLOBAL applies to every event; EVENT to one (spec 027 FR-228). */
+  scope: "GLOBAL" | "EVENT";
+  /** Null for a global fee. */
+  event_id: string | null;
+  /** Whether this caller may change the row — false for a global row on an event's tab. */
+  editable: boolean;
 };
 
 /**
@@ -622,6 +685,19 @@ export async function createFee(
     feeType: "PERCENT" | "FIXED";
     value: string;
     position?: number;
+    /**
+     * SCOPE (spec 027 FR-228). Omitted creates a GLOBAL fee — applied to every
+     * booking on every event. Given, it creates a fee on that event alone.
+     *
+     * THE DEFAULT IS DELIBERATE AND IS ALSO A TRAP. `resetDatabase` truncates
+     * `fees`, so a run starts with none of either kind; a global fee seeded
+     * here therefore reaches every event the test creates afterwards, which is
+     * exactly what makes the "a global fee reaches a later event" assertion
+     * possible. It also means a test that MEANT "this event charges X" and
+     * omitted `eventId` will pass while charging every other event in the
+     * fixture too.
+     */
+    eventId?: string;
   },
 ): Promise<SeededFee> {
   const { status, data } = await request<SeededFee>("/super-admin/fees", {
@@ -633,12 +709,44 @@ export async function createFee(
       value: fee.value,
       position: fee.position ?? 1,
       is_active: true,
+      ...(fee.eventId ? { event_id: fee.eventId } : {}),
     }),
   });
   if (status !== 201) {
     throw new Error(`create fee failed with ${status}: ${JSON.stringify(data)}`);
   }
   return data;
+}
+
+/**
+ * Attempts a fee create and returns the refusal instead of throwing.
+ *
+ * The scope rules are enforced by REFUSALS — a second global of one name, an
+ * event fee taking an active global's name — and a helper that throws on
+ * anything but 201 cannot assert them.
+ */
+export async function createFeeExpectingRefusal(
+  token: string,
+  fee: {
+    name: string;
+    feeType: "PERCENT" | "FIXED";
+    value: string;
+    position?: number;
+    eventId?: string;
+  },
+): Promise<{ status: number; data: unknown }> {
+  return request("/super-admin/fees", {
+    method: "POST",
+    token,
+    body: JSON.stringify({
+      name: fee.name,
+      fee_type: fee.feeType,
+      value: fee.value,
+      position: fee.position ?? 1,
+      is_active: true,
+      ...(fee.eventId ? { event_id: fee.eventId } : {}),
+    }),
+  });
 }
 
 export type PublicOrderSlot = {
@@ -665,6 +773,27 @@ export async function adminFeeList(token: string): Promise<SeededFee[]> {
     token,
     "/super-admin/fees",
     withPaging(new URLSearchParams(), { page: 1, pageSize: 100 }),
+  );
+  return page?.items ?? [];
+}
+
+/**
+ * The fees an EVENT is priced by: the union of the active global rows and that
+ * event's own (spec 027 FR-228).
+ *
+ * Distinct from `adminFeeList`, which since FR-228 answers GLOBAL rows only —
+ * `/super-admin/fees` without an event is the platform list. Asserting an
+ * event's pricing against that one would miss every fee the event adds.
+ */
+export async function eventFeeList(
+  token: string,
+  eventId: string,
+): Promise<SeededFee[]> {
+  const params = new URLSearchParams({ event_id: eventId });
+  const page = await adminListPage<SeededFee>(
+    token,
+    "/super-admin/fees",
+    withPaging(params, { page: 1, pageSize: 100 }),
   );
   return page?.items ?? [];
 }
@@ -880,6 +1009,10 @@ export async function createRegistrationEvent(
     price: "0.00",
     quota: options.registrationQuota ?? 5,
     isVisible: false,
+    // FR-247 again, against the SAME event `createSellableEvent` just seeded
+    // above: eight hours from now under `admittingNow`, the standard +31d
+    // otherwise.
+    salesEnd: standardSalesEndWithin(options.admittingNow ? eventEnd : isoDaysFromNow(31)),
     ...(options.admittingNow ? { eventStart: admitStart, eventEnd: admitEnd } : {}),
   });
 

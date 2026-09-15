@@ -1,173 +1,186 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { createColumnHelper } from "@tanstack/react-table";
 
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { StatusAlert } from "@/components/ui/feedback";
+import { SearchParamInput } from "@/components/super-admin/admin/search-param-input";
+import { ServerDataTable } from "@/components/ui/data-table/server-data-table";
+import { type DataTableFeatures } from "@/lib/data-table/features";
 import { formatDateTime } from "@/lib/format";
-import { proofsForEntry } from "@/services/admin/ledger";
-import type {
-  LedgerEntry,
-  LedgerSource,
-  ProofLink,
-} from "@/types/points/admin";
+import { initialsOf } from "@/lib/points/visitor-name";
+import type { Page } from "@/types/common/paging";
+import type { LedgerEntry, LedgerSource } from "@/types/points/admin";
 
-/** How each source reads to an admin. */
+/**
+ * Visitor History: every point movement on the event, READ-ONLY (FR-221).
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * NOTHING ON THIS SCREEN WRITES, AND NOTHING ON IT IS A ROW ACTION.
+ *
+ * It used to carry both: an Adjust dialog in the page header and a per-row
+ * button that minted a presigned proof link. Both moved to where the thing they
+ * act on lives — voiding a sale is the tenant Overview's (FR-184), removing a
+ * booth award is the booth Activity list's (FR-186), and a sale's proof opens
+ * from the tenant Overview through the same `/admin/ledger/:id/proofs` route
+ * (FR-094). The endpoints are untouched; what changed is who offers them.
+ *
+ * The one capability with no console surface at all is FR-110's arbitrary
+ * adjustment. That is deliberate and is NOT a gap awaiting a screen: a
+ * free-hand balance edit detached from the sale or award that went wrong is the
+ * one correction nothing can be checked against.
+ * ─────────────────────────────────────────────────────────────────────────────
+ *
+ * NO MONETARY FIGURE APPEARS HERE, AND NONE COULD. The amount was discarded
+ * before the transaction row existed (FR-090), so a dispute is settled by the
+ * proof image rather than by arithmetic against a stored sum (A-28). The rule
+ * shown beneath a sale is the CONFIGURATION in force when the figure was
+ * produced (FR-104) — something an admin typed, not anybody's takings.
+ */
+export function LedgerTable({
+  entries,
+  query,
+}: Readonly<{ entries: Page<LedgerEntry>; query: string }>) {
+  return (
+    <ServerDataTable
+      columns={columns}
+      page={entries}
+      header={
+        <div className="flex justify-end">
+          {/*
+            The placeholder NAMES what the box matches (FR-174). The design
+            reads "Search By Name Or Transaction ID" and is not built: no column
+            here shows a transaction id, so nothing on the page could be pasted
+            back into the box.
+          */}
+          <SearchParamInput
+            name="query"
+            placeholder="Search by name or email"
+            value={query}
+            className="w-full sm:w-85.75"
+          />
+        </div>
+      }
+      // Names the ROLE that fills it rather than reporting emptiness. A history
+      // is empty on day one because nobody has earned anything yet, and an
+      // admin who has just opened their event needs to know the list is waiting
+      // on tills and booths rather than on them.
+      emptyContent="No movements yet. They appear here as tenants record sales and booths credit visitors."
+    />
+  );
+}
+
+/** How each source reads to an admin (FR-221). */
 const SOURCE_LABELS: Record<LedgerSource, string> = {
-  TENANT_SALE: "Sale",
-  BOOTH_AWARD: "Booth award",
+  TENANT_SALE: "Shopping",
+  BOOTH_AWARD: "Game",
   ADMIN_ADJUSTMENT: "Adjustment",
 };
 
 /**
- * The point history (FR-108).
+ * The one fact this row type carries under its label, or nothing.
  *
- * ─────────────────────────────────────────────────────────────────────────────
- * NO MONETARY FIGURE APPEARS HERE, AND NONE COULD.
+ * The three sources are disjoint in exactly the right way: a sale applied a
+ * rule and has no reason, an adjustment carries a reason and applied no
+ * per-amount rule, a booth award has neither. So ONE slot serves both facts
+ * without ever having to choose between them, which is what keeps US6
+ * scenarios 5 and 8 standing without a seventh column or a row action.
  *
- * The amount was discarded before the transaction row existed (FR-090), so a
- * dispute is settled by the PROOF IMAGE rather than by arithmetic against a
- * stored sum (A-28). What is shown instead is the rule in force when the figure
- * was produced — which is what keeps the arithmetic checkable after an admin
- * edits the configuration, and that is exactly when disputes arrive.
- * ─────────────────────────────────────────────────────────────────────────────
+ * Returning null for a booth award is load-bearing: rendered unconditionally,
+ * a second line looks correct against any fixture built from one source.
  */
-export function LedgerTable({
-  entries,
-}: Readonly<{ entries: readonly LedgerEntry[] }>) {
-  if (entries.length === 0) {
-    return (
-      <p className="py-8 text-center text-sm text-muted-foreground">
-        No movements match these filters.
-      </p>
-    );
+function detailOf(entry: LedgerEntry): string | null {
+  if (entry.source === "ADMIN_ADJUSTMENT") {
+    return entry.reason.trim() || null;
   }
-
-  return (
-    <ul className="space-y-3">
-      {entries.map((entry) => (
-        <li key={entry.id}>
-          <LedgerRow entry={entry} />
-        </li>
-      ))}
-    </ul>
-  );
+  if (entry.applied_step_amount && entry.applied_points_per_step) {
+    return `${entry.applied_points_per_step} per ${entry.applied_step_amount}`;
+  }
+  return null;
 }
 
-/** One movement, with its proof on demand. Unexported: rule 5 counts exports. */
-function LedgerRow({ entry }: Readonly<{ entry: LedgerEntry }>) {
-  const [proofs, setProofs] = useState<ProofLink[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
+const column = createColumnHelper<DataTableFeatures, LedgerEntry>();
 
-  const negative = entry.delta.trim().startsWith("-");
-
-  const openProof = () => {
-    startTransition(async () => {
-      setError(null);
-      const outcome = await proofsForEntry(entry.id);
-      if (outcome.status === "success" && outcome.proofs) {
-        setProofs(outcome.proofs);
-        return;
-      }
-      setError(outcome.message ?? "The document could not be opened.");
-    });
-  };
-
-  return (
-    <Card>
-      <CardContent className="space-y-2">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <div>
-            <p className="font-medium">{entry.email}</p>
-            <p className="text-xs text-muted-foreground">
-              {SOURCE_LABELS[entry.source] ?? entry.source}
-              {entry.tenant_name ? ` · ${entry.tenant_name}` : ""}
-              {entry.booth_name ? ` · ${entry.booth_name}` : ""}
-              {" · "}
-              {formatDateTime(entry.created_at)}
-            </p>
-          </div>
-
-          <p
-            className={`text-lg font-semibold tabular-nums ${
-              negative ? "text-destructive" : ""
-            }`}
-          >
-            {negative ? "" : "+"}
-            {entry.delta}
-          </p>
-        </div>
-
-        <dl className="grid grid-cols-2 gap-2 text-xs text-muted-foreground sm:grid-cols-3">
-          <div>
-            <dt>Balance after</dt>
-            <dd className="tabular-nums text-foreground">
-              {entry.balance_after}
-            </dd>
-          </div>
-          <div>
-            <dt>By</dt>
-            <dd className="text-foreground">{entry.created_by}</dd>
-          </div>
-          {entry.applied_step_amount && entry.applied_points_per_step ? (
-            <div>
-              {/*
-                FR-104. Without the rule in force, the arithmetic becomes
-                unverifiable the moment the configuration is edited — and that
-                is precisely when someone asks why they got what they got.
-              */}
-              <dt>Rule applied</dt>
-              <dd className="text-foreground">
-                {entry.applied_points_per_step} per {entry.applied_step_amount}
-              </dd>
-            </div>
+/*
+  Defined at module scope, unlike `booth-activity-table`'s: that one is built by
+  a function because its row action needs the caller's handler and pending flag.
+  This table has no row action, so there is nothing to close over.
+*/
+const columns = column.columns([
+  column.accessor("created_at", {
+    header: "Time",
+    enableSorting: false,
+    cell: ({ row }) => (
+      <span className="whitespace-nowrap text-muted-foreground">
+        {formatDateTime(row.original.created_at)}
+      </span>
+    ),
+  }),
+  column.accessor("username", {
+    header: "Username",
+    enableSorting: false,
+    cell: ({ row }) => (
+      <span className="flex items-center gap-3">
+        <span
+          aria-hidden
+          className="flex size-8 shrink-0 items-center justify-center rounded-full border border-primary/20 bg-primary/10 text-xs font-bold text-primary"
+        >
+          {initialsOf(row.original.username || row.original.email)}
+        </span>
+        <span className="truncate font-medium">{row.original.username}</span>
+      </span>
+    ),
+  }),
+  column.accessor("email", {
+    header: "Email",
+    enableSorting: false,
+    cell: ({ row }) => (
+      <span className="truncate text-muted-foreground">
+        {row.original.email}
+      </span>
+    ),
+  }),
+  column.accessor("source", {
+    header: "Activity",
+    enableSorting: false,
+    cell: ({ row }) => {
+      const detail = detailOf(row.original);
+      return (
+        <span className="flex flex-col gap-0.5">
+          <span>
+            {SOURCE_LABELS[row.original.source] ?? row.original.source}
+          </span>
+          {detail ? (
+            <span className="text-xs text-muted-foreground">{detail}</span>
           ) : null}
-        </dl>
-
-        {entry.reason ? (
-          <p className="rounded-md bg-muted/40 p-2 text-sm">{entry.reason}</p>
-        ) : null}
-
-        {error ? <StatusAlert>{error}</StatusAlert> : null}
-
-        {entry.has_proof ? (
-          proofs ? (
-            <div className="space-y-1">
-              {proofs.map((proof) => (
-                <a
-                  key={proof.id}
-                  href={proof.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="block text-sm underline underline-offset-2"
-                >
-                  Open the payment proof
-                </a>
-              ))}
-              {/*
-                Said out loud, because a link that silently stops working reads
-                as a broken page. The lifetime IS the exposure window: the URL
-                is an unauthenticated address for a private object (FR-094).
-              */}
-              <p className="text-xs text-muted-foreground">
-                This link expires in a few minutes.
-              </p>
-            </div>
-          ) : (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={pending}
-              onClick={openProof}
-            >
-              {pending ? "Opening…" : "Show the payment proof"}
-            </Button>
-          )
-        ) : null}
-      </CardContent>
-    </Card>
-  );
-}
+        </span>
+      );
+    },
+  }),
+  column.accessor("created_by", {
+    header: "Created by",
+    enableSorting: false,
+    // The STAFF MEMBER's full name, never the organisation — despite the
+    // design's placeholder string, which reads as a tenant. The tenant or booth
+    // is not a column here: an organisation's own movements are read on its own
+    // page (FR-184, FR-188).
+    cell: ({ row }) => (
+      <span className="truncate">{row.original.created_by}</span>
+    ),
+  }),
+  column.accessor("delta", {
+    header: "Points",
+    enableSorting: false,
+    // The event's brand accent, NEVER `destructive`. A negative delta is an
+    // ordinary correction — an admin fixing a mis-keyed award — and colouring
+    // it as a refusal would tell an organiser something went wrong every time
+    // one is put right.
+    cell: ({ row }) => {
+      const delta = row.original.delta.trim();
+      return (
+        <span className="font-bold tabular-nums text-primary">
+          {delta.startsWith("-") ? "" : "+"}
+          {delta}
+        </span>
+      );
+    },
+  }),
+]);

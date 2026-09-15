@@ -1,10 +1,16 @@
 "use client";
 
 import { createColumnHelper } from "@tanstack/react-table";
-import { Pencil, UserX } from "lucide-react";
+import { EllipsisVertical, Pencil, UserX } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { type DataTableFeatures } from "@/lib/data-table/features";
 import { cn } from "@/lib/utils";
 import type { StaffRow } from "@/types/points/admin";
@@ -184,29 +190,70 @@ export function columnsFor(
     column.display({
       id: "actions",
       header: "",
+      /*
+        FROZEN, so the controls stay reachable through a sideways scroll.
+
+        This roster carries more columns than a narrow window fits — a Super
+        Admin's adds the event, and every row has a role, an assignment and two
+        contact columns — and the actions are the first thing to scroll out of
+        reach. `meta.frozen` is the shared shell's mechanism (FR-257) rather than
+        per-table CSS, which is what a new table silently does not get.
+      */
+      meta: { frozen: true },
+      /*
+        ── ONE MENU, NOT TWO ICON BUTTONS ──
+        A kebab costs a click to reveal what was already visible, which is why
+        packages and fees keep their icon pairs. It earns the click here for two
+        reasons the other tables do not have: DELETE IS DESTRUCTIVE and reads as
+        such in a menu, where it can carry the word and the colour rather than an
+        icon an admin has to recognise; and both actions are frequently REFUSED —
+        an event Admin may not touch another Admin, and nobody may delete
+        themselves — so the row would otherwise show two disabled buttons with no
+        room to say why.
+      */
       cell: ({ row }) => (
-        <span className="flex justify-end gap-1">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={`Edit ${row.original.username}`}
-            disabled={!row.original.can_edit}
-            onClick={() => onEdit(row.original)}
-          >
-            <Pencil aria-hidden className="size-4" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="text-destructive"
-            aria-label={`Delete ${row.original.username}`}
-            disabled={!row.original.can_delete}
-            onClick={() => onDelete(row.original)}
-          >
-            <UserX aria-hidden className="size-4" />
-          </Button>
+        <span className="flex items-center justify-end">
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={(props) => (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={`Actions for ${row.original.username}`}
+                  {...props}
+                >
+                  <EllipsisVertical aria-hidden className="size-4" />
+                </Button>
+              )}
+            />
+            <DropdownMenuContent align="end">
+              {/*
+                DISABLED RATHER THAN ABSENT, both of them. `can_edit` and
+                `can_delete` come from the SERVER (FR-191): an item that vanished
+                would leave an admin wondering whether the account is special or
+                the console is broken, and a menu that could be empty is a
+                control that does nothing when pressed.
+
+                Absence from markup is presentation in any case — the API refuses
+                these independently, which is where the rule actually lives.
+              */}
+              <DropdownMenuItem
+                disabled={!row.original.can_edit}
+                onClick={() => onEdit(row.original)}
+              >
+                <Pencil aria-hidden className="size-4" />
+                Edit
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                variant="destructive"
+                disabled={!row.original.can_delete}
+                onClick={() => onDelete(row.original)}
+              >
+                <UserX aria-hidden className="size-4" />
+                Delete
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </span>
       ),
     }),

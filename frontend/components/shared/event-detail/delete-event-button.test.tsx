@@ -1,0 +1,105 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, describe, expect, it, mock } from "bun:test";
+
+// Typed at the action's own shape, not inferred from the first mock: a mock
+// inferred as `{status:"success"}` cannot then return a refusal, and the
+// refusal is the case worth testing.
+type DeleteResult =
+  { status: "success" } | { status: "error"; message?: string };
+const deleteEvent = mock<() => Promise<DeleteResult>>(async () => ({
+  status: "success",
+}));
+const push = mock(() => {});
+
+mock.module("next/navigation", () => ({
+  useRouter: () => ({ push, refresh: () => {} }),
+}));
+mock.module("@/services/event/delete-event", () => ({ deleteEvent }));
+mock.module("@/lib/client/apply-invalidations", () => ({
+  applyInvalidations: () => {},
+}));
+
+const { DeleteEventButton } = await import("./delete-event-button");
+
+afterEach(cleanup);
+
+function button(count = 3) {
+  return (
+    <DeleteEventButton
+      eventId="e-1"
+      eventName="Jazz Fest"
+      ticketTypeCount={count}
+    />
+  );
+}
+
+describe("DeleteEventButton", () => {
+  /** Destructive and irreversible: it asks, naming what goes. */
+  it("names the event and its ticket types before deleting", () => {
+    render(button());
+    fireEvent.click(screen.getByRole("button", { name: /delete event/i }));
+
+    expect(screen.getByText("Jazz Fest")).toBeInTheDocument();
+    expect(screen.getByText(/3 ticket types/)).toBeInTheDocument();
+  });
+
+  it("says ticket type in the singular when there is one", () => {
+    render(button(1));
+    fireEvent.click(screen.getByRole("button", { name: /delete event/i }));
+    expect(screen.getByText(/1 ticket type\b/)).toBeInTheDocument();
+  });
+
+  it("deletes nothing until the dialog is confirmed", () => {
+    deleteEvent.mockClear();
+    render(button());
+    fireEvent.click(screen.getByRole("button", { name: /delete event/i }));
+    expect(deleteEvent).not.toHaveBeenCalled();
+  });
+
+  /**
+   * THE REFUSAL MATTERS MORE THAN THE SUCCESS. `ticket_types.event_id` is
+   * ON DELETE RESTRICT, so an event with ticket types is refused by the
+   * database and the API explains why. That message is shown UNCHANGED
+   * (FR-019) — it is the difference between an admin understanding they are
+   * being protected and concluding the button is broken.
+   */
+  it("shows the API's own refusal verbatim", async () => {
+    deleteEvent.mockImplementationOnce(async () => ({
+      status: "error" as const,
+      message: "This event has orders against it and cannot be deleted.",
+    }));
+    render(button());
+
+    fireEvent.click(screen.getByRole("button", { name: /delete event/i }));
+    fireEvent.click(screen.getByRole("button", { name: /yes, delete it/i }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          "This event has orders against it and cannot be deleted.",
+        ),
+      ).toBeInTheDocument(),
+    );
+  });
+
+  it("returns to the event list on success", async () => {
+    deleteEvent.mockImplementationOnce(async () => ({
+      status: "success" as const,
+    }));
+    push.mockClear();
+    render(button());
+
+    fireEvent.click(screen.getByRole("button", { name: /delete event/i }));
+    fireEvent.click(screen.getByRole("button", { name: /yes, delete it/i }));
+
+    await waitFor(() =>
+      expect(push).toHaveBeenCalledWith("/super-admin/events"),
+    );
+  });
+});

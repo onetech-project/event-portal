@@ -19,19 +19,31 @@ function PopoverContent({
   alignOffset = 0,
   side = "bottom",
   sideOffset = 4,
+  collisionPadding = 0,
   ...props
 }: PopoverPrimitive.Popup.Props &
   Pick<
     PopoverPrimitive.Positioner.Props,
-    "align" | "alignOffset" | "side" | "sideOffset"
+    "align" | "alignOffset" | "side" | "sideOffset" | "collisionPadding"
   >) {
   return (
     <PopoverPrimitive.Portal>
+      {/*
+        `collisionPadding` is forwarded (default 0, so nothing changes for the
+        popovers that never set it) because a tall popup near an edge otherwise
+        anchors itself PARTLY OFF SCREEN — the positioner will happily place a
+        500px popup at y = -32 and the top of it becomes unreachable.
+
+        A caller that sets it also wants `max-h-[var(--available-height)]`: the
+        positioner publishes how much room it actually found, which is the only
+        number that accounts for the trigger's position as well as the viewport.
+      */}
       <PopoverPrimitive.Positioner
         align={align}
         alignOffset={alignOffset}
         side={side}
         sideOffset={sideOffset}
+        collisionPadding={collisionPadding}
         className="isolate z-50"
       >
         <PopoverPrimitive.Popup

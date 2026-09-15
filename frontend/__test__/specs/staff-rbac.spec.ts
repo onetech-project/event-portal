@@ -117,6 +117,50 @@ test.describe("Signing in", () => {
   });
 });
 
+/**
+ * ─────────────────────────────────────────────────────────────────────────────
+ * THE SIGN-IN PASSWORD CAN BE SHOWN, AND IS MASKED AGAIN ON SUBMIT (spec 028
+ * FR-276; quickstart 43).
+ *
+ * The case that matters is the REFUSAL. A successful sign-in navigates away; a
+ * refused one leaves the form on screen — on a phone or tablet at a venue that
+ * the next operator may pick up — so a password left readable there is readable
+ * by whoever looks next.
+ *
+ * No account is arranged: the refusal is the same whatever the username, and the
+ * scenario is about what the FORM does with it.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+test.describe("The sign-in password's show/hide control", () => {
+  test("shows the typed password, and masks it again when the sign-in is refused", async ({
+    page,
+  }) => {
+    await page.goto("/tenant/login");
+    const form = page.getByRole("form", { name: /sign in/i });
+    const field = form.getByLabel("Password", { exact: true });
+
+    await form.getByLabel(/username/i).fill("nobody-here");
+    await field.fill("wrong-password-1");
+    await expect(field).toHaveAttribute("type", "password");
+
+    await form.getByRole("button", { name: "Show password" }).click();
+    await expect(field).toHaveAttribute("type", "text");
+    await expect(field).toHaveValue("wrong-password-1");
+    await expect(
+      form.getByRole("button", { name: "Hide password" }),
+    ).toBeVisible();
+
+    await form.getByRole("button", { name: /get started/i }).click();
+
+    await expect(page.getByRole("alert").first()).toBeVisible();
+    await expect(page).toHaveURL(/\/tenant\/login/);
+    await expect(field).toHaveAttribute("type", "password");
+    await expect(
+      form.getByRole("button", { name: "Show password" }),
+    ).toBeVisible();
+  });
+});
+
 test.describe("An event Admin is confined to their own event", () => {
   test("cannot read another event's ledger", async () => {
     const { tokenA, b } = await twoEvents();

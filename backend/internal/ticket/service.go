@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/manjo/ticketing/backend/pkg/apperr"
+	"github.com/manjo/ticketing/backend/pkg/cache"
 	"github.com/manjo/ticketing/backend/pkg/db"
 	"github.com/manjo/ticketing/backend/pkg/logger"
 )
@@ -36,6 +37,20 @@ type Service struct {
 	repo      *Repository
 	attendees AttendeeProvider
 	log       *logger.Logger
+	// cache is held ONLY to invalidate, never to read.
+	//
+	// ── WHY THIS DOMAIN HOLDS A CACHE AT ALL (spec 027 FR-263, Principle VII) ──
+	// Admission writes `tickets`, and the admin attendee list renders a ticket's
+	// status, scan time and scanner. That list is a cached surface under the
+	// Orders scope. Until 2026-09-14 this domain held no cache reference and
+	// invalidated nothing, so every admission left the cached list serving the
+	// previous state — visible as a stale status badge, and after FR-263 as a row
+	// that refuses to move to the top of a list sorted on admission time.
+	//
+	// It reads nothing through the cache and must not start: a gate decision is
+	// made against PostgreSQL, and a cached ticket status gating a door is
+	// exactly the "cache as a second source of truth" Principle VII forbids.
+	cache cache.Lists
 	// clock reads the instant the admission-window check compares against
 	// (spec 015). Injectable so the boundary cases — exactly at the start,
 	// exactly at the end, one moment before — are testable without sleeping.
@@ -47,7 +62,35 @@ type Service struct {
 // attendees may be nil for callers that only use the read-side flows (validate,
 // mark used, public lookup); IssueTicketsForOrder requires it.
 func NewService(pool db.Beginner, repo *Repository, attendees AttendeeProvider, log *logger.Logger) *Service {
-	return &Service{pool: pool, repo: repo, attendees: attendees, log: log, clock: time.Now}
+	return &Service{pool: pool, repo: repo, attendees: attendees, log: log, cache: cache.NoOp{}, clock: time.Now}
+}
+
+// WithCache supplies the list cache this domain invalidates after an admission.
+//
+// Optional, and a service without it still admits correctly — it simply leaves
+// the attendee list stale, which is the behaviour every caller had before
+// FR-263. `cache.NoOp{}` is the default so a test or a caller that does not care
+// needs no wiring.
+func (s *Service) WithCache(c cache.Lists) *Service {
+	if c != nil {
+		s.cache = c
+	}
+	return s
+}
+
+// invalidateLists discards the cached admin lists that render ticket state.
+//
+// The Orders scope is a generation counter, so one increment orphans every
+// filter and page variant of the attendee list at once — which is what makes a
+// list that just grew four new filter dimensions (FR-262) safe to invalidate
+// without enumerating them.
+//
+// Runs AFTER the write and outside any transaction. `InvalidateAfterCommit`
+// makes that structural rather than a convention: inside a transaction it defers
+// to commit, and a rollback discards the pending invalidation instead of
+// applying it. Principle VII bans a Redis round trip between BEGIN and COMMIT.
+func (s *Service) invalidateLists(ctx context.Context) {
+	cache.InvalidateAfterCommit(ctx, s.cache, cache.Orders())
 }
 
 // WithClock replaces the service's clock, following the same option shape the
@@ -224,7 +267,11 @@ func windowResult(detail Detail, at time.Time) string {
 // The distinction between 404 and 409 comes from the guarded update's row count
 // plus a status read, so a ticket that exists but is not admissible is reported as
 // a conflict rather than as missing.
-func (s *Service) MarkUsed(ctx context.Context, rawCode string) (MarkUsedResponse, error) {
+//
+// `admittedBy` is the acting Super Admin (FR-268), invalid when no resolver was
+// wired. It is recorded, never consulted: whether this account may admit was
+// settled by the authorization middleware.
+func (s *Service) MarkUsed(ctx context.Context, rawCode string, admittedBy uuid.NullUUID) (MarkUsedResponse, error) {
 	code := NormalizeCode(rawCode)
 
 	// Checked BEFORE the guarded UPDATE, not folded into it: that single
@@ -246,12 +293,16 @@ func (s *Service) MarkUsed(ctx context.Context, rawCode string) (MarkUsedRespons
 		}
 	}
 
-	applied, err := s.repo.MarkUsed(ctx, code)
+	applied, err := s.repo.MarkUsed(ctx, code, admittedBy)
 	if err != nil {
 		return MarkUsedResponse{}, err
 	}
 	if applied {
 		s.log.InfoContext(ctx, "ticket marked used", "ticket_code", code)
+		// The attendee list renders this ticket's status, scan time and scanner,
+		// and that list is cached. Invalidation runs AFTER the write and outside
+		// any transaction (Principle VII).
+		s.invalidateLists(ctx)
 		return MarkUsedResponse{TicketCode: code, Status: StatusUsed}, nil
 	}
 
@@ -304,7 +355,10 @@ func (s *Service) EmailHoldsTicketAt(ctx context.Context, eventID uuid.UUID, ema
 // 403 would confirm the code exists somewhere, which is precisely what a gate
 // keeper holding someone else's ticket must not learn.
 // ─────────────────────────────────────────────────────────────────────────────
-func (s *Service) MarkUsedAtGate(ctx context.Context, rawCode string, eventID uuid.UUID) (MarkUsedResponse, error) {
+//
+// `userID` is the gate keeper doing the admitting (FR-268). Recorded, never
+// consulted — this function decides scope, and the middleware decided permission.
+func (s *Service) MarkUsedAtGate(ctx context.Context, rawCode string, eventID, userID uuid.UUID) (MarkUsedResponse, error) {
 	code := NormalizeCode(rawCode)
 
 	detail, err := s.repo.GetDetailByCode(ctx, code)
@@ -337,13 +391,17 @@ func (s *Service) MarkUsedAtGate(ctx context.Context, rawCode string, eventID uu
 				detail.EventStart.Format(time.RFC3339), detail.EventEnd.Format(time.RFC3339)))
 	}
 
-	applied, err := s.repo.MarkUsed(ctx, code)
+	applied, err := s.repo.MarkUsed(ctx, code, uuid.NullUUID{UUID: userID, Valid: userID != uuid.Nil})
 	if err != nil {
 		return MarkUsedResponse{}, err
 	}
 	if applied {
 		s.log.InfoContext(ctx, "ticket admitted at the gate",
 			"ticket_code", code, "event_id", eventID.String())
+		// The attendee list renders this ticket's status, scan time and scanner,
+		// and that list is cached. Invalidation runs AFTER the write and outside
+		// any transaction (Principle VII).
+		s.invalidateLists(ctx)
 		return MarkUsedResponse{TicketCode: code, Status: StatusUsed}, nil
 	}
 
@@ -389,8 +447,21 @@ type GateTicket struct {
 	UsedAt       *time.Time `json:"used_at"`
 	// Admissible reports whether pressing admit would succeed right now. The
 	// SERVER decides it, so the screen never has to reimplement the rule and
-	// then disagree with the refusal it gets back.
+	// then disagree with the refusal it gets back. It is exactly Refusal == nil.
 	Admissible bool `json:"admissible"`
+	// Refusal names WHY an inadmissible ticket is refused (spec 028 FR-151):
+	// ALREADY_USED, REVOKED, NOT_YET_VALID or EXPIRED, and nil when it can be
+	// admitted. The screen redirects on it rather than rendering, and words the
+	// notice from it — so the wording follows the server's reason instead of a
+	// guess the screen makes from `status` and its own clock.
+	Refusal *string `json:"refusal"`
+	// AdmitsFrom and AdmitsUntil are the ticket TYPE's admission window, always
+	// present, so a not-yet-valid or expired refusal can say when the ticket IS
+	// valid. Inclusive at both ends (spec 015 FR-014). Nothing new is disclosed:
+	// the ticket belongs to the gate keeper's own event, and the Super Admin's
+	// door has always shown the same window.
+	AdmitsFrom  time.Time `json:"admits_from"`
+	AdmitsUntil time.Time `json:"admits_until"`
 }
 
 // LookupAtGate resolves a ticket for a gate keeper's status screen (FR-151).
@@ -421,6 +492,7 @@ func (s *Service) LookupAtGate(ctx context.Context, rawCode string, eventID uuid
 	}
 
 	used := detail.Status == StatusUsed
+	refusal := gateRefusal(detail, s.now())
 	return GateTicket{
 		TicketCode:   detail.TicketCode,
 		Status:       detail.Status,
@@ -429,13 +501,40 @@ func (s *Service) LookupAtGate(ctx context.Context, rawCode string, eventID uuid
 		TicketType:   detail.TicketTypeName,
 		// Only meaningful for a USED ticket; nil otherwise, so a screen cannot
 		// print an admission time for someone who has not been admitted.
-		UsedAt: usedAt(used, detail.UsedAt),
-		// The window is part of the answer: a ticket for tomorrow is ACTIVE and
-		// still not admissible today, and a screen that offered the button
-		// would be promising something the API refuses.
-		Admissible: detail.Status == StatusActive &&
-			windowResult(detail, s.now()) == ResultValid,
+		UsedAt:      usedAt(used, detail.UsedAt),
+		Admissible:  refusal == nil,
+		Refusal:     refusal,
+		AdmitsFrom:  detail.EventStart,
+		AdmitsUntil: detail.EventEnd,
 	}, nil
+}
+
+// gateRefusal names why a ticket cannot be admitted at `at`, or nil if it can.
+//
+// The precedence is Validate's and spec 015 FR-018's: already used, then
+// revoked, then the window. A ticket that was already admitted says so even if
+// it is also out of window, because "this ticket went through at 19:02" is the
+// fact a person on the door acts on. The window is part of the answer at all
+// because a ticket for tomorrow is ACTIVE and still not admissible today — a
+// screen that offered the button would be promising something the write refuses.
+func gateRefusal(detail Detail, at time.Time) *string {
+	var reason string
+	switch detail.Status {
+	case StatusUsed:
+		reason = RefusalAlreadyUsed
+	case StatusRevoked:
+		reason = RefusalRevoked
+	default:
+		switch windowResult(detail, at) {
+		case ResultNotYetValid:
+			reason = RefusalNotYetValid
+		case ResultExpired:
+			reason = RefusalExpired
+		default:
+			return nil
+		}
+	}
+	return &reason
 }
 
 func usedAt(used bool, at *time.Time) *time.Time {

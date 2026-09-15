@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, ChevronsUpDown, Loader2 } from "lucide-react";
+import { Check, ChevronDown, Loader2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { Input } from "@/components/ui/input";
@@ -133,10 +133,14 @@ export function AsyncCombobox({
       <PopoverTrigger
         disabled={disabled}
         aria-expanded={open}
-        className="flex w-full items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 py-2 text-sm disabled:opacity-50"
+        className="flex w-full max-w-40 cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 py-2 text-sm disabled:opacity-50"
       >
-        <span className={cn(!value && "text-muted-foreground")}>{label}</span>
-        <ChevronsUpDown aria-hidden className="size-4 opacity-50" />
+        <span
+          className={cn(!value && "text-muted-foreground", "min-w-0 truncate")}
+        >
+          {label}
+        </span>
+        <ChevronDown aria-hidden className="size-4 opacity-50 shrink-0" />
       </PopoverTrigger>
       {/*
         MATCHES THE TRIGGER'S WIDTH. Base UI's positioner publishes the anchor's
@@ -149,7 +153,10 @@ export function AsyncCombobox({
         width could not show a name and its code. Matching a WIDE trigger is the
         request; shrinking to a narrow one was never part of it.
       */}
-      <PopoverContent className="w-(--anchor-width) min-w-56 p-0" align="start">
+      <PopoverContent
+        className="w-(--anchor-width) min-w-56 p-0 gap-0 rounded"
+        align="start"
+      >
         <div className="border-b p-2">
           <Input
             autoFocus
@@ -186,16 +193,18 @@ export function AsyncCombobox({
           {loading ? (
             <p className="flex items-center gap-2 p-3 text-sm text-muted-foreground">
               <Loader2 aria-hidden className="size-4 animate-spin" />
-              Searching…
+              Loading...
             </p>
           ) : options.length === 0 ? (
-            <p className="p-3 text-sm text-muted-foreground">{emptyLabel}</p>
+            <p className="p-3 text-sm text-center text-muted-foreground">
+              {emptyLabel}
+            </p>
           ) : (
             options.map((option) => (
               <button
                 key={option.id}
                 type="button"
-                className="flex w-full items-center gap-2 rounded-sm px-3 py-2 text-left text-sm hover:bg-accent"
+                className="flex cursor-pointer w-full min-w-0 items-center gap-2 rounded-sm px-3 py-2 text-left text-sm hover:bg-accent"
                 onClick={() => {
                   onChange(option.id);
                   setOpen(false);
@@ -204,11 +213,11 @@ export function AsyncCombobox({
                 <Check
                   aria-hidden
                   className={cn(
-                    "size-4",
+                    "size-4 shrink-0",
                     option.id === value ? "opacity-100" : "opacity-0",
                   )}
                 />
-                {option.name}
+                <span className="truncate min-w-0">{option.name}</span>
               </button>
             ))
           )}

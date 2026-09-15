@@ -32,6 +32,33 @@ export const defaultHolder: Holder = {
   dob: "15/08/1995",
 };
 
+/**
+ * The event detail's tabs (spec 027 FR-230), in FR-230's order.
+ *
+ * ───────────────────────────────────────────────────────────────────────────
+ * `inventory`, `brand` AND `prefix` ARE RETIRED, AND A STALE ONE FAILS SILENTLY.
+ *
+ * FR-256 split `inventory` into `tickets` and `packages`; FR-253 merged `brand`
+ * and `prefix` into `others`. `resolveEventTab` falls back to the DEFAULT tab
+ * for a value it does not know rather than erroring — deliberately, so a stale
+ * bookmark still lands somewhere usable.
+ *
+ * The cost lands here: `?tab=inventory` opens EVENT DETAILS, and a scenario
+ * looking for the ticket rows times out on a page that never had them. Worse,
+ * one asserting a row is ABSENT passes on the empty page for the wrong reason.
+ * Both happened across 14 scenarios on 2026-09-12. Keeping this union in step
+ * with `lib/event-detail/tabs.ts` is what turns that into a type error.
+ * ───────────────────────────────────────────────────────────────────────────
+ */
+export type EventDetailTab =
+  | "edit"
+  | "content"
+  | "social"
+  | "tickets"
+  | "packages"
+  | "fees"
+  | "others";
+
 export class GuestJourney {
   constructor(private readonly page: Page) {}
 
@@ -404,7 +431,8 @@ export class AdminConsole {
     await this.page.goto("/super-admin/login");
     const form = this.page.getByRole("form", { name: /sign in/i });
     await form.getByLabel(/username/i).fill(username);
-    await form.getByLabel(/password/i).fill(password);
+    // Exact: the field's eye button is named "Show password" (FR-276).
+    await form.getByLabel("Password", { exact: true }).fill(password);
     await form.getByRole("button", { name: /get started/i }).click();
     await this.page.waitForURL(/\/super-admin\/events/, { timeout: 30_000 });
   }
@@ -433,8 +461,80 @@ export class AdminConsole {
     await this.page.goto("/super-admin/events");
   }
 
-  async openEvent(eventId: string): Promise<void> {
-    await this.page.goto(`/super-admin/events/${eventId}`);
+  /**
+   * Opens an event's detail page, on a named TAB (spec 027 FR-230).
+   *
+   * The page became a tab set on 2026-09-11. It opens on Event details, so a
+   * scenario that wants the ticket types, the packages or the fees has to say
+   * which — a caller that omits the tab, or names a RETIRED one, lands on Event
+   * details and reads the empty result as a data problem. See `EventDetailTab`.
+   *
+   * The tab is a URL parameter rather than a click because that is what FR-230
+   * requires it to be: linkable, reloadable, and reachable by the back button.
+   */
+  async openEvent(eventId: string, tab?: EventDetailTab): Promise<void> {
+    const at = tab === undefined ? "" : `?tab=${tab}`;
+    await this.page.goto(`/super-admin/events/${eventId}${at}`);
+  }
+
+  /**
+   * One row's units in one order status, read from that status's COLUMN.
+   *
+   * ───────────────────────────────────────────────────────────────────────────
+   * THE TABLE IS FLAT NOW (spec 027 FR-243). THERE IS NO ROW TO EXPAND.
+   *
+   * The buckets sat on a card, then behind a "Show sales detail" expander, and
+   * are now a column per status. `expandInventoryRow` lived here for the middle
+   * design and is gone with it.
+   *
+   * The bilingual bucket labels went with it too — a column header is the bare
+   * master-list name, `PAID` and `EXPIRED`, so a scenario asserting
+   * "Terjual / Sold: 0" is asserting against a surface that no longer exists.
+   * FR-243 records the loss of the quota-holding split as ACCEPTED, so the
+   * numbers are what a scenario can still hold the page to.
+   * ───────────────────────────────────────────────────────────────────────────
+   *
+   * BY HEADER POSITION, not a fixed index: the status columns are derived from
+   * the data (FR-243), so their number and order follow whatever statuses the
+   * event's orders are actually in. An index written down here would read the
+   * wrong column on the next event.
+   */
+  async soldUnitsOf(rowName: string, status: string): Promise<string> {
+    const table = this.page.getByRole("table").first();
+
+    // WAIT FOR THE ROW BEFORE READING THE HEADERS. `allInnerTexts()` resolves
+    // once and does not retry, so on a page still fetching its rows it returns
+    // an empty list and the miss reports "no PAID column; saw:" with nothing
+    // after it — a locator problem wearing a schema problem's clothes.
+    const row = table.getByRole("row").filter({ hasText: rowName });
+    await expect(row).toBeVisible();
+
+    const headers = await table.getByRole("columnheader").allInnerTexts();
+    const column = headers.findIndex((text) => text.trim() === status);
+    if (column === -1) {
+      throw new Error(
+        `no "${status}" column on the inventory table; saw: ${headers.join(", ")}`,
+      );
+    }
+
+    const cell = row.getByRole("cell").nth(column);
+    await expect(cell).toBeVisible();
+    return (await cell.innerText()).trim();
+  }
+
+  /**
+   * The Available figure for one inventory row — REMAINING quota, never a total.
+   *
+   * By TEST ID rather than by cell position. The first version of this helper
+   * indexed `nth(3)` and broke in the same change that wrote it: the expand
+   * control added a leading cell, so every index shifted and the assertion read
+   * the Price column instead — reporting "Rp 150.000" where it wanted "10".
+   */
+  remainingQuotaOf(name: string): Locator {
+    return this.page
+      .getByRole("row")
+      .filter({ hasText: name })
+      .getByTestId("remaining-quota");
   }
 
   // --- Pagination (spec 021) -----------------------------------------------

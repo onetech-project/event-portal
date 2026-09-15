@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -28,10 +29,15 @@ type LedgerFilter struct {
 	TenantID *uuid.UUID
 	BoothID  *uuid.UUID
 	Source   string
-	// Query is the free-text search: the visitor's address or the reason an
-	// admin typed (spec 027 FR-174). Separate from Email, which is an EXACT
-	// filter the screen sets when an admin opens one visitor — collapsing them
-	// would make "ada@" mean two different questions.
+	// Query is the free-text search: the visitor's HANDLE or ADDRESS, and
+	// nothing else (spec 027 FR-174, FR-221). It matched the adjustment REASON
+	// until 2026-09-10 and no longer does — a reason is prose with no column of
+	// its own, and matching it made one box answer two questions. It is still
+	// SHOWN, as the muted second line of the activity cell.
+	//
+	// Separate from Email, which is an EXACT filter a LINK sets when an admin
+	// opens one visitor — collapsing them would make "ada@" mean two different
+	// questions.
 	Query  string
 	Limit  int32
 	Offset int32
@@ -39,8 +45,12 @@ type LedgerFilter struct {
 
 // LedgerRow is one movement as the history shows it.
 type LedgerRow struct {
-	ID       uuid.UUID
-	Email    string
+	ID    uuid.UUID
+	Email string
+	// Username is the visitor's display handle, shown beside the address that
+	// keys the balance (FR-221). EMPTY for an address with no attendee row —
+	// a handle that was never chosen, not an error.
+	Username string
 	Source   string
 	Delta    decimal.Decimal
 	Balance  decimal.Decimal
@@ -61,10 +71,18 @@ type LedgerRow struct {
 	AppliedStepAmount    *decimal.Decimal
 	AppliedPointsPerStep *decimal.Decimal
 
-	// HasProof says whether a proof can be requested for this movement. The
-	// credential itself is minted on demand, because a presigned read is
-	// short-lived and one per row would expire before anyone clicked (FR-094).
-	HasProof bool
+	// There is NO HasProof field, and that is a decision rather than an
+	// omission (FR-221, 2026-09-10). It existed to say whether a per-row proof
+	// CONTROL should be offered, and Visitor History became read-only: the
+	// proof is opened from the tenant Overview instead, through the same
+	// `/admin/ledger/:id/proofs` route and the same on-demand credential mint
+	// (FR-094). A boolean answering a question no caller asks any more is how
+	// the next reader concludes the affordance is still here.
+	//
+	// Balance is KEPT though this screen stopped rendering it: it is a ledger
+	// FACT (FR-104) and the reconciliation anchor (FR-106), not a switch
+	// describing a control. Remove the field that implies a control; keep the
+	// field that states a fact (research Decision 15).
 
 	// There is NO amount field, and none can be added: the figure was discarded
 	// before the transaction row existed (FR-090). A dispute is settled by the
@@ -113,9 +131,7 @@ func (s *Service) Ledger(ctx context.Context, eventID uuid.UUID, f LedgerFilter)
 			TenantName: strv(row.TenantName), BoothName: strv(row.BoothName),
 			AppliedStepAmount:    nullableDecimal(row.AppliedStepAmount),
 			AppliedPointsPerStep: nullableDecimal(row.AppliedPointsPerStep),
-			// A sale has a transaction and therefore may have proofs; an award
-			// and an adjustment have neither.
-			HasProof: row.TransactionID.Valid,
+			Username:             row.Username,
 		})
 	}
 	return out, total, nil
@@ -136,7 +152,13 @@ type AdjustRequest struct {
 	// every adjustment is an entry naming its author.
 	Delta decimal.Decimal
 
-	// Reason is optional free text, stored and displayed when given (FR-111).
+	// Reason is REQUIRED free text, stored and displayed (FR-111, amended
+	// 2026-09-10 — FR-223). It said "optional" until then.
+	//
+	// Enforced at the HANDLER, where the trimming happens, rather than by a
+	// NOT NULL column: entries written before the amendment legitimately carry
+	// none, and a backfill would put a sentence nobody wrote into the record
+	// Principle XI exists to protect.
 	Reason string
 }
 
@@ -159,6 +181,41 @@ func (s *Service) Adjust(ctx context.Context, req AdjustRequest) (Entry, error) 
 	if email == "" {
 		return Entry{}, apperr.BadRequest(apperr.CodeValidation, "Name the visitor's email address.").
 			WithData(map[string]string{"email": "required"})
+	}
+
+	// An adjustment of zero changes nothing and would leave an entry claiming a
+	// movement that never happened. Refused HERE rather than at the handler
+	// (moved 2026-09-10): a service-level test wrote one straight past the HTTP
+	// guard, which is the same gap the reason check below was written to avoid.
+	//
+	// This is NOT a cap. FR-110's magnitude and sign stay unrestricted.
+	if req.Delta.IsZero() {
+		return Entry{}, apperr.BadRequest(apperr.CodeValidation,
+			"An adjustment of zero changes nothing.").
+			WithData(map[string]string{"delta": "must not be zero"})
+	}
+
+	// FR-111 as amended 2026-09-10 (FR-223): a reason is REQUIRED.
+	//
+	// HERE rather than in the handler, so the rule belongs to the DOMAIN and not
+	// to one caller. An adjustment is the only movement in the ledger built from
+	// nothing but an admin's judgement — a sale has its transaction, a booth
+	// award has its booth, and this has only the sentence somebody typed.
+	// Enforcing it at the HTTP edge would leave every other caller free to write
+	// an unexplained correction.
+	//
+	// TRIMMED before the test and trimmed when stored: a space is not a reason,
+	// and leading whitespace would otherwise decide how the text reads on
+	// Visitor History's second line.
+	//
+	// NOT a `NOT NULL` column. Entries written before this amendment legitimately
+	// carry no reason, and a backfill would put a sentence nobody wrote into the
+	// record Principle XI exists to protect.
+	req.Reason = strings.TrimSpace(req.Reason)
+	if req.Reason == "" {
+		return Entry{}, apperr.BadRequest(apperr.CodeValidation,
+			"Say why this adjustment was made.").
+			WithData(map[string]string{"reason": "required"})
 	}
 
 	// FR-114. A balance exists only for someone who attended, so adjusting an
@@ -196,6 +253,33 @@ func (s *Service) Adjust(ctx context.Context, req AdjustRequest) (Entry, error) 
 		if err != nil {
 			return err
 		}
+
+		/*
+			FR-110 as amended 2026-09-11 (FR-223): a deduction may not take a
+			balance below zero.
+
+			CHECKED ON THE RESULT, NOT THE PRECONDITION, and that is what makes it
+			correct rather than merely usually correct. `Credit` derives
+			`BalanceAfter` from `UpsertVisitorBalance … RETURNING balance`, under
+			the row lock it takes — so this IS the post-write balance, and there is
+			no window between reading a precondition and writing against it. A
+			concurrent award or void cannot slip in, because it would have to wait
+			for this lock.
+
+			Returning an error rolls the transaction back, so the entry is never
+			written. That is the shape A-31 prescribed — REFUSE at write time,
+			never clamp a stored total — and it is why FR-106's invariant survives
+			untouched: nothing is adjusted after the fact.
+
+			"must not EXCEED": landing exactly on zero is allowed, which is the
+			correction an organiser makes most often.
+		*/
+		if written.BalanceAfter.IsNegative() {
+			return apperr.BadRequest(apperr.CodeValidation,
+				"The number of points deducted must not exceed the current total points.").
+				WithData(map[string]string{"delta": "exceeds the current balance"})
+		}
+
 		entry = written
 
 		db.AfterCommit(txCtx, func(afterCtx context.Context) {

@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/manjo/ticketing/backend/internal/ticket/ticketsql"
 )
@@ -73,8 +75,27 @@ func (r *Repository) GetDetailByCode(ctx context.Context, code string) (Detail, 
 		EventStart:     row.EventStart,
 		EventEnd:       row.EventEnd,
 		EventID:        row.EventID,
-		UsedAt:         row.UpdatedAt,
+		// `validated_at` since migration 000051, NOT `updated_at` (FR-263).
+		//
+		// Invalid — therefore nil — in two ordinary cases, and the gate's refusal
+		// message has to read in both: a ticket that was never admitted, and one
+		// admitted before the column existed. The migration backfills nothing, so
+		// the second set is permanent rather than transitional.
+		UsedAt: timePtr(row.ValidatedAt),
 	}, nil
+}
+
+// timePtr narrows a nullable timestamp to the pointer the DTOs carry.
+//
+// The domain says "absent" with a nil pointer rather than exposing pgtype
+// through its own types, which is Principle III applied to a scalar: the storage
+// library's nullable wrapper is a storage detail.
+func timePtr(ts pgtype.Timestamptz) *time.Time {
+	if !ts.Valid {
+		return nil
+	}
+	t := ts.Time
+	return &t
 }
 
 // GetStatusByCode returns a ticket's current status.
@@ -95,8 +116,15 @@ func (r *Repository) GetStatusByCode(ctx context.Context, code string) (string, 
 // same moment cannot both be told they admitted it. A false result means the
 // ticket was not ACTIVE (already used, revoked, or nonexistent); the caller
 // distinguishes those by reading the status.
-func (r *Repository) MarkUsed(ctx context.Context, code string) (bool, error) {
-	affected, err := r.queries.MarkTicketUsed(ctx, code)
+//
+// `admittedBy` is stamped into `validated_by` (FR-268) and may be invalid: a
+// caller with no actor resolver records no scanner, which renders as a hyphen
+// and is indistinguishable from a ticket admitted before migration 000051.
+func (r *Repository) MarkUsed(ctx context.Context, code string, admittedBy uuid.NullUUID) (bool, error) {
+	affected, err := r.queries.MarkTicketUsed(ctx, ticketsql.MarkTicketUsedParams{
+		TicketCode:  code,
+		ValidatedBy: admittedBy,
+	})
 	if err != nil {
 		return false, fmt.Errorf("mark ticket used: %w", err)
 	}

@@ -59,7 +59,19 @@ const (
 	// unique index on `reverses_ledger_entry_id`. The database decides; this
 	// names what it decided.
 	CodeAwardAlreadyReversed = "AWARD_ALREADY_REVERSED"
-	CodeRateLimited          = "RATE_LIMITED"
+	// CodeLeaderboardNotOpen and CodeLeaderboardClosed report a till sale or a
+	// booth award attempted outside the event's leaderboard window (spec 028
+	// FR-275).
+	//
+	// Two codes rather than one, because the operator's next sentence differs:
+	// "points open at nine" and "points have closed for today" are different
+	// things to tell a visitor. Both carry the window in the envelope's `data`,
+	// so a surface names the window without parsing a message. Separate from
+	// CodeTicketNotAdmitted because the fix is not the visitor's: nobody can earn,
+	// whatever they hold.
+	CodeLeaderboardNotOpen = "LEADERBOARD_NOT_OPEN"
+	CodeLeaderboardClosed  = "LEADERBOARD_CLOSED"
+	CodeRateLimited        = "RATE_LIMITED"
 	// CodeInvalidSignature reports a notification this system could not
 	// authenticate. Under the Manjo contract that means a missing or wrong bearer
 	// token; the code keeps its name because clients branch on it.
@@ -185,6 +197,23 @@ func Numeric(status int, code string) int {
 	// 400007, not 400004: that number belongs to CodeUnknownIcon above.
 	case CodeRegistrationHasNoReceipt:
 		return 400007
+	// ─────────────────────────────────────────────────────────────────────────
+	// "SOMETHING ALREADY DEPENDS ON THIS", AND THE MESSAGE IS WORTH READING.
+	//
+	// These fell back to 400000 until 2026-09-12, and that number is not on the
+	// console's speakable list — so a refusal explaining exactly what blocks the
+	// delete arrived as "Something went wrong. Please try again."
+	//
+	// FR-019 asks for the API's own sentence precisely here: it is the
+	// difference between an organiser understanding they are being protected and
+	// concluding the button is broken.
+	//
+	// `CodeEventHasOrders` is deliberately NOT here: it is raised as a 409, so it
+	// registers at 409000 and a 400-series sub-code would misdescribe its status.
+	// These two are BadRequests.
+	// ─────────────────────────────────────────────────────────────────────────
+	case CodeTicketTypeHasOrders, CodePackageHasOrders:
+		return 400008
 	case CodeUnauthorized, CodeInvalidCredentials, CodeInvalidSignature:
 		return 401001
 	case CodeNotFound, CodeEventNotFound, CodeTicketTypeNotFound, CodeTicketNotFound,
@@ -256,6 +285,13 @@ func Numeric(status int, code string) int {
 	// and tempt them to press again.
 	case CodeAwardAlreadyReversed:
 		return 409014
+	// 409015 and 409016 (spec 028 FR-275). Registered because the frontend maps
+	// each to its own refusal on the scanner; unregistered, both would render
+	// 409000 and a till outside the window would read as an unknown conflict.
+	case CodeLeaderboardNotOpen:
+		return 409015
+	case CodeLeaderboardClosed:
+		return 409016
 	// The 200 band: outcomes that must not be retried and so cannot use a failing
 	// status line. Registering each is load-bearing rather than tidy — the default
 	// below is status*1000, so an unregistered code on a 200 renders 200000,

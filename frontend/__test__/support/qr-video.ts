@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { chromium, type Browser, type Page } from "@playwright/test";
 import QRCode from "qrcode";
@@ -114,8 +114,12 @@ export function qrVideoPath(name: string): string {
  * code is baked into the picture, the browser has to be started after the code
  * exists.
  *
- * The caller closes it. Returned as a pair rather than a fixture so the
- * ownership is visible at the call site.
+ * The caller closes it, with `closeBrowser` below. Returned as a pair rather
+ * than a fixture so the ownership is visible at the call site.
+ *
+ * The video is deleted once the browser has gone. It is 20 MB of raw frames per
+ * scenario, and before this nothing removed it: measured 2026-09-15, 2.7 GB had
+ * accumulated in `.qr-video/`.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 export async function browserSeeing(code: string): Promise<{
@@ -132,9 +136,34 @@ export async function browserSeeing(code: string): Promise<{
       `--use-file-for-fake-video-capture=${path}`,
     ],
   });
+  browser.on("disconnected", () => rmSync(path, { force: true }));
+
   const context = await browser.newContext({
     baseURL: config.frontendURL,
     permissions: ["camera"],
   });
   return { browser, page: await context.newPage() };
+}
+
+/**
+ * Closes a browser a scenario launched itself, keeping its trace.
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * `browser.close()` ALONE THROWS THE EVIDENCE AWAY.
+ *
+ * Playwright records a trace for every context created during a scenario, this
+ * one included, and collects it in a hook that runs when the CONTEXT closes.
+ * Closing the browser tears its contexts down without running that hook, so
+ * `trace: "retain-on-failure"` retained nothing: the page snapshots, console and
+ * network of the one browser that failed never reached the report.
+ *
+ * Measured 2026-09-15: a gate scan timed out in a full run, and its trace held
+ * only the runner's own steps — no DOM, no console, no screenshot. The failure
+ * could not be reproduced in 22 isolated runs or a second full run, so that
+ * missing trace was the only record it would ever have had.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+export async function closeBrowser(browser: Browser): Promise<void> {
+  for (const context of browser.contexts()) await context.close();
+  await browser.close();
 }

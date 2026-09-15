@@ -8,10 +8,11 @@ import { Toaster } from "@/components/ui/sonner";
 import type { BoothScan } from "@/types/points/booth";
 
 const replace = mock();
+const refresh = mock();
 const awardPoints = mock();
 
 mock.module("next/navigation", () => ({
-  useRouter: () => ({ replace, push: mock(), refresh: mock() }),
+  useRouter: () => ({ replace, push: mock(), refresh }),
 }));
 
 mock.module("@/services/points/award-points", () => ({
@@ -40,6 +41,7 @@ beforeEach(() => {
   // about THIS test's toast match its neighbour's.
   toast.dismiss();
   replace.mockReset();
+  refresh.mockReset();
   awardPoints.mockReset().mockResolvedValue({
     status: "success",
     award: {
@@ -132,9 +134,11 @@ describe("AwardPanel", () => {
    * A grant ends the same way the till's sale does (2026-09-03): a confirmation
    * that dismisses itself and returns to the workspace HOME.
    *
-   * Home rather than `/game-master/scan`, which is where this used to go: the
-   * scanner opens a live camera on arrival, so a dialog that closes by itself
-   * would drop the operator into a viewfinder they never asked for.
+   * Home rather than `/game-master/scan`, which is where this used to go and
+   * which no longer exists. Home is the scanner now, so what holds the decision
+   * is that no workspace reopens the camera on a clean arrival (the
+   * `resumeOnArrival` prop was removed on 2026-09-14): a dialog that closes by
+   * itself must not drop the operator into a viewfinder they never asked for.
    */
   it("confirms the award in a dialog and returns home by itself", async () => {
     const user = userEvent.setup();
@@ -249,6 +253,35 @@ describe("AwardPanel", () => {
 
   // A fault dressed as a rule tells an operator to stop trying when they should
   // retry. Only 409010 is the allowance.
+  /**
+   * Spec 028 FR-275. The window closed since the scan: re-read the page, which
+   * refuses at the scan and returns home with the notice. Neither the allowance
+   * warning nor a failure toast belongs here.
+   */
+  it("re-reads the page when the leaderboard window has closed since the scan", async () => {
+    const user = userEvent.setup();
+    awardPoints.mockResolvedValue({
+      status: "error",
+      code: 409016,
+      message: "Points can no longer be earned at this event.",
+    });
+    render(
+      <>
+        <AwardPanel scan={SCAN} />
+        <Toaster />
+      </>,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "GIVE POINTS & FINISH" }),
+    );
+
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(/no longer be earned/)).toBeNull();
+    expect(screen.queryByText("Award not available")).toBeNull();
+    expect(screen.queryByText("Award not recorded")).toBeNull();
+  });
+
   it("reports a genuine failure as a failure, not as a limit", async () => {
     const user = userEvent.setup();
     awardPoints.mockResolvedValue({

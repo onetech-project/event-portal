@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 
 import {
   formatDateTimeLocal,
+  formatPeriodLabel,
   mergeDateAndTime,
   parseDateTimeLocal,
 } from "./date-time-local";
@@ -73,6 +74,61 @@ describe("formatDateTimeLocal", () => {
   it("pads single-digit days and months", () => {
     expect(formatDateTimeLocal(new Date(2026, 0, 5), "07:30")).toBe(
       "05/01/2026, 07.30",
+    );
+  });
+});
+
+describe("formatPeriodLabel", () => {
+  const september = new Date(2026, 8, 14);
+
+  /** The design's compact pair (spec 028 FR-264). */
+  it("names both ends of an applied range", () => {
+    expect(
+      formatPeriodLabel("2026-09-03T00:00", "2026-09-10T23:59", september),
+    ).toBe("3 Sep – 10 Sep");
+  });
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════
+   * NO RANGE IS NOT NO CAPTION.
+   *
+   * The caption is a sentence — "Total Registrations — JIVE Jakarta —
+   * September 2026" — and an empty `{period}` leaves it ending in a dangling
+   * dash, which reads as a failed lookup rather than as "no filter applied".
+   * ═══════════════════════════════════════════════════════════════════════════
+   */
+  it("names the current month when no range is applied", () => {
+    expect(formatPeriodLabel("", "", september)).toBe("September 2026");
+  });
+
+  it("names the current month when only one end is set", () => {
+    expect(formatPeriodLabel("2026-09-03T00:00", "", september)).toBe(
+      "September 2026",
+    );
+  });
+
+  /**
+   * The year is dropped when it cannot mislead and kept when it can. "3 Jan –
+   * 10 Jan" read in September is a range the reader has to guess the year of,
+   * and the guess would be wrong.
+   */
+  it("keeps the year when the range is not in the current one", () => {
+    expect(
+      formatPeriodLabel("2025-12-28T00:00", "2026-01-04T23:59", september),
+    ).toBe("28 Dec 2025 – 4 Jan 2026");
+  });
+
+  /**
+   * Spelled-out month names, never `toLocaleString`.
+   *
+   * A server component renders this on the SERVER and hydrates it in the
+   * BROWSER. `Intl` reads each runtime's own locale, so the two would disagree
+   * for any reader whose machine is not set to English — a hydration mismatch
+   * over a word nobody asked to translate.
+   */
+  it("uses English month names regardless of the runtime locale", () => {
+    expect(formatPeriodLabel("", "", new Date(2026, 1, 2))).toBe(
+      "February 2026",
     );
   });
 });

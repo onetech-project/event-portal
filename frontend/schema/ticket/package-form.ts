@@ -5,9 +5,15 @@ import { priceString, trimmedRequired } from "@/schema/common";
 /**
  * The admin package (bundle) editor's fields.
  *
- * A package grants exactly one of each constituent ticket type per unit. The
- * composition picker therefore only records which ticket types are in the
- * bundle; there is no per-type quantity to enter.
+ * ─────────────────────────────────────────────────────────────────────────────
+ * A COMPONENT CARRIES A QUANTITY (spec 027 FR-249), AND IT USED NOT TO.
+ *
+ * This recorded membership alone and `savePackage` sent `quantity_per_unit: 1`
+ * for every component. `package_tickets.quantity` has always existed with
+ * `CHECK (quantity > 0)`, so a package of two adult tickets was expressible in
+ * the database and NOT through this form — and editing such a row here silently
+ * rewrote it to 1, with the loss surfacing only when the seats were consumed.
+ * ─────────────────────────────────────────────────────────────────────────────
  *
  * A bundle owns no inventory — what it can sell is derived from its
  * constituents' remaining quota (spec 011 FR-036).
@@ -24,7 +30,16 @@ export const packageFormSchema = z
     // and must round-trip — this one has no list behind it, so a boolean says
     // everything the ACTIVE/INACTIVE strings did.
     isActive: z.boolean(),
-    components: z.array(z.guid("Select a valid ticket type.")),
+    components: z.array(
+      z.object({
+        ticketTypeId: z.guid("Select a valid ticket type."),
+        // Matches the column's own CHECK rather than inventing a second rule.
+        quantity: z
+          .number()
+          .int()
+          .min(1, "A package must contain at least one of each ticket."),
+      }),
+    ),
   })
   .superRefine((value, ctx) => {
     if (new Date(value.salesEnd) < new Date(value.salesStart)) {

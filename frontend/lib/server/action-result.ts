@@ -93,6 +93,17 @@ const GENERIC_FAILURE = "Something went wrong. Please try again.";
  */
 const SPEAKABLE_CODES = new Set<number>([
   API_CODES.insufficientQuota,
+  /*
+    Names what blocks the delete — the difference between an organiser
+    understanding they are being protected and concluding the button is broken.
+
+    Registered on the API as 400008 on 2026-09-12. `TICKET_TYPE_HAS_ORDERS` had
+    no sub-code before that and fell back to 400000, which is not on this list,
+    so "Orders reference this ticket type." reached the operator as "Something
+    went wrong. Please try again." — caught by an acceptance scenario asserting
+    the message rather than the alert's presence.
+  */
+  API_CODES.hasOrders,
   API_CODES.termsNotAccepted,
   API_CODES.unknownIcon,
   API_CODES.unauthorized,
@@ -118,6 +129,10 @@ const SPEAKABLE_CODES = new Set<number>([
   // Same again for a booth award: says the first removal landed and the points
   // are already deducted, so an admin does not press again.
   API_CODES.awardAlreadyReversed,
+  // Spec 028 FR-275: points have not opened, or have closed, at this event. The
+  // sentence is true and is what the operator tells the visitor.
+  API_CODES.leaderboardNotOpen,
+  API_CODES.leaderboardClosed,
   API_CODES.orderExpired,
   API_CODES.rateLimited,
   API_CODES.network,

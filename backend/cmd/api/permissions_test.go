@@ -291,30 +291,83 @@ func seededPermissions(t *testing.T) []string {
 	files, err := filepath.Glob(filepath.Join("..", "..", "migrations", "*.up.sql"))
 	require.NoError(t, err)
 	require.NotEmpty(t, files, "no migrations found; the layout has changed")
+	// Glob already sorts, but the ORDER IS LOAD-BEARING below — a migration can
+	// delete a row an earlier one inserted — so do not rely on that quietly.
+	sort.Strings(files)
 
 	// The leaf INSERT's value rows: (name, parent, 'METHOD', '/path', description).
-	reg := regexp.MustCompile(`\('[^']*', \d+, '([A-Z]+)', '([^']+)'`)
-	var matches [][]string
+	inserted := regexp.MustCompile(`\('([^']*)', \d+, '([A-Z]+)', '([^']+)'`)
+
+	// ─────────────────────────────────────────────────────────────────────────
+	// A MIGRATION CAN ALSO *REMOVE* A PERMISSION, AND THIS USED TO MISS THAT.
+	//
+	// This function read only INSERTs, so it modelled "every row ever seeded"
+	// rather than what the seed actually leaves behind. When 000048 deleted the
+	// event-summary permissions along with their routes (spec 027 FR-241),
+	// direction 2 reported both as naming no registered route — correctly
+	// describing the migration source and incorrectly describing the database,
+	// where the rows were already gone.
+	//
+	// The fix is to replay the migrations in order rather than to exempt the
+	// rows: an exemption would have to be argued away again by whoever next
+	// retires a route, and `notYetRegistered` is for the opposite case — a seed
+	// that arrives BEFORE its route.
+	//
+	// Matched on `DELETE FROM permissions`, which does not match the
+	// `DELETE FROM role_permissions` that must precede it (the grant is
+	// ON DELETE RESTRICT), so the grant cleanup is correctly ignored here.
+	// ─────────────────────────────────────────────────────────────────────────
+	deleted := regexp.MustCompile(`(?s)DELETE FROM permissions\s+WHERE name IN \(([^)]*)\)`)
+	quoted := regexp.MustCompile(`'([^']+)'`)
+
+	// Keyed by the permission NAME, because that is what a DELETE names. The
+	// value is the "METHOD /path" this guard compares against the router.
+	live := map[string]string{}
+	var order []string
+
 	for _, file := range files {
 		src, err := os.ReadFile(file)
 		require.NoError(t, err)
-		matches = append(matches, reg.FindAllStringSubmatch(string(src), -1)...)
-	}
-	require.NotEmpty(t, matches, "no seeded permissions found; the migration or this pattern has changed")
+		text := string(src)
 
-	out := make([]string, 0, len(matches))
-	for _, m := range matches {
-		out = append(out, m[1]+" "+m[2])
+		for _, m := range inserted.FindAllStringSubmatch(text, -1) {
+			name, route := m[1], m[2]+" "+m[3]
+			// A duplicate would mean two rows requiring themselves of one
+			// request, which the partial unique index forbids — but the index
+			// only fires when the migration runs, and this fires when the build
+			// does. A name RE-inserted after a delete is legitimate and is not
+			// this case, which is why the check reads `live` rather than a set
+			// of everything seen.
+			_, clash := live[name]
+			assert.Falsef(t, clash, "permission %q is seeded twice", name)
+			if !clash {
+				order = append(order, name)
+			}
+			live[name] = route
+		}
+
+		for _, m := range deleted.FindAllStringSubmatch(text, -1) {
+			for _, q := range quoted.FindAllStringSubmatch(m[1], -1) {
+				name := q[1]
+				// Deleting something never seeded means the name is wrong and
+				// the intended row is still live — silence here would hide it.
+				_, present := live[name]
+				assert.Truef(t, present,
+					"%s deletes permission %q, which no earlier migration seeds; "+
+						"the name is wrong and the row it meant to remove is still there",
+					filepath.Base(file), name)
+				delete(live, name)
+			}
+		}
+	}
+	require.NotEmpty(t, live, "no seeded permissions found; the migration or this pattern has changed")
+
+	out := make([]string, 0, len(live))
+	for _, name := range order {
+		if route, ok := live[name]; ok {
+			out = append(out, route)
+		}
 	}
 	sort.Strings(out)
-
-	// A duplicate would mean two rows requiring themselves of one request,
-	// which the partial unique index forbids — but the index only fires when
-	// the migration runs, and this fires when the build does.
-	seen := map[string]bool{}
-	for _, p := range out {
-		assert.False(t, seen[p], "permission %q is seeded twice", p)
-		seen[p] = true
-	}
 	return out
 }

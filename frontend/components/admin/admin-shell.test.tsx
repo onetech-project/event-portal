@@ -26,17 +26,71 @@ describe("AdminShell", () => {
       </AdminShell>,
     );
 
+    // FR-218's list, exactly. It is the authority over the design here, and
+    // over the menu the 2026-09-04 clarification recorded.
     for (const label of [
       "Leaderboard Management",
       "Tenant Management",
       "Booth Management",
-      "Points",
-      "Points history",
-      "Branding",
+      "Event Management",
+      "User Management",
+      "Point Management",
+      "Visitor History",
     ]) {
       expect(screen.getByRole("link", { name: label })).toBeInTheDocument();
     }
     expect(screen.getByText("content")).toBeInTheDocument();
+  });
+
+  /*
+   * WHAT THE RAIL MUST NOT CARRY, asserted because an absence is exactly what a
+   * "render every link" test cannot see.
+   *
+   * "Branding" and "Your password" both left the rail (FR-218) and NEITHER
+   * screen was deleted — Branding is inside Event Management now, and the
+   * password screen hangs off the profile card below. Deleting a nav entry takes
+   * away the only route to a working screen, which is why both were re-parented
+   * rather than dropped.
+   *
+   * "Story Management" is the opposite case: the design draws it and there is no
+   * screen behind it, so rendering the entry would be a dead end an admin
+   * discovers by pressing it.
+   */
+  it("carries no entry the design drew but this feature does not ship", () => {
+    pathname = "/admin/tenants";
+    render(
+      <AdminShell>
+        <p>content</p>
+      </AdminShell>,
+    );
+
+    for (const gone of ["Branding", "Story Management"]) {
+      expect(screen.queryByRole("link", { name: gone })).toBeNull();
+    }
+  });
+
+  // "Your password" is not a rail entry any more; it is inside the PROFILE, and
+  // the footer card is the route to it (FR-219, FR-224). Losing the route
+  // entirely would leave FR-020's "no self-service recovery" as the only path,
+  // which is a different product.
+  //
+  // The href changed on 2026-09-11: it pointed at `/admin/password`, a bare form
+  // wearing the word "profile" in a comment, until FR-224 built the page FR-219
+  // had assumed existed and FR-227 deleted the old route. This assertion is what
+  // catches the deletion shipping without the retarget — which would turn the
+  // only route to a password change into a 404.
+  it("reaches the profile through the footer card", () => {
+    pathname = "/admin/tenants";
+    render(
+      <AdminShell>
+        <p>content</p>
+      </AdminShell>,
+    );
+
+    expect(screen.getByRole("link", { name: "Your profile" })).toHaveAttribute(
+      "href",
+      "/admin/profile",
+    );
   });
 
   /*
@@ -67,5 +121,44 @@ describe("AdminShell", () => {
     for (const link of screen.getAllByRole("link")) {
       expect(link.getAttribute("href")).toMatch(/^\/admin\//);
     }
+  });
+
+  /**
+   * ═════════════════════════════════════════════════════════════════════════
+   * THE RAIL WEARS THE EVENT'S LOGO (FR-253).
+   *
+   * `SidebarShell` has always declared `logoUrl` and fallen back to a generic
+   * mark when it was absent — and nothing ever passed one, so an uploaded logo
+   * never reached the rail. That reads as a failed upload when the upload
+   * worked: the image is stored and served, it just had no route to the header.
+   * ═════════════════════════════════════════════════════════════════════════
+   */
+  it("shows the event's logo in the rail when there is one", () => {
+    render(
+      <AdminShell logoUrl="https://cdn.example/logo.png">
+        <p>body</p>
+      </AdminShell>,
+    );
+
+    const logo = screen
+      .getAllByRole("img")
+      .find(
+        (img) => img.getAttribute("src") === "https://cdn.example/logo.png",
+      );
+    expect(logo).toBeDefined();
+  });
+
+  /**
+   * An event that has not uploaded a logo is ORDINARY, not an error — it gets
+   * the generic mark, exactly as the Super Admin's console does.
+   */
+  it("falls back to the generic mark when there is no logo", () => {
+    render(
+      <AdminShell logoUrl={null}>
+        <p>body</p>
+      </AdminShell>,
+    );
+
+    expect(screen.queryAllByRole("img").length).toBe(0);
   });
 });

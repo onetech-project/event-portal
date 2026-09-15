@@ -1,52 +1,111 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
+import { toast } from "sonner";
 
+import { GeneratedPasswordControl } from "@/components/shared/generated-password-control";
+import { ConfirmDestructiveDialog } from "@/components/shared/confirm-destructive-dialog";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
 import { StatusAlert } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
-import { STAFF_SECRET_MIN_LENGTH } from "@/schema/auth";
+import { proposePassword } from "@/lib/admin/propose-password";
 import { changePassword } from "@/services/auth/change-password";
 
 /**
- * Changing your own password, shared by all five workspaces (FR-050).
+ * Changing your own password, inside the profile's Password & Security card
+ * (spec 027 FR-050, FR-225; design node `1603-3433`).
  *
  * ─────────────────────────────────────────────────────────────────────────────
- * ONE COMPONENT, FIVE ROLES, AND THE SHARING IS THE POINT.
+ * TWO FIELDS, AND ONLY ONE OF THEM IS TYPED.
  *
- * Every account starts with a password its creator has seen and handed over, so
- * every account needs replacing — a Tenant cashier as much as a Super Admin.
- * Five near-copies would drift on exactly the parts that must not: the wording
- * of a refusal, and the sentence below saying there is no self-service reset.
+ * *Current password* is typed and MANDATORY. It matters more than it looks:
+ * FR-050 ends every OTHER session and KEEPS this one, so without this field an
+ * unlocked screen is a permanent account takeover rather than a temporary one.
+ *
+ * *New password* is READONLY and system-generated — `proposePassword` behind
+ * `GeneratedPasswordControl`, which is FR-196's mechanism on its third caller
+ * after the create wizard and the reset dialog. The user cannot type one. That
+ * was a deliberate choice on 2026-09-11 over "typed, with a Generate button":
+ * three surfaces sharing one mechanism beats a fourth rule needing its own
+ * justification.
  * ─────────────────────────────────────────────────────────────────────────────
  *
- * It sits in `components/shared/` rather than under one workspace for the same
- * reason `TicketScanner` does: two callers already, and a third coming.
+ * THE WARNING IS LOAD-BEARING, NOT DECORATION, and the reason is the
+ * combination of two decisions. A user who does not copy the value has lost the
+ * account — FR-020 leaves no self-service recovery, only an admin reset
+ * (FR-051) — and because THIS session survives, they will not discover it now.
+ * They will discover it whenever this session expires, on a day that looks
+ * unrelated. `GeneratedPasswordControl` carries that warning; nothing here may
+ * soften or bury it.
+ *
+ * THE CONFIRMATION DIALOG MUST NOT PROMISE A RE-LOGIN. The feature request that
+ * produced this screen asked for a dialog saying "you will need to login
+ * again"; that describes a different system. `Service.ChangePassword` keeps the
+ * caller's session and ends the others, and the reason is at the call site —
+ * signing someone out of the browser they are currently typing in is a strange
+ * reward for good hygiene. The wording was corrected on 2026-09-11, not the
+ * behaviour, and `change-password-form.test.tsx` pins it so it cannot drift
+ * back.
  */
-export function ChangePasswordForm() {
+export function ChangePasswordForm({
+  onDone,
+}: Readonly<{
+  /** Fired after a successful change, so the collapsible can close itself. */
+  onDone?: () => void;
+}>) {
+  const router = useRouter();
   const [currentPassword, setCurrent] = useState("");
-  const [newPassword, setNext] = useState("");
+  const [proposed, setProposed] = useState(() => proposePassword());
+  const [confirming, setConfirming] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
   const [pending, startTransition] = useTransition();
-
-  const tooShort =
-    newPassword !== "" && newPassword.length < STAFF_SECRET_MIN_LENGTH;
 
   const submit = () => {
     startTransition(async () => {
       setFieldErrors({});
       setMessage(null);
-      setDone(false);
 
-      const outcome = await changePassword({ currentPassword, newPassword });
+      const outcome = await changePassword({
+        currentPassword,
+        newPassword: proposed,
+      });
+      setConfirming(false);
+
       if (outcome.status === "success") {
-        setDone(true);
+        /*
+          A TOAST, NOT AN INLINE ALERT — and that is what makes closing the
+          section safe.
+
+          An inline alert lived INSIDE the collapsible, so closing on success
+          unmounted the confirmation with it: the button was pressed and the
+          panel vanished, saying nothing. The toast is portalled to `<body>` by
+          `StaffTheme`, so it outlives the form that raised it, and the section
+          can close.
+
+          Closing matters for a reason of its own: the form regenerates a
+          proposal on mount, so a section left open after a successful change
+          shows a fresh password that is NOT the one the account now has.
+          Somebody would copy it.
+        */
+        toast.success("Password changed", {
+          description:
+            "Any other device you were signed in on has been signed out. You are still signed in here.",
+        });
         setCurrent("");
-        setNext("");
+        // A NEW proposal, so the committed one is not left on screen.
+        setProposed(proposePassword());
+        /*
+          RE-READ, don't patch. "Last changed" sits in the card above this form
+          and is rendered by a server component from `password_changed_at`.
+          Writing `new Date()` into client state would show a date the database
+          might not hold — if the stamp and the hash ever disagreed, the screen
+          would hide it. Refreshing asks the server what actually happened.
+        */
+        router.refresh();
+        onDone?.();
         return;
       }
       if (outcome.fieldErrors) {
@@ -57,70 +116,90 @@ export function ChangePasswordForm() {
   };
 
   return (
-    <Card>
-      <CardContent>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            submit();
-          }}
-          aria-label="Change password"
-          className="space-y-4"
-        >
-          {message ? <StatusAlert>{message}</StatusAlert> : null}
-          {done ? (
-            <StatusAlert tone="success">
-              Password changed. Any other device you were signed in on has been
-              signed out.
-            </StatusAlert>
+    <div className="space-y-4">
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          setConfirming(true);
+        }}
+        aria-label="Change password"
+        className="space-y-4"
+      >
+        {message ? <StatusAlert>{message}</StatusAlert> : null}
+        <Field label="Current password" error={fieldErrors.currentPassword}>
+          <Input
+            type="password"
+            autoComplete="current-password"
+            value={currentPassword}
+            onChange={(e) => setCurrent(e.target.value)}
+            className="px-3 py-2 h-fit"
+          />
+        </Field>
+
+        {/*
+          DELIBERATELY NOT `Field`, and `wizard-field.tsx` explains why in its
+          own `group` prop: this block holds BUTTONS — a reroll and a copy — and
+          `Field` nests its children inside a `<label>`. A label wrapping a
+          button both mislabels it to a screen reader and turns the whole row
+          into a click target for it, so pressing anywhere near the value would
+          reroll the password.
+
+          A plain heading over the control instead. There is no form element
+          here to associate a label WITH: the value is readonly text.
+        */}
+        <div className="flex flex-col gap-1.5">
+          <span className="text-sm font-medium">New password</span>
+          <GeneratedPasswordControl
+            password={proposed}
+            onReroll={() => setProposed(proposePassword())}
+            // The wizard uses this to gate its Next button. There is no such
+            // gate here — FR-225 asks for none — so copying is offered and
+            // never required.
+            onTaken={() => {}}
+          />
+          {fieldErrors.newPassword ? (
+            <span role="alert" className="text-xs text-destructive">
+              {fieldErrors.newPassword}
+            </span>
           ) : null}
-
-          <Field label="Current password" error={fieldErrors.currentPassword}>
-            <Input
-              type="password"
-              autoComplete="current-password"
-              value={currentPassword}
-              onChange={(e) => setCurrent(e.target.value)}
-            />
-          </Field>
-
-          <Field
-            label="New password"
-            error={
-              fieldErrors.newPassword ??
-              (tooShort
-                ? `Use at least ${STAFF_SECRET_MIN_LENGTH} characters.`
-                : undefined)
-            }
-          >
-            <Input
-              type="password"
-              autoComplete="new-password"
-              value={newPassword}
-              onChange={(e) => setNext(e.target.value)}
-            />
-          </Field>
-
+        </div>
+        <div className="flex justify-end w-full">
           <Button
             type="submit"
-            disabled={pending || tooShort || newPassword === ""}
+            className="ml-auto"
+            disabled={pending || currentPassword === ""}
           >
-            {pending ? "Changing…" : "Change password"}
+            {pending ? "Changing…" : "Save"}
           </Button>
+        </div>
+      </form>
 
-          {/*
-            FR-020: there is no self-service recovery of any kind, because the
-            system sends no email to recover over. Every surface that touches a
-            credential must SAY so rather than leave a dead "forgot password"
-            link — someone hunting for a link that does not exist is the failure
-            this sentence prevents.
-          */}
-          <p className="text-sm text-muted-foreground">
-            Forgotten your password? Ask an administrator to reset it — there is
-            no self-service reset, and nobody can look up the one you have.
-          </p>
-        </form>
-      </CardContent>
-    </Card>
+      <ConfirmDestructiveDialog
+        open={confirming}
+        title="Change your password?"
+        description={
+          <>
+            Your password will be replaced with the generated one. Make sure you
+            have copied it — it will not be shown again, and nobody can look it
+            up.
+            <br />
+            <br />
+            {/*
+              EVERY OTHER DEVICE, and NOT this one. FR-050 ends every other
+              session and keeps the one making the change. Saying "you will need
+              to sign in again" here would be false, and a dialog that over-warns
+              trains people to dismiss dialogs.
+            */}
+            Every <strong>other device</strong> signed in as you will be signed
+            out. You will stay signed in here.
+          </>
+        }
+        confirmLabel="Change password"
+        pendingLabel="Changing…"
+        pending={pending}
+        onConfirm={submit}
+        onCancel={() => setConfirming(false)}
+      />
+    </div>
   );
 }

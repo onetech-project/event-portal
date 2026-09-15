@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const countTicketsByOrderID = `-- name: CountTicketsByOrderID :one
@@ -109,12 +110,19 @@ SELECT t.ticket_code, ms.name AS status, a.name AS attendee_name,
        -- Spec 027 FR-142: WHICH event this ticket belongs to, so a gate keeper
        -- can be refused a ticket from another one. The join already existed.
        e.id AS event_id,
-       -- Spec 027 FR-143: when it was consumed. There is no ` + "`" + `used_at` + "`" + ` column --
-       -- SCHEMA.md is locked on the tickets table -- and MarkTicketUsed sets
-       -- updated_at, so for a USED ticket this IS the moment of admission. It
-       -- means nothing for an ACTIVE one, and the caller only reads it when the
-       -- status says USED.
-       t.updated_at
+       -- Spec 027 FR-143: when it was consumed.
+       --
+       -- ` + "`" + `validated_at` + "`" + ` since migration 000051 (FR-263), NOT ` + "`" + `updated_at` + "`" + `. The
+       -- two were interchangeable only while admission was the sole write
+       -- touching an attendee's ticket; any later write moves ` + "`" + `updated_at` + "`" + `
+       -- without admitting anybody, so reading it would name the wrong moment.
+       --
+       -- NULL for an ACTIVE ticket, and ALSO NULL for a ticket admitted before
+       -- 000051 -- the migration backfills nothing, because ` + "`" + `updated_at` + "`" + ` on a
+       -- revoked ticket holds the revocation rather than the admission. The
+       -- caller reads this only when the status says USED and must still cope
+       -- with NULL there.
+       t.validated_at
 FROM tickets t
 JOIN master_ticket_status ms ON ms.id = t.status_id
 JOIN attendees a ON a.id = t.attendee_id
@@ -132,7 +140,7 @@ type GetTicketDetailByCodeRow struct {
 	EventStart     time.Time
 	EventEnd       time.Time
 	EventID        uuid.UUID
-	UpdatedAt      *time.Time
+	ValidatedAt    pgtype.Timestamptz
 }
 
 // Exact match on the already-canonical stored code so idx_tickets_ticket_code is
@@ -149,7 +157,7 @@ func (q *Queries) GetTicketDetailByCode(ctx context.Context, ticketCode string) 
 		&i.EventStart,
 		&i.EventEnd,
 		&i.EventID,
-		&i.UpdatedAt,
+		&i.ValidatedAt,
 	)
 	return i, err
 }
@@ -358,16 +366,41 @@ func (q *Queries) ListTicketsByOrderID(ctx context.Context, orderID uuid.UUID) (
 const markTicketUsed = `-- name: MarkTicketUsed :execrows
 UPDATE tickets
 SET status_id = (SELECT id FROM master_ticket_status WHERE name = 'USED'),
+    validated_at = now(),
+    validated_by = $1::uuid,
     updated_at = now()
-WHERE ticket_code = $1
+WHERE ticket_code = $2
   AND status_id = (SELECT id FROM master_ticket_status WHERE name = 'ACTIVE')
 `
 
+type MarkTicketUsedParams struct {
+	ValidatedBy uuid.NullUUID
+	TicketCode  string
+}
+
 // Single guarded UPDATE: two near-simultaneous calls cannot both succeed.
-// updated_at records when the ticket was consumed — SCHEMA.md is LOCKED and the
-// tickets table has no used_at column.
-func (q *Queries) MarkTicketUsed(ctx context.Context, ticketCode string) (int64, error) {
-	result, err := q.db.Exec(ctx, markTicketUsed, ticketCode)
+//
+// `validated_at` and `validated_by` record WHEN the holder was admitted and by
+// WHOM (spec 027 FR-263, FR-268, migration 000051).
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// THIS GUARD IS THE ONLY THING MAKING THOSE TWO COLUMNS WRITE-ONCE.
+//
+// The `status_id = ACTIVE` predicate means a second scan matches no row, so it
+// cannot restamp them. There is no constraint saying so. A future path that
+// reaches USED by any other statement would silently re-date an admission and
+// nothing would refuse it.
+//
+// `updated_at` still moves, and is no longer the admission time. It was, and the
+// two were interchangeable only while admission was the sole write touching an
+// attendee's ticket. The DTO's UsedAt reads `validated_at` now; a later write
+// moves `updated_at` without admitting anybody.
+//
+// (This comment previously read "SCHEMA.md is LOCKED and the tickets table has
+// no used_at column." Both halves expired with migration 000051.)
+// ─────────────────────────────────────────────────────────────────────────────
+func (q *Queries) MarkTicketUsed(ctx context.Context, arg MarkTicketUsedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markTicketUsed, arg.ValidatedBy, arg.TicketCode)
 	if err != nil {
 		return 0, err
 	}

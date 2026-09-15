@@ -248,16 +248,40 @@ func TestTheTransactionAmountReachesNoTableButTheTransaction(t *testing.T) {
 		"the amount paid was copied onto the ledger, which is what the admin reads: %s", dump)
 }
 
-func TestASaleBelowTheMinimumIsRefusedAndWritesNothing(t *testing.T) {
-	// FR-080: refused by the API independently of any disabled browser control.
+// INVERTED 2026-09-09. This asserted that a sale below the configured minimum
+// was refused and wrote nothing. FR-068 withdrew the minimum, so the behaviour it
+// described is gone — and what replaced it is the opposite claim, which needs
+// asserting just as much: a small sale is RECORDED, at zero points.
+func TestASaleBelowOneStepIsRecordedAtZeroPoints(t *testing.T) {
+	// FR-087. The sale happened, so it exists; it simply earned nothing under
+	// the seeded Rp10.000 step. A refusal here would mean the withdrawn floor
+	// came back in a new shape.
 	f := newFixture(t, &noRanking{})
 
 	_, err := f.sale(t, "9999")
+	require.NoError(t, err)
 
-	require.Error(t, err)
-	assert.Zero(t, f.count(t, "tenant_transactions"))
-	assert.Zero(t, f.count(t, "visitor_point_ledger"))
+	assert.Equal(t, 1, f.count(t, "tenant_transactions"))
+	assert.Equal(t, 1, f.count(t, "visitor_point_ledger"),
+		"a zero-delta entry is still an entry: the ledger records that the sale happened")
 	assert.True(t, f.balance(t).IsZero())
+}
+
+// FR-080, revised: what IS still refused is a malformed amount. This is a
+// data-validity rule rather than a business floor, and it writes nothing.
+func TestAZeroOrNegativeSaleIsRefusedAndWritesNothing(t *testing.T) {
+	for _, amount := range []string{"0", "-5000"} {
+		t.Run(amount, func(t *testing.T) {
+			f := newFixture(t, &noRanking{})
+
+			_, err := f.sale(t, amount)
+
+			require.Error(t, err)
+			assert.Zero(t, f.count(t, "tenant_transactions"))
+			assert.Zero(t, f.count(t, "visitor_point_ledger"))
+			assert.True(t, f.balance(t).IsZero())
+		})
+	}
 }
 
 func TestAFailedProofClaimRollsTheWholeSaleBack(t *testing.T) {
@@ -376,4 +400,134 @@ func TestTheCacheIsTouchedOnlyAfterTheCommit(t *testing.T) {
 	_, err = f.sale(t, "25000")
 	require.NoError(t, err)
 	assert.Equal(t, 1, ranking.calls)
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The tenant rule round-trips through JSONB with its decimals intact.
+//
+// THIS IS THE ONE THING THE DOCUMENT COSTS. A child table would have got this
+// for free: `sqlc` maps a NUMERIC column to `decimal.Decimal` and the scan
+// either works or fails loudly. Inside a JSONB document that override does not
+// apply — the column arrives as bytes and the repository unmarshals by hand —
+// so the mapping is ours to prove.
+//
+// It writes through SaveSettings and reads back through Settings, which is the
+// path a sale takes. Marshalling in isolation would prove the struct tags and
+// nothing about the column.
+// ─────────────────────────────────────────────────────────────────────────────
+func TestTheTenantRuleRoundTripsThroughStorage(t *testing.T) {
+	f := newFixture(t, &noRanking{})
+	ctx := context.Background()
+
+	// Values chosen to break a float: two decimal places, and a threshold big
+	// enough that float64 stops being exact well before it.
+	written := points.TenantRule{
+		Mode: points.TenantRuleConditions,
+		Multiply: points.TenantRuleMultiplyConfig{
+			Amount: decimal.RequireFromString("12500.75"),
+			Point:  decimal.RequireFromString("7.25"),
+		},
+		Conditions: []points.TenantRuleCondition{
+			{Operator: ">", Amount: decimal.RequireFromString("20000.50"), Point: decimal.RequireFromString("20.10")},
+			{Operator: ">=", Amount: decimal.RequireFromString("1000000000.99"), Point: decimal.RequireFromString("30.05")},
+			{Operator: "<", Amount: decimal.RequireFromString("0"), Point: decimal.RequireFromString("0")},
+		},
+	}
+
+	saved, err := f.svc.SaveSettings(ctx, f.eventID, f.cashier, points.SettingsWrite{
+		TenantRule:            written,
+		DefaultBoothAward:     decimal.RequireFromString("10"),
+		DefaultAwardPeriod:    points.PeriodLifetime,
+		SocialPointsPerUpload: decimal.RequireFromString("10"),
+		SocialUploadLimit:     1,
+	})
+	require.NoError(t, err)
+
+	// Read back through the path a sale uses, not through the save's own echo:
+	// the echo could be correct while the stored document is not.
+	read, err := f.repo.Settings(ctx, f.eventID)
+	require.NoError(t, err)
+
+	for _, got := range []points.TenantRule{saved.TenantRule, read.TenantRule} {
+		assert.Equal(t, points.TenantRuleConditions, got.Mode)
+
+		// `Equal`, not `==`: two decimals with different exponents are the same
+		// number, and a round trip legitimately changes the exponent.
+		assert.True(t, got.Multiply.Amount.Equal(written.Multiply.Amount),
+			"multiply amount: want %s got %s", written.Multiply.Amount, got.Multiply.Amount)
+		assert.True(t, got.Multiply.Point.Equal(written.Multiply.Point))
+
+		require.Len(t, got.Conditions, len(written.Conditions))
+		for i, want := range written.Conditions {
+			assert.Equal(t, want.Operator, got.Conditions[i].Operator,
+				"operator %d must survive as the ASCII symbol", i)
+			assert.True(t, got.Conditions[i].Amount.Equal(want.Amount),
+				"condition %d amount: want %s got %s", i, want.Amount, got.Conditions[i].Amount)
+			assert.True(t, got.Conditions[i].Point.Equal(want.Point))
+		}
+	}
+
+	// And the rule that came back actually prices: a document that decoded into
+	// the right shape but the wrong numbers would pass every assertion above if
+	// they were `NotNil` rather than `Equal`.
+	assert.True(t, read.PointsFor(decimal.RequireFromString("35000")).Equal(decimal.RequireFromString("20.10")))
+}
+
+// Switching mode keeps the other branch, through storage (FR-211).
+//
+// This is the persistence half of the guarantee. `TestTheINACTIVEBranchNeverPrices`
+// covers the arithmetic half in memory; this one proves the values survive a
+// save, which is where the previous design — two columns per mode — lost them.
+func TestAModeSwitchPreservesTheOtherBranch(t *testing.T) {
+	f := newFixture(t, &noRanking{})
+	ctx := context.Background()
+
+	base := points.SettingsWrite{
+		DefaultBoothAward:     decimal.RequireFromString("10"),
+		DefaultAwardPeriod:    points.PeriodLifetime,
+		SocialPointsPerUpload: decimal.RequireFromString("10"),
+		SocialUploadLimit:     1,
+	}
+
+	multiply := points.TenantRuleMultiplyConfig{
+		Amount: decimal.RequireFromString("25000"),
+		Point:  decimal.RequireFromString("5"),
+	}
+	conditions := []points.TenantRuleCondition{
+		{Operator: ">", Amount: decimal.RequireFromString("20000"), Point: decimal.RequireFromString("20")},
+	}
+
+	// Start in MULTIPLY with a NON-DEFAULT step, so a reset to the seeded value
+	// is distinguishable from preservation.
+	write := base
+	write.TenantRule = points.TenantRule{Mode: points.TenantRuleMultiply, Multiply: multiply}
+	_, err := f.svc.SaveSettings(ctx, f.eventID, f.cashier, write)
+	require.NoError(t, err)
+
+	// Switch to CONDITIONS, carrying the multiply branch as the contract
+	// requires — a partial document is refused, never merged.
+	write = base
+	write.TenantRule = points.TenantRule{
+		Mode: points.TenantRuleConditions, Multiply: multiply, Conditions: conditions,
+	}
+	_, err = f.svc.SaveSettings(ctx, f.eventID, f.cashier, write)
+	require.NoError(t, err)
+
+	// Switch back.
+	write = base
+	write.TenantRule = points.TenantRule{
+		Mode: points.TenantRuleMultiply, Multiply: multiply, Conditions: conditions,
+	}
+	_, err = f.svc.SaveSettings(ctx, f.eventID, f.cashier, write)
+	require.NoError(t, err)
+
+	read, err := f.repo.Settings(ctx, f.eventID)
+	require.NoError(t, err)
+
+	assert.True(t, read.TenantRule.Multiply.Amount.Equal(decimal.RequireFromString("25000")),
+		"the step an admin set must survive a round trip through the other mode")
+	require.Len(t, read.TenantRule.Conditions, 1,
+		"the rules added under CONDITIONS must survive switching away from it")
+	assert.True(t, read.PointsFor(decimal.RequireFromString("50000")).Equal(decimal.RequireFromString("10")),
+		"MULTIPLY is in force, so 50.000 buys two 25.000 steps at 5 points")
 }

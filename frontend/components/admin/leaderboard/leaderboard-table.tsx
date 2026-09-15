@@ -1,5 +1,20 @@
 "use client";
 
+import { useState } from "react";
+
+import {
+  AdjustPointsDialog,
+  type AdjustTarget,
+} from "@/components/admin/leaderboard/adjust-points-dialog";
+import { MoreHorizontal, Pencil } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { createColumnHelper } from "@tanstack/react-table";
 
 import { SearchParamInput } from "@/components/super-admin/admin/search-param-input";
@@ -37,60 +52,82 @@ export function LeaderboardTable({
   leaderboard,
   searching,
   query,
-}: Readonly<{ leaderboard: Leaderboard; searching: boolean; query: string }>) {
+}: Readonly<{
+  leaderboard: Leaderboard;
+  searching: boolean;
+  query: string;
+}>) {
+  /*
+    THE DIALOG IS OWNED HERE, not by `LeaderboardView` (FR-223).
+
+    The view is a SERVER component — it reads the ranking and renders it. Hoisting
+    this state there would need a `"use client"` on the whole composition, pulling
+    the page's layout into the browser bundle to hold one boolean. The podium owns
+    its own for the same reason. Two instances, at most one open, and the server
+    component stays on the server (Principle X).
+  */
+  const [adjusting, setAdjusting] = useState<AdjustTarget>(null);
   const empty = leaderboard.standings.length === 0;
   // The diff drives the row choreography below. Transport-agnostic (FR-178):
   // it compares two rankings and knows nothing about where they came from.
   const { moves } = useRankTransition(leaderboard.standings);
 
   return (
-    <ServerDataTable
-      columns={columns}
-      page={{
-        items: leaderboard.standings,
-        page: leaderboard.page,
-        limit: leaderboard.limit,
-        total: leaderboard.total,
-        total_pages: leaderboard.total_pages,
-      }}
-      /*
+    <>
+      <ServerDataTable
+        columns={columns({ onAdjust: setAdjusting })}
+        page={{
+          items: leaderboard.standings,
+          page: leaderboard.page,
+          limit: leaderboard.limit,
+          total: leaderboard.total,
+          total_pages: leaderboard.total_pages,
+        }}
+        /*
         THE SEARCH BOX ALONE (node 1109-7764, FR-183).
 
         No title and no description: the board already carries its heading and
         its podium above this card, so a second title inside it would name the
         same thing twice.
       */
-      header={
-        <SearchParamInput
-          name="query"
-          placeholder="Search by username or email"
-          value={query}
-          className="w-full"
-        />
-      }
-      rowClassName={(row) => ROW_MOTION[moves.get(row.email) ?? "still"]}
-      emptyContent={
-        empty ? (
-          searching ? (
-            /*
+        header={
+          <SearchParamInput
+            name="query"
+            placeholder="Search by username or email"
+            value={query}
+            className="w-full"
+          />
+        }
+        rowClassName={(row) => ROW_MOTION[moves.get(row.email) ?? "still"]}
+        emptyContent={
+          empty ? (
+            searching ? (
+              /*
               NOT "no results". The top three are excluded from this table, so a
               search for the runner-up legitimately matches nothing here while
               they are on the podium above — and an admin told "no visitor
               found" would reasonably conclude that person is not competing.
             */
-            <>
-              Nobody below the top three matches that search.
-              <br />
-              <span className="text-xs">
-                The first three places are on the podium above.
-              </span>
-            </>
-          ) : (
-            "Only the top three have scored so far."
-          )
-        ) : undefined
-      }
-    />
+              <>
+                Nobody below the top three matches that search.
+                <br />
+                <span className="text-xs">
+                  The first three places are on the podium above.
+                </span>
+              </>
+            ) : (
+              "Only the top three have scored so far."
+            )
+          ) : undefined
+        }
+      />
+      <AdjustPointsDialog
+        // Keyed by visitor: a new target is a new instance with empty boxes.
+        key={adjusting?.email ?? "none"}
+        target={adjusting}
+        onClose={() => setAdjusting(null)}
+      />
+    </>
   );
 }
 
@@ -123,50 +160,106 @@ const ROW_MOTION: Record<RankMove, string> = {
 
 const column = createColumnHelper<DataTableFeatures, Standing>();
 
-const columns = column.columns([
-  column.accessor("rank", {
-    header: "Rank",
-    // Sorting is the RANKING's, and it is not the reader's to change: the order
-    // is the product. (@tanstack/react-table 9.2.4 also does not sort — the row
-    // model never reorders — so an enabled control would be a lie twice over.)
-    enableSorting: false,
-    cell: ({ row }) => (
-      <span className="font-bold tabular-nums text-foreground">
-        #{row.original.rank}
-      </span>
-    ),
-  }),
-  column.accessor("username", {
-    header: "Username",
-    enableSorting: false,
-    cell: ({ row }) => (
-      <span className="flex items-center gap-3">
-        <span
-          aria-hidden
-          className="flex size-8 shrink-0 items-center justify-center rounded-full border border-primary/20 bg-primary/10 text-xs font-bold text-primary"
-        >
-          {initialsOf(row.original.username || row.original.email)}
+/*
+  Built by a FUNCTION rather than at module scope: the row action needs the
+  caller's handler, and a module-scope definition has no way to reach it. Same
+  reason `booth-activity-table` and `tenant-sales-table` do it.
+*/
+const columns = ({
+  onAdjust,
+}: {
+  onAdjust: (target: NonNullable<AdjustTarget>) => void;
+}) =>
+  column.columns([
+    column.accessor("rank", {
+      header: "Rank",
+      // Sorting is the RANKING's, and it is not the reader's to change: the order
+      // is the product. (@tanstack/react-table 9.2.4 also does not sort — the row
+      // model never reorders — so an enabled control would be a lie twice over.)
+      enableSorting: false,
+      cell: ({ row }) => (
+        <span className="font-bold tabular-nums text-foreground">
+          #{row.original.rank}
         </span>
-        <span className="truncate font-medium">{row.original.username}</span>
-      </span>
-    ),
-  }),
-  column.accessor("email", {
-    header: "Email",
-    enableSorting: false,
-    cell: ({ row }) => (
-      <span className="truncate text-muted-foreground">
-        {row.original.email}
-      </span>
-    ),
-  }),
-  column.accessor("points", {
-    header: "Points",
-    enableSorting: false,
-    cell: ({ row }) => (
-      <span className="font-bold tabular-nums text-primary">
-        {Number(row.original.points).toLocaleString("en-US")}
-      </span>
-    ),
-  }),
-]);
+      ),
+    }),
+    column.accessor("username", {
+      header: "Username",
+      enableSorting: false,
+      cell: ({ row }) => (
+        <span className="flex items-center gap-3">
+          <span
+            aria-hidden
+            className="flex size-8 shrink-0 items-center justify-center rounded-full border border-primary/20 bg-primary/10 text-xs font-bold text-primary"
+          >
+            {initialsOf(row.original.username || row.original.email)}
+          </span>
+          <span className="truncate font-medium">{row.original.username}</span>
+        </span>
+      ),
+    }),
+    column.accessor("email", {
+      header: "Email",
+      enableSorting: false,
+      cell: ({ row }) => (
+        <span className="truncate text-muted-foreground">
+          {row.original.email}
+        </span>
+      ),
+    }),
+    column.accessor("points", {
+      header: "Points",
+      enableSorting: false,
+      cell: ({ row }) => (
+        <span className="font-bold tabular-nums text-primary">
+          {Number(row.original.points).toLocaleString("en-US")}
+        </span>
+      ),
+    }),
+    column.display({
+      id: "actions",
+      // FROZEN against the horizontal scroll (FR-257): these rows carry more
+      // columns than a narrow window fits, so the controls are the first thing
+      // to scroll out of reach on the surface where they are most used.
+      meta: { frozen: true },
+      header: "",
+      cell: ({ row }) => (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={(props) => (
+              <Button
+                variant="ghost"
+                size="icon"
+                // NAMES THE VISITOR. A page of these announces itself identically
+                // to a screen reader otherwise, and the one thing a reader must be
+                // sure of before opening it is whose points are about to move.
+                aria-label={`Actions for ${row.original.username || row.original.email}`}
+                {...props}
+              >
+                <MoreHorizontal aria-hidden className="size-4" />
+              </Button>
+            )}
+          />
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem
+              className="w-fit whitespace-nowrap"
+              onClick={() =>
+                onAdjust({
+                  email: row.original.email,
+                  username: row.original.username,
+                  // The BALANCE, not the row's in-window figure (revised
+                  // 2026-09-11): the number the dialog shows has to be the one
+                  // the deduction cap measures against, or an admin is refused
+                  // an amount the screen accepted.
+                  points: row.original.balance,
+                })
+              }
+            >
+              <Pencil aria-hidden className="size-4" />
+              Adjust points
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ),
+    }),
+  ]);

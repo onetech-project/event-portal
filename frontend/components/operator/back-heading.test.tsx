@@ -7,7 +7,7 @@ afterEach(cleanup);
 
 describe("BackHeading", () => {
   it("names the screen", () => {
-    render(<BackHeading title="Complete Transaction" href="/tenant/scan" />);
+    render(<BackHeading title="Complete Transaction" href="/tenant" />);
     expect(screen.getByText("Complete Transaction")).toBeInTheDocument();
   });
 
@@ -17,12 +17,10 @@ describe("BackHeading", () => {
    * opened the link cold.
    */
   it("goes to the scanner rather than into browser history", () => {
-    render(
-      <BackHeading title="Player Point Sector" href="/game-master/scan" />,
-    );
+    render(<BackHeading title="Player Point Sector" href="/game-master" />);
 
     expect(
       screen.getByRole("link", { name: /scan another ticket/i }),
-    ).toHaveAttribute("href", "/game-master/scan");
+    ).toHaveAttribute("href", "/game-master");
   });
 });

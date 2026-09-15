@@ -114,7 +114,7 @@ export function OrderRowActions({
         >
           <EllipsisVerticalIcon />
         </DropdownMenuTrigger>
-        <DropdownMenuContent>
+        <DropdownMenuContent className="whitespace-nowrap w-fit">
           <DropdownMenuItem onClick={() => setInspecting(true)}>
             <HistoryIcon />
             Payment history

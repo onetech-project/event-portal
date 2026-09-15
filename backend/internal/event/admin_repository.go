@@ -53,18 +53,37 @@ type AdminTicketTypeParams struct {
 
 // --- Admin event reads ----------------------------------------------------
 
-// CountEvents reports how many events exist, for the paged admin read.
-func (r *Repository) CountEvents(ctx context.Context) (int64, error) {
-	total, err := r.queries.CountEvents(ctx)
+// EventFilter narrows the admin event list (spec 027 FR-240). A nil field means
+// "no filter" — never the empty string, which would match nothing at all.
+type EventFilter struct {
+	// Status is the STORED value: DRAFT, PUBLISHED or COMPLETED. Nothing here
+	// derives a status from a date — an event whose end_date has passed while
+	// its status still reads PUBLISHED is not COMPLETED (FR-233).
+	Status *string
+	// Search matches a partial event name or venue.
+	Search *string
+}
+
+// CountEvents reports how many events match, for the paged admin read.
+func (r *Repository) CountEvents(ctx context.Context, filter EventFilter) (int64, error) {
+	total, err := r.queries.CountEvents(ctx, eventsql.CountEventsParams{
+		Status: filter.Status,
+		Search: filter.Search,
+	})
 	if err != nil {
 		return 0, fmt.Errorf("count events: %w", err)
 	}
 	return total, nil
 }
 
-// ListEvents returns one page of events, regardless of status.
-func (r *Repository) ListEvents(ctx context.Context, page httpx.PageRequest) ([]EventAdminView, error) {
+// ListEvents returns one page of events, in any status unless one is asked for.
+//
+// The filter MUST match `CountEvents` above: a count that narrows differently
+// from the rows produces a pager promising pages that come back empty.
+func (r *Repository) ListEvents(ctx context.Context, page httpx.PageRequest, filter EventFilter) ([]EventAdminView, error) {
 	rows, err := r.queries.ListEvents(ctx, eventsql.ListEventsParams{
+		Status:    filter.Status,
+		Search:    filter.Search,
 		RowLimit:  int32(page.Limit()),
 		RowOffset: int32(page.Offset()),
 	})
@@ -445,8 +464,13 @@ func toAdminView(row eventsql.Event) EventAdminView {
 		BannerURL:   row.BannerUrl,
 		Status:      row.Status,
 		Scale:       row.Scale,
-		CreatedAt:   row.CreatedAt,
-		UpdatedAt:   row.UpdatedAt,
+		// Nullable all the way out: NULL means "the design system's palette",
+		// which is a state the console has to be able to render and to set
+		// (FR-057). Substituting a default here would make "unbranded"
+		// unsayable.
+		BrandPrimaryColor: row.BrandPrimaryColor,
+		CreatedAt:         row.CreatedAt,
+		UpdatedAt:         row.UpdatedAt,
 	}
 }
 

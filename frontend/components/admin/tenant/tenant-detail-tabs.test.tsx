@@ -99,11 +99,37 @@ describe("TenantDetailTabs", () => {
       <TenantDetailTabs query="" tenantID="t1" sales={sales} staff={staff} />,
     );
 
+    /*
+      SCOPED BY VARIANT since 2026-09-10, and this test is what caught the change.
+
+      The rule used to be unscoped — `data-active:text-primary` on every trigger.
+      Restyling the `default` variant for Point Management needed a DIFFERENT
+      active label there (a light one on a raised pill), so both rules now name
+      the variant they belong to via the list's `data-variant`.
+
+      These assertions read the scoped forms deliberately. Matching the bare
+      substring would pass whether or not the rule still belongs to `line`, which
+      is exactly the regression worth catching: an unscoped rule repaints two
+      screens nobody was looking at, and both go on rendering and passing.
+    */
+    expect(screen.getByRole("tablist")).toHaveAttribute("data-variant", "line");
+
     const classes = screen.getByRole("tab", { name: /overview/i }).className;
 
-    expect(classes).toContain("data-active:text-primary");
-    expect(classes).toContain("dark:data-active:text-primary");
-    expect(classes).not.toContain("data-active:text-foreground");
+    expect(classes).toContain(
+      "group-data-[variant=line]/tabs-list:data-active:text-primary",
+    );
+    expect(classes).toContain(
+      "dark:group-data-[variant=line]/tabs-list:data-active:text-primary",
+    );
+
+    // The default variant's pill label must never reach this variant. Asserted
+    // on the SCOPED form: the bare substring now appears legitimately, inside
+    // the `[variant=default]` rule that sits on the same element and cannot
+    // match here.
+    expect(classes).not.toContain(
+      "dark:data-active:text-foreground dark:data-active:text-primary",
+    );
   });
 
   it("offers no staff controls on the team tab (FR-182)", async () => {

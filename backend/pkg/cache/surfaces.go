@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -119,9 +120,33 @@ func EventsPublicKey() Key {
 	return Key{Family: FamilyEventsPublic, Scope: Events()}
 }
 
-// EventsAdminKey is one page of the admin event table.
-func EventsAdminKey(pg Paging) Key {
-	return Key{Family: FamilyEventsAdmin, Scope: Events(), Fingerprint: pg.fingerprint()}
+// EventsAdminKey is one page of one filter combination of the admin event table.
+//
+// ═════════════════════════════════════════════════════════════════════════════
+// THE FILTERS ARE PART OF THE KEY, AND OMITTING THEM WOULD BE A CORRECTNESS BUG.
+//
+// The admin event list gained a status filter and a search box (spec 027
+// FR-240). Two requests for "page 1, size 20" no longer mean the same rows, so a
+// key built from paging alone would serve a search result to an unfiltered read
+// — and the entry that did it would look perfectly healthy.
+//
+// Cheap to carry: the scope is `Events()`, which is generation-based, so every
+// filtered entry is swept by the same bump that sweeps the unfiltered ones.
+//
+// Shaped like `OrdersAdminKey` and using the same `optString`/`optSearch`
+// helpers rather than writing the values raw — `optSearch` HASHES the term, so
+// a pasted paragraph cannot produce an unbounded Redis key, and both render an
+// absent value as "_" so an empty filter cannot collide with a present one.
+// ═════════════════════════════════════════════════════════════════════════════
+func EventsAdminKey(status, search *string, pg Paging) Key {
+	var b strings.Builder
+	b.WriteString("st=")
+	b.WriteString(optString(status))
+	b.WriteString(":q=")
+	b.WriteString(optSearch(search))
+	b.WriteString(":")
+	b.WriteString(pg.fingerprint())
+	return Key{Family: FamilyEventsAdmin, Scope: Events(), Fingerprint: b.String()}
 }
 
 // TicketTypesPublicKey is one event's guest-facing ticket list.
@@ -202,19 +227,65 @@ func OrdersAdminKey(status *string, eventID *uuid.UUID, search *string, pg Pagin
 	return Key{Family: FamilyOrdersAdmin, Scope: Orders(), Fingerprint: b.String()}
 }
 
-// AttendeesAdminKey is one page of one filter combination of the admin attendee
-// list.
-func AttendeesAdminKey(orderID, eventID *uuid.UUID, search *string, pg Paging) Key {
+// AttendeesAdminFilter is every dimension the Attendance Overview can be
+// narrowed by (spec 027 FR-262, FR-264, FR-268).
+//
+// A STRUCT RATHER THAN A LONGER PARAMETER LIST, and the reason is the failure it
+// prevents: eight positional arguments of which five are optional pointers is a
+// call site where two can be swapped silently, and swapping two filters in a
+// CACHE KEY serves one filter's rows under another's name.
+type AttendeesAdminFilter struct {
+	OrderID       *uuid.UUID
+	EventID       *uuid.UUID
+	Search        *string
+	Kind          *string
+	Status        *string
+	ScannedBy     *uuid.UUID
+	ValidatedFrom *time.Time
+	ValidatedTo   *time.Time
+}
+
+// AttendeesAdminKey is one page of one filter combination of the Attendance
+// Overview.
+//
+// EVERY DIMENSION MUST APPEAR IN THE FINGERPRINT. A filter the key does not
+// carry is a filter whose rows get served to a different filter — which looks
+// like a query bug and is not one. Family and Scope deliberately do NOT change:
+// the constitution's cacheable family set is closed, `attendees` is already in
+// it, and the page belongs in the fingerprint rather than the family.
+func AttendeesAdminKey(f AttendeesAdminFilter, pg Paging) Key {
 	var b strings.Builder
 	b.WriteString("or=")
-	b.WriteString(optUUID(orderID))
+	b.WriteString(optUUID(f.OrderID))
 	b.WriteString(":ev=")
-	b.WriteString(optUUID(eventID))
+	b.WriteString(optUUID(f.EventID))
 	b.WriteString(":q=")
-	b.WriteString(optSearch(search))
+	b.WriteString(optSearch(f.Search))
+	b.WriteString(":kind=")
+	b.WriteString(optString(f.Kind))
+	b.WriteString(":st=")
+	b.WriteString(optString(f.Status))
+	b.WriteString(":by=")
+	b.WriteString(optUUID(f.ScannedBy))
+	b.WriteString(":from=")
+	b.WriteString(optTime(f.ValidatedFrom))
+	b.WriteString(":to=")
+	b.WriteString(optTime(f.ValidatedTo))
 	b.WriteString(":")
 	b.WriteString(pg.fingerprint())
 	return Key{Family: FamilyAttendeesAdmin, Scope: Orders(), Fingerprint: b.String()}
+}
+
+// optTime renders an absent bound as "_".
+//
+// RFC3339 in UTC so two callers naming the same instant in different zones
+// produce the same key — otherwise the same filtered view caches twice and the
+// hit rate halves for no reason a reader could see.
+func optTime(t *time.Time) string {
+	if t == nil {
+		return "_"
+	}
+	return t.UTC().Format(time.RFC3339)
 }
 
 // optString renders an absent filter as "_", which is distinct from every

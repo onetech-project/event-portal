@@ -56,6 +56,10 @@ describe("createEvent", () => {
     // which an exact key could not (FR-005b-i).
     expect(result).toEqual({
       status: "success",
+      // The NEW event's id. Load-bearing rather than incidental: the banner is
+      // chosen while there is no event to hang it on, so the form can only
+      // claim the upload once this comes back (FR-252).
+      eventId: "evt-1",
       invalidates: [
         queryFamilies.adminEvents,
         queryKeys.adminEventOptions,
@@ -144,7 +148,7 @@ describe("an API rejection", () => {
       new ApiError(404, API_CODES.notFound, "That event no longer exists."),
     );
 
-    const result = await updateEvent("evt-1", validEvent());
+    const result = await updateEvent("evt-1", "super-admin", validEvent());
 
     expect(result.message).toBe("That event no longer exists.");
   });
@@ -154,7 +158,7 @@ describe("an API rejection", () => {
       new ApiError(500, API_CODES.internal, "sql: connection refused"),
     );
 
-    const result = await updateEvent("evt-1", validEvent());
+    const result = await updateEvent("evt-1", "super-admin", validEvent());
 
     expect(result.message).toBe("Something went wrong. Please try again.");
     expect(JSON.stringify(result)).not.toContain("sql");
@@ -171,7 +175,7 @@ describe("an API rejection", () => {
 
 describe("updateEvent", () => {
   it("refreshes the detail as well as the list", async () => {
-    await updateEvent("evt-1", validEvent());
+    await updateEvent("evt-1", "super-admin", validEvent());
 
     expect(adminFetch).toHaveBeenCalledWith(
       "/super-admin/events/evt-1",
@@ -182,9 +186,49 @@ describe("updateEvent", () => {
   });
 
   it("refuses with no identifier rather than creating a second event", async () => {
-    const result = await updateEvent("", validEvent());
+    const result = await updateEvent("", "super-admin", validEvent());
 
     expect(result.status).toBe("error");
     expect(adminFetch).not.toHaveBeenCalled();
+  });
+
+  /**
+   * ═════════════════════════════════════════════════════════════════════════
+   * THE WORKSPACE PICKS THE ROUTE (FR-245).
+   *
+   * An event Admin holds `PUT /admin/event` and NOT the Super Admin's
+   * `/super-admin/events/:id`, and `auth.Authorize` fails CLOSED — so a save
+   * sent to the wrong one is refused outright, not quietly mis-scoped. This
+   * was hard-coded to `/super-admin` and every event save from the Admin
+   * workspace was refused, which is the same defect FR-245 recorded for ticket
+   * types and deletes.
+   *
+   * The Admin's route carries NO id: the event comes from the session, which
+   * is what makes another event's record unaddressable from that workspace.
+   * ═════════════════════════════════════════════════════════════════════════
+   */
+  it("sends an Admin's save to the Admin route, which carries no id", async () => {
+    await updateEvent("evt-1", "admin", validEvent());
+
+    expect(adminFetch).toHaveBeenCalledWith(
+      "/admin/event",
+      expect.objectContaining({ method: "PUT" }),
+    );
+  });
+
+  it("still sends a Super Admin's save to the by-id route", async () => {
+    await updateEvent("evt-1", "super-admin", validEvent());
+
+    expect(adminFetch).toHaveBeenCalledWith(
+      "/super-admin/events/evt-1",
+      expect.objectContaining({ method: "PUT" }),
+    );
+  });
+
+  /** The Admin workspace has its own path to revalidate, not the list's. */
+  it("refreshes the Admin's own screen rather than the Super Admin's list", async () => {
+    await updateEvent("evt-1", "admin", validEvent());
+
+    expect(revalidatePath).toHaveBeenCalledWith("/admin/event");
   });
 });

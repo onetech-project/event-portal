@@ -86,19 +86,27 @@ func TestPoolReadsNameTheirOperationWhenStorageIsGone(t *testing.T) {
 			return err
 		}},
 		{"list active fees", "list active fees", func() error {
-			_, err := repo.ListActiveFees(ctx)
+			_, err := repo.ListActiveFees(ctx, id)
 			return err
 		}},
 		{"list order fees", "list order fees", func() error {
 			_, err := repo.ListOrderFeesByOrderID(ctx, id)
 			return err
 		}},
-		{"count fees", "count fees", func() error {
-			_, err := repo.CountFees(ctx)
+		{"count global fees", "count global fees", func() error {
+			_, err := repo.CountGlobalFees(ctx)
 			return err
 		}},
-		{"list fees", "list fees", func() error {
-			_, err := repo.ListFees(ctx, httpx.NewPageRequest(1, 20))
+		{"list global fees", "list global fees", func() error {
+			_, err := repo.ListGlobalFees(ctx, httpx.NewPageRequest(1, 20))
+			return err
+		}},
+		{"count fees for event", "count fees for event", func() error {
+			_, err := repo.CountFeesForEvent(ctx, id)
+			return err
+		}},
+		{"list fees for event", "list fees for event", func() error {
+			_, err := repo.ListFeesForEvent(ctx, id, httpx.NewPageRequest(1, 20))
 			return err
 		}},
 		{"list all genders", "list all genders", func() error {
@@ -150,8 +158,16 @@ func TestPoolReadsNameTheirOperationWhenStorageIsGone(t *testing.T) {
 			return err
 		}},
 		{"delete fee", "delete fee", func() error { return repo.DeleteFee(ctx, id) }},
+		{"get fee", "get fee", func() error {
+			_, err := repo.GetFee(ctx, id)
+			return err
+		}},
+		{"check global fee name", "check global fee name", func() error {
+			_, err := repo.ActiveGlobalFeeNameTaken(ctx, "Levy", uuid.Nil)
+			return err
+		}},
 		{"create fee", "create fee", func() error {
-			_, err := repo.CreateFee(ctx, "Levy", "FIXED", decimal.NewFromInt(1), 1, true)
+			_, err := repo.CreateFee(ctx, "Levy", "FIXED", decimal.NewFromInt(1), 1, true, nil)
 			return err
 		}},
 		{"update fee", "update fee", func() error {
@@ -195,7 +211,7 @@ func TestTransactionalCallsNameTheirOperationWhenTheTxIsGone(t *testing.T) {
 			return err
 		}},
 		{"list active fees", "list active fees", func() error {
-			_, err := repo.ListActiveFeesTx(ctx, tx)
+			_, err := repo.ListActiveFeesTx(ctx, tx, id)
 			return err
 		}},
 		{"create order fee", "create order fee", func() error {

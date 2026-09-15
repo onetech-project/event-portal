@@ -25,19 +25,29 @@ var slugPattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 // EventAdminView is an event as the admin dashboard sees it — all statuses, unlike
 // the guest-facing view.
 type EventAdminView struct {
-	ID          uuid.UUID  `json:"id"`
-	Name        string     `json:"name"`
-	Slug        string     `json:"slug"`
-	Description *string    `json:"description"`
-	Venue       string     `json:"venue"`
-	Address     string     `json:"address"`
-	StartDate   time.Time  `json:"start_date"`
-	EndDate     time.Time  `json:"end_date"`
-	BannerURL   *string    `json:"banner_url"`
-	Status      string     `json:"status"`
-	Scale       *int64     `json:"scale"`
-	CreatedAt   *time.Time `json:"created_at"`
-	UpdatedAt   *time.Time `json:"updated_at"`
+	ID          uuid.UUID `json:"id"`
+	Name        string    `json:"name"`
+	Slug        string    `json:"slug"`
+	Description *string   `json:"description"`
+	Venue       string    `json:"venue"`
+	Address     string    `json:"address"`
+	StartDate   time.Time `json:"start_date"`
+	EndDate     time.Time `json:"end_date"`
+	BannerURL   *string   `json:"banner_url"`
+	Status      string    `json:"status"`
+	Scale       *int64    `json:"scale"`
+	// BrandPrimaryColor is the event's own colour, or null for "the design
+	// system's palette" — a state that must stay expressible (FR-057).
+	//
+	// READ-ONLY on this payload. It is written through the brand routes, never
+	// by the event editor: that form saves name, dates and status together, and
+	// a colour folded into it would change every workspace at the event on a
+	// save of something else. Added 2026-09-11 so the detail page's Brand tab
+	// has a source — a SUPER ADMIN has no session event to read it from, which
+	// is how `/admin/event` gets it.
+	BrandPrimaryColor *string    `json:"brand_primary_color"`
+	CreatedAt         *time.Time `json:"created_at"`
+	UpdatedAt         *time.Time `json:"updated_at"`
 }
 
 // EventAdminDetail adds the event's ticket types to the admin view.
@@ -412,4 +422,53 @@ type PackageAvailabilityComponent struct {
 type EventOption struct {
 	ID   uuid.UUID `json:"id"`
 	Name string    `json:"name"`
+}
+
+// PrefixRequest is the Prefix tab's body (spec 027 FR-230, spec 028 FR-037).
+type PrefixRequest struct {
+	UsernamePrefix string `json:"username_prefix"`
+}
+
+// Validate mirrors the column's CHECK rather than inventing a second rule.
+//
+// The database refuses anything outside `^[A-Za-z0-9_-]{1,20}$`, and without
+// that constraint an organiser could set a prefix containing a space or a quote
+// and every visitor at the event would carry it in their handle. This check
+// exists to answer with a FIELD MESSAGE instead of a constraint violation — it
+// is not the guarantee, and must not drift from the one that is.
+func (r PrefixRequest) Validate() error {
+	trimmed := strings.TrimSpace(r.UsernamePrefix)
+	if !usernamePrefixPattern.MatchString(trimmed) {
+		return apperr.BadRequest(apperr.CodeValidation,
+			"Some fields are missing or invalid.").WithData(map[string]string{
+			"username_prefix": "Use 1–20 letters, digits, hyphens or underscores.",
+		})
+	}
+	return nil
+}
+
+var usernamePrefixPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,20}$`)
+
+// PrefixView is what the Prefix tab renders and what a save answers with.
+type PrefixView struct {
+	UsernamePrefix string `json:"username_prefix"`
+}
+
+// EventTableStats is the uncached read behind the Super Admin's event table
+// (spec 027 FR-232, FR-233).
+//
+// ONE ROUTE FOR BOTH, because both are the same kind of thing: numbers that
+// move under the cached event list and must not be folded into it. Remaining
+// quota moves on every booking; the status counts move whenever an event is
+// published or completed. Putting either in `ListEvents`' payload would attach
+// Principle VII's invalidation duty to a cache that exists because events
+// rarely change.
+type EventTableStats struct {
+	// RemainingQuota is keyed by event id. An event ABSENT from the map has no
+	// ticket types — a different state from a quota of zero, and the console
+	// renders it differently.
+	RemainingQuota map[string]int64 `json:"remaining_quota"`
+	// StatusCounts is keyed by the STORED status: DRAFT, PUBLISHED, COMPLETED.
+	// Nothing derives a status from a date.
+	StatusCounts map[string]int64 `json:"status_counts"`
 }

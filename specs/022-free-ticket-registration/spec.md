@@ -990,6 +990,15 @@ the registration form's modal.
   registrant name, or by partial email match, scoped to the event. A recovery path that requires
   the guest to correctly recite an address they may have mistyped is not a recovery path.
 
+  > **⚠ THE SURFACE MOVED, 2026-09-14 (spec 027 FR-270). The requirement is unchanged.** Partial
+  > email match used to be satisfied on the attendees list as well as on Orders. Spec 027 narrows
+  > the attendees page — now **Attendance Overview** — to matching the holder's NAME and the
+  > TICKET CODE only, so this recovery route now runs through the **Orders** page alone, whose
+  > search matches buyer name, buyer email and order number. A registration order carries the
+  > registrant as its buyer, so the partial-email path this requirement demands still exists.
+  > **Anything that later narrows the Orders search would break this requirement outright**, which
+  > is why the dependency is recorded here rather than only in spec 027.
+
 ### Key Entities
 
 - **Ticket Type**: gains `is_visible` (false ⇒ registration-only) — whether this type is obtained by registering

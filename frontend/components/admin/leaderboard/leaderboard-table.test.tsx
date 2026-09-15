@@ -1,7 +1,12 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, mock } from "bun:test";
 
 import type { Leaderboard, Standing } from "@/types/points/admin";
+
+mock.module("@/services/points/adjust-visitor-points", () => ({
+  adjustVisitorPoints: mock(async () => ({ status: "success" })),
+}));
 
 mock.module("next/navigation", () => ({
   usePathname: () => "/admin/leaderboard",
@@ -19,6 +24,10 @@ function standing(rank: number, handle: string, points: string): Standing {
     username: handle,
     email: `${handle}@example.com`,
     points,
+    // The ALL-TIME total, which the adjust dialog caps deductions against
+    // (FR-110, FR-223). Defaulted to the window figure here: the two agree
+    // until a window is set, and no test in this file sets one.
+    balance: points,
     last_at: "2026-09-03T10:00:00Z",
   };
 }
@@ -144,5 +153,35 @@ describe("LeaderboardTable", () => {
     );
 
     expect(await screen.findByText(/of 50 entries/i)).toBeInTheDocument();
+  });
+
+  it("opens the adjust dialog from a row's actions menu (FR-223)", async () => {
+    /*
+      THE ROW MENU IS PROVEN HERE, not in the acceptance suite.
+
+      The table starts at #4 — the first three are on the podium — so driving
+      this in a browser needs FOUR ticket-holding visitors on one event, and
+      `/admin/points/adjust` refuses an address holding no ticket (FR-114), so
+      they cannot be seeded cheaply. This tier renders standings directly.
+
+      The menu and the podium's pencil open the SAME dialog component, and
+      `event-admin.spec.ts` drives that component end to end through the pencil.
+    */
+    const user = userEvent.setup();
+    render(
+      <LeaderboardTable leaderboard={board(ROWS)} searching={false} query="" />,
+    );
+
+    // NAMES THE VISITOR: a page of these announces itself identically to a
+    // screen reader otherwise.
+    const menu = await screen.findByRole("button", {
+      name: /actions for jive_04812345/i,
+    });
+    await user.click(menu);
+    await user.click(screen.getByRole("menuitem", { name: /adjust points/i }));
+
+    expect(await screen.findByText(/edit visitor points/i)).toBeTruthy();
+    // And it is about the visitor whose row was used.
+    expect(screen.getAllByText("jive_04812345").length).toBeGreaterThan(0);
   });
 });

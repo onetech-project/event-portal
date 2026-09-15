@@ -36,7 +36,31 @@ CREATE TABLE events (
     -- RETAINED as the fallback for events that predate the object store, so no
     -- event needs re-uploading; `banner_object_key` wins where both are present.
     logo_object_key TEXT,
-    banner_object_key TEXT
+    banner_object_key TEXT,
+    -- Spec 027, migration 000039. MOVED HERE from `event_point_settings`.
+    --
+    -- The string every visitor display name at this event begins with --
+    -- `jive` gives `jive_04817263` (spec 028 FR-037).
+    --
+    -- It lived with the point settings until 2026-09-09, and did not belong
+    -- there: it is an event's own setting rather than a point rule, and
+    -- `internal/points` stored, validated and served it WITHOUT EVER READING
+    -- IT. Its actual consumer generates handles at ticket issue and used to
+    -- subquery the points table to do so; it now reads the row it already
+    -- relates to. The move deleted a reach-across rather than only rehousing a
+    -- column.
+    --
+    -- The CHECK came with it and is not decoration: without it an organiser
+    -- could set a prefix containing a space or a quote and every visitor at
+    -- that event would carry it in their handle.
+    --
+    -- NOT in any cached DTO, and that is what keeps it out of Principle VII's
+    -- invalidation duty: every query in this codebase names its columns and
+    -- none uses SELECT *, so arriving on a cached TABLE does not put a column
+    -- in a cached PAYLOAD. Adding it to the public event DTO is the change that
+    -- would attach the duty.
+    username_prefix VARCHAR(20) NOT NULL DEFAULT 'user'
+        CHECK (username_prefix ~ '^[A-Za-z0-9_-]{1,20}$')
 );
 
 -- 3. TICKET TYPES
@@ -120,20 +144,64 @@ CREATE TABLE genders (
     updated_by VARCHAR(50)
 );
 
--- 4c. FEES (master data, migration 0010)
+-- 4c. FEES (master data, migration 0010; SCOPED by migration 000041)
 -- What booking applies to the order subtotal: PERCENT takes value% of the
--- subtotal, FIXED is a flat rupiah amount. Admin-managed at /admin/fees;
--- edits affect only future bookings.
+-- subtotal, FIXED is a flat rupiah amount. Edits affect only future bookings.
+--
+-- Spec 027 FR-228: a fee carries a SCOPE, and the two scopes apply TOGETHER.
+--   GLOBAL (event_id IS NULL) — every booking on every event. Super Admin's,
+--     managed at /super-admin/fees, which is the ONLY editor of a global fee.
+--   EVENT  (event_id set)     — that event's bookings only. Managed by that
+--     event's Admin on the event detail's Fee tab, where the global rows are
+--     also shown but READ-ONLY, for every role including the Super Admin.
+--
+-- Booking applies the UNION: every active global row PLUS every active row of
+-- the event the booking names, globals positioned first. There is no
+-- inheritance step and no override — an event can never opt out of a global
+-- fee, which is what makes it safe to give an event Admin this table at all.
+--
+-- Ordering between scopes is PRESENTATION ONLY: a PERCENT fee is computed
+-- against the subtotal and a FIXED one is flat, so no fee is ever computed on
+-- another fee and the total cannot change with the order.
 CREATE TABLE fees (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    name VARCHAR(100) NOT NULL UNIQUE, -- seeded: PPN (11%), Admin Fee (1200)
+    name VARCHAR(100) NOT NULL, -- seeded: PPN (11%), Admin Fee (1200) — both GLOBAL
     fee_type VARCHAR(10) NOT NULL CHECK (fee_type IN ('PERCENT', 'FIXED')),
     value NUMERIC(12, 2) NOT NULL CHECK (value >= 0),
     position INT NOT NULL DEFAULT 0,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
-    updated_at TIMESTAMP WITH TIME ZONE
+    updated_at TIMESTAMP WITH TIME ZONE,
+    -- Spec 027, migration 000041. NULL is a VALUE here, not an absence: it
+    -- means "applies to every event". The two seeded rows land in it for free,
+    -- which is why 000041 writes no data statement at all.
+    --
+    -- ON DELETE CASCADE removes an event's own fee rows with the event. It does
+    -- NOT reach order_fees, which is deliberately not a foreign key onto this
+    -- table, so past orders keep their frozen lines through an event delete.
+    event_id UUID NULL REFERENCES events(id) ON DELETE CASCADE
 );
+
+-- TWO PARTIAL UNIQUE INDEXES, NOT ONE COMPOSITE. This replaced the original
+-- global UNIQUE(name) in migration 000041, and the shape is load-bearing.
+--
+-- A single UNIQUE (event_id, name) would not constrain the GLOBAL rows at all:
+-- PostgreSQL treats NULL as distinct from NULL, so (NULL, 'PPN') is insertable
+-- any number of times — and every copy is then applied to every booking on
+-- every event. The product double-charges silently from the second row on, and
+-- nothing in a passing test suite reveals it until that row exists.
+--
+-- Collapsing these two into one composite index looks tidier. Do not.
+CREATE UNIQUE INDEX fees_global_name_key ON fees (name) WHERE event_id IS NULL;
+CREATE UNIQUE INDEX fees_event_name_key  ON fees (event_id, name) WHERE event_id IS NOT NULL;
+CREATE INDEX        idx_fees_event_id    ON fees (event_id);
+
+-- A COLLISION THE SCHEMA CANNOT REFUSE, recorded here because it must be
+-- refused somewhere: an EVENT fee named for an active GLOBAL fee is two
+-- legitimately distinct rows (they differ in event_id), so no index rejects it
+-- — and both would be applied, putting two 'PPN' lines on one order and
+-- charging twice. It is refused at WRITE TIME by both fee surfaces. It cannot
+-- be caught later: order_fees freezes whatever was computed.
 
 -- 4d. ORDER FEES (per-order snapshot, migration 0010)
 -- The computed fee lines frozen onto the order at booking — name carries any
@@ -319,9 +387,45 @@ CREATE TABLE tickets (
     -- admitted at the gate) may earn points. See section 30.
     status_id SMALLINT NOT NULL REFERENCES master_ticket_status(id) ON DELETE RESTRICT,
     qr_code_url TEXT,
+    -- Spec 027 FR-263, migration 000051. The moment this ticket was admitted at
+    -- a gate. NULL until then, and NULL for every ticket admitted before the
+    -- column existed -- the migration deliberately backfills nothing.
+    --
+    -- IT REPLACES `updated_at` AS THE ADMISSION TIME, and the distinction is the
+    -- reason it exists. The two were interchangeable only while admission was
+    -- the sole write touching an attendee's ticket; any later write moves
+    -- `updated_at` without admitting anyone, so a list sorted on `updated_at`
+    -- would promote a ticket that was merely edited.
+    --
+    -- NOT backfilled from `updated_at`, ever: on a revoked ticket that column
+    -- holds the revocation, so copying it would date the admission to the
+    -- moment the ticket was withdrawn.
+    validated_at TIMESTAMPTZ,
+    -- Spec 027 FR-268, migration 000051. WHO admitted the holder. NULL until
+    -- admitted, and NULL for admissions predating the column -- nobody recorded
+    -- a scanner before it, and inventing one would be a false audit record.
+    --
+    -- ON DELETE RESTRICT because staff are retired by `users.deleted_at` and
+    -- never hard-deleted (FR-192), so the restriction costs nothing in practice
+    -- and prevents the one outcome that would matter: a scanner's name silently
+    -- vanishing from every row they admitted.
+    --
+    -- ── BOTH COLUMNS ARE WRITE-ONCE, AND NOTHING HERE ENFORCES IT ──
+    -- They are stamped inside the guarded `UPDATE` that performs ACTIVE -> USED,
+    -- which is already conditioned on `status_id = ACTIVE`. That guard is the
+    -- ONLY thing making them write-once: a second scan changes no row, so it
+    -- cannot restamp them. Any future path that reaches USED by a different
+    -- statement would silently re-date an admission, and no constraint would
+    -- refuse it.
+    validated_by UUID REFERENCES users(id) ON DELETE RESTRICT,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
+-- Spec 027, migration 000051. The attendee list's sort (FR-263) and the scanner
+-- filter's predicate (FR-268). The second is PARTIAL: an unadmitted ticket has
+-- no scanner and the filter never asks for one.
+CREATE INDEX idx_tickets_validated_at ON tickets (validated_at DESC NULLS LAST);
+CREATE INDEX idx_tickets_validated_by ON tickets (validated_by) WHERE validated_by IS NOT NULL;
 
 -- 8. PAYMENTS (Webhook & Transaction Logs)
 -- Append-only. Rows are never updated in place: the sequence IS the audit trail.
@@ -588,6 +692,40 @@ CREATE TABLE users (
     -- nobody's past sign-ins were recorded and an invented timestamp is worse
     -- than an absent one.
     last_login_at TIMESTAMP WITH TIME ZONE,
+    -- Spec 027 FR-226, migration 000040. When this account's password was last
+    -- WRITTEN. Stamped by EVERY write to `password_hash` -- the self-service
+    -- change (FR-050) and the admin reset (FR-051) alike -- in the SAME UPDATE
+    -- as the hash, never a second statement that could diverge from it.
+    --
+    -- NULL means NEVER CHANGED SINCE ISSUE, not unknown. The profile renders it
+    -- as "Never changed" (FR-224), which is information rather than an absence:
+    -- the account still carries the credential its creator generated and handed
+    -- over (FR-043). No backfill -- `created_at` is not a stand-in, and an
+    -- invented date would destroy exactly that signal while looking tidier.
+    --
+    -- `updated_at` is NOT this column. It moves on a display-name edit, a
+    -- role-and-scope move (FR-193) and a deactivation (FR-053), none of which
+    -- touch the credential.
+    --
+    -- ------------------------------------------------------------------------
+    -- NOTHING MAY AUTHORIZE AGAINST THIS COLUMN.
+    --
+    -- No query may compare a session's `created_at` to it; no middleware may
+    -- refuse a session for predating it. Principle XIII admits exactly ONE
+    -- mechanism for ending a credential -- deleting the session row -- and
+    -- forbids a second BY NAME: "No second mechanism (an epoch counter, a
+    -- denylist, a version column) may be introduced." A timestamp recording
+    -- password changes is a version column wearing a display label, and a
+    -- session created before this stamp MUST still authenticate.
+    --
+    -- This is spelled out here because the tempting change is a one-line WHERE
+    -- clause that would look like a security improvement, would pass every
+    -- existing test, and would quietly give the system two revocation
+    -- mechanisms -- which is how a guarantee gets half-implemented.
+    -- ------------------------------------------------------------------------
+    --
+    -- Deliberately UNINDEXED: nothing filters on it; one screen renders it.
+    password_changed_at TIMESTAMP WITH TIME ZONE,
     -- Spec 027 FR-192, migration 000034. A SOFT delete, and not by preference:
     -- every column naming a user as an author is `NOT NULL ... ON DELETE
     -- RESTRICT` (tenant_transactions.recorded_by, visitor_point_ledger
@@ -759,14 +897,67 @@ CREATE TABLE sessions (
 -- Everything here is an event-wide value or a per-booth DEFAULT. A booth's own
 -- award and limit live on `booths` (section 21); that split is what makes
 -- "Ring Toss awards 10, Photo Booth awards 25" expressible at all.
+--
+-- EVERY COLUMN HERE IS A POINTS SETTING, and the name says so on purpose
+-- (migration 000039). A rename to `event_settings` was considered and rejected:
+-- Constitution Principle XI justifies this whole subsystem on severability --
+-- delete the two domains and the tables and the product is what it was -- and
+-- the table's NAME is what tells a future maintainer this row goes with them.
+-- `username_prefix`, the one column that did not fit, moved to `events`
+-- instead. Do not add a generic event setting here; add it there.
 CREATE TABLE event_point_settings (
     event_id UUID PRIMARY KEY REFERENCES events(id) ON DELETE RESTRICT,
-    -- The multiple rule, and the only rule: floor(amount / step) * per_step.
-    step_amount NUMERIC(20, 2) NOT NULL DEFAULT 10000.00 CHECK (step_amount > 0),
-    points_per_step NUMERIC(20, 2) NOT NULL DEFAULT 10.00 CHECK (points_per_step >= 0),
-    -- A sale below this is refused by the API, independently of any disabled
-    -- control in a browser.
-    min_transaction_amount NUMERIC(20, 2) NOT NULL DEFAULT 10000.00 CHECK (min_transaction_amount >= 0),
+    -- THE WHOLE TENANT RULE, IN ONE DOCUMENT (migration 000039, FR-211 to
+    -- FR-214). This replaced `step_amount` and `points_per_step`, which were
+    -- the multiple rule when it was the ONLY rule.
+    --
+    --   {
+    --     "mode": "MULTIPLY",                                  -- or "CONDITIONS"
+    --     "multiply":   {"amount": "10000.00", "point": "10.00"},
+    --     "conditions": [{"operator": ">", "amount": "20000.00", "point": "20.00"}]
+    --   }
+    --
+    -- MULTIPLY   floor(amount / multiply.amount) * multiply.point -- rounds
+    --            DOWN to the completed step, so Rp19.999 against a Rp10.000
+    --            step earns one step's points, not one and a bit.
+    -- CONDITIONS the HIGHEST `point` among the rules the amount satisfies.
+    --            Never the sum, never the first match. No match earns zero, and
+    --            the sale is still recorded (FR-087).
+    --
+    -- BOTH BRANCHES ARE ALWAYS PRESENT. `mode` selects which one prices a sale;
+    -- the other is RETAINED, not applied. That is what makes "switching mode
+    -- preserves what the other mode held" (FR-211) structural rather than a
+    -- discipline someone has to remember -- there is no write that can omit a
+    -- branch.
+    --
+    -- Values are STRINGS, matching this project's wire rule for money and
+    -- points. Operators are ASCII -- > < >= <= = -- never the Unicode glyphs
+    -- the screen renders, because a confusable character inside a stored
+    -- operator is invisible in a diff and in a log.
+    --
+    -- Rules have NO id and NO position: resolution is by highest reward, so
+    -- order carries no meaning, and nothing outside this document points at a
+    -- rule. A sale's award is a number priced when it was recorded (FR-072).
+    --
+    -- The two CHECKs are structural only. The refusal an admin READS names
+    -- which rule was wrong (`tenant_rule.conditions[1].operator`, FR-214), and
+    -- a constraint cannot express that -- it lives in Go.
+    --
+    -- The DEFAULT is what seeds a new event, so there is one definition of the
+    -- seeded rule rather than a second one composed in Go.
+    tenant_rule JSONB NOT NULL
+        DEFAULT '{"mode":"MULTIPLY","multiply":{"amount":"10000.00","point":"10.00"},"conditions":[]}'::jsonb,
+    CONSTRAINT event_point_settings_tenant_rule_mode
+        CHECK (tenant_rule->>'mode' IN ('MULTIPLY', 'CONDITIONS')),
+    CONSTRAINT event_point_settings_tenant_rule_conditions_array
+        CHECK (jsonb_typeof(tenant_rule->'conditions') = 'array'),
+    -- `min_transaction_amount` WAS HERE and is WITHDRAWN (migration 000039,
+    -- FR-068). A tenant transaction has no minimum: the rule above expresses
+    -- any floor an organiser wants -- MULTIPLY pays nothing below one step, and
+    -- a CONDITIONS threshold IS a floor, written where a reader can see it. A
+    -- separate scalar was a second way to say the same thing, and the two could
+    -- disagree. What replaced its enforcement is a zero-or-negative refusal on
+    -- the amount, which is data validity rather than a business rule.
     -- What a booth awards when its own award_override is NULL.
     default_booth_award NUMERIC(20, 2) NOT NULL DEFAULT 10.00 CHECK (default_booth_award >= 0),
     -- The GLOBAL a booth follows until it overrides it. NULL here means new
@@ -788,8 +979,58 @@ CREATE TABLE event_point_settings (
     -- The CHECK is not decoration: without it an organiser could set a prefix
     -- containing a space or a quote and every visitor at that event would carry
     -- it in their handle.
-    username_prefix VARCHAR(20) NOT NULL DEFAULT 'user'
-        CHECK (username_prefix ~ '^[A-Za-z0-9_-]{1,20}$'),
+    -- Social-media submission settings (migration 000039, FR-216).
+    --
+    -- CONFIGURED HERE, AWARDED BY SPEC 028. This feature owns the two numbers;
+    -- the visitor upload flow, the ledger write and the ATOMIC enforcement of
+    -- the cap are spec 028's. Storing a cap is not enforcing one.
+    --
+    -- The award may be zero, like every other award here.
+    social_points_per_upload NUMERIC(20, 2) NOT NULL DEFAULT 10.00
+        CHECK (social_points_per_upload >= 0),
+    -- How many submissions one visitor may make PER DAY, refilling at midnight
+    -- Asia/Jakarta -- the boundary rule of `default_award_period` above, reused
+    -- for its reason: the server runs UTC, and a UTC boundary lands at 07:00
+    -- local and would refill allowances mid-event.
+    --
+    -- The period is FIXED, so there is no period column beside it: the design
+    -- states "per day" and offers no selector.
+    --
+    -- NOT NULL with NO "unlimited" state, unlike `default_award_limit`.
+    -- Principle XII makes this cap the only control on an UNVERIFIED point
+    -- source, so "no cap" is deliberately not a configuration this offers. Zero
+    -- switches submissions off, which is a setting rather than an error.
+    social_upload_limit INTEGER NOT NULL DEFAULT 1
+        CHECK (social_upload_limit >= 0),
+    -- THE LEADERBOARD WINDOW (migration 000021; FR-126, FR-127; spec 028 FR-275).
+    -- The admin's "Set Event Time". Documented here on 2026-09-15 -- the columns
+    -- have existed since 000021 and this block never listed them.
+    --
+    -- HALF-OPEN [from, to): `from` is included, `to` is not, so two adjacent
+    -- windows cannot both count the instant they share. A NULL bound is
+    -- UNLIMITED on that side, and both NULL -- a new event's state, since
+    -- neither has a default -- means all time.
+    --
+    -- TWO JOBS, SINCE SPEC 028 FR-275. It bounds what the RANKING counts, by
+    -- each ledger entry's own `created_at`. And it bounds whether a TENANT SALE
+    -- or a BOOTH AWARD may be written at all: both are refused outside it, at
+    -- the scan and again as the first statement of the crediting transaction,
+    -- evaluated against PostgreSQL's now() -- the same instant that
+    -- transaction's ledger entry receives. An ADMIN ADJUSTMENT is exempt: it is
+    -- written at its own time and moves the balance, not the ranking.
+    --
+    -- Changing the window alters no balance, no ledger entry and no award
+    -- (FR-131); it only changes what is counted and, from then on, what may be
+    -- earned.
+    leaderboard_from TIMESTAMP WITH TIME ZONE,
+    leaderboard_to TIMESTAMP WITH TIME ZONE,
+    CONSTRAINT event_point_settings_leaderboard_order CHECK (
+        leaderboard_from IS NULL OR leaderboard_to IS NULL
+        OR leaderboard_from < leaderboard_to
+    ),
+    -- `username_prefix` WAS HERE and MOVED to `events` (migration 000039). See
+    -- section 1 for why -- briefly: it is an event's own setting, and this
+    -- domain never read it.
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
     created_by UUID REFERENCES users(id) ON DELETE RESTRICT,
     updated_at TIMESTAMP WITH TIME ZONE,

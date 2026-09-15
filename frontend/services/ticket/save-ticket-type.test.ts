@@ -48,7 +48,11 @@ beforeEach(() => {
 
 describe("saveTicketType", () => {
   it("posts a new type and refreshes the event", async () => {
-    const result = await saveTicketType("evt-1", validTicketType());
+    const result = await saveTicketType(
+      "evt-1",
+      "super-admin",
+      validTicketType(),
+    );
 
     // The write names what it changed; the browser applies it (FR-005b-i).
     expect(result).toEqual({
@@ -66,7 +70,7 @@ describe("saveTicketType", () => {
   });
 
   it("PUTs to the type's own address when updating", async () => {
-    await saveTicketType("evt-1", validTicketType(), "tt-1");
+    await saveTicketType("evt-1", "super-admin", validTicketType(), "tt-1");
 
     expect(adminFetch).toHaveBeenCalledWith(
       "/super-admin/ticket-types/tt-1",
@@ -80,7 +84,7 @@ describe("saveTicketType", () => {
    * an admin may legitimately set, not an error to reject.
    */
   it("accepts a zero quota and sends it as entered", async () => {
-    const result = await saveTicketType("evt-1", {
+    const result = await saveTicketType("evt-1", "super-admin", {
       ...validTicketType(),
       quota: 0,
     });
@@ -90,7 +94,7 @@ describe("saveTicketType", () => {
   });
 
   it("refuses a negative quota without reaching the API", async () => {
-    const result = await saveTicketType("evt-1", {
+    const result = await saveTicketType("evt-1", "super-admin", {
       ...validTicketType(),
       quota: -1,
     });
@@ -102,13 +106,16 @@ describe("saveTicketType", () => {
   // Sent even when blank, so clearing the box clears the stored remark; the
   // server normalises whitespace-only input back to null.
   it("sends a cleared description rather than omitting it", async () => {
-    await saveTicketType("evt-1", { ...validTicketType(), description: "" });
+    await saveTicketType("evt-1", "super-admin", {
+      ...validTicketType(),
+      description: "",
+    });
 
     expect(adminFetch.mock.calls[0][1].body).toHaveProperty("description", "");
   });
 
   it("refuses a sales window that ends before it starts", async () => {
-    const result = await saveTicketType("evt-1", {
+    const result = await saveTicketType("evt-1", "super-admin", {
       ...validTicketType(),
       salesEnd: "2026-06-01T00:00",
     });
@@ -118,7 +125,7 @@ describe("saveTicketType", () => {
   });
 
   it("refuses with no event to add to", async () => {
-    const result = await saveTicketType("", validTicketType());
+    const result = await saveTicketType("", "super-admin", validTicketType());
 
     expect(result.status).toBe("error");
     expect(adminFetch).not.toHaveBeenCalled();
@@ -127,7 +134,11 @@ describe("saveTicketType", () => {
   it("refuses without a session, before reaching the API", async () => {
     readSessionToken.mockResolvedValue(undefined);
 
-    const result = await saveTicketType("evt-1", validTicketType());
+    const result = await saveTicketType(
+      "evt-1",
+      "super-admin",
+      validTicketType(),
+    );
 
     expect(result.status).toBe("error");
     expect(adminFetch).not.toHaveBeenCalled();
@@ -145,7 +156,11 @@ describe("an API rejection", () => {
       }),
     );
 
-    const result = await saveTicketType("evt-1", validTicketType());
+    const result = await saveTicketType(
+      "evt-1",
+      "super-admin",
+      validTicketType(),
+    );
 
     expect(result.fieldErrors).toEqual({
       salesStart: "Must fall inside the event.",
@@ -162,7 +177,11 @@ describe("an API rejection", () => {
       ),
     );
 
-    const result = await saveTicketType("evt-1", validTicketType());
+    const result = await saveTicketType(
+      "evt-1",
+      "super-admin",
+      validTicketType(),
+    );
 
     // Otherwise the form re-renders unchanged and looks like the click did
     // nothing at all.
@@ -172,7 +191,7 @@ describe("an API rejection", () => {
 
 describe("deleteTicketType", () => {
   it("deletes and refreshes the event", async () => {
-    const result = await deleteTicketType("evt-1", "tt-1");
+    const result = await deleteTicketType("evt-1", "tt-1", "super-admin");
 
     // The write names what it changed; the browser applies it (FR-005b-i).
     expect(result).toEqual({
@@ -197,7 +216,7 @@ describe("deleteTicketType", () => {
       ),
     );
 
-    const result = await deleteTicketType("evt-1", "tt-1");
+    const result = await deleteTicketType("evt-1", "tt-1", "super-admin");
 
     expect(result.message).toBe("Orders reference this ticket type.");
     expect(revalidatePath).not.toHaveBeenCalled();
@@ -206,8 +225,26 @@ describe("deleteTicketType", () => {
   it("refuses without a session, before reaching the API", async () => {
     readSessionToken.mockResolvedValue(undefined);
 
-    await deleteTicketType("evt-1", "tt-1");
+    await deleteTicketType("evt-1", "tt-1", "super-admin");
 
     expect(adminFetch).not.toHaveBeenCalled();
+  });
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════
+   * THE WORKSPACE PICKS THE ROUTE (spec 027 FR-245).
+   *
+   * This control lives on a panel BOTH workspaces mount. An event Admin holds
+   * `DELETE /admin/ticket-types/:id` and not the Super Admin's, so a hard-coded
+   * `/super-admin` path gives every Admin a button that always 403s — and
+   * `auth.Authorize` fails CLOSED, so nothing about the failure explains itself.
+   * ═══════════════════════════════════════════════════════════════════════════
+   */
+  it("sends an event Admin's delete to the Admin route", async () => {
+    await deleteTicketType("evt-1", "tt-1", "admin");
+
+    expect(adminFetch).toHaveBeenCalledWith("/admin/ticket-types/tt-1", {
+      method: "DELETE",
+    });
   });
 });

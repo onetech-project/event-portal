@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { GeneratedPasswordControl } from "@/components/shared/generated-password-control";
 import { PhoneInput } from "@/components/shared/phone-input";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -45,6 +46,24 @@ import { RoleAssignmentFields } from "./role-assignment-fields";
  * it and ends no session. That is the only reading under which Cancel is honest
  * — applying on Generate would lock a user out of an account the admin backed
  * out of changing.
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * THE CONTROL IS THE CREATE WIZARD'S, AND SO IS ITS RULE (FR-196, 2026-09-15).
+ *
+ * This dialog drew its own until then — a readonly input, a "Generate another"
+ * link, a private warning — and NO copy control, though FR-196 required one. It
+ * now renders `GeneratedPasswordControl`, the value, reroll, copy and warning the
+ * wizard and the profile page share, so the one sentence that must not drift
+ * cannot drift here either.
+ *
+ * SAVE WAITS FOR THE PASSWORD TO BE TAKEN. Saving applies it at once (FR-051)
+ * and it is never shown again, so a password saved but never taken locks the
+ * user out until a second reset — the failure the wizard's Next gate exists
+ * for. A REFUSED copy counts as taken, as it does there: the value is still on
+ * screen to select by hand. Rerolling re-locks, or the account would get the
+ * new password while the admin held the old. An edit that proposes nothing is
+ * never gated.
+ * ─────────────────────────────────────────────────────────────────────────────
  */
 export function EditUserDialog({
   user,
@@ -86,6 +105,9 @@ export function EditUserDialog({
   const [tenantID, setTenantID] = useState(user?.tenant_id ?? "");
   const [boothID, setBoothID] = useState(user?.booth_id ?? "");
   const [proposed, setProposed] = useState<string | null>(null);
+  // Whether the PROPOSED password has been taken — copied, or a copy attempted
+  // and refused. Meaningless while nothing is proposed.
+  const [taken, setTaken] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [pending, startTransition] = useTransition();
 
@@ -148,7 +170,11 @@ export function EditUserDialog({
     instant an admin pressed Generate — even if they then pressed Cancel. The
     value travels with `Save changes` and the API commits it there.
   */
-  const propose = () => setProposed(proposePassword());
+  const propose = () => {
+    setProposed(proposePassword());
+    // A new value has not been taken, whatever happened to the last one.
+    setTaken(false);
+  };
 
   return (
     <Dialog open={user !== null} onOpenChange={(next) => !next && onCancel()}>
@@ -202,30 +228,40 @@ export function EditUserDialog({
 
           <div className="space-y-2 border-t pt-4">
             {proposed ? (
-              <Field label="New auto-generated password">
-                <Input readOnly value={proposed} className="font-mono" />
-              </Field>
+              /*
+                DELIBERATELY NOT `Field`, for the reason `change-password-form`
+                gives: `Field` nests its children in a `<label>`, and this control
+                holds BUTTONS — a reroll and a copy. A label around them mislabels
+                both and turns the whole row into a click target, so pressing near
+                the value would reroll it. A plain heading in `Field`'s label type.
+              */
+              <div className="flex flex-col gap-1.5">
+                <span className="text-sm font-medium">
+                  New auto-generated password
+                </span>
+                <GeneratedPasswordControl
+                  password={proposed}
+                  onReroll={propose}
+                  onTaken={() => setTaken(true)}
+                />
+              </div>
             ) : (
-              <p className="text-sm text-muted-foreground">
-                User forgot their password?
-              </p>
+              <>
+                <p className="text-sm text-muted-foreground">
+                  User forgot their password?
+                </p>
+                <Button
+                  type="button"
+                  variant="link"
+                  className="px-0 text-primary"
+                  disabled={pending}
+                  onClick={propose}
+                >
+                  <RefreshCw aria-hidden className="size-4" />
+                  Generate new password
+                </Button>
+              </>
             )}
-            <Button
-              type="button"
-              variant="link"
-              className="px-0 text-primary"
-              disabled={pending}
-              onClick={propose}
-            >
-              <RefreshCw aria-hidden className="size-4" />
-              {proposed ? "Generate another" : "Generate new password"}
-            </Button>
-            {proposed ? (
-              <p className="text-sm text-destructive">
-                Warning: ensure you copy this password. It will not be shown
-                again once you save.
-              </p>
-            ) : null}
           </div>
         </div>
 
@@ -236,7 +272,8 @@ export function EditUserDialog({
           <Button
             type="button"
             onClick={submit}
-            disabled={pending || incomplete}
+            // A proposed password must be taken before it is saved (FR-196).
+            disabled={pending || incomplete || (proposed !== null && !taken)}
           >
             {pending ? "Saving…" : "Save changes"}
           </Button>

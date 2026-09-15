@@ -5,16 +5,24 @@ import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
 
 import * as actualStaffService from "@/services/admin/staff";
 
-const createUser = mock(async () => ({
-  status: "success" as const,
-  credential: {
-    id: "u9",
-    username: "budi",
-    display_name: "Budi",
-    role_name: "Tenant",
-    initial_password: "Ab3Cd4Ef5Gh6",
-  },
-}));
+/*
+  TYPED AS THE SERVICE'S OWN RESULT, not inferred from this success shape. Bun
+  pins a mock's type to its initial implementation, so an inferred one refuses
+  `mockImplementationOnce` with a FAILURE outcome — and the failure path is a
+  branch this file has to cover.
+*/
+const createUser = mock(
+  async (): Promise<actualStaffService.NewUserResult> => ({
+    status: "success",
+    credential: {
+      id: "u9",
+      username: "budi",
+      display_name: "Budi",
+      role_name: "Tenant",
+      initial_password: "Ab3Cd4Ef5Gh6",
+    },
+  }),
+);
 /*
   SPREAD THE REAL MODULE, never replace it.
 
@@ -284,9 +292,9 @@ describe("CreateUserWizard", () => {
     await reachAccountSettings();
 
     expect(screen.getByText("Step 3 of 4 — Account Settings")).toBeTruthy();
-    expect(
-      screen.getByText(/A secure password has been generated/),
-    ).toBeTruthy();
+    // The neutral caption became the FR-210 warning on 2026-09-09: this step is
+    // now the only place the reader is told the password is unrecoverable.
+    expect(screen.getByText(/Ensure you copy this password/)).toBeTruthy();
 
     const first = shownPassword();
     expect(first).toHaveLength(12);
@@ -375,6 +383,93 @@ describe("CreateUserWizard", () => {
     expect(input.password).toBe(shown);
   });
 
+  /**
+   * The wizard ENDS at Confirm (FR-210).
+   *
+   * ───────────────────────────────────────────────────────────────────────────
+   * "budi" IS THE ASSERTION, NOT "budi_01".
+   *
+   * `fillBasics` types **budi_01** and the stubbed create echoes **budi** back.
+   * They differ on purpose: the toast must name the account the SERVER says it
+   * wrote, not the one the form holds. The two are normally identical, so a
+   * component reading its own state would pass every test where they agree and
+   * fail only where the create path normalised the name — which is exactly the
+   * case that matters, because the reader then hands over a username that will
+   * not sign in (research decision 10).
+   * ───────────────────────────────────────────────────────────────────────────
+   */
+  it("closes and announces the account when the create succeeds", async () => {
+    const onCreated = mock();
+    renderWizard({ onCreated });
+    await reachAccountSettings();
+    await copyPassword();
+    await userEvent.click(next());
+    await userEvent.click(screen.getByRole("button", { name: "Create User" }));
+
+    expect(onCreated).toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalledWith("User created", {
+      description: "budi can sign in now.",
+    });
+  });
+
+  /**
+   * The `reset()` half, and the only tier that can see it cheaply.
+   *
+   * `finish()` was the sole caller of `reset()` and the retired screen's Done
+   * button was its sole invoker; both are gone. A success path that calls
+   * `onCreated()` alone leaves every visible symptom correct and surfaces on the
+   * NEXT open, holding the last account's answers and a password that already
+   * belongs to somebody. The dialog is mounted permanently here, so what the
+   * next open would show is on screen the moment the create returns.
+   */
+  it("returns to an empty Basic Info after a success", async () => {
+    renderWizard();
+    await reachAccountSettings();
+
+    const shown = shownPassword();
+    await copyPassword();
+    await userEvent.click(next());
+    await userEvent.click(screen.getByRole("button", { name: "Create User" }));
+
+    expect(screen.getByText(/Step 1 of 4/)).toBeTruthy();
+    /*
+      The secret is not repeated, which used to be a property of the success
+      screen and is now a property of there not being one. Kept as an assertion
+      because "the password is on screen after the account exists" is the exact
+      thing FR-045 has always refused, however the wizard ends.
+    */
+    expect(screen.queryByText(shown)).toBeNull();
+    expect((screen.getByLabelText(/Full name/) as HTMLInputElement).value).toBe(
+      "",
+    );
+    expect((screen.getByLabelText(/Username/) as HTMLInputElement).value).toBe(
+      "",
+    );
+  });
+
+  /**
+   * A FAILED create is the one branch that still keeps the dialog. The reader
+   * stays on Confirm with the reason, so the answers they would otherwise have
+   * to retype are still on screen — and `onCreated` must not fire, or the roster
+   * would refresh and close over an account that was never written.
+   */
+  it("keeps the dialog open, with its reason, when the create fails", async () => {
+    createUser.mockImplementationOnce(async () => ({
+      status: "error" as const,
+      message: "That username is already taken.",
+    }));
+    const onCreated = mock();
+    renderWizard({ onCreated });
+    await reachAccountSettings();
+    await copyPassword();
+    await userEvent.click(next());
+    await userEvent.click(screen.getByRole("button", { name: "Create User" }));
+
+    expect(screen.getByText("That username is already taken.")).toBeTruthy();
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(screen.getByText(/Step 4 of 4/)).toBeTruthy();
+  });
+
   /** Node 1439-818: the Confirm step is an ACCESS SUMMARY, reviewed before writing. */
   it("reviews the answers before creating", async () => {
     renderWizard();
@@ -389,25 +484,5 @@ describe("CreateUserWizard", () => {
     expect(
       screen.getByText(/Review the details above before creating/),
     ).toBeTruthy();
-  });
-
-  /**
-   * The success screen confirms the USERNAME and does not repeat the password.
-   * It was shown, rerolled and copied one step earlier; showing the same secret
-   * twice invites the reader to believe the second one is different.
-   */
-  it("confirms the username without repeating the password", async () => {
-    renderWizard();
-    await reachAccountSettings();
-
-    const shown = shownPassword();
-    await copyPassword();
-    await userEvent.click(next());
-    await userEvent.click(screen.getByRole("button", { name: "Create User" }));
-
-    expect(screen.getByDisplayValue("budi")).toBeTruthy();
-    expect(screen.queryByDisplayValue(shown)).toBeNull();
-    expect(screen.queryByText(shown)).toBeNull();
-    expect(screen.getByText(/cannot be shown again/)).toBeTruthy();
   });
 });

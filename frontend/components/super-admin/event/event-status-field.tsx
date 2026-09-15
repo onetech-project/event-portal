@@ -31,12 +31,12 @@ export function EventStatusField({
       render={({ field }) => (
         <Field label="Status" error={error}>
           <Select value={field.value} onValueChange={field.onChange}>
-            <SelectTrigger aria-label="Status">
-              <SelectValue />
+            <SelectTrigger aria-label="Status" className="w-full">
+              <SelectValue className="capitalize" />
             </SelectTrigger>
             <SelectContent>
               {STATUSES.map((status) => (
-                <SelectItem key={status} value={status}>
+                <SelectItem key={status} value={status} className="capitalize">
                   {status}
                 </SelectItem>
               ))}

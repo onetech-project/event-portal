@@ -212,6 +212,22 @@ func (s *Service) ChangePassword(ctx context.Context, userID, sessionID uuid.UUI
 	return nil
 }
 
+// Profile reads the signed-in user's own account for the profile page
+// (FR-224).
+//
+// It takes the id from the caller rather than from a path parameter, because
+// the session already names the subject — there is nothing to address and
+// nothing to authorize beyond being signed in, which is why the route sits in
+// the folder every role holds rather than under /admin or /super-admin.
+//
+// DELIBERATELY UNCACHED. Principle XIII permits caching a session's existence
+// and expiry and nothing else, and `password_changed_at` changes DURING a
+// session: a cached copy would render the old date immediately after the change
+// that produced it, on the very screen that made it.
+func (s *Service) Profile(ctx context.Context, userID uuid.UUID) (Profile, error) {
+	return s.repo.GetProfile(ctx, userID)
+}
+
 // SignOut ends one session.
 func (s *Service) SignOut(ctx context.Context, sessionID uuid.UUID) error {
 	return s.sessions.End(ctx, sessionID)

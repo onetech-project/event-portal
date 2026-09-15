@@ -231,6 +231,144 @@ func (h *Handler) RegisterAssetRoutes(g *echo.Group, actor BrandActor) {
 	})
 }
 
+
+// RegisterSuperAdminAssetRoutes mounts the same two writes for a Super Admin,
+// taking the event from the PATH (spec 027 FR-252, FR-253).
+//
+// ═════════════════════════════════════════════════════════════════════════════
+// A SECOND MOUNT POINT, NOT A WIDENING OF THE FIRST.
+//
+// `RegisterAssetRoutes` above reads the event from the SESSION, and that is
+// exactly what makes it impossible to address another event's branding from the
+// Admin workspace. It is left untouched.
+//
+// The Super Admin operates ACROSS events and has no event in their session, so
+// theirs reads `:id`. That is not a weaker rule — it is a different one, held by
+// a different role, and `cmd/api/permissions_test.go` checks both directions so
+// neither mount can exist without its seed.
+//
+// Until this existed the Super Admin could upload NEITHER kind: their only brand
+// route sets the colour. The event form's banner dropzone and the Others tab's
+// logo upload had nothing behind them on the workspace that creates events.
+// ═════════════════════════════════════════════════════════════════════════════
+//
+// GET WAS DELIBERATELY ABSENT, ON A REASON THAT WAS FALSE, AND IS NOW HERE.
+//
+// The claim was that the event record the detail page already loads carries
+// `banner_object_key` and `logo_object_key`. It does not: those columns exist on
+// `events` and are SELECTed by the generated queries, but nothing writes them
+// and `EventAdminView` exposes neither. The live asset is the `uploads` row
+// `BrandAssetFor` resolves, and `banner_url` on the payload is the old verbatim
+// text column rather than the uploaded object.
+//
+// So a Super Admin could upload a logo and had no way to see the one already
+// there. The event Admin has had its counterpart since 000019; the two now
+// answer alike.
+//
+// Mount on a NAMED group; cmd/api/permissions_test.go derives which routes are
+// permissioned from those variable names.
+func (h *Handler) RegisterSuperAdminAssetRoutes(g *echo.Group, uploader BrandUploader) {
+	g.POST("/events/:id/brand/:kind/upload", func(c echo.Context) error {
+		eventID, kind, err := superAdminBrandTarget(c)
+		if err != nil {
+			return err
+		}
+		// The ACTOR is still the session's — who uploaded, recorded on the
+		// upload row. Only the EVENT comes from the path.
+		//
+		// REFUSED IF THERE IS NO ACTOR, rather than falling through with a nil
+		// id: `uploads.created_by` is a foreign key, so a nil one fails at the
+		// database as a constraint violation — a 500 that names a table, nowhere
+		// near the session that was actually missing.
+		actorID, ok := uploader(c)
+		if !ok {
+			return apperr.New(http.StatusForbidden, apperr.CodeForbidden,
+				"There is no signed-in account to record this upload against.")
+		}
+
+		var req BrandUploadRequest
+		if err := c.Bind(&req); err != nil {
+			return apperr.Wrap(err, http.StatusBadRequest, apperr.CodeValidation,
+				"The request body could not be parsed.")
+		}
+
+		cred, uploadID, err := h.svc.MintBrandUpload(
+			c.Request().Context(), eventID, actorID, kind, req.ContentType)
+		if err != nil {
+			return err
+		}
+		return httpx.Respond(c, http.StatusOK, BrandUploadResponse{
+			UploadID:  uploadID,
+			URL:       cred.URL,
+			Fields:    cred.Fields,
+			ExpiresAt: cred.ExpiresAt,
+			MaxBytes:  objectstore.MaxProofBytes,
+		})
+	})
+
+	g.PUT("/events/:id/brand/:kind", func(c echo.Context) error {
+		eventID, kind, err := superAdminBrandTarget(c)
+		if err != nil {
+			return err
+		}
+
+		var req BrandAssetRequest
+		if err := c.Bind(&req); err != nil {
+			return apperr.Wrap(err, http.StatusBadRequest, apperr.CodeValidation,
+				"The request body could not be parsed.")
+		}
+		if req.UploadID == uuid.Nil {
+			return apperr.BadRequest(apperr.CodeValidation, "Upload an image first.")
+		}
+
+		if err := h.svc.SaveBrandAsset(
+			c.Request().Context(), eventID, req.UploadID, kind, req.SizeBytes); err != nil {
+			return err
+		}
+
+		url, _, err := h.svc.BrandAssetURL(c.Request().Context(), eventID, kind)
+		if err != nil {
+			return err
+		}
+		return httpx.Respond(c, http.StatusOK, BrandAssetResponse{URL: url})
+	})
+
+	g.GET("/events/:id/brand/:kind", func(c echo.Context) error {
+		eventID, kind, err := superAdminBrandTarget(c)
+		if err != nil {
+			return err
+		}
+		url, _, err := h.svc.BrandAssetURL(c.Request().Context(), eventID, kind)
+		if err != nil {
+			return err
+		}
+		// An event with no logo yet is a 200 with a null URL, not a 404: the
+		// caller asked what the branding is, and "none" is an answer. Same as
+		// the Admin's, deliberately — two surfaces answering one question must
+		// not disagree about what "no image" looks like.
+		return httpx.Respond(c, http.StatusOK, BrandAssetResponse{URL: url})
+	})
+}
+
+// superAdminBrandTarget resolves the event from the PATH and the asset kind.
+//
+// The refusals mirror `brandTarget`'s so the two surfaces answer alike: an
+// unknown kind is NOT FOUND rather than a validation error, because "banner" and
+// "logo" are the only two things that exist at that address.
+func superAdminBrandTarget(c echo.Context) (uuid.UUID, objectstore.Type, error) {
+	eventID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return uuid.Nil, 0, apperr.Wrap(err, http.StatusBadRequest,
+			apperr.CodeValidation, "id must be a UUID.")
+	}
+	kind, ok := brandKind(c.Param("kind"))
+	if !ok {
+		return uuid.Nil, 0, apperr.NotFound(apperr.CodeNotFound,
+			"There is no such brand image. Use 'banner' or 'logo'.")
+	}
+	return eventID, kind, nil
+}
+
 // brandTarget resolves the acting admin's event and the asset kind from the URL.
 func brandTarget(c echo.Context, actor BrandActor) (uuid.UUID, uuid.UUID, objectstore.Type, error) {
 	eventID, actorID, ok := actor(c)

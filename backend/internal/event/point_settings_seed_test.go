@@ -61,8 +61,23 @@ func TestTheSeededSettingsAreTheDeclaredDefaults(t *testing.T) {
 	settings, err := points.NewRepository(pool).Settings(context.Background(), created.ID)
 	require.NoError(t, err, "the settings a sale reads must resolve")
 
-	assert.True(t, settings.StepAmount.IsPositive())
-	assert.True(t, settings.MinTransactionAmount.IsPositive())
+	// FR-074: complete and USABLE from the moment the event exists. The seeded
+	// rule comes from the column's DEFAULT rather than from Go, so this also
+	// asserts that the default document parses into the typed rule — a
+	// malformed one would surface here as a decode error, not as a zero value.
+	assert.Equal(t, points.TenantRuleMultiply, settings.TenantRule.Mode)
+	assert.True(t, settings.TenantRule.Multiply.Amount.IsPositive(),
+		"a zero multiply amount would divide by zero on the first sale")
+	assert.True(t, settings.TenantRule.Multiply.Point.IsPositive())
+	assert.NotNil(t, settings.TenantRule.Conditions,
+		"conditions must decode to an empty slice, never nil: the wire carries [] and a client rendering a rule table from null crashes")
+	assert.Empty(t, settings.TenantRule.Conditions)
+
+	// The social-media source is configured here and awarded by spec 028
+	// (FR-216). Seeded like everything else, so the visitor flow has values to
+	// read on the day it ships.
+	assert.True(t, settings.SocialPointsPerUpload.IsPositive())
+	assert.Positive(t, settings.SocialUploadLimit)
 }
 
 func TestAnEventWithoutTheSeederStillCommits(t *testing.T) {

@@ -14,5 +14,5 @@ import { redirect } from "next/navigation";
  * on.
  */
 export default function AdminLandingPage() {
-  redirect("/admin/tenants");
+  redirect("/admin/leaderboard");
 }

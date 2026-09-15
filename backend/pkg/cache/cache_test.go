@@ -100,10 +100,10 @@ func TestFingerprintsAreInjective(t *testing.T) {
 		OrdersAdminKey(nil, &a, nil, firstPage),
 		OrdersAdminKey(&paid, &a, nil, firstPage),
 		OrdersAdminKey(&paid, &b, nil, firstPage),
-		AttendeesAdminKey(nil, nil, nil, firstPage),
-		AttendeesAdminKey(&a, nil, nil, firstPage),
-		AttendeesAdminKey(nil, &a, nil, firstPage),
-		AttendeesAdminKey(&a, &b, nil, firstPage),
+		AttendeesAdminKey(AttendeesAdminFilter{OrderID: nil, EventID: nil, Search: nil}, firstPage),
+		AttendeesAdminKey(AttendeesAdminFilter{OrderID: &a, EventID: nil, Search: nil}, firstPage),
+		AttendeesAdminKey(AttendeesAdminFilter{OrderID: nil, EventID: &a, Search: nil}, firstPage),
+		AttendeesAdminKey(AttendeesAdminFilter{OrderID: &a, EventID: &b, Search: nil}, firstPage),
 	} {
 		p := k.EntryPrefix()
 		require.False(t, seen[p], "collision on %s", p)
@@ -203,7 +203,7 @@ func TestOneBumpInvalidatesEveryFilterVariant(t *testing.T) {
 		OrdersAdminKey(&paid, nil, nil, firstPage),
 		OrdersAdminKey(nil, &id, nil, firstPage),
 		OrdersAdminKey(&paid, &id, nil, firstPage),
-		AttendeesAdminKey(nil, &id, nil, firstPage),
+		AttendeesAdminKey(AttendeesAdminFilter{OrderID: nil, EventID: &id, Search: nil}, firstPage),
 	}
 	for _, k := range variants {
 		require.NoError(t, c.Set(ctx, k, []byte(`["warm"]`)))

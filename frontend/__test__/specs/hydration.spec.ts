@@ -309,12 +309,21 @@ test.describe("The admin event detail hydrates its inventory", () => {
     await admin.signIn(config.admin.username, config.admin.password);
 
     const requests = recordRequests(page);
-    await admin.openEvent(event.id);
+    // THE TICKETS TAB, explicitly. The detail page is tabs since FR-230 and
+    // opens on Event details; the table this scenario is about is not rendered
+    // there at all, and a retired tab id (`inventory`, split in two by FR-256)
+    // lands there silently rather than erroring.
+    await admin.openEvent(event.id, "tickets");
 
-    // The rows are there in the first paint, buckets included — the server
-    // prefetched both lists and dehydrated them into the page (FR-005r-ii).
-    await expect(page.getByText(/Sisa Kuota \/ Remaining Quota/i).first()).toBeVisible();
-    await expect(page.getByText(/Terjual \/ Sold/i).first()).toBeVisible();
+    // The rows are there in the first paint — the server prefetched both lists
+    // and dehydrated them into the page (FR-005r-ii).
+    //
+    // The sold buckets are NO LONGER part of that assertion: FR-236 moved them
+    // into the row's expanded detail, which renders on demand. What proves
+    // hydration is that the ROW arrived with its figures, and the request log
+    // below is what proves nothing was fetched twice.
+    await expect(page.getByRole("row").filter({ hasText: "Regular" })).toBeVisible();
+    await expect(admin.remainingQuotaOf("Regular")).toHaveText(/\d+/);
 
     // Nothing was fetched twice, and nothing went to the ticketing API. The
     // 30-second window (FR-005t) is what makes the first of these true: at
@@ -359,12 +368,22 @@ test.describe("A figure that moves under an open form says so", () => {
 
     const admin = new AdminConsole(page);
     await admin.signIn(config.admin.username, config.admin.password);
-    await admin.openEvent(event.id);
+    // THE TICKETS TAB, explicitly: the detail page opens on Event details since
+    // FR-230, and the row this scenario edits is not rendered there. FR-256
+    // retired `inventory`, which used to name this tab.
+    await admin.openEvent(event.id, "tickets");
 
     // Open that row's editor and type a new allocation, computed from the 40
     // showing on screen. Deliberately NOT submitted — this scenario is about
     // what happens to a draft, not about the write.
-    await page.getByRole("button", { name: /edit/i }).first().click();
+    //
+    // The editor is a DIALOG since FR-236, rather than a card expanding in
+    // place. The draft it holds is the same draft. Opening it goes through the
+    // row's actions MENU, which is where FR-257 froze the row's controls.
+    const rowActions = await admin.openRowActions(
+      page.getByRole("row").filter({ hasText: "Regular" }),
+    );
+    await rowActions.getByRole("menuitem", { name: /^edit/i }).click();
     const quota = page.getByLabel(/quota/i).first();
     await quota.fill("50");
 

@@ -23,6 +23,10 @@ import {
   saveFee,
   type FeeForm as FeeValues,
 } from "@/services/payment/save-fee";
+import {
+  type FeeSurface,
+  saveEventFee,
+} from "@/services/payment/save-event-fee";
 
 /** "11.00" → "11", "2.50" → "2.5" for display and for the edit input. */
 export function trimPercent(value: string): string {
@@ -41,9 +45,23 @@ export function trimPercent(value: string): string {
 export function FeeForm({
   fee,
   onDone,
+  surface,
 }: {
   fee: FeeAdminView | null;
   onDone: () => void;
+  /**
+   * Which scope this form writes (spec 027 FR-228).
+   *
+   * Absent — the default — writes a GLOBAL fee through `/super-admin/fees`,
+   * which is what the standalone platform-fees page does. Given, it writes an
+   * EVENT fee on that event's detail tab.
+   *
+   * ONE FORM RATHER THAN TWO. Every rule it renders — which types exist, what a
+   * percentage may be — is identical at both scopes; only the endpoint differs.
+   * A forked copy would drift on the fields and leave the scopes validating
+   * differently for no reason anyone could state.
+   */
+  surface?: FeeSurface;
 }) {
   const router = useRouter();
   const [message, setMessage] = useState<string | null>(null);
@@ -70,7 +88,9 @@ export function FeeForm({
 
   const onSubmit = handleSubmit(async (values) => {
     setMessage(null);
-    const result = await saveFee(values, fee?.id);
+    const result = surface
+      ? await saveEventFee(surface, values, fee?.id)
+      : await saveFee(values, fee?.id);
     // The keys the action named (FR-005b-i). A no-op on failure.
     applyInvalidations(result);
 
@@ -92,7 +112,13 @@ export function FeeForm({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>{fee ? `Edit ${fee.name}` : "New fee"}</CardTitle>
+        <CardTitle>
+          {fee
+            ? `Edit ${fee.name}`
+            : surface
+              ? "New fee for this event"
+              : "New platform fee"}
+        </CardTitle>
       </CardHeader>
       <CardContent>
         <form onSubmit={onSubmit} className="space-y-4">

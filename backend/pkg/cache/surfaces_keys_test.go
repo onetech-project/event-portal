@@ -119,10 +119,10 @@ func TestNoOpIgnoresACancelledContext(t *testing.T) {
 	cancel()
 
 	c := NoOp{}
-	_, hit, err := c.Get(ctx, EventsAdminKey(firstPage))
+	_, hit, err := c.Get(ctx, EventsAdminKey(nil, nil, firstPage))
 	require.NoError(t, err)
 	assert.False(t, hit)
-	require.NoError(t, c.Set(ctx, EventsAdminKey(firstPage), []byte(`[]`)))
+	require.NoError(t, c.Set(ctx, EventsAdminKey(nil, nil, firstPage), []byte(`[]`)))
 	require.NoError(t, c.Invalidate(ctx, Events()))
 	require.NoError(t, c.Ping(ctx))
 }

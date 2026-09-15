@@ -20,21 +20,27 @@ import { amountProblem, formatAmountEntry } from "@/schema/points/transaction";
 export function AmountField({
   value,
   onChange,
-  minimum,
   error,
   disabled = false,
 }: Readonly<{
   value: string;
   onChange: (next: string) => void;
-  /** The event's floor, as a decimal string from the scan. */
-  minimum: string;
   /** The API's own objection, which outranks the local one. */
   error?: string | null;
   disabled?: boolean;
 }>) {
-  // The server's word wins: it saw the submission, and its message names the
-  // figure in force rather than the one this browser was told about at scan.
-  const message = error ?? amountProblem(value, minimum);
+  /*
+   * The `minimum` prop is GONE (FR-068 and FR-079, withdrawn).
+   *
+   * It came from the scan so the till could refuse a sale below the event's
+   * floor before spending a round trip. There is no floor: the tenant rule
+   * expresses any an organiser wants, and a small sale is recorded at zero
+   * points rather than refused (FR-087).
+   *
+   * The server's word still wins: it saw the submission, and its message names
+   * the rule in force rather than what this browser inferred.
+   */
+  const message = error ?? amountProblem(value);
 
   return (
     <Field

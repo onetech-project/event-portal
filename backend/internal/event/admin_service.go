@@ -24,19 +24,26 @@ import (
 // Shares the events scope with the guest catalogue: the same writes invalidate
 // both — and every page of both — so the admin table can never lag behind an edit
 // the admin just made.
-func (s *Service) ListEvents(ctx context.Context, page httpx.PageRequest) (httpx.Page[EventAdminView], error) {
+func (s *Service) ListEvents(ctx context.Context, page httpx.PageRequest, filter EventFilter) (httpx.Page[EventAdminView], error) {
 	page = page.Normalize()
-	key := cache.EventsAdminKey(cache.Paging{Page: page.Page, Size: page.Size})
+	// The filters are part of the key (spec 027 FR-240). Two reads of "page 1"
+	// no longer mean the same rows, and a key built from paging alone would
+	// serve a search result to an unfiltered read.
+	key := cache.EventsAdminKey(
+		filter.Status,
+		filter.Search,
+		cache.Paging{Page: page.Page, Size: page.Size},
+	)
 	return cache.Through(ctx, s.cache, key,
 		func(ctx context.Context) (httpx.Page[EventAdminView], error) {
-			return s.listEvents(ctx, page)
+			return s.listEvents(ctx, page, filter)
 		})
 }
 
-func (s *Service) listEvents(ctx context.Context, page httpx.PageRequest) (httpx.Page[EventAdminView], error) {
+func (s *Service) listEvents(ctx context.Context, page httpx.PageRequest, filter EventFilter) (httpx.Page[EventAdminView], error) {
 	// Count first: clamping an out-of-range page to the last one needs the total,
 	// and a page read past the end comes back empty with nothing to clamp against.
-	total, err := s.repo.CountEvents(ctx)
+	total, err := s.repo.CountEvents(ctx, filter)
 	if err != nil {
 		return httpx.Page[EventAdminView]{}, err
 	}
@@ -45,7 +52,7 @@ func (s *Service) listEvents(ctx context.Context, page httpx.PageRequest) (httpx
 	}
 	page = page.ClampTo(total)
 
-	rows, err := s.repo.ListEvents(ctx, page)
+	rows, err := s.repo.ListEvents(ctx, page, filter)
 	if err != nil {
 		return httpx.Page[EventAdminView]{}, err
 	}
@@ -310,6 +317,9 @@ func (s *Service) CreateTicketType(ctx context.Context, req TicketTypeRequest) (
 		}
 		return TicketTypeAdminView{}, err
 	}
+	if err := checkSalesWindowWithin(req, parent); err != nil {
+		return TicketTypeAdminView{}, err
+	}
 	if err := checkEventWindowWithin(req, parent); err != nil {
 		return TicketTypeAdminView{}, err
 	}
@@ -370,6 +380,9 @@ func (s *Service) UpdateTicketType(ctx context.Context, id uuid.UUID, req Ticket
 	}
 	parent, err := s.repo.GetEventByID(ctx, existing.EventID)
 	if err != nil {
+		return TicketTypeAdminView{}, err
+	}
+	if err := checkSalesWindowWithin(req, parent); err != nil {
 		return TicketTypeAdminView{}, err
 	}
 	if err := checkEventWindowWithin(req, parent); err != nil {
@@ -556,6 +569,41 @@ func toTicketTypeView(row TicketTypeRow, soldByStatus []SoldBucket) TicketTypeAd
 	}
 }
 
+// checkSalesWindowWithin refuses a ticket type still on sale after its parent
+// event has finished (spec 027 FR-247).
+//
+// ═════════════════════════════════════════════════════════════════════════════
+// THIS IS SALES-VERSUS-EVENT-END. IT IS NOT THE RULE `admin_dto.go` DECLINES.
+//
+// That file says: "Nothing relates the two windows: a ticket may stay on sale
+// after the day it admits to (spec 015 FR-003)." Both statements are true and
+// they are about different pairs — a ticket admitting on day one may go on
+// selling all week, and that stays allowed. What is refused here is selling
+// after the whole EVENT has ended, which no buyer could ever attend.
+//
+// Do not collapse the two. Deleting this because of that comment would remove a
+// rule it never spoke about.
+// ═════════════════════════════════════════════════════════════════════════════
+//
+// ONLY `sales_end` IS BOUNDED. Sales MAY start before the event — that is the
+// normal case, and an organiser sells for weeks ahead of the gates opening.
+//
+// ONE-DIRECTIONAL, exactly like `checkEventWindowWithin` below, and for the same
+// reason: enforcing the mirror rule on an EVENT edit would deadlock a genuine
+// reschedule, since neither the event nor its ticket types could move first. An
+// event edit that strands a sales window is WARNED about in the console
+// (FR-236's stranded-ticket notice), never refused here.
+func checkSalesWindowWithin(req TicketTypeRequest, parent EventAdminView) error {
+	if req.SalesEnd.After(parent.EndDate) {
+		return apperr.BadRequest(apperr.CodeInvalidDateRange,
+			"sales_end must not be after the event's own end date.").
+			WithData(map[string]any{
+				"event_end_date": parent.EndDate,
+			})
+	}
+	return nil
+}
+
 // checkEventWindowWithin refuses a ticket type whose admission window falls
 // outside its parent event's own dates (spec 015 FR-005).
 //
@@ -630,4 +678,70 @@ func slugTakenError(slug string) error {
 
 func ticketTypeNotFound() error {
 	return apperr.NotFound(apperr.CodeTicketTypeNotFound, "Ticket type not found.")
+}
+
+// EventPrefix reads the event's visitor handle prefix.
+func (s *Service) EventPrefix(ctx context.Context, eventID uuid.UUID) (PrefixView, error) {
+	prefix, err := s.repo.UsernamePrefix(ctx, eventID)
+	if errors.Is(err, ErrNotFound) {
+		return PrefixView{}, apperr.NotFound(apperr.CodeNotFound, "Event not found.")
+	}
+	if err != nil {
+		return PrefixView{}, err
+	}
+	return PrefixView{UsernamePrefix: prefix}, nil
+}
+
+// SetEventPrefix writes it (spec 027 FR-230, spec 028 FR-037).
+//
+// It does NOT restamp existing handles, and nothing may add that later: a
+// display name already shown to a visitor must not change under them, so an
+// event that edits its prefix holds handles of two shapes from that moment on.
+func (s *Service) SetEventPrefix(ctx context.Context, eventID uuid.UUID, req PrefixRequest) (PrefixView, error) {
+	if err := req.Validate(); err != nil {
+		return PrefixView{}, err
+	}
+	prefix, err := s.repo.UpdateUsernamePrefix(ctx, eventID, strings.TrimSpace(req.UsernamePrefix))
+	if errors.Is(err, ErrNotFound) {
+		return PrefixView{}, apperr.NotFound(apperr.CodeNotFound, "Event not found.")
+	}
+	if err != nil {
+		return PrefixView{}, err
+	}
+	return PrefixView{UsernamePrefix: prefix}, nil
+}
+
+// EventTableStats reports the event table's uncached numbers: remaining quota
+// per event, and how many events hold each status (spec 027 FR-232, FR-233).
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// ITS OWN READ, DELIBERATELY UNCACHED, AND NOT A FIELD ON THE EVENT LIST.
+//
+// `ListEvents` goes through the read cache. Remaining quota moves on EVERY
+// booking, so folding it into that payload would attach Principle VII's
+// invalidation duty to the event list on every purchase — turning a cache that
+// exists because events rarely change into one that is invalidated constantly.
+//
+// Reading it separately means the number can be a few seconds old while the
+// event rows are cached for much longer, which is the correct trade for a
+// column an operator scans rather than acts on.
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// An event with no ticket types is ABSENT from the map, not zero: "nothing to
+// sell yet" and "sold out" are different states and the console says so.
+func (s *Service) EventTableStats(ctx context.Context, ids []uuid.UUID) (EventTableStats, error) {
+	quotas, err := s.repo.RemainingQuotaForEvents(ctx, ids)
+	if err != nil {
+		return EventTableStats{}, err
+	}
+	counts, err := s.repo.CountEventsByStatus(ctx)
+	if err != nil {
+		return EventTableStats{}, err
+	}
+
+	remaining := make(map[string]int64, len(quotas))
+	for id, value := range quotas {
+		remaining[id.String()] = value
+	}
+	return EventTableStats{RemainingQuota: remaining, StatusCounts: counts}, nil
 }

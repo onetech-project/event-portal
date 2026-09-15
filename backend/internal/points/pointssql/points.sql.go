@@ -97,6 +97,70 @@ func (q *Queries) BalanceFor(ctx context.Context, arg BalanceForParams) (decimal
 	return balance, err
 }
 
+const balancesForEmails = `-- name: BalancesForEmails :many
+SELECT email, balance
+  FROM visitor_point_balances
+ WHERE event_id = $1
+   AND email = ANY($2::text[])
+`
+
+type BalancesForEmailsParams struct {
+	EventID uuid.UUID
+	Emails  []string
+}
+
+type BalancesForEmailsRow struct {
+	Email   string
+	Balance decimal.Decimal
+}
+
+// Every visitor's BALANCE, for the addresses actually on screen (spec 027
+// FR-223).
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// A SEPARATE QUERY, NOT A JOIN ONTO `HandlesForEmails`, AND THAT IS DELIBERATE.
+//
+// The comment above that query says it reads `attendees` and NOT
+// `visitor_point_balances`, because a withdrawn status feature routed it through
+// the balances table on 2026-09-04 and taking it back out is what restored the
+// leaderboard's sources to the LEDGER and the HANDLE. Joining a balance onto it
+// would re-establish exactly the coupling that was removed, for a different
+// reason — which is how a boundary erodes.
+//
+// So the balance arrives beside the handle rather than inside it. Both are
+// batched over the page, both are bounded lookups rather than aggregates, and
+// `HandlesForEmails` keeps meaning what its comment says it means.
+//
+// WHY THE BOARD NEEDS IT AT ALL: the adjustment dialog opens from a row and may
+// not deduct past the visitor's balance (FR-110, amended). The number the screen
+// shows has to be the number the endpoint caps against, or an admin is refused
+// an amount the screen accepted.
+//
+// LEFT JOIN semantics by construction: an address with no balance row yields no
+// row here, and the caller reads a missing entry as zero. An inner join that
+// dropped the ROW from the page would be the failure FR-183 keeps naming — a
+// counted page that serves fewer rows than it promised.
+// ─────────────────────────────────────────────────────────────────────────────
+func (q *Queries) BalancesForEmails(ctx context.Context, arg BalancesForEmailsParams) ([]BalancesForEmailsRow, error) {
+	rows, err := q.db.Query(ctx, balancesForEmails, arg.EventID, arg.Emails)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BalancesForEmailsRow{}
+	for rows.Next() {
+		var i BalancesForEmailsRow
+		if err := rows.Scan(&i.Email, &i.Balance); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const boothAwardForReversal = `-- name: BoothAwardForReversal :one
 SELECT l.id, l.email, l.delta, l.ticket_id
   FROM visitor_point_ledger l
@@ -370,6 +434,21 @@ func (q *Queries) CountBoothTicketAwards(ctx context.Context, arg CountBoothTick
 const countEventLedger = `-- name: CountEventLedger :one
 SELECT count(*)::bigint
 FROM visitor_point_ledger l
+LEFT JOIN LATERAL (
+    -- The handle, resolved per address exactly as the leaderboard, the booth
+    -- Activity list and the tenant sales list resolve it (FR-169), so one
+    -- visitor reads the same on every surface. Correlated on ` + "`" + `l.event_id` + "`" + `
+    -- rather than a parameter: the row already carries its event.
+    SELECT a.username
+      FROM attendees a
+      JOIN ticket_types tt ON tt.id = a.ticket_type_id
+      JOIN orders o        ON o.id = a.order_id
+     WHERE tt.event_id = l.event_id
+       AND a.email IS NOT NULL
+       AND lower(a.email) = l.email
+     ORDER BY o.created_at, a.id
+     LIMIT 1
+) h ON TRUE
 WHERE l.event_id = $1
   AND ($2::varchar IS NULL OR l.email = $2::varchar)
   AND ($3::uuid IS NULL OR l.tenant_id = $3::uuid)
@@ -377,7 +456,7 @@ WHERE l.event_id = $1
   AND ($5::varchar IS NULL OR l.source = $5::varchar)
   AND ($6::text IS NULL
        OR l.email ILIKE '%' || $6::text || '%'
-       OR COALESCE(l.reason, '') ILIKE '%' || $6::text || '%')
+       OR COALESCE(h.username, '') ILIKE '%' || $6::text || '%')
 `
 
 type CountEventLedgerParams struct {
@@ -577,24 +656,24 @@ func (q *Queries) GetBoothAwardConfig(ctx context.Context, id uuid.UUID) (GetBoo
 }
 
 const getEventPointSettings = `-- name: GetEventPointSettings :one
-SELECT event_id, step_amount, points_per_step, min_transaction_amount,
+SELECT event_id, tenant_rule,
        default_booth_award, default_award_limit, default_award_period,
-       leaderboard_from, leaderboard_to, username_prefix
+       social_points_per_upload, social_upload_limit,
+       leaderboard_from, leaderboard_to
 FROM event_point_settings
 WHERE event_id = $1
 `
 
 type GetEventPointSettingsRow struct {
-	EventID              uuid.UUID
-	StepAmount           decimal.Decimal
-	PointsPerStep        decimal.Decimal
-	MinTransactionAmount decimal.Decimal
-	DefaultBoothAward    decimal.Decimal
-	DefaultAwardLimit    *int32
-	DefaultAwardPeriod   string
-	LeaderboardFrom      *time.Time
-	LeaderboardTo        *time.Time
-	UsernamePrefix       string
+	EventID               uuid.UUID
+	TenantRule            []byte
+	DefaultBoothAward     decimal.Decimal
+	DefaultAwardLimit     *int32
+	DefaultAwardPeriod    string
+	SocialPointsPerUpload decimal.Decimal
+	SocialUploadLimit     int32
+	LeaderboardFrom       *time.Time
+	LeaderboardTo         *time.Time
 }
 
 // Seeded complete at event creation and backfilled by migration 000022, so this
@@ -604,15 +683,14 @@ func (q *Queries) GetEventPointSettings(ctx context.Context, eventID uuid.UUID) 
 	var i GetEventPointSettingsRow
 	err := row.Scan(
 		&i.EventID,
-		&i.StepAmount,
-		&i.PointsPerStep,
-		&i.MinTransactionAmount,
+		&i.TenantRule,
 		&i.DefaultBoothAward,
 		&i.DefaultAwardLimit,
 		&i.DefaultAwardPeriod,
+		&i.SocialPointsPerUpload,
+		&i.SocialUploadLimit,
 		&i.LeaderboardFrom,
 		&i.LeaderboardTo,
-		&i.UsernamePrefix,
 	)
 	return i, err
 }
@@ -760,6 +838,47 @@ func (q *Queries) HandlesForEmails(ctx context.Context, arg HandlesForEmailsPara
 	return items, nil
 }
 
+const leaderboardWindowState = `-- name: LeaderboardWindowState :one
+SELECT leaderboard_from, leaderboard_to,
+       (leaderboard_from IS NOT NULL AND now() <  leaderboard_from)::boolean AS not_yet_open,
+       (leaderboard_to   IS NOT NULL AND now() >= leaderboard_to)::boolean   AS closed
+FROM event_point_settings
+WHERE event_id = $1
+`
+
+type LeaderboardWindowStateRow struct {
+	LeaderboardFrom *time.Time
+	LeaderboardTo   *time.Time
+	NotYetOpen      bool
+	Closed          bool
+}
+
+// Whether points may be earned RIGHT NOW (spec 028 FR-275).
+//
+// HALF-OPEN [from, to), and a NULL bound is unlimited on that side -- exactly
+// the predicate SumLedgerByEmail and RankLedgerPage apply to what the ranking
+// COUNTS. Stated a fourth time with the same boundaries, because a refusal that
+// disagreed with the ranking by one boundary would credit an entry the board
+// then ignores, which is the defect this exists to close.
+//
+// `now()` IS DELIBERATE, and it is not Go's clock. A ledger entry's time is
+// `visitor_point_ledger.created_at DEFAULT now()`, and now() is constant for a
+// whole transaction. Run as the first statement of the crediting transaction,
+// this evaluates the window at EXACTLY the instant the entry will carry. A check
+// against the API host's clock before BEGIN is a second clock, and it is wrong
+// at precisely the cut-off -- the one moment anybody looks.
+func (q *Queries) LeaderboardWindowState(ctx context.Context, eventID uuid.UUID) (LeaderboardWindowStateRow, error) {
+	row := q.db.QueryRow(ctx, leaderboardWindowState, eventID)
+	var i LeaderboardWindowStateRow
+	err := row.Scan(
+		&i.LeaderboardFrom,
+		&i.LeaderboardTo,
+		&i.NotYetOpen,
+		&i.Closed,
+	)
+	return i, err
+}
+
 const listBoothAwardConfigs = `-- name: ListBoothAwardConfigs :many
 SELECT b.id,
        b.event_id,
@@ -833,6 +952,10 @@ SELECT l.id, l.email, l.ticket_id, l.source, l.tenant_id, l.booth_id,
        l.delta, l.balance_after, l.created_by, l.reason, l.created_at,
        l.applied_step_amount, l.applied_points_per_step,
        u.display_name AS created_by_name,
+       -- The visitor's display handle, beside the address that keys the
+       -- balance (FR-221). COALESCE keeps sqlc typing it NON-nullable, which
+       -- is what stops a scan failing on an address with no attendee row.
+       COALESCE(h.username, '')::text AS username,
        t.name AS tenant_name,
        b.name AS booth_name,
        -- NO proof id here, and that is a design decision rather than an
@@ -848,6 +971,21 @@ SELECT l.id, l.email, l.ticket_id, l.source, l.tenant_id, l.booth_id,
        l.transaction_id
 FROM visitor_point_ledger l
 JOIN users u ON u.id = l.created_by
+LEFT JOIN LATERAL (
+    -- The handle, resolved per address exactly as the leaderboard, the booth
+    -- Activity list and the tenant sales list resolve it (FR-169), so one
+    -- visitor reads the same on every surface. Correlated on ` + "`" + `l.event_id` + "`" + `
+    -- rather than a parameter: the row already carries its event.
+    SELECT a.username
+      FROM attendees a
+      JOIN ticket_types tt ON tt.id = a.ticket_type_id
+      JOIN orders o        ON o.id = a.order_id
+     WHERE tt.event_id = l.event_id
+       AND a.email IS NOT NULL
+       AND lower(a.email) = l.email
+     ORDER BY o.created_at, a.id
+     LIMIT 1
+) h ON TRUE
 LEFT JOIN tenants t ON t.id = l.tenant_id
 LEFT JOIN booths b ON b.id = l.booth_id
 WHERE l.event_id = $1
@@ -856,13 +994,25 @@ WHERE l.event_id = $1
   AND ($4::uuid IS NULL OR l.booth_id = $4::uuid)
   AND ($5::varchar IS NULL OR l.source = $5::varchar)
   -- The free-text search (spec 027 FR-174), over this list's own searchable
-  -- columns: the visitor's ADDRESS and the REASON an admin typed. Deliberately
-  -- not the tenant or booth name — those have their own exact filters above,
-  -- and a substring that also matched them would make "kopi" mean two
-  -- different questions at once.
+  -- columns: the visitor's HANDLE and ADDRESS, and nothing else. The screen's
+  -- placeholder says exactly that, because a box that silently declines to
+  -- match what an admin typed is worse than one that never offered.
+  --
+  -- Deliberately NOT the tenant or booth name — those have their own exact
+  -- filters above, and a substring that also matched them would make "kopi"
+  -- mean two different questions at once.
+  --
+  -- Deliberately NOT the REASON either, which it DID match until 2026-09-10
+  -- (FR-221). A reason is prose an admin typed and it appears in no column of
+  -- its own; matching it made one box answer two questions. It is still SHOWN,
+  -- as the muted second line of the activity cell.
+  --
+  -- CHANGE THIS AND CountEventLedger TOGETHER. They are two queries with one
+  -- predicate, and a disagreement between them is a pager that offers pages the
+  -- list cannot serve.
   AND ($6::text IS NULL
        OR l.email ILIKE '%' || $6::text || '%'
-       OR COALESCE(l.reason, '') ILIKE '%' || $6::text || '%')
+       OR COALESCE(h.username, '') ILIKE '%' || $6::text || '%')
 ORDER BY l.created_at DESC, l.id DESC
 LIMIT $8::int OFFSET $7::int
 `
@@ -893,6 +1043,7 @@ type ListEventLedgerRow struct {
 	AppliedStepAmount    decimal.NullDecimal
 	AppliedPointsPerStep decimal.NullDecimal
 	CreatedByName        string
+	Username             string
 	TenantName           *string
 	BoothName            *string
 	TransactionID        uuid.NullUUID
@@ -934,6 +1085,7 @@ func (q *Queries) ListEventLedger(ctx context.Context, arg ListEventLedgerParams
 			&i.AppliedStepAmount,
 			&i.AppliedPointsPerStep,
 			&i.CreatedByName,
+			&i.Username,
 			&i.TenantName,
 			&i.BoothName,
 			&i.TransactionID,
@@ -1735,45 +1887,43 @@ func (q *Queries) TotalsByTenant(ctx context.Context, eventID uuid.UUID) ([]Tota
 
 const updateEventPointSettings = `-- name: UpdateEventPointSettings :one
 UPDATE event_point_settings
-   SET step_amount            = $2,
-       points_per_step        = $3,
-       min_transaction_amount = $4,
-       default_booth_award    = $5,
-       default_award_limit    = $8::int,
-       default_award_period   = $6,
-       -- The visitor handle prefix (spec 027). Written with its neighbours
-       -- because it is edited on the same form; the CHECK on the column is what
-       -- refuses a prefix that would put a space or a quote in every handle.
-       username_prefix        = $7,
+   SET -- The WHOLE tenant rule, replaced as one value (FR-211). Both modes live
+       -- in this document, so there is no partial write to order and no way for
+       -- a save to drop the branch the mode does not select.
+       tenant_rule              = $2,
+       default_booth_award      = $3,
+       default_award_limit      = $7::int,
+       default_award_period     = $4,
+       -- Configured here, awarded by spec 028 (FR-216).
+       social_points_per_upload = $5,
+       social_upload_limit      = $6,
        updated_at = now(),
-       updated_by = $9::uuid
+       updated_by = $8::uuid
  WHERE event_id = $1
-RETURNING event_id, step_amount, points_per_step, min_transaction_amount,
+RETURNING event_id, tenant_rule,
           default_booth_award, default_award_limit, default_award_period,
-          username_prefix
+          social_points_per_upload, social_upload_limit
 `
 
 type UpdateEventPointSettingsParams struct {
-	EventID              uuid.UUID
-	StepAmount           decimal.Decimal
-	PointsPerStep        decimal.Decimal
-	MinTransactionAmount decimal.Decimal
-	DefaultBoothAward    decimal.Decimal
-	DefaultAwardPeriod   string
-	UsernamePrefix       string
-	DefaultAwardLimit    *int32
-	UpdatedBy            uuid.UUID
+	EventID               uuid.UUID
+	TenantRule            []byte
+	DefaultBoothAward     decimal.Decimal
+	DefaultAwardPeriod    string
+	SocialPointsPerUpload decimal.Decimal
+	SocialUploadLimit     int32
+	DefaultAwardLimit     *int32
+	UpdatedBy             uuid.UUID
 }
 
 type UpdateEventPointSettingsRow struct {
-	EventID              uuid.UUID
-	StepAmount           decimal.Decimal
-	PointsPerStep        decimal.Decimal
-	MinTransactionAmount decimal.Decimal
-	DefaultBoothAward    decimal.Decimal
-	DefaultAwardLimit    *int32
-	DefaultAwardPeriod   string
-	UsernamePrefix       string
+	EventID               uuid.UUID
+	TenantRule            []byte
+	DefaultBoothAward     decimal.Decimal
+	DefaultAwardLimit     *int32
+	DefaultAwardPeriod    string
+	SocialPointsPerUpload decimal.Decimal
+	SocialUploadLimit     int32
 }
 
 // The admin's point configuration (FR-065 to FR-074).
@@ -1788,25 +1938,23 @@ type UpdateEventPointSettingsRow struct {
 func (q *Queries) UpdateEventPointSettings(ctx context.Context, arg UpdateEventPointSettingsParams) (UpdateEventPointSettingsRow, error) {
 	row := q.db.QueryRow(ctx, updateEventPointSettings,
 		arg.EventID,
-		arg.StepAmount,
-		arg.PointsPerStep,
-		arg.MinTransactionAmount,
+		arg.TenantRule,
 		arg.DefaultBoothAward,
 		arg.DefaultAwardPeriod,
-		arg.UsernamePrefix,
+		arg.SocialPointsPerUpload,
+		arg.SocialUploadLimit,
 		arg.DefaultAwardLimit,
 		arg.UpdatedBy,
 	)
 	var i UpdateEventPointSettingsRow
 	err := row.Scan(
 		&i.EventID,
-		&i.StepAmount,
-		&i.PointsPerStep,
-		&i.MinTransactionAmount,
+		&i.TenantRule,
 		&i.DefaultBoothAward,
 		&i.DefaultAwardLimit,
 		&i.DefaultAwardPeriod,
-		&i.UsernamePrefix,
+		&i.SocialPointsPerUpload,
+		&i.SocialUploadLimit,
 	)
 	return i, err
 }

@@ -14,10 +14,42 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+const activeGlobalFeeNameExists = `-- name: ActiveGlobalFeeNameExists :one
+SELECT EXISTS (
+    SELECT 1 FROM fees
+    WHERE event_id IS NULL
+      AND is_active
+      AND lower(name) = lower($1::text)
+      AND id <> $2::uuid
+)
+`
+
+type ActiveGlobalFeeNameExistsParams struct {
+	Name      string
+	ExcludeID uuid.UUID
+}
+
+// A COLLISION NO INDEX CAN REFUSE (spec 027 FR-228). An event fee named for an
+// active global fee is two legitimately distinct rows — they differ in event_id
+// — so the partial unique indexes cannot reject it. Both would then be applied
+// and the order would carry two 'PPN' lines and charge twice.
+//
+// It must be refused at WRITE TIME, by both fee surfaces. It cannot be caught
+// afterwards: order_fees freezes whatever was computed.
+func (q *Queries) ActiveGlobalFeeNameExists(ctx context.Context, arg ActiveGlobalFeeNameExistsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, activeGlobalFeeNameExists, arg.Name, arg.ExcludeID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const countAttendeesAdmin = `-- name: CountAttendeesAdmin :one
 SELECT count(*)
-FROM attendees a
+FROM tickets t
+JOIN attendees a ON a.id = t.attendee_id
 JOIN orders o ON o.id = a.order_id
+JOIN master_ticket_status ts ON ts.id = t.status_id
+LEFT JOIN users scanner ON scanner.id = t.validated_by
 WHERE ($1::uuid IS NULL OR a.order_id = $1::uuid)
   AND (
         $2::uuid[] IS NULL
@@ -25,33 +57,165 @@ WHERE ($1::uuid IS NULL OR a.order_id = $1::uuid)
       )
   AND (
         $3::text IS NULL
-        OR a.name         ILIKE '%' || $3::text || '%'
-        OR a.email        ILIKE '%' || $3::text || '%'
-        OR o.order_number ILIKE '%' || $3::text || '%'
+        OR a.name        ILIKE '%' || $3::text || '%'
+        OR t.ticket_code ILIKE '%' || $3::text || '%'
       )
+  AND (
+        $4::text IS NULL
+        OR ($4::text = 'package' AND a.package_id IS NOT NULL)
+        OR ($4::text = 'single'  AND a.package_id IS NULL)
+      )
+  AND ($5::text IS NULL OR ts.name = $5::text)
+  AND ($6::uuid IS NULL OR t.validated_by = $6::uuid)
+  AND ($7::timestamptz IS NULL OR t.validated_at >= $7::timestamptz)
+  AND ($8::timestamptz IS NULL OR t.validated_at <= $8::timestamptz)
 `
 
 type CountAttendeesAdminParams struct {
 	OrderID       uuid.NullUUID
 	TicketTypeIds []uuid.UUID
 	Search        *string
+	Kind          *string
+	Status        *string
+	ScannedBy     uuid.NullUUID
+	ValidatedFrom pgtype.Timestamptz
+	ValidatedTo   pgtype.Timestamptz
 }
 
 // Pairs with ListAttendeesAdmin below. Keep the two WHERE clauses identical.
+//
+// IT COUNTS TICKETS, NOT SLOTS (spec 027 FR-266). It counted attendee rows until
+// 2026-09-14, and the list counted the same thing. Both changed together, and
+// they must keep changing together: a count over a different set than the list
+// leaves the pager claiming rows the list cannot produce.
 func (q *Queries) CountAttendeesAdmin(ctx context.Context, arg CountAttendeesAdminParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countAttendeesAdmin, arg.OrderID, arg.TicketTypeIds, arg.Search)
+	row := q.db.QueryRow(ctx, countAttendeesAdmin,
+		arg.OrderID,
+		arg.TicketTypeIds,
+		arg.Search,
+		arg.Kind,
+		arg.Status,
+		arg.ScannedBy,
+		arg.ValidatedFrom,
+		arg.ValidatedTo,
+	)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
 }
 
-const countFees = `-- name: CountFees :one
-SELECT count(*) FROM fees
+const countAttendeesByTicketStatusAdmin = `-- name: CountAttendeesByTicketStatusAdmin :many
+SELECT ts.name AS status, count(*)::bigint AS total
+FROM tickets t
+JOIN attendees a ON a.id = t.attendee_id
+JOIN orders o ON o.id = a.order_id
+JOIN master_ticket_status ts ON ts.id = t.status_id
+WHERE (
+        $1::uuid[] IS NULL
+        OR a.ticket_type_id = ANY($1::uuid[])
+      )
+  AND (
+        $2::text IS NULL
+        OR a.name        ILIKE '%' || $2::text || '%'
+        OR t.ticket_code ILIKE '%' || $2::text || '%'
+      )
+  AND (
+        $3::text IS NULL
+        OR ($3::text = 'package' AND a.package_id IS NOT NULL)
+        OR ($3::text = 'single'  AND a.package_id IS NULL)
+      )
+  AND ($4::uuid IS NULL OR t.validated_by = $4::uuid)
+  AND ($5::timestamptz IS NULL OR t.validated_at >= $5::timestamptz)
+  AND ($6::timestamptz IS NULL OR t.validated_at <= $6::timestamptz)
+GROUP BY ts.name
 `
 
-// Pairs with ListFees below.
-func (q *Queries) CountFees(ctx context.Context) (int64, error) {
-	row := q.db.QueryRow(ctx, countFees)
+type CountAttendeesByTicketStatusAdminParams struct {
+	TicketTypeIds []uuid.UUID
+	Search        *string
+	Kind          *string
+	ScannedBy     uuid.NullUUID
+	ValidatedFrom pgtype.Timestamptz
+	ValidatedTo   pgtype.Timestamptz
+}
+
+type CountAttendeesByTicketStatusAdminRow struct {
+	Status string
+	Total  int64
+}
+
+// The Attendance Overview's summary cards (spec 027 FR-235, relabelled FR-260).
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// IT COUNTS TICKET HOLDERS -- AND SO DOES THE LIST NOW. THE GAP IS CLOSED.
+//
+// This comment used to explain an asymmetry: the INNER JOIN here counted
+// HOLDERS while `ListAttendeesAdmin` LEFT-joined and returned slots too, so the
+// cards and the rows deliberately counted different sets.
+//
+// FR-266 makes every row of that list an issued ticket, so both now join the
+// same way and `ticket_holders` equals the list's row total for any given
+// filter. A reader hunting for the difference this comment used to describe
+// will not find one.
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// IT NARROWS BY EVERY FILTER EXCEPT `status` (FR-260). The type, scanner and
+// date-window predicates are here; the status one is NOT, and its absence is
+// deliberate: the cards are NAVIGATION (FR-234), so selecting one status must
+// leave the other three readable rather than collapsing them to zero.
+//
+// THE DATE WINDOW MAKES THE ARITHMETIC LOOK WRONG, AND IT IS NOT. Bounding on
+// `validated_at` keeps only admitted tickets, so the ACTIVE bucket reads 0 and
+// the total equals USED + REVOKED (FR-264). A later "fix" that made ACTIVE
+// non-zero under a window would be reintroducing unadmitted rows the window
+// exists to exclude.
+func (q *Queries) CountAttendeesByTicketStatusAdmin(ctx context.Context, arg CountAttendeesByTicketStatusAdminParams) ([]CountAttendeesByTicketStatusAdminRow, error) {
+	rows, err := q.db.Query(ctx, countAttendeesByTicketStatusAdmin,
+		arg.TicketTypeIds,
+		arg.Search,
+		arg.Kind,
+		arg.ScannedBy,
+		arg.ValidatedFrom,
+		arg.ValidatedTo,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountAttendeesByTicketStatusAdminRow{}
+	for rows.Next() {
+		var i CountAttendeesByTicketStatusAdminRow
+		if err := rows.Scan(&i.Status, &i.Total); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const countFeesForEvent = `-- name: CountFeesForEvent :one
+SELECT count(*) FROM fees
+WHERE event_id IS NULL OR event_id = $1::uuid
+`
+
+// Pairs with ListFeesForEvent below.
+func (q *Queries) CountFeesForEvent(ctx context.Context, eventID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countFeesForEvent, eventID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countGlobalFees = `-- name: CountGlobalFees :one
+SELECT count(*) FROM fees WHERE event_id IS NULL
+`
+
+// Pairs with ListGlobalFees below.
+func (q *Queries) CountGlobalFees(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countGlobalFees)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -105,14 +269,95 @@ func (q *Queries) CountOrdersAdmin(ctx context.Context, arg CountOrdersAdminPara
 	return count, err
 }
 
+const countOrdersByStatusAdmin = `-- name: CountOrdersByStatusAdmin :many
+SELECT os.name AS status, count(*)::bigint AS total
+FROM orders o
+JOIN order_statuses os ON os.id = o.status_id
+WHERE (
+        $1::uuid[] IS NULL
+        OR EXISTS (
+            SELECT 1 FROM order_items oi
+            WHERE oi.order_id = o.id
+              AND oi.ticket_type_id = ANY($1::uuid[])
+        )
+      )
+  AND (
+        $2::text IS NULL
+        OR o.order_number ILIKE '%' || $2::text || '%'
+        OR o.buyer_name   ILIKE '%' || $2::text || '%'
+        OR o.buyer_email  ILIKE '%' || $2::text || '%'
+      )
+GROUP BY os.name
+`
+
+type CountOrdersByStatusAdminParams struct {
+	TicketTypeIds []uuid.UUID
+	Search        *string
+}
+
+type CountOrdersByStatusAdminRow struct {
+	Status string
+	Total  int64
+}
+
+// The orders page's summary cards (spec 027 FR-234).
+//
+// ═════════════════════════════════════════════════════════════════════════════
+// THIS IS `CountOrdersAdmin`'s WHERE CLAUSE **MINUS THE STATUS PREDICATE**, AND
+// THE OMISSION IS DELIBERATE.
+//
+// Those two carry the standing instruction "keep the two WHERE clauses
+// identical". This is now the THIRD query on that clause and the only one that
+// differs — because the cards must narrow with the search and the event filter
+// so they agree with the rows beneath them, while NOT narrowing with the status
+// filter, which is how an operator switches between statuses. Restoring the
+// predicate makes every card report either its own count or zero, which reads
+// as a filtering bug rather than as a copied line.
+// ═════════════════════════════════════════════════════════════════════════════
+//
+// IT COUNTS ORDERS, NOT UNITS. `sold_by_status` breaks the same four statuses
+// down by UNITS against a ticket type; a three-ticket order is ONE row here and
+// THREE units there. The two must not borrow each other's vocabulary.
+//
+// A free registration is counted under PAID like any other settled order. That
+// diverges from the revenue figures (FR-233), which exclude it because they
+// measure money — recorded at the DTO so neither surface gets "corrected".
+//
+// A status with no orders produces NO ROW. The caller zero-fills from the
+// master list; rendering only what this returns makes a status vanish from the
+// card row, which reads as a broken card rather than an empty bucket.
+func (q *Queries) CountOrdersByStatusAdmin(ctx context.Context, arg CountOrdersByStatusAdminParams) ([]CountOrdersByStatusAdminRow, error) {
+	rows, err := q.db.Query(ctx, countOrdersByStatusAdmin, arg.TicketTypeIds, arg.Search)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountOrdersByStatusAdminRow{}
+	for rows.Next() {
+		var i CountOrdersByStatusAdminRow
+		if err := rows.Scan(&i.Status, &i.Total); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createAttendeeSlot = `-- name: CreateAttendeeSlot :one
 
 INSERT INTO attendees (order_id, ticket_type_id, package_id, package_unit, username)
 VALUES ($1, $2, $3, $4,
         COALESCE(
-            (SELECT s.username_prefix
+            -- The prefix lives on ` + "`" + `events` + "`" + ` (migration 000039). It used to be
+            -- read from ` + "`" + `event_point_settings` + "`" + `, which had the order domain
+            -- reaching into a points table to build a display handle; this
+            -- reads the row ` + "`" + `ticket_types` + "`" + ` already points at.
+            (SELECT e.username_prefix
                FROM ticket_types tt
-               JOIN event_point_settings s ON s.event_id = tt.event_id
+               JOIN events e ON e.id = tt.event_id
               WHERE tt.id = $2),
             'user'
         ) || '_' || lpad((floor(random() * 100000000))::bigint::text, 8, '0'))
@@ -283,9 +528,9 @@ func (q *Queries) CreateBookedOrder(ctx context.Context, arg CreateBookedOrderPa
 }
 
 const createFee = `-- name: CreateFee :one
-INSERT INTO fees (name, fee_type, value, position, is_active)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, name, fee_type, value, position, is_active, created_at, updated_at
+INSERT INTO fees (name, fee_type, value, position, is_active, event_id)
+VALUES ($1, $2, $3, $4, $5, $6::uuid)
+RETURNING id, name, fee_type, value, position, is_active, created_at, updated_at, event_id
 `
 
 type CreateFeeParams struct {
@@ -294,8 +539,12 @@ type CreateFeeParams struct {
 	Value    decimal.Decimal
 	Position int32
 	IsActive bool
+	EventID  uuid.NullUUID
 }
 
+// `event_id` NULL creates a GLOBAL fee; a value creates an EVENT fee. Scope is
+// set once, at creation — UpdateFee deliberately cannot move a row between
+// scopes (see there).
 func (q *Queries) CreateFee(ctx context.Context, arg CreateFeeParams) (Fee, error) {
 	row := q.db.QueryRow(ctx, createFee,
 		arg.Name,
@@ -303,6 +552,7 @@ func (q *Queries) CreateFee(ctx context.Context, arg CreateFeeParams) (Fee, erro
 		arg.Value,
 		arg.Position,
 		arg.IsActive,
+		arg.EventID,
 	)
 	var i Fee
 	err := row.Scan(
@@ -314,6 +564,7 @@ func (q *Queries) CreateFee(ctx context.Context, arg CreateFeeParams) (Fee, erro
 		&i.IsActive,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.EventID,
 	)
 	return i, err
 }
@@ -518,6 +769,32 @@ func (q *Queries) DeleteFee(ctx context.Context, id uuid.UUID) (int64, error) {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const getFee = `-- name: GetFee :one
+SELECT id, name, fee_type, value, position, is_active, created_at, updated_at, event_id
+FROM fees
+WHERE id = $1
+`
+
+// Resolves a fee's SCOPE before a write is authorised. `event_id` is what says
+// whether the caller may touch it at all: an Admin may write only rows carrying
+// their own event, and no role may write a global row from an event surface.
+func (q *Queries) GetFee(ctx context.Context, id uuid.UUID) (Fee, error) {
+	row := q.db.QueryRow(ctx, getFee, id)
+	var i Fee
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.FeeType,
+		&i.Value,
+		&i.Position,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.EventID,
+	)
+	return i, err
 }
 
 const getOrderByID = `-- name: GetOrderByID :one
@@ -817,15 +1094,16 @@ func (q *Queries) HasPendingOrdersForPackage(ctx context.Context, packageID uuid
 	return has_pending, err
 }
 
-const listActiveFees = `-- name: ListActiveFees :many
+const listActiveFeesForEvent = `-- name: ListActiveFeesForEvent :many
 
 SELECT id, name, fee_type, value, position
 FROM fees
 WHERE is_active
-ORDER BY position, name
+  AND (event_id IS NULL OR event_id = $1::uuid)
+ORDER BY (event_id IS NOT NULL), position, name, id
 `
 
-type ListActiveFeesRow struct {
+type ListActiveFeesForEventRow struct {
 	ID       uuid.UUID
 	Name     string
 	FeeType  string
@@ -834,16 +1112,28 @@ type ListActiveFeesRow struct {
 }
 
 // Fees (master + per-order snapshot; clarified 2026-08-05) -------------------
-// The fee master rows booking applies, in display order.
-func (q *Queries) ListActiveFees(ctx context.Context) ([]ListActiveFeesRow, error) {
-	rows, err := q.db.Query(ctx, listActiveFees)
+// THE BOOKING READ (spec 027 FR-228). The UNION of both scopes: every active
+// global row, plus every active row of the event this booking names.
+//
+// ONE query, deliberately. This runs on the BOOKING TRANSACTION, inside the
+// quota row lock — a second round trip here takes a second pool connection
+// while that lock is held and starves the pool under load. Two scopes must not
+// become two reads, and neither may become a cache read.
+//
+// GLOBALS FIRST, then position. `event_id IS NOT NULL` sorts false before true,
+// which puts the globals ahead without a CASE. This is PRESENTATION ONLY: a
+// PERCENT fee is computed against the subtotal and a FIXED one is flat, so no
+// fee is ever computed on another fee and the total cannot change with the
+// order. Do not "fix" this into something the total depends on.
+func (q *Queries) ListActiveFeesForEvent(ctx context.Context, eventID uuid.UUID) ([]ListActiveFeesForEventRow, error) {
+	rows, err := q.db.Query(ctx, listActiveFeesForEvent, eventID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListActiveFeesRow{}
+	items := []ListActiveFeesForEventRow{}
 	for rows.Next() {
-		var i ListActiveFeesRow
+		var i ListActiveFeesForEventRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Name,
@@ -963,14 +1253,26 @@ func (q *Queries) ListAttendeeSlotsByOrderID(ctx context.Context, orderID uuid.U
 }
 
 const listAttendeesAdmin = `-- name: ListAttendeesAdmin :many
-SELECT a.id, a.order_id, a.ticket_type_id, a.name, a.email, o.order_number,
-       EXISTS (
-           SELECT 1 FROM order_items oi
-           JOIN ticket_types tt ON tt.id = oi.ticket_type_id
-           WHERE oi.order_id = o.id AND NOT tt.is_visible
-       ) AS is_registration
-FROM attendees a
+SELECT a.id, a.order_id, a.ticket_type_id, a.name, a.email,
+       t.ticket_code,
+       -- The kind, not the product (FR-267). A boolean rather than a name, so no
+       -- ticket-type or package lookup enters this query at all.
+       (a.package_id IS NOT NULL)::bool AS is_package,
+       t.validated_at,
+       -- The scanner's display name. NULL for a ticket not yet admitted and for
+       -- one admitted before migration 000051 -- both render a hyphen.
+       --
+       -- THE FIRST order -> auth JOIN IN THIS DOMAIN. Principle II permits it on
+       -- a READ; the write that stamps ` + "`" + `validated_by` + "`" + ` stays wholly inside the
+       -- ticket domain and joins nothing. cmd/api/architecture_test.go inspects
+       -- Go imports only and cannot see this, which is why it is recorded here.
+       scanner.display_name AS scanner_name,
+       ts.name AS ticket_status
+FROM tickets t
+JOIN attendees a ON a.id = t.attendee_id
 JOIN orders o ON o.id = a.order_id
+JOIN master_ticket_status ts ON ts.id = t.status_id
+LEFT JOIN users scanner ON scanner.id = t.validated_by
 WHERE ($1::uuid IS NULL OR a.order_id = $1::uuid)
   AND (
         $2::uuid[] IS NULL
@@ -978,49 +1280,103 @@ WHERE ($1::uuid IS NULL OR a.order_id = $1::uuid)
       )
   AND (
         $3::text IS NULL
-        OR a.name         ILIKE '%' || $3::text || '%'
-        OR a.email        ILIKE '%' || $3::text || '%'
-        OR o.order_number ILIKE '%' || $3::text || '%'
+        OR a.name        ILIKE '%' || $3::text || '%'
+        OR t.ticket_code ILIKE '%' || $3::text || '%'
       )
-ORDER BY o.created_at DESC, a.name ASC, a.id ASC
-LIMIT $5::int OFFSET $4::int
+  AND (
+        $4::text IS NULL
+        OR ($4::text = 'package' AND a.package_id IS NOT NULL)
+        OR ($4::text = 'single'  AND a.package_id IS NULL)
+      )
+  AND ($5::text IS NULL OR ts.name = $5::text)
+  AND ($6::uuid IS NULL OR t.validated_by = $6::uuid)
+  -- A range applied bounds the list by ADMISSION time, so every unadmitted
+  -- ticket drops out: ` + "`" + `validated_at` + "`" + ` is NULL and NULL fails both comparisons
+  -- (FR-264). That is the requirement, not an accident of three-valued logic.
+  AND ($7::timestamptz IS NULL OR t.validated_at >= $7::timestamptz)
+  AND ($8::timestamptz IS NULL OR t.validated_at <= $8::timestamptz)
+ORDER BY t.validated_at DESC NULLS LAST, t.created_at DESC, a.name ASC, a.id ASC
+LIMIT $10::int OFFSET $9::int
 `
 
 type ListAttendeesAdminParams struct {
 	OrderID       uuid.NullUUID
 	TicketTypeIds []uuid.UUID
 	Search        *string
+	Kind          *string
+	Status        *string
+	ScannedBy     uuid.NullUUID
+	ValidatedFrom pgtype.Timestamptz
+	ValidatedTo   pgtype.Timestamptz
 	RowOffset     int32
 	RowLimit      int32
 }
 
 type ListAttendeesAdminRow struct {
-	ID             uuid.UUID
-	OrderID        uuid.UUID
-	TicketTypeID   uuid.UUID
-	Name           *string
-	Email          *string
-	OrderNumber    string
-	IsRegistration bool
+	ID           uuid.UUID
+	OrderID      uuid.UUID
+	TicketTypeID uuid.UUID
+	Name         *string
+	Email        *string
+	TicketCode   string
+	IsPackage    bool
+	ValidatedAt  pgtype.Timestamptz
+	ScannerName  *string
+	TicketStatus string
 }
 
-// a.id breaks the tie that `created_at, name` leaves open constantly: one
-// order's attendees all share created_at, and two people with the same name in
-// one order is ordinary rather than exotic.
-// Spec 022 FR-053: `search` is the operator's recovery route, not a convenience.
-// A registrant is never shown the address their e-ticket went to (FR-039), so an
-// operator helping someone who never received it cannot be given the exact
-// address to look up. Matching a PARTIAL name or email is therefore the only
-// thing that turns "I registered and nothing arrived" into a resend.
+// The Attendance Overview's rows (spec 027 FR-266, FR-267, FR-270).
+//
+// ═════════════════════════════════════════════════════════════════════════════
+// EVERY ROW IS AN ISSUED TICKET. THE TICKET JOIN USED TO BE `LEFT` AND IS NOT.
+//
+// This comment used to say the opposite, at length: that an attendee slot is
+// created at BOOKING, that the list legitimately held people whose order was
+// PENDING or EXPIRED, and that an INNER JOIN here would be "a data-loss bug that
+// reads as a filtering preference". That was correct for a list of ATTENDEES.
+//
+// FR-266 makes this a list of TICKETS, and reverses it deliberately. Every column
+// the surface renders — the code, the admission time, the scanner, the status —
+// is a property of a ticket, and the status vocabulary has no word for a row
+// holding none. A booking that never settled is on the ORDERS page, which is the
+// surface that can act on it.
+//
+// So `ticket_status` is NO LONGER NULLABLE, and the "No ticket yet" rendering it
+// required is gone with it.
+//
+// `CountAttendeesAdmin` above and `CountAttendeesByTicketStatusAdmin` now join
+// the same way. The asymmetry those comments used to record — one counting
+// holders while the list counted slots — no longer exists.
+// ═════════════════════════════════════════════════════════════════════════════
+//
+// SEARCH MATCHES THE NAME AND THE TICKET CODE, AND NOTHING ELSE (FR-270).
+// It matched `a.email` and `o.order_number` until 2026-09-14. Spec 022 FR-053's
+// recovery route — find a registration by partial email — MOVED to the orders
+// list, whose search already covers `buyer_email` and whose registration orders
+// carry the registrant as buyer. Narrowing that list would break FR-053.
 //
 // ILIKE with leading wildcards cannot use a btree index and will seq-scan. That
 // is accepted: this is an authenticated, low-frequency admin read, unlike the
 // registration write path where a scan sat inside a quota row lock.
+//
+// `is_registration` and its EXISTS subquery are GONE with the Origin column
+// (FR-267), as is `order_number` — nothing renders either, and a field nothing
+// reads is how the next reader concludes the column is still there.
+// Most recently validated first (FR-263), then the ticket's issue moment, then
+// the name. `a.id` last breaks the tie that the rest leaves open constantly: one
+// order's attendees share an issue time, and two people with the same name in
+// one order is ordinary rather than exotic. Without it the total order is not
+// stable and a row can appear on two pages (spec 021 research R4).
 func (q *Queries) ListAttendeesAdmin(ctx context.Context, arg ListAttendeesAdminParams) ([]ListAttendeesAdminRow, error) {
 	rows, err := q.db.Query(ctx, listAttendeesAdmin,
 		arg.OrderID,
 		arg.TicketTypeIds,
 		arg.Search,
+		arg.Kind,
+		arg.Status,
+		arg.ScannedBy,
+		arg.ValidatedFrom,
+		arg.ValidatedTo,
 		arg.RowOffset,
 		arg.RowLimit,
 	)
@@ -1037,8 +1393,11 @@ func (q *Queries) ListAttendeesAdmin(ctx context.Context, arg ListAttendeesAdmin
 			&i.TicketTypeID,
 			&i.Name,
 			&i.Email,
-			&i.OrderNumber,
-			&i.IsRegistration,
+			&i.TicketCode,
+			&i.IsPackage,
+			&i.ValidatedAt,
+			&i.ScannerName,
+			&i.TicketStatus,
 		); err != nil {
 			return nil, err
 		}
@@ -1093,22 +1452,29 @@ func (q *Queries) ListAttendeesByOrderID(ctx context.Context, orderID uuid.UUID)
 	return items, nil
 }
 
-const listFees = `-- name: ListFees :many
-SELECT id, name, fee_type, value, position, is_active, created_at, updated_at
+const listFeesForEvent = `-- name: ListFeesForEvent :many
+SELECT id, name, fee_type, value, position, is_active, created_at, updated_at, event_id
 FROM fees
-ORDER BY position, name, id
-LIMIT $2::int OFFSET $1::int
+WHERE event_id IS NULL OR event_id = $1::uuid
+ORDER BY (event_id IS NOT NULL), position, name, id
+LIMIT $3::int OFFSET $2::int
 `
 
-type ListFeesParams struct {
+type ListFeesForEventParams struct {
+	EventID   uuid.UUID
 	RowOffset int32
 	RowLimit  int32
 }
 
-// Admin read: every fee, active or not. `id` last for the same total-ordering
-// reason as the lists above — two fees may share a position and a name.
-func (q *Queries) ListFees(ctx context.Context, arg ListFeesParams) ([]Fee, error) {
-	rows, err := q.db.Query(ctx, listFees, arg.RowOffset, arg.RowLimit)
+// The event detail's Fee tab: the UNION, both scopes, active or not. The
+// caller marks each row's `editable` from its scope and the actor's role — the
+// global rows are read-only for EVERY role, the Super Admin included, because
+// editing one from inside a single event's page reprices every event.
+//
+// `id` last for the same total-ordering reason as the lists above: two fees may
+// share a position and a name.
+func (q *Queries) ListFeesForEvent(ctx context.Context, arg ListFeesForEventParams) ([]Fee, error) {
+	rows, err := q.db.Query(ctx, listFeesForEvent, arg.EventID, arg.RowOffset, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -1125,6 +1491,7 @@ func (q *Queries) ListFees(ctx context.Context, arg ListFeesParams) ([]Fee, erro
 			&i.IsActive,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.EventID,
 		); err != nil {
 			return nil, err
 		}
@@ -1162,6 +1529,51 @@ func (q *Queries) ListGenders(ctx context.Context) ([]ListGendersRow, error) {
 	for rows.Next() {
 		var i ListGendersRow
 		if err := rows.Scan(&i.ID, &i.Name, &i.IsActive); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGlobalFees = `-- name: ListGlobalFees :many
+SELECT id, name, fee_type, value, position, is_active, created_at, updated_at, event_id
+FROM fees
+WHERE event_id IS NULL
+ORDER BY position, name, id
+LIMIT $2::int OFFSET $1::int
+`
+
+type ListGlobalFeesParams struct {
+	RowOffset int32
+	RowLimit  int32
+}
+
+// The Super Admin's standalone /super-admin/fees page: GLOBAL rows only, active
+// or not. This is the only surface that edits them (FR-228).
+func (q *Queries) ListGlobalFees(ctx context.Context, arg ListGlobalFeesParams) ([]Fee, error) {
+	rows, err := q.db.Query(ctx, listGlobalFees, arg.RowOffset, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Fee{}
+	for rows.Next() {
+		var i Fee
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.FeeType,
+			&i.Value,
+			&i.Position,
+			&i.IsActive,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.EventID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1558,6 +1970,115 @@ func (q *Queries) OrderNumberExists(ctx context.Context, orderNumber string) (bo
 	return taken, err
 }
 
+const ordersRevenueAdmin = `-- name: OrdersRevenueAdmin :one
+SELECT
+    COALESCE(SUM(o.total_amount), 0)::numeric AS gross,
+    COALESCE(SUM(o.subtotal), 0)::numeric     AS net,
+    COUNT(*)::bigint                          AS settled_orders
+FROM orders o
+JOIN order_statuses os ON os.id = o.status_id
+WHERE os.name = 'PAID'
+  AND ($1::text IS NULL OR os.name = $1::text)
+  AND NOT EXISTS (
+        SELECT 1 FROM order_items oi
+        JOIN ticket_types tt ON tt.id = oi.ticket_type_id
+        WHERE oi.order_id = o.id
+          AND tt.is_visible = FALSE
+      )
+  AND (
+        $2::uuid[] IS NULL
+        OR EXISTS (
+            SELECT 1 FROM order_items oi
+            WHERE oi.order_id = o.id
+              AND oi.ticket_type_id = ANY($2::uuid[])
+        )
+      )
+  AND (
+        $3::text IS NULL
+        OR o.order_number ILIKE '%' || $3::text || '%'
+        OR o.buyer_name   ILIKE '%' || $3::text || '%'
+        OR o.buyer_email  ILIKE '%' || $3::text || '%'
+      )
+`
+
+type OrdersRevenueAdminParams struct {
+	Status        *string
+	TicketTypeIds []uuid.UUID
+	Search        *string
+}
+
+type OrdersRevenueAdminRow struct {
+	Gross         decimal.Decimal
+	Net           decimal.Decimal
+	SettledOrders int64
+}
+
+// The orders page's revenue card (spec 027 FR-242, SC-028, SC-029).
+//
+// MOVED HERE FROM `event/queries/event.sql` ON 2026-09-12, where it was named
+// `EventRevenueSummary` and fed the event detail's card row. FR-241 deleted that
+// row; FR-242 puts the figures on the orders page. The query follows, because
+// `orders` and `order_items` are this domain's tables — the event domain was
+// reaching across a boundary that `architecture_test.go` cannot see, since it
+// forbids Go imports rather than SQL.
+//
+// ═════════════════════════════════════════════════════════════════════════════
+// THIS TAKES THE STATUS FILTER. ITS SIBLING `CountOrdersByStatusAdmin` DOES NOT.
+//
+// One response, two WHERE clauses, and the asymmetry is the requirement rather
+// than an oversight (FR-242):
+//
+//   - The COUNTS ignore the status filter, so each card keeps reporting a real
+//     number while one of them is selected — that is what makes a card usable as
+//     navigation (FR-234).
+//   - The REVENUE respects it, because it is a sum of money and a status-blind
+//     total would contradict the rows printed underneath it.
+//
+// Filtering to PENDING therefore yields 0, correctly: those rows exist and no
+// money has been taken on any of them. `os.name = 'PAID'` below is not
+// redundant with the filter — it is what makes an unfiltered read mean "money
+// actually taken" rather than "the sum of every row".
+// ═════════════════════════════════════════════════════════════════════════════
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// BOTH FIGURES EXCLUDE FREE REGISTRATIONS, AND THAT IS A DERIVATION RATHER THAN
+// A STATUS CHECK.
+//
+// `PAID` has two origins — a gateway-settled purchase and a free registration —
+// and the second is DERIVED: an order is a registration when it carries an
+// order_items line for a ticket type with is_visible = FALSE. Containment
+// guarantees such a type can never be bought or bundled, so one such line can
+// only have come from the registration path. A card that summed PAID totals
+// would book every giveaway as income.
+//
+// The accepted cost, recorded because SCHEMA.md records it: the derivation is
+// not stable over time. Making an invitation ticket type purchasable again
+// retroactively reclassifies every historical order that used it, and both
+// figures move. That is a property of the derivation, not of this query, and no
+// test may assert that a past revenue figure is immutable.
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// TWO FIGURES, and the gap between them is the event's fee lines: `gross` is
+// what buyers were charged, `net` what the organiser keeps. One number could not
+// answer both roles — a Super Admin reads the platform's take from the gap, an
+// Admin reads their own from the net.
+//
+// The figures come from what each ORDER stored — `total_amount` and `subtotal`,
+// frozen at booking alongside its order_fees lines (migration 0010). Nothing
+// here recomputes from the event's CURRENT fee rows, which may have changed
+// since; recomputing would restate history.
+//
+// `NOT EXISTS` rather than the `NOT IN (…)` the event-domain version used: the
+// old shape built a CTE of every registration in the database to exclude a
+// handful, and `NOT IN` over a subquery is the shape that turns silently wrong
+// the day the inner column admits a NULL.
+func (q *Queries) OrdersRevenueAdmin(ctx context.Context, arg OrdersRevenueAdminParams) (OrdersRevenueAdminRow, error) {
+	row := q.db.QueryRow(ctx, ordersRevenueAdmin, arg.Status, arg.TicketTypeIds, arg.Search)
+	var i OrdersRevenueAdminRow
+	err := row.Scan(&i.Gross, &i.Net, &i.SettledOrders)
+	return i, err
+}
+
 const recordTermsAgreement = `-- name: RecordTermsAgreement :execrows
 UPDATE orders
 SET terms_agreed_at = now(), event_terms_id = $2, updated_at = now()
@@ -1772,7 +2293,7 @@ const updateFee = `-- name: UpdateFee :one
 UPDATE fees
 SET name = $2, fee_type = $3, value = $4, position = $5, is_active = $6, updated_at = now()
 WHERE id = $1
-RETURNING id, name, fee_type, value, position, is_active, created_at, updated_at
+RETURNING id, name, fee_type, value, position, is_active, created_at, updated_at, event_id
 `
 
 type UpdateFeeParams struct {
@@ -1784,6 +2305,11 @@ type UpdateFeeParams struct {
 	IsActive bool
 }
 
+// `event_id` IS DELIBERATELY NOT SETTABLE HERE. A fee's scope is immutable
+// after creation: promoting an event fee to global would silently start
+// charging every other event in the product, and demoting a global one would
+// silently stop charging them. Either is a pricing change disguised as an edit.
+// Delete and recreate to change scope, which at least reads as what it is.
 func (q *Queries) UpdateFee(ctx context.Context, arg UpdateFeeParams) (Fee, error) {
 	row := q.db.QueryRow(ctx, updateFee,
 		arg.ID,
@@ -1803,6 +2329,7 @@ func (q *Queries) UpdateFee(ctx context.Context, arg UpdateFeeParams) (Fee, erro
 		&i.IsActive,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.EventID,
 	)
 	return i, err
 }

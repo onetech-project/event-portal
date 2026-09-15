@@ -23,9 +23,30 @@ const badgeVariants = cva(
         // `Button`'s success variant uses emerald directly, which is the same
         // value today but would drift if the token were ever retuned.
         success:
-          "bg-success/10 text-success focus-visible:ring-success/20 dark:bg-success/20 dark:focus-visible:ring-success/40 [a]:hover:bg-success/20",
+          "bg-success/10 border border-success/20 text-success focus-visible:ring-success/20 dark:bg-success/20 dark:focus-visible:ring-success/40 [a]:hover:bg-success/20",
+        // `warning` and `info` mirror `success` exactly — a wash and coloured
+        // text, never a solid fill. These three plus `destructive` are read as a
+        // COLUMN of status chips (spec 027 FR-244), and a column of solid blocks
+        // out-shouts the data beside it.
+        //
+        // Tokens, not palette classes, for the reason recorded at `--success` in
+        // globals.css: an event's brand colour is whatever the organiser chose,
+        // and a status must never be confusable with it.
+        warning:
+          "bg-warning/10 text-warning focus-visible:ring-warning/20 dark:bg-warning/20 dark:focus-visible:ring-warning/40 [a]:hover:bg-warning/20",
+        info: "bg-info/10 text-info focus-visible:ring-info/20 dark:bg-info/20 dark:focus-visible:ring-info/40 [a]:hover:bg-info/20",
+        // A CATEGORY colour, not a status one (spec 027 FR-258).
+        //
+        // On `--highlight`, the design's cyan, which globals.css already
+        // describes as an accent that is deliberately NOT the brand and NOT a
+        // meaning — it marks second and third place, a scanned ticket, an
+        // attached proof. That is exactly what a classification badge needs:
+        // visibly distinct without claiming something is good, waiting or
+        // stopped, which is what `success`, `warning` and `destructive` say.
+        accent:
+          "bg-highlight/10 text-highlight focus-visible:ring-highlight/20 dark:bg-highlight/20 [a]:hover:bg-highlight/20",
         outline:
-          "border-border text-foreground [a]:hover:bg-muted [a]:hover:text-muted-foreground",
+          "bg-muted/50 border-border text-foreground [a]:hover:bg-muted [a]:hover:text-muted-foreground",
         ghost:
           "hover:bg-muted hover:text-muted-foreground dark:hover:bg-muted/50",
         link: "text-primary underline-offset-4 hover:underline",

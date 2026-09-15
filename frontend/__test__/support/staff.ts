@@ -251,16 +251,33 @@ export async function createGateKeeper(
   return createStaff(adminToken, "gate", ROLE_GATE_KEEPER);
 }
 
-/** The event's point rules, as an Admin sets them. */
+/**
+ * The event's point rules, as an Admin sets them.
+ *
+ * `stepAmount` and `pointsPerStep` are the MULTIPLY branch, and they are ALWAYS
+ * sent — the API refuses a partial rule rather than merging it into what is
+ * stored (FR-211), and the branch a scenario is not using is what a mode switch
+ * would return to.
+ *
+ * `minTransactionAmount` WAS an option and is gone with the rule (FR-068,
+ * withdrawn). It was removed rather than accepted and ignored: a helper that
+ * takes a minimum and silently discards it is exactly how the next reader
+ * concludes the floor still exists.
+ */
 export async function setPointSettings(
   adminToken: string,
   settings: {
     stepAmount: string;
     pointsPerStep: string;
-    minTransactionAmount: string;
     defaultBoothAward: string;
     defaultAwardLimit?: number | null;
     defaultAwardPeriod?: "LIFETIME" | "DAY" | "WEEK" | "MONTH";
+    /** Which branch prices a sale. Defaults to MULTIPLY. */
+    mode?: "MULTIPLY" | "CONDITIONS";
+    /** The CONDITIONS rules. Operators are ASCII: `>`, `<`, `>=`, `<=`, `=`. */
+    conditions?: { operator: string; amount: string; point: string }[];
+    socialPointsPerUpload?: string;
+    socialUploadLimit?: number;
   },
 ): Promise<void> {
   await expect201(
@@ -269,12 +286,19 @@ export async function setPointSettings(
       method: "PUT",
       token: adminToken,
       body: JSON.stringify({
-        step_amount: settings.stepAmount,
-        points_per_step: settings.pointsPerStep,
-        min_transaction_amount: settings.minTransactionAmount,
+        tenant_rule: {
+          mode: settings.mode ?? "MULTIPLY",
+          multiply: {
+            amount: settings.stepAmount,
+            point: settings.pointsPerStep,
+          },
+          conditions: settings.conditions ?? [],
+        },
         default_booth_award: settings.defaultBoothAward,
         default_award_limit: settings.defaultAwardLimit ?? null,
         default_award_period: settings.defaultAwardPeriod ?? "LIFETIME",
+        social_points_per_upload: settings.socialPointsPerUpload ?? "10",
+        social_upload_limit: settings.socialUploadLimit ?? 1,
       }),
     }),
   );
@@ -389,6 +413,28 @@ export function boardRows(
   return [...podium, ...table];
 }
 
+/**
+ * Sets the event's leaderboard window, as the Admin's "Set Event Time" does.
+ *
+ * `null` leaves that side unbounded. Since spec 028 FR-275 the window decides
+ * whether a till or a booth may credit anything at all, not only what the
+ * ranking counts — so a scenario that closes it is arranging a refusal.
+ */
+export async function setLeaderboardWindow(
+  adminToken: string,
+  from: string | null,
+  to: string | null,
+): Promise<void> {
+  const { status, data } = await request("/admin/leaderboard", {
+    method: "PUT",
+    token: adminToken,
+    body: JSON.stringify({ from, to }),
+  });
+  if (status !== 200) {
+    throw new Error(`setting the leaderboard window failed with ${status}: ${JSON.stringify(data)}`);
+  }
+}
+
 /** The event's leaderboard. `query` accepts a search or paging string. */
 export async function leaderboard(
   adminToken: string,
@@ -481,6 +527,12 @@ export function loginPath(workspace: string): string {
  * nothing and the API decides where they land — but using the matching one is
  * what a real operator does, and a scenario that signed a cashier in at the
  * Super Admin's screen would be testing something nobody does.
+ *
+ * The sign-in screen itself never counts as landing. `/\/gate-keeper/` matches
+ * `/gate-keeper/login` too — the page this starts on — so the wait used to
+ * resolve before the credentials had even been answered, and every gate
+ * scenario went on to race a sign-in still in flight (measured 2026-09-15: back
+ * from here ~100 ms before the sign-in POST returned).
  */
 export async function signInAs(
   page: import("@playwright/test").Page,
@@ -488,12 +540,19 @@ export async function signInAs(
   at: string,
   landsOn: RegExp,
 ): Promise<void> {
-  await page.goto(`${at}/login`);
+  const signInScreen = `${at}/login`;
+  await page.goto(signInScreen);
   const form = page.getByRole("form", { name: /sign in/i });
   await form.getByLabel(/username/i).fill(account.username);
-  await form.getByLabel(/password/i).fill(account.password);
+  // EXACT, not /password/i: the eye button beside the field is named "Show
+  // password", and Playwright's getByLabel matches aria-label too — a pattern
+  // would find both and fail every sign-in (spec 028 FR-276, research Decision 38).
+  await form.getByLabel("Password", { exact: true }).fill(account.password);
   await form.getByRole("button", { name: /get started/i }).click();
-  await page.waitForURL(landsOn, { timeout: 30_000 });
+  await page.waitForURL(
+    (url) => url.pathname !== signInScreen && landsOn.test(url.href),
+    { timeout: 30_000 },
+  );
 }
 
 
@@ -509,15 +568,23 @@ export async function signInAs(
  * `admittingNow` matters for the gate: a ticket outside its admission window is
  * refused for THAT reason, and a scenario about a second scan would then be
  * passing for the wrong one.
+ *
+ * `admittingNow: false` is the exception, for the one scenario whose SUBJECT is
+ * that refusal (spec 028 FR-151, 2026-09-14): the event takes the standard
+ * +30d/+31d span, so the issued ticket's admission window has not opened yet.
+ * Arranged this way rather than by moving an issued ticket's window, because a
+ * window must sit inside its event's dates (spec 015 FR-005) and the admitting
+ * event ends in eight hours — there is no "tomorrow" inside it to move to.
  */
 export async function eventWithIssuedTicket(
   superAdminToken: string,
   slug: string,
   holderEmail = `holder-${Math.random().toString(36).slice(2, 8)}@example.com`,
+  { admittingNow = true }: { admittingNow?: boolean } = {},
 ): Promise<{ event: SeededEvent; ticketCode: string; holderEmail: string }> {
   const { event, registration } = await createRegistrationEvent(superAdminToken, {
     slug,
-    admittingNow: true,
+    admittingNow,
   });
 
   const { status, data } = await request(`/ticket/register/${registration.id}`, {

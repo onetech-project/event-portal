@@ -3,6 +3,7 @@ package ticket_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -44,7 +45,7 @@ func TestAGateKeeperAdmitsATicketForTheirOwnEvent(t *testing.T) {
 	svc := newTicketService(t, f)
 	code := issuedTicket(t, f)
 
-	resp, err := svc.MarkUsedAtGate(context.Background(), code, f.event.ID)
+	resp, err := svc.MarkUsedAtGate(context.Background(), code, f.event.ID, uuid.Nil)
 
 	require.NoError(t, err)
 	assert.Equal(t, code, resp.TicketCode)
@@ -58,7 +59,7 @@ func TestATicketFromAnotherEventIsNotFoundAtThisGate(t *testing.T) {
 
 	other := testsupport.SeedEvent(t, f.pool, "other-gate-"+uuid.NewString()[:8], "PUBLISHED")
 
-	_, err := svc.MarkUsedAtGate(context.Background(), code, other.ID)
+	_, err := svc.MarkUsedAtGate(context.Background(), code, other.ID, uuid.Nil)
 
 	require.Error(t, err)
 	var appErr *apperr.Error
@@ -81,10 +82,10 @@ func TestASecondScanIsRefusedAndSaysWhenTheFirstWas(t *testing.T) {
 	svc := newTicketService(t, f)
 	code := issuedTicket(t, f)
 
-	_, err := svc.MarkUsedAtGate(context.Background(), code, f.event.ID)
+	_, err := svc.MarkUsedAtGate(context.Background(), code, f.event.ID, uuid.Nil)
 	require.NoError(t, err)
 
-	_, err = svc.MarkUsedAtGate(context.Background(), code, f.event.ID)
+	_, err = svc.MarkUsedAtGate(context.Background(), code, f.event.ID, uuid.Nil)
 
 	require.Error(t, err)
 	var appErr *apperr.Error
@@ -105,7 +106,7 @@ func TestARevokedTicketIsRefusedAtTheGate(t *testing.T) {
 		  WHERE ticket_code = $1`, code)
 	require.NoError(t, err)
 
-	_, err = svc.MarkUsedAtGate(context.Background(), code, f.event.ID)
+	_, err = svc.MarkUsedAtGate(context.Background(), code, f.event.ID, uuid.Nil)
 
 	require.Error(t, err)
 	var appErr *apperr.Error
@@ -118,7 +119,7 @@ func TestAnUnknownCodeIsRefusedAtTheGate(t *testing.T) {
 	f := newTicketFixture(t)
 	svc := newTicketService(t, f)
 
-	_, err := svc.MarkUsedAtGate(context.Background(), "GHOST234AB", f.event.ID)
+	_, err := svc.MarkUsedAtGate(context.Background(), "GHOST234AB", f.event.ID, uuid.Nil)
 
 	require.Error(t, err)
 	var appErr *apperr.Error
@@ -133,7 +134,7 @@ func TestTheSuperAdminPathStaysCrossEvent(t *testing.T) {
 	svc := newTicketService(t, f)
 	code := issuedTicket(t, f)
 
-	resp, err := svc.MarkUsed(context.Background(), code)
+	resp, err := svc.MarkUsed(context.Background(), code, uuid.NullUUID{})
 
 	require.NoError(t, err, "the Super Admin admits without naming an event")
 	assert.Equal(t, ticket.StatusUsed, resp.Status)
@@ -158,6 +159,10 @@ func TestTheGateReadsATicketWithoutAdmittingIt(t *testing.T) {
 	assert.Equal(t, ticket.StatusActive, found.Status)
 	assert.True(t, found.Admissible)
 	assert.Nil(t, found.UsedAt, "an unadmitted ticket has no admission time")
+	// Spec 028 FR-151: nothing to refuse, and the window is carried anyway.
+	assert.Nil(t, found.Refusal)
+	assert.False(t, found.AdmitsFrom.IsZero(), "the admission window is always present")
+	assert.False(t, found.AdmitsUntil.IsZero(), "the admission window is always present")
 
 	// The read changed nothing. This is the assertion the whole split exists for.
 	var status string
@@ -173,7 +178,7 @@ func TestTheGateReadsAnAdmittedTicketWithItsTime(t *testing.T) {
 	svc := newTicketService(t, f)
 	code := issuedTicket(t, f)
 
-	_, err := svc.MarkUsedAtGate(context.Background(), code, f.event.ID)
+	_, err := svc.MarkUsedAtGate(context.Background(), code, f.event.ID, uuid.Nil)
 	require.NoError(t, err)
 
 	found, err := svc.LookupAtGate(context.Background(), code, f.event.ID)
@@ -182,6 +187,8 @@ func TestTheGateReadsAnAdmittedTicketWithItsTime(t *testing.T) {
 	assert.Equal(t, ticket.StatusUsed, found.Status)
 	assert.False(t, found.Admissible, "an admitted ticket must not offer the button")
 	require.NotNil(t, found.UsedAt, "the screen has nothing to show without this")
+	require.NotNil(t, found.Refusal)
+	assert.Equal(t, ticket.RefusalAlreadyUsed, *found.Refusal)
 }
 
 func TestTheGateCannotReadAnotherEventsTicket(t *testing.T) {
@@ -216,4 +223,85 @@ func TestARevokedTicketReadsAsNotAdmissible(t *testing.T) {
 	require.NoError(t, err, "a revoked ticket is readable; it is simply not admissible")
 	assert.Equal(t, ticket.StatusRevoked, found.Status)
 	assert.False(t, found.Admissible)
+	// REVOKED, not INVALID: the Super Admin's door folds the two together, and
+	// the gate screen must not — "revoked" and "not a ticket here" are different
+	// things to tell a visitor (spec 028 research Decision 29).
+	require.NotNil(t, found.Refusal)
+	assert.Equal(t, ticket.RefusalRevoked, *found.Refusal)
+}
+
+/*
+The gate read names WHY (spec 028 FR-151).
+
+The screen used to render every ticket it could read, and a ticket on the wrong
+day read back 200 with `admissible: false` — so the status panel appeared for a
+visitor the gate could not let in, and every scan navigated whatever its answer.
+The read now names the refusal and the page redirects on it. These pin the
+reasons and their order; the redirect itself is the acceptance suite's.
+*/
+
+func TestTheGateReadsATicketBeforeItsWindowAsNotYetValid(t *testing.T) {
+	f := newTicketFixture(t)
+	code := issuedTicket(t, f)
+	start, end := ticketWindow(t, f, time.Now().Add(24*time.Hour), time.Now().Add(30*time.Hour))
+
+	found, err := serviceAt(t, f, start.Add(-time.Minute)).
+		LookupAtGate(context.Background(), code, f.event.ID)
+
+	require.NoError(t, err)
+	assert.False(t, found.Admissible)
+	require.NotNil(t, found.Refusal)
+	assert.Equal(t, ticket.RefusalNotYetValid, *found.Refusal)
+	// The window, so the notice can say when the ticket IS valid.
+	assert.True(t, found.AdmitsFrom.Equal(start), "from %s, want %s", found.AdmitsFrom, start)
+	assert.True(t, found.AdmitsUntil.Equal(end), "until %s, want %s", found.AdmitsUntil, end)
+}
+
+func TestTheGateReadsATicketAfterItsWindowAsExpired(t *testing.T) {
+	f := newTicketFixture(t)
+	code := issuedTicket(t, f)
+	_, end := ticketWindow(t, f, time.Now().Add(-30*time.Hour), time.Now().Add(-24*time.Hour))
+
+	found, err := serviceAt(t, f, end.Add(time.Minute)).
+		LookupAtGate(context.Background(), code, f.event.ID)
+
+	require.NoError(t, err)
+	require.NotNil(t, found.Refusal)
+	assert.Equal(t, ticket.RefusalExpired, *found.Refusal)
+}
+
+func TestTheGateAdmitsOnBothEdgesOfTheWindow(t *testing.T) {
+	// Inclusive at both ends (spec 015 FR-014) — unlike the leaderboard window,
+	// which is half-open. Both are right for what they measure.
+	f := newTicketFixture(t)
+	code := issuedTicket(t, f)
+	start, end := ticketWindow(t, f, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+
+	for name, at := range map[string]time.Time{"at the start": start, "at the end": end} {
+		t.Run(name, func(t *testing.T) {
+			found, err := serviceAt(t, f, at).LookupAtGate(context.Background(), code, f.event.ID)
+			require.NoError(t, err)
+			assert.Nil(t, found.Refusal)
+			assert.True(t, found.Admissible)
+		})
+	}
+}
+
+func TestAnAlreadyUsedTicketSaysSoEvenOutsideItsWindow(t *testing.T) {
+	// Spec 015 FR-018's precedence: "this ticket went through at 19:02" is the
+	// fact the door acts on, and a ticket passed back over a fence the next
+	// morning must not read as merely expired.
+	f := newTicketFixture(t)
+	svc := newTicketService(t, f)
+	code := issuedTicket(t, f)
+	_, err := svc.MarkUsedAtGate(context.Background(), code, f.event.ID, uuid.Nil)
+	require.NoError(t, err)
+	_, end := ticketWindow(t, f, time.Now().Add(-30*time.Hour), time.Now().Add(-24*time.Hour))
+
+	found, err := serviceAt(t, f, end.Add(time.Hour)).
+		LookupAtGate(context.Background(), code, f.event.ID)
+
+	require.NoError(t, err)
+	require.NotNil(t, found.Refusal)
+	assert.Equal(t, ticket.RefusalAlreadyUsed, *found.Refusal)
 }

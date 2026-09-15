@@ -2,6 +2,7 @@ package event
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
@@ -26,6 +27,22 @@ func (h *Handler) RegisterAdminRoutes(g *echo.Group) {
 	g.GET("/events/:id", h.adminGetEvent)
 	g.PUT("/events/:id", h.adminUpdateEvent)
 	g.DELETE("/events/:id", h.adminDeleteEvent)
+	// The detail page's card row (spec 027 FR-233). Its own route rather than
+	// fields on the event payload: the event payload is CACHED, and folding
+	// aggregates over orders into it would attach Principle VII's invalidation
+	// duty to every settlement.
+	// Remaining quota for a page of events (FR-232). Its own route because the
+	// event list is CACHED and this number moves on every booking — see
+	// Service.EventQuotas.
+	//
+	// BEFORE the /:id routes, or Echo matches "quotas" as an event id.
+	g.GET("/events/quotas", h.adminEventQuotas)
+	// The visitor handle prefix (spec 028 FR-037), on its own route rather than
+	// as a field on the event editor: that form saves name, dates and status
+	// together, and a careless save there must not change every future
+	// visitor's display name at this event.
+	g.GET("/events/:id/prefix", h.adminGetPrefix)
+	g.PUT("/events/:id/prefix", h.adminSetPrefix)
 
 	g.GET("/ticket-types", h.adminListTicketTypes)
 	g.POST("/ticket-types", h.adminCreateTicketType)
@@ -37,11 +54,47 @@ func (h *Handler) RegisterAdminRoutes(g *echo.Group) {
 // --- Events ---------------------------------------------------------------
 
 func (h *Handler) adminListEvents(c echo.Context) error {
-	events, err := h.svc.ListEvents(c.Request().Context(), httpx.BindPage(c))
+	filter, err := eventFilterFrom(c)
+	if err != nil {
+		return err
+	}
+	events, err := h.svc.ListEvents(c.Request().Context(), httpx.BindPage(c), filter)
 	if err != nil {
 		return err
 	}
 	return httpx.Respond(c, http.StatusOK, events)
+}
+
+// eventFilterFrom reads the event list's filters from the query string
+// (spec 027 FR-240).
+//
+// A BAD STATUS IS REFUSED, NOT IGNORED, matching `orderFilterFrom`. Ignoring it
+// would answer a narrower question than the one asked and look like a full list,
+// which is the failure an operator cannot see. Paging is corrected rather than
+// refused for the opposite reason: a bad status names something that does not
+// exist, while a bad page names a position that drifted (spec 021 research R8).
+func eventFilterFrom(c echo.Context) (EventFilter, error) {
+	filter := EventFilter{}
+
+	if status := strings.TrimSpace(c.QueryParam("status")); status != "" {
+		// The STORED values, and only those. `events_status_chk` admits no
+		// others, and nothing here derives one from a date.
+		switch status {
+		case "DRAFT", "PUBLISHED", "COMPLETED":
+			filter.Status = &status
+		default:
+			return EventFilter{}, apperr.BadRequest(apperr.CodeValidation,
+				"status must be one of DRAFT, PUBLISHED, or COMPLETED.")
+		}
+	}
+
+	// An empty box is not a filter: a blank `search` is normalised away so it
+	// cannot match every row through `ILIKE '%%'` and so it shares the
+	// unfiltered cache entry rather than making a second one.
+	if search := strings.TrimSpace(c.QueryParam("search")); search != "" {
+		filter.Search = &search
+	}
+	return filter, nil
 }
 
 // adminListEventOptions answers the pickers and filter dropdowns that name an
@@ -138,6 +191,59 @@ func (h *Handler) adminDeleteEvent(c echo.Context) error {
 }
 
 // --- Ticket types ---------------------------------------------------------
+
+// adminEventQuotas answers the event table's uncached numbers: remaining quota
+// for the ids given (absent means the event has no ticket types), and the count
+// of events per STORED status.
+func (h *Handler) adminEventQuotas(c echo.Context) error {
+	raw := strings.Split(c.QueryParam("ids"), ",")
+	ids := make([]uuid.UUID, 0, len(raw))
+	for _, part := range raw {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		id, err := uuid.Parse(part)
+		if err != nil {
+			return apperr.BadRequest(apperr.CodeValidation, "ids must be valid UUIDs.")
+		}
+		ids = append(ids, id)
+	}
+
+	stats, err := h.svc.EventTableStats(c.Request().Context(), ids)
+	if err != nil {
+		return err
+	}
+	return httpx.Respond(c, http.StatusOK, stats)
+}
+
+func (h *Handler) adminGetPrefix(c echo.Context) error {
+	id, err := pathUUID(c, "id")
+	if err != nil {
+		return err
+	}
+	view, err := h.svc.EventPrefix(c.Request().Context(), id)
+	if err != nil {
+		return err
+	}
+	return httpx.Respond(c, http.StatusOK, view)
+}
+
+func (h *Handler) adminSetPrefix(c echo.Context) error {
+	id, err := pathUUID(c, "id")
+	if err != nil {
+		return err
+	}
+	var req PrefixRequest
+	if err := c.Bind(&req); err != nil {
+		return apperr.BadRequest(apperr.CodeValidation, "Invalid request body.")
+	}
+	view, err := h.svc.SetEventPrefix(c.Request().Context(), id, req)
+	if err != nil {
+		return err
+	}
+	return httpx.Respond(c, http.StatusOK, view)
+}
 
 func (h *Handler) adminListTicketTypes(c echo.Context) error {
 	raw := c.QueryParam("event_id")

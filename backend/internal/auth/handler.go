@@ -36,6 +36,11 @@ func (h *Handler) RegisterPublicRoutes(g *echo.Group) {
 func (h *Handler) RegisterAuthenticatedRoutes(g *echo.Group) {
 	g.POST("/auth/password", h.changePassword)
 	g.POST("/auth/logout", h.signOut)
+	// Reading your own profile is the definition of this folder (FR-224). One
+	// route for both the Admin's and the Super Admin's profile page, and for the
+	// three workspaces that have no page yet — the capability is every role's
+	// even where the screen is not.
+	g.GET("/auth/me", h.profile)
 }
 
 func (h *Handler) signIn(c echo.Context) error {
@@ -88,6 +93,22 @@ func (h *Handler) signOut(c echo.Context) error {
 		return err
 	}
 	return httpx.Respond(c, http.StatusOK, map[string]any{"signed_out": true})
+}
+
+// profile answers the signed-in user's own account (FR-224).
+//
+// No path parameter and no authorization beyond being signed in: the session
+// names the subject, so there is no other account this route could return.
+func (h *Handler) profile(c echo.Context) error {
+	actor, ok := ActorFrom(c)
+	if !ok {
+		return apperr.Unauthorized(apperr.CodeUnauthorized, "Sign in to continue.")
+	}
+	profile, err := h.svc.Profile(c.Request().Context(), actor.UserID)
+	if err != nil {
+		return err
+	}
+	return httpx.Respond(c, http.StatusOK, profile)
 }
 
 func (h *Handler) changePassword(c echo.Context) error {

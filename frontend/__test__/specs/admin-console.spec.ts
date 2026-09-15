@@ -75,7 +75,10 @@ test.describe("Admin console", () => {
 
     const form = page.getByRole("form", { name: /sign in/i });
     await form.getByLabel(/username/i).fill(config.admin.email);
-    await form.getByLabel(/password/i).fill("definitely-not-the-password");
+    // Exact: the field's eye button is named "Show password" (FR-276).
+    await form
+      .getByLabel("Password", { exact: true })
+      .fill("definitely-not-the-password");
     await form.getByRole("button", { name: /get started/i }).click();
 
     await expect(page.getByRole("alert").first()).toBeVisible();
@@ -163,7 +166,9 @@ test.describe("Admin console", () => {
     );
 
     const body = await response.text();
-    for (const marker of ["Orders", "Attendees", "Sign out", "admin-nav"]) {
+    // "Attendance Overview" since FR-271 — this asserts the signed-out response
+    // leaks no console markup, so the string has to be one the rail now renders.
+    for (const marker of ["Orders", "Attendance Overview", "Sign out", "admin-nav"]) {
       expect(body).not.toContain(marker);
     }
   });
@@ -474,7 +479,18 @@ test.describe("Admin console", () => {
     await admin.signIn(config.admin.username, config.admin.password);
 
     // No warning while every window sits inside the event.
-    await admin.openEvent(event.id);
+    //
+    // THE TICKETS TAB, DELIBERATELY (spec 027 FR-230, FR-256). The warning is
+    // rendered beside the ticket types, and the detail page opens on Event
+    // details — so the three `toHaveCount(0)` assertions below would pass on the
+    // default tab for the wrong reason entirely: the warning is not absent
+    // there, it is simply not on that page.
+    //
+    // `inventory` was this tab until FR-256 split it in two, and naming it still
+    // LOADS — `resolveEventTab` falls back to Event details rather than erroring
+    // — which is exactly how this scenario kept passing its absence assertions
+    // while failing its presence one.
+    await admin.openEvent(event.id, "tickets");
     await expect(
       page.getByText(/admits on days the event no longer runs/i),
     ).toHaveCount(0);
@@ -489,7 +505,7 @@ test.describe("Admin console", () => {
     });
     expect(widened.status).toBe(200);
 
-    await admin.openEvent(event.id);
+    await admin.openEvent(event.id, "tickets");
     await expect(
       page.getByText(/admits on days the event no longer runs/i),
     ).toHaveCount(0);
@@ -504,7 +520,7 @@ test.describe("Admin console", () => {
     });
     expect(moved.status).toBe(200);
 
-    await admin.openEvent(event.id);
+    await admin.openEvent(event.id, "tickets");
     /*
       `.first()`, and the reason is recorded rather than guessed at.
 
@@ -537,7 +553,7 @@ test.describe("Admin console", () => {
       eventEnd: isoHoursFromNow(288),
     });
 
-    await admin.openEvent(event.id);
+    await admin.openEvent(event.id, "tickets");
     await expect(
       page.getByText(/admits on days the event no longer runs/i),
     ).toHaveCount(0);
@@ -859,10 +875,17 @@ test.describe("Admin console pagination", () => {
 
     // One event per page in the events table — the filter must not follow suit.
     await page.goto("/super-admin/orders?limit=1");
-    await page.getByLabel("Event").click();
+
+    // THE CONTROL IS A COMBOBOX SINCE FR-269, not a select. It renders its
+    // options as BUTTONS and fetches them on open, a page at a time — so the
+    // requirement this scenario protects has not changed, but how the options
+    // arrive has: the list's own `limit` must not reach them.
+    await page.getByRole("button", { name: /all events/i }).click();
 
     for (const slug of slugs) {
-      await expect(page.getByRole("option", { name: `Filterable ${slug}` })).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: `Filterable ${slug}` }),
+      ).toBeVisible();
     }
   });
 
@@ -890,8 +913,22 @@ test.describe("Admin console pagination", () => {
     await admin.signIn(config.admin.username, config.admin.password);
     await page.goto(`/super-admin/orders?event_id=${event.id}`);
 
-    const filter = page.getByLabel("Event");
-    await expect(filter).toContainText("Filter Shows This Name");
+    /*
+      THE CONTROL IS A LAZY COMBOBOX SINCE FR-269, and this requirement is the
+      one thing going lazy could have cost.
+
+      The old select was fed the whole catalogue by the page, so it could always
+      name the chosen event. A combobox fetches nothing until it is opened — so
+      on this path, an address with no earlier screen to have named the event,
+      it would hold an id it has no name for and read "Selected event".
+
+      The page resolves that one name on the server and hands it down, which is
+      why the assertion below is unchanged from the select era. Without that the
+      trigger degrades to "Selected event" — still never the UUID, which is the
+      defect FR-183 fixed, but less than an operator had before.
+    */
+    const filter = page.getByRole("button", { name: /filter shows this name/i });
+    await expect(filter).toBeVisible();
     await expect(filter).not.toContainText(event.id);
   });
 
@@ -994,24 +1031,61 @@ async function issueOneTicket(
  * table that never renders it is not the requirement.
  */
 test.describe("Free registration in the admin console", () => {
-  test("a ticket type can be made invitation-only, and the form says what that costs", async ({
+  test("a ticket type can be made invitation-only, and the switch is named for that", async ({
     page,
   }) => {
     const { event } = await createRegistrationEvent(token, { slug: "admin-invitation-field" });
 
     const admin = new AdminConsole(page);
     await admin.signIn(config.admin.username, config.admin.password);
-    await admin.openEvent(event.id);
+    await admin.openEvent(event.id, "tickets");
 
-    // FR-004: the admin table distinguishes invitation types at a glance.
-    await expect(page.getByText("Invitation only").first()).toBeVisible();
+    /*
+      FR-004: the admin table distinguishes invitation types at a glance.
+
+      IT IS THE `Visible` COLUMN THAT DOES THAT NOW, not an "Invitation only"
+      badge. FR-256's table carries a tick or a cross per row, each with its own
+      text, and `ticket-types-table.tsx` records at length why the header says
+      "Visible" while the flag means PURCHASABLE. Read by ROW rather than by
+      page: this event carries a purchasable type too, and an unscoped match
+      would not say which of the two it read.
+    */
+    const invitation = page.getByRole("row").filter({ hasText: "Invitation Access" });
+    await expect(invitation).toContainText(/not visible/i);
+
+    // The other one is offered, which is what makes the cross above mean
+    // something. Asserted as the ABSENCE of the cross's text, because "Visible"
+    // is a substring of "Not visible" and would match either cell.
+    const purchasable = page.getByRole("row").filter({ hasText: "Regular" });
+    await expect(purchasable).not.toContainText(/not visible/i);
 
     // FR-001a: the control is named for its consequence. "Visible" alone reads as
     // a listing preference, and an admin tidying a list would be publishing a
     // free ticket without being told.
-    await page.getByRole("button", { name: /^edit/i }).first().click();
-    await expect(page.getByText(/free of charge/i)).toBeVisible();
-    await expect(page.getByRole("checkbox").first()).toBeVisible();
+    //
+    // BEHIND THE ROW'S ACTIONS MENU since FR-257 froze the controls into one
+    // column: there is no bare Edit button on the row any more.
+    const actions = await admin.openRowActions(invitation);
+    await actions.getByRole("menuitem", { name: /^edit/i }).click();
+
+    /*
+      THE LABEL IS THE WHOLE OF IT NOW, AND THAT IS WHY IT IS WORTH PINNING.
+
+      The dialog used to carry a paragraph — "obtained only through its
+      registration link, free of charge, whatever amount is set above" — and
+      FR-246 retired it along with every other explanation: the form shows fields
+      and nothing else. So the only thing left telling an admin that this switch
+      decides whether money is involved is the two words on it, which is exactly
+      why FR-246 forbids shortening them to anything that reads as visibility
+      alone. Asserting the NAME is asserting FR-001a's surviving half.
+
+      A `switch`, not a `checkbox`: FR-246's dialog uses the design system's
+      `Switch`, and the role went with it.
+    */
+    const dialog = page.getByRole("dialog");
+    await expect(
+      dialog.getByRole("switch", { name: "Sell Tickets" }),
+    ).toBeVisible();
   });
 
   // FR-007: the picker must not offer a choice the server will reject. Offering
@@ -1025,13 +1099,19 @@ test.describe("Free registration in the admin console", () => {
 
     const admin = new AdminConsole(page);
     await admin.signIn(config.admin.username, config.admin.password);
-    await admin.openEvent(event.id);
+    // THE PACKAGES TAB: FR-256 gave packages their own table and their own
+    // create button, so the picker is no longer reachable from the ticket list.
+    await admin.openEvent(event.id, "packages");
 
     await page.getByRole("button", { name: /new package|add package/i }).first().click();
-    await page.getByLabel(/ticket types/i).click();
 
-    await expect(page.getByRole("option", { name: purchasable.name })).toBeVisible();
-    await expect(page.getByRole("option", { name: "Invitation Access" })).toHaveCount(0);
+    // The field is labelled "Tickets" and its rows are CHECKBOXES, not options:
+    // `TicketComponentPicker` replaced the `Select` because a quantity input
+    // inside a `SelectItem` deselected the ticket it belonged to.
+    await page.getByLabel("Tickets").click();
+
+    await expect(page.getByRole("checkbox", { name: purchasable.name })).toBeVisible();
+    await expect(page.getByRole("checkbox", { name: "Invitation Access" })).toHaveCount(0);
   });
 
   // FR-033 / US4 scenario 1, now DERIVED rather than stored (Principle IV v6.0.0).
@@ -1068,12 +1148,24 @@ test.describe("Free registration in the admin console", () => {
     await admin.signIn(config.admin.username, config.admin.password);
 
     await page.goto("/super-admin/attendees");
-    await page.getByLabel(/find someone/i).fill("Halo");
+    // NAMED BY ITS PLACEHOLDER. The designs draw this box with a magnifier and
+    // no label text, so `SearchParamInput` falls back to the placeholder for its
+    // accessible name (FR-183) — there is no "Find someone" label to match.
+    //
+    // The placeholder changed with FR-270, which narrowed this search to the
+    // holder's NAME and the TICKET CODE. The name half — which is what this
+    // scenario uses — is unaffected.
+    await page
+      .getByRole("searchbox", { name: /attendee name or ticket/i })
+      .fill("Halo");
 
     const row = page.getByRole("row").filter({ hasText: "Halo Registrant" });
     await expect(row).toBeVisible();
-    // Legible before the resend: a registration has no receipt to send.
-    await expect(row).toContainText("Registered");
+    // The Origin column is GONE (FR-267), so "Registered" is no longer on the
+    // row. What the operator needs before a resend is that the person is here
+    // and holds a ticket; whether it was bought or registered for is on the
+    // order, which is where the resend happens anyway.
+    await expect(row).not.toContainText("Registered");
 
     // And the resend itself works for an order with no payment and no receipt.
     await admin.openOrders();
@@ -1174,34 +1266,25 @@ test.describe("Admin sold-count breakdown", () => {
 
     const admin = new AdminConsole(page);
     await admin.signIn(config.admin.username, config.admin.password);
-    await admin.openEvent(event.id);
+    await admin.openEvent(event.id, "tickets");
 
     /*
-      `.first()` on both, for the reason the NEXT test in this file records at
-      length: a duplicate of these nodes appears on the page between one
-      assertion and the next, so a bare locator intermittently resolves to two
-      elements and fails strict mode. That race is documented there and its
-      cause is still not established.
+      ONE COLUMN PER ORDER STATUS (spec 027 FR-243). The buckets sat on a card,
+      then behind a "Show sales detail" expander, and the table is flat now.
 
-      This test was left without the guard when the one below gained it, and it
-      failed a full run on exactly that — "resolved to 2 elements" on the
-      `holding` locator, with the assertion above it having just passed. Scoping
-      to the first match makes each assertion say what it means (this bucket
-      reads N) rather than also asserting that exactly one element matches,
-      which was never the point.
+      The bilingual labels and the quota-holding/returned split went with the
+      expander — FR-243 records that split as an ACCEPTED loss, so what a
+      scenario can still hold the page to is the figures themselves. That is
+      enough for spec 025's defect: the units are counted per status, and the
+      expired ones are not in the settled column.
+
+      It also retires the duplicate-node race the old locators fought: reading a
+      table cell by its column needs no `.first()` guard.
     */
-    const breakdown = page
-      .getByText(/Kuota dikembalikan \/ Quota returned:/i)
-      .locator("..")
-      .first();
-    await expect(breakdown).toContainText(/Kedaluwarsa \/ Expired:\s*3/);
+    expect(await admin.soldUnitsOf("Regular", "EXPIRED")).toBe("3");
 
     // The point of the feature: those 3 units are not a sale.
-    const holding = page
-      .getByText(/Memakai kuota \/ Holds quota:/i)
-      .locator("..")
-      .first();
-    await expect(holding).toContainText(/Terjual \/ Sold:\s*0/);
+    expect(await admin.soldUnitsOf("Regular", "PAID")).toBe("0");
   });
 
   /** Four orders, four states, four figures. The old surface reported 17. */
@@ -1243,35 +1326,14 @@ test.describe("Admin sold-count breakdown", () => {
 
     const admin = new AdminConsole(page);
     await admin.signIn(config.admin.username, config.admin.password);
-    await admin.openEvent(event.id);
+    await admin.openEvent(event.id, "tickets");
 
-    /*
-     * `.first()` on both, and the reason is NOT established.
-     *
-     * The second assertion on `released` failed a full run with "resolved to 2
-     * elements" while the FIRST one, on the same locator, had just passed — so
-     * a duplicate of the node appears between them and this is a race, not a
-     * page that renders two copies. Whether that is a hydration pass, a
-     * Suspense boundary re-rendering the summary, or something in the event
-     * header, I have not chased down; scoping to the first match makes the
-     * assertion say what it means (this bucket reads N) rather than silently
-     * also asserting that exactly one element matches, which was never the
-     * point. If the duplicate turns out to be a real defect, this comment is
-     * where to start.
-     */
-    const holding = page
-      .getByText(/Memakai kuota \/ Holds quota:/i)
-      .locator("..")
-      .first();
-    await expect(holding).toContainText(/Terjual \/ Sold:\s*2/);
-    await expect(holding).toContainText(/Menunggu \/ Pending:\s*3/);
-
-    const released = page
-      .getByText(/Kuota dikembalikan \/ Quota returned:/i)
-      .locator("..")
-      .first();
-    await expect(released).toContainText(/Kedaluwarsa \/ Expired:\s*5/);
-    await expect(released).toContainText(/Dibatalkan \/ Cancelled:\s*7/);
+    // Four statuses, four columns, four figures (FR-243). The old surface
+    // reported one merged 17.
+    expect(await admin.soldUnitsOf("Regular", "PAID")).toBe("2");
+    expect(await admin.soldUnitsOf("Regular", "PENDING")).toBe("3");
+    expect(await admin.soldUnitsOf("Regular", "EXPIRED")).toBe("5");
+    expect(await admin.soldUnitsOf("Regular", "CANCELLED")).toBe("7");
 
     // Not one merged figure anywhere on the page.
     await expect(page.getByText(/\b17 sold\b/i)).toHaveCount(0);
@@ -1322,10 +1384,10 @@ test.describe("Admin sold-count breakdown", () => {
 
     const admin = new AdminConsole(page);
     await admin.signIn(config.admin.username, config.admin.password);
-    await admin.openEvent(event.id);
+    await admin.openEvent(event.id, "tickets");
 
-    const holding = page.getByText(/Memakai kuota \/ Holds quota:/i).locator("..");
-    await expect(holding).toContainText(new RegExp(`Terjual \\/ Sold:\\s*${issued}`));
+    // The settled column, against the tickets that actually exist (FR-243).
+    expect(await admin.soldUnitsOf("Regular", "PAID")).toBe(String(issued));
   });
 
   /**
@@ -1364,22 +1426,17 @@ test.describe("Admin sold-count breakdown", () => {
 
     const admin = new AdminConsole(page);
     await admin.signIn(config.admin.username, config.admin.password);
-    await admin.openEvent(event.id);
+    // ITS OWN TAB since FR-256, and its own table — which is what makes the
+    // assertion below worth making: two tables built from two endpoints are two
+    // chances to count the same units differently.
+    await admin.openEvent(event.id, "packages");
 
-    /*
-      `.first()`, because TWO sections legitimately name the package: the
-      packages list and the sold-count breakdown beneath it. They do not arrive
-      together — the breakdown is read separately — so a count assertion here
-      is unstable by construction and a strict locator throws on whichever
-      frame it lands in.
-
-      This line only establishes that the page has loaded the package at all.
-      What the scenario is actually about is the bucket assertion below, which
-      is anchored to its own heading.
-    */
     await expect(page.getByText(/Weekend Bundle/).first()).toBeVisible();
-    const released = page.getByText(/Kuota dikembalikan \/ Quota returned:/i).last().locator("..");
-    await expect(released).toContainText(/Kedaluwarsa \/ Expired:\s*1/);
+
+    // A package's row carries the same status columns as a ticket type's, which
+    // is the whole point of this scenario.
+    expect(await admin.soldUnitsOf("Weekend Bundle", "PAID")).toBe("1");
+    expect(await admin.soldUnitsOf("Weekend Bundle", "EXPIRED")).toBe("1");
   });
 
   /**
@@ -1407,14 +1464,22 @@ test.describe("Admin sold-count breakdown", () => {
 
     const admin = new AdminConsole(page);
     await admin.signIn(config.admin.username, config.admin.password);
-    await admin.openEvent(event.id);
+    await admin.openEvent(event.id, "tickets");
 
-    await expect(page.getByText(/Sisa Kuota \/ Remaining Quota/i).locator("..")).toContainText("10");
+    // REMAINING quota is a COLUMN now, not a labelled line on a card (FR-236).
+    // The figure is unchanged; where it is read from is not.
+    await expect(admin.remainingQuotaOf("Regular")).toHaveText("10");
 
-    // The 4 released units sit under the heading that says they gave their quota
-    // back, so nobody subtracts them from the 10 a second time.
-    const released = page.getByText(/Kuota dikembalikan \/ Quota returned:/i).locator("..");
-    await expect(released).toContainText(/Kedaluwarsa \/ Expired:\s*4/);
+    /*
+      The 4 released units read in their own column, BESIDE a remaining quota of
+      10 that already has them back. Nothing on the row presents a sum of the
+      two, which is what stops an operator subtracting them twice.
+
+      FR-243 removed the heading that used to say so in words and recorded the
+      loss as accepted — so this scenario now pins the two figures that must not
+      contradict each other, rather than the sentence that explained them.
+    */
+    expect(await admin.soldUnitsOf("Regular", "EXPIRED")).toBe("4");
   });
 });
 
@@ -1513,22 +1578,25 @@ test.describe("A write refreshes the reads it affected", () => {
 
     const admin = new AdminConsole(page);
     await admin.signIn(config.admin.username, config.admin.password);
-    await admin.openEvent(event.id);
+    await admin.openEvent(event.id, "tickets");
 
-    // `.locator("..")` because the figure sits in a <strong> beside its label,
-    // the same shape the sold-breakdown scenarios above match on.
-    const remaining = page
-      .getByText(/Sisa Kuota \/ Remaining Quota:/i)
-      .first()
-      .locator("..");
-    await expect(remaining).toContainText(/Remaining Quota:\s*10/);
+    // REMAINING quota is a table CELL since FR-236 deleted the card lists.
+    const remaining = admin.remainingQuotaOf("Regular");
+    await expect(remaining).toHaveText("10");
 
-    const row = remaining.locator("..");
-    await row.getByRole("button", { name: "Edit" }).click();
+    // Edit opens the form in a DIALOG now, rather than expanding a card in
+    // place. The form itself is the same component, moved — and the control
+    // that opens it is a MENU ITEM behind the row's actions button (FR-257).
+    const rowActions = await admin.openRowActions(
+      page.getByRole("row").filter({ hasText: "Regular" }),
+    );
+    await rowActions.getByRole("menuitem", { name: /^edit/i }).click();
 
-    const form = page.getByLabel("Edit ticket type");
+    const form = page.getByRole("dialog");
     await form.locator('input[type="number"]').first().fill("7");
-    await form.getByRole("button", { name: "Save changes" }).click();
+    // "Save" on an edit, "Create" on a create — FR-246's one dialog does both,
+    // and the button says which.
+    await form.getByRole("button", { name: "Save", exact: true }).click();
 
     // FIRST prove the write landed. Without this the assertion below cannot
     // tell "the cache did not refresh" from "the save was refused" — which is
@@ -1543,7 +1611,7 @@ test.describe("A write refreshes the reads it affected", () => {
     // moves because `saveTicketType` named `adminTicketTypes(eventId)` and the
     // browser applied it. Before that it sat at 10 until something else
     // happened to refresh the page.
-    await expect(remaining).toContainText(/Remaining Quota:\s*7/);
+    await expect(remaining).toHaveText("7");
   });
 
   /**

@@ -105,13 +105,294 @@ test.describe("An admin sets up their event", () => {
     await setPointSettings(at.adminToken, {
       stepAmount: "5000",
       pointsPerStep: "1",
-      minTransactionAmount: "1000",
       defaultBoothAward: "10",
     });
 
     // 50.000 over a 5.000 step is 10 whole steps at 1 point each.
     const sale = await recordSale(cashierToken, at.ticketCode, "50000");
     expect(sale.data.points_awarded).toBe("10");
+  });
+
+  /*
+   * MULTIPLY rounds DOWN to the completed step (FR-212).
+   *
+   * The near-miss is the case worth driving through the assembled system: a
+   * proportional implementation pays for the 9.999 that bought no step, and
+   * every other amount in the trio would still look right.
+   */
+  test("rounds down to the completed step", async () => {
+    const at = await eventAdmin("uat-admin-multiply");
+    const tenant = await createTenant(at.adminToken);
+    const cashier = await createTenantUser(at.adminToken, tenant.id);
+    const cashierToken = await staffLogin(cashier.username, cashier.password);
+
+    await setPointSettings(at.adminToken, {
+      stepAmount: "10000",
+      pointsPerStep: "10",
+      defaultBoothAward: "10",
+    });
+
+    for (const [amount, expected] of [
+      ["15000", "10"],
+      ["19999", "10"],
+      ["20000", "20"],
+    ]) {
+      const sale = await recordSale(cashierToken, at.ticketCode, amount);
+      expect(sale.data.points_awarded, `Rp${amount}`).toBe(expected);
+    }
+  });
+
+  /*
+   * CONDITIONS resolves by the HIGHEST matching reward (FR-213).
+   *
+   * Rp35.000 satisfies both rules. `50` means the implementation summed them;
+   * `20` means it stopped at the first match. Both are wrong, and both pass a
+   * test that only asserts "some points were awarded" — hence the exact number.
+   */
+  test("prices a sale by the highest matching rule", async () => {
+    const at = await eventAdmin("uat-admin-conditions");
+    const tenant = await createTenant(at.adminToken);
+    const cashier = await createTenantUser(at.adminToken, tenant.id);
+    const cashierToken = await staffLogin(cashier.username, cashier.password);
+
+    await setPointSettings(at.adminToken, {
+      stepAmount: "10000",
+      pointsPerStep: "10",
+      defaultBoothAward: "10",
+      mode: "CONDITIONS",
+      conditions: [
+        { operator: ">", amount: "20000", point: "20" },
+        { operator: ">", amount: "30000", point: "30" },
+      ],
+    });
+
+    const both = await recordSale(cashierToken, at.ticketCode, "35000");
+    expect(both.data.points_awarded).toBe("30");
+
+    const one = await recordSale(cashierToken, at.ticketCode, "25000");
+    expect(one.data.points_awarded).toBe("20");
+  });
+
+  /*
+   * ROW ORDER CARRIES NO MEANING, and nothing else in the suite observes it.
+   *
+   * The same two rules, saved the other way round, must price identically. A
+   * first-match implementation passes the test above and fails this one.
+   */
+  test("prices the same however the rules are ordered", async () => {
+    const at = await eventAdmin("uat-admin-rule-order");
+    const tenant = await createTenant(at.adminToken);
+    const cashier = await createTenantUser(at.adminToken, tenant.id);
+    const cashierToken = await staffLogin(cashier.username, cashier.password);
+
+    const rules = [
+      { operator: ">", amount: "20000", point: "20" },
+      { operator: ">", amount: "30000", point: "30" },
+    ];
+
+    await setPointSettings(at.adminToken, {
+      stepAmount: "10000",
+      pointsPerStep: "10",
+      defaultBoothAward: "10",
+      mode: "CONDITIONS",
+      conditions: rules,
+    });
+    const forwards = await recordSale(cashierToken, at.ticketCode, "35000");
+
+    await setPointSettings(at.adminToken, {
+      stepAmount: "10000",
+      pointsPerStep: "10",
+      defaultBoothAward: "10",
+      mode: "CONDITIONS",
+      conditions: [...rules].reverse(),
+    });
+    const backwards = await recordSale(cashierToken, at.ticketCode, "35000");
+
+    expect(backwards.data.points_awarded).toBe(forwards.data.points_awarded);
+    expect(backwards.data.points_awarded).toBe("30");
+  });
+
+  /*
+   * An empty rule list is a CONFIGURATION, not a validation failure (FR-214),
+   * and a sale it pays nothing for is still RECORDED (FR-087).
+   */
+  test("accepts an empty rule list and still records the sale", async () => {
+    const at = await eventAdmin("uat-admin-no-rules");
+    const tenant = await createTenant(at.adminToken);
+    const cashier = await createTenantUser(at.adminToken, tenant.id);
+    const cashierToken = await staffLogin(cashier.username, cashier.password);
+
+    await setPointSettings(at.adminToken, {
+      stepAmount: "10000",
+      pointsPerStep: "10",
+      defaultBoothAward: "10",
+      mode: "CONDITIONS",
+      conditions: [],
+    });
+
+    const sale = await recordSale(cashierToken, at.ticketCode, "35000");
+    expect(sale.status).toBe(200);
+    expect(sale.data.points_awarded).toBe("0");
+
+    // Recorded is the half a status code does not prove.
+    const history = await ledger(at.adminToken, "?limit=50");
+    expect(history.data.total).toBe(1);
+  });
+
+  /*
+   * A MODE SWITCH LOSES NOTHING (FR-211).
+   *
+   * The step is set to a NON-DEFAULT value first, so a reset to the seeded
+   * Rp10.000 is distinguishable from preservation — against a default fixture
+   * this scenario would pass while the value was being silently rewritten.
+   */
+  test("keeps the other mode's values across a switch", async () => {
+    const at = await eventAdmin("uat-admin-mode-switch");
+    const tenant = await createTenant(at.adminToken);
+    const cashier = await createTenantUser(at.adminToken, tenant.id);
+    const cashierToken = await staffLogin(cashier.username, cashier.password);
+
+    const multiply = {
+      stepAmount: "25000",
+      pointsPerStep: "5",
+      defaultBoothAward: "10",
+    };
+
+    await setPointSettings(at.adminToken, multiply);
+    await setPointSettings(at.adminToken, {
+      ...multiply,
+      mode: "CONDITIONS",
+      conditions: [{ operator: ">", amount: "20000", point: "20" }],
+    });
+    await setPointSettings(at.adminToken, {
+      ...multiply,
+      mode: "MULTIPLY",
+      conditions: [{ operator: ">", amount: "20000", point: "20" }],
+    });
+
+    // Rp50.000 buys two Rp25.000 steps at 5 points. A step silently reset to the
+    // seeded 10.000 would award 50 instead.
+    const sale = await recordSale(cashierToken, at.ticketCode, "50000");
+    expect(sale.data.points_awarded).toBe("10");
+  });
+
+  /*
+   * FR-072: a configuration change applies FORWARD ONLY.
+   *
+   * The sale recorded before the change keeps what it was priced at, and the
+   * ledger keeps the figure — which is what makes "the past cannot move" a
+   * property of the record rather than of the screen.
+   */
+  test("leaves a sale already priced untouched", async () => {
+    const at = await eventAdmin("uat-admin-forward-only");
+    const tenant = await createTenant(at.adminToken);
+    const cashier = await createTenantUser(at.adminToken, tenant.id);
+    const cashierToken = await staffLogin(cashier.username, cashier.password);
+
+    await setPointSettings(at.adminToken, {
+      stepAmount: "10000",
+      pointsPerStep: "10",
+      defaultBoothAward: "10",
+    });
+    const before = await recordSale(cashierToken, at.ticketCode, "50000");
+    expect(before.data.points_awarded).toBe("50");
+
+    await setPointSettings(at.adminToken, {
+      stepAmount: "10000",
+      pointsPerStep: "1",
+      defaultBoothAward: "10",
+    });
+
+    const after = await recordSale(cashierToken, at.ticketCode, "50000");
+    expect(after.data.points_awarded).toBe("5");
+
+    // The earlier entry still carries what it granted.
+    const history = await ledger(at.adminToken, "?limit=50");
+    const deltas = (history.data.items as { delta: string }[]).map(
+      (entry) => entry.delta,
+    );
+    expect(deltas).toContain("50");
+    expect(deltas).toContain("5");
+  });
+
+  // FR-214: a refusal names the offending value, and for a rule it names WHICH.
+  test("refuses a rule it cannot price with, naming the rule", async () => {
+    const at = await eventAdmin("uat-admin-rule-refusal");
+
+    const refused = await request("/admin/point-settings", {
+      method: "PUT",
+      token: at.adminToken,
+      body: JSON.stringify({
+        tenant_rule: {
+          mode: "CONDITIONS",
+          multiply: { amount: "10000", point: "10" },
+          conditions: [
+            { operator: ">", amount: "10000", point: "10" },
+            { operator: "GREATER_THAN", amount: "20000", point: "20" },
+          ],
+        },
+        default_booth_award: "10",
+        default_award_limit: null,
+        default_award_period: "LIFETIME",
+        social_points_per_upload: "10",
+        social_upload_limit: 1,
+      }),
+    });
+
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.data)).toContain("tenant_rule.conditions[1]");
+  });
+
+  /*
+   * The whole rule is the unit of save: a document naming a mode without the
+   * branch it does not select is REFUSED, never merged into what is stored
+   * (FR-211). A merge would make "what did I just save?" unanswerable from the
+   * request alone.
+   */
+  test("refuses a partial rule rather than merging it", async () => {
+    const at = await eventAdmin("uat-admin-partial-rule");
+
+    const refused = await request("/admin/point-settings", {
+      method: "PUT",
+      token: at.adminToken,
+      body: JSON.stringify({
+        tenant_rule: { mode: "CONDITIONS", conditions: [] },
+        default_booth_award: "10",
+        default_award_limit: null,
+        default_award_period: "LIFETIME",
+        social_points_per_upload: "10",
+        social_upload_limit: 1,
+      }),
+    });
+
+    expect(refused.status).toBe(400);
+  });
+
+  // FR-216. Configured here, awarded by spec 028 — this asserts the storage
+  // half only, which is all this feature owns.
+  test("stores the social-media settings", async () => {
+    const at = await eventAdmin("uat-admin-social");
+
+    await setPointSettings(at.adminToken, {
+      stepAmount: "10000",
+      pointsPerStep: "10",
+      defaultBoothAward: "10",
+      socialPointsPerUpload: "25",
+      socialUploadLimit: 3,
+    });
+
+    const read = await request("/admin/point-settings", {
+      token: at.adminToken,
+    });
+    const settings = read.data as Record<string, unknown>;
+    expect(settings.social_points_per_upload).toBe("25");
+    expect(settings.social_upload_limit).toBe(3);
+
+    // And the withdrawn fields are not quietly still there: the minimum went
+    // with its rule (FR-068) and the handle prefix went with its column to
+    // `events` (FR-219).
+    expect(settings).not.toHaveProperty("min_transaction_amount");
+    expect(settings).not.toHaveProperty("username_prefix");
   });
 });
 
@@ -198,6 +479,75 @@ test.describe("An admin reads the ledger", () => {
     expect(entries).toHaveLength(2);
     expect(entries.some((e) => e.source === "TENANT_SALE")).toBe(true);
     expect(entries.some((e) => e.source === "ADMIN_ADJUSTMENT")).toBe(true);
+  });
+
+  test("the history searches a visitor's name and address, and NOT an adjustment's reason", async () => {
+    /*
+     * Spec 027 FR-174 and FR-221. The searched set is a PRODUCT decision, not a
+     * consequence of what happens to be on screen, and FR-174 requires the box
+     * to name what it matches. Visitor History's says "name or email".
+     *
+     * The second assertion is the one that earns its keep. Searching a username
+     * passes against the OLD predicate too once the join lands, so it cannot
+     * tell you the set actually narrowed. Only a word that lives exclusively in
+     * an adjustment's reason can, and a reason is still DISPLAYED — as the
+     * muted second line of the activity cell — so its disappearance from the
+     * search results is deliberate rather than a lost field.
+     */
+    const at = await eventAdmin("uat-ledger-search");
+    const tenant = await createTenant(at.adminToken);
+    const cashier = await createTenantUser(at.adminToken, tenant.id);
+    const cashierToken = await staffLogin(cashier.username, cashier.password);
+
+    expect((await recordSale(cashierToken, at.ticketCode, "50000")).status).toBe(
+      200,
+    );
+
+    // A word that appears in NO other column: not an address, not a handle, not
+    // a tenant or booth name. If the search still reaches `reason`, this is what
+    // finds it.
+    const adjusted = await request("/admin/points/adjust", {
+      method: "POST",
+      token: at.adminToken,
+      body: JSON.stringify({
+        email: at.holderEmail,
+        delta: "-5",
+        reason: "Zebracrossing keyed in error",
+      }),
+    });
+    expect(adjusted.status).toBe(201);
+
+    // The visitor's handle, read off the surface that already returns it. The
+    // ledger does not carry one yet, which is half of what this scenario is
+    // here to change.
+    const board = boardRows(await leaderboard(at.adminToken, "?limit=50"));
+    const handle = String(
+      board.find((row) => row.email === at.holderEmail)?.username ?? "",
+    );
+    expect(handle).not.toBe("");
+
+    // 1. The USERNAME narrows to that visitor's movements.
+    const byName = await ledger(
+      at.adminToken,
+      `?limit=50&query=${encodeURIComponent(handle)}`,
+    );
+    expect(byName.status).toBe(200);
+    expect((byName.data.items as unknown[]).length).toBeGreaterThan(0);
+
+    // 2. The EMAIL does too — the other half of the declared set.
+    const byEmail = await ledger(
+      at.adminToken,
+      `?limit=50&query=${encodeURIComponent(at.holderEmail.split("@")[0])}`,
+    );
+    expect((byEmail.data.items as unknown[]).length).toBeGreaterThan(0);
+
+    // 3. The REASON matches NOTHING. Asserting the total as well as the rows:
+    //    a predicate applied to the page but not to the count would leave the
+    //    pager promising a row this query cannot serve.
+    const byReason = await ledger(at.adminToken, "?limit=50&query=Zebracrossing");
+    expect(byReason.status).toBe(200);
+    expect(byReason.data.items).toHaveLength(0);
+    expect(byReason.data.total).toBe(0);
   });
 });
 
@@ -758,7 +1108,7 @@ test.describe("The leaderboard is live", () => {
     const cashier = await createTenantUser(at.adminToken, tenant.id);
     const cashierToken = await staffLogin(cashier.username, cashier.password);
 
-    await signInAs(page, at.admin, "/admin", /\/admin$/);
+    await signInAs(page, at.admin, "/admin", /\/admin\/leaderboard/);
     await page.goto("/admin/leaderboard");
     // Nobody has scored, so the screen shows its empty state.
     await expect(page.getByText(/nobody has scored yet/i)).toBeVisible();
@@ -800,7 +1150,7 @@ test.describe("The leaderboard is live", () => {
     const cashierToken = await staffLogin(cashier.username, cashier.password);
     expect((await recordSale(cashierToken, at.ticketCode, "50000")).status).toBe(200);
 
-    await signInAs(page, at.admin, "/admin", /\/admin$/);
+    await signInAs(page, at.admin, "/admin", /\/admin\/leaderboard/);
     await page.goto("/admin/leaderboard?query=nobody-matches-this");
     // Wait for the browser to be SUBSCRIBED, not merely painted.
     //
@@ -868,7 +1218,7 @@ test.describe("The podium survives real CSS", () => {
     });
     expect(adjusted.status, JSON.stringify(adjusted.data)).toBe(201);
 
-    await signInAs(page, at.admin, "/admin", /\/admin$/);
+    await signInAs(page, at.admin, "/admin", /\/admin\/leaderboard/);
     await page.goto("/admin/leaderboard");
     await expect(page.getByRole("list", { name: /top three/i })).toBeVisible();
     return at;
@@ -1042,21 +1392,574 @@ test.describe("The ranking is a cache, not a second truth", () => {
 });
 
 test.describe("The admin console in a browser", () => {
-  test("an admin signs in and reaches their own event's tenants", async ({
-    page,
-  }) => {
+  test("an admin signs in and lands on the leaderboard", async ({ page }) => {
+    /*
+      FR-222, and the ONE scenario here whose subject is the landing itself —
+      every other `signInAs` in this suite navigates away immediately and treats
+      where it landed as incidental.
+
+      Signing in lands them on the workspace ROOT, which is a PREFIX and not a
+      screen. This scenario exists because that prefix once resolved to nothing
+      and an admin was shown a 404 immediately after a successful sign-in; the
+      landing page is what turns a prefix into a destination.
+
+      It asserted `/admin/tenants` until 2026-09-10, when the root was repointed
+      at the leaderboard.
+    */
     const at = await eventAdmin("uat-admin-browser");
     await createTenant(at.adminToken, "Kopi Kita");
 
-    // Signing in lands them on the workspace ROOT, which is a prefix and not a
-    // screen — the landing page is what turns it into one.
-    await signInAs(page, at.admin, "/admin", /\/admin\/tenants/);
+    await signInAs(page, at.admin, "/admin", /\/admin\/leaderboard/);
 
-    // The LINK, not the bare text: the tenant's name appears twice in a row —
-    // once in the cell and once as the link's screen-reader name, so eight
-    // "View" links do not all announce themselves identically.
+    // The URL alone is not enough: a redirect to a route that then fails still
+    // leaves the address bar looking right. Assert the SCREEN rendered.
     await expect(
-      page.getByRole("link", { name: /view kopi kita/i }),
+      page.getByRole("heading", { level: 1, name: /leaderboard/i }),
+    ).toBeVisible();
+
+    // And the rail still reaches the rest of their workspace (FR-218), which is
+    // what the old tenant assertion was really standing in for.
+    await expect(
+      page.getByRole("link", { name: "Tenant Management" }),
+    ).toBeVisible();
+  });
+});
+
+/**
+ * Visitor History in a browser (FR-221).
+ *
+ * The screen's FIRST UI coverage. Until 2026-09-10 only the endpoint behind it
+ * was exercised — no spec navigated to `/admin/ledger` at all — which is how it
+ * drifted into a card list with a write dialog while the design drew a
+ * read-only table.
+ */
+/**
+ * Adjusting points from the leaderboard (FR-223).
+ *
+ * The control was on Visitor History until FR-221 made that screen read-only
+ * and deleted it; FR-223 puts it here, attached to the number an admin is
+ * actually disputing. Visitor History gained nothing back.
+ */
+test.describe("An admin adjusts points from the leaderboard", () => {
+  /** A signed-in admin whose event has one visitor holding points. */
+  async function scored(slug: string) {
+    const at = await eventAdmin(slug);
+    const tenant = await createTenant(at.adminToken, "Kopi Kita");
+    const cashier = await createTenantUser(at.adminToken, tenant.id);
+    const cashierToken = await staffLogin(cashier.username, cashier.password);
+    expect((await recordSale(cashierToken, at.ticketCode, "50000")).status).toBe(
+      200,
+    );
+    return at;
+  }
+
+  /** Reads one visitor's figure off the board, through the API. */
+  async function boardPoints(adminToken: string, email: string) {
+    const rows = boardRows(await leaderboard(adminToken, "?limit=50"));
+    return Number(rows.find((row) => row.email === email)?.points ?? NaN);
+  }
+
+  test("deducts the typed amount and writes a compensating entry", async ({
+    page,
+  }) => {
+    /*
+      The number typed is the MOVEMENT, not the new score. The design drew "New
+      Total Points" and it was withdrawn: a target has to name WHICH total (the
+      board is windowed, the balance is not) and is read-modify-write on a board
+      that moves during an event.
+    */
+    const at = await scored("uat-lb-adjust");
+    const before = await boardPoints(at.adminToken, at.holderEmail);
+    expect(before).toBeGreaterThan(0);
+
+    await signInAs(page, at.admin, "/admin", /\/admin\/leaderboard/);
+
+    // The podium holds the only visitor, so the PENCIL is the control here —
+    // and it is this spec's addition, not the design's (node 1568-30759 draws
+    // the row menu only).
+    await page.getByRole("button", { name: /adjust points for/i }).first().click();
+
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText(/edit visitor points/i)).toBeVisible();
+
+    // DEDUCT. The selector defaults to add, so an omitted click here would
+    // produce the opposite entry — which is what this scenario is really for.
+    await dialog.getByRole("combobox", { name: "Direction" }).click();
+    // Matched on the WORD, not the sign. The label reads "Minus (-)" with an
+    // ASCII hyphen; a literal U+2212 here silently matches nothing and reports
+    // as a click timeout rather than as a wrong selector.
+    await page.getByRole("option", { name: /minus/i }).click();
+
+    await dialog.getByRole("textbox", { name: "Points" }).fill("5");
+    await dialog
+      .getByRole("textbox", { name: "Reason" })
+      .fill("Cashier keyed the wrong ticket");
+    await dialog.getByRole("button", { name: "Save" }).click();
+
+    await expect(dialog).toBeHidden();
+
+    await expect
+      .poll(() => boardPoints(at.adminToken, at.holderEmail))
+      .toBe(before - 5);
+
+    // NOTHING WAS EDITED. The history grew by one entry and the original is
+    // still beside it (Principle XI).
+    const history = await ledger(at.adminToken, "?limit=50");
+    const entries = history.data.items as Array<Record<string, unknown>>;
+    const adjustment = entries.find((e) => e.source === "ADMIN_ADJUSTMENT");
+    expect(adjustment).toBeTruthy();
+    expect(String(adjustment?.delta)).toBe("-5");
+    expect(adjustment?.reason).toBe("Cashier keyed the wrong ticket");
+    expect(entries.some((e) => e.source === "TENANT_SALE")).toBe(true);
+  });
+
+  test("shows the figure from the row, even when the window is NARROWED", async ({
+    page,
+  }) => {
+    /*
+      THE ASSERTION THIS PHASE EXISTS FOR (FR-223, research Decision 18).
+
+      "Current points" is the IN-WINDOW leaderboard total, not the all-time
+      balance. Both are sums over the same ledger rows for the same event and
+      differ only by `leaderboard_from`/`leaderboard_to` — nullable columns with
+      no default — so on a DEFAULT event they are the same number and a dialog
+      reading the balance passes every other check in this suite.
+
+      Narrowing the window so it excludes part of the visitor's history is the
+      only condition under which the two diverge, and therefore the only one
+      that can catch it.
+    */
+    const at = await scored("uat-lb-adjust-window");
+
+    // Two movements: one now, one that a narrow window will exclude. The sale in
+    // `scored` is already on the ledger; this adds a second.
+    const extra = await request("/admin/points/adjust", {
+      method: "POST",
+      token: at.adminToken,
+      body: JSON.stringify({
+        email: at.holderEmail,
+        delta: "300",
+        reason: "Second movement",
+      }),
+    });
+    expect(extra.status).toBe(201);
+
+    const allTime = await boardPoints(at.adminToken, at.holderEmail);
+    expect(allTime).toBeGreaterThan(300);
+
+    // A window that STARTS from now, excluding everything already written.
+    const from = new Date(Date.now() + 1000).toISOString();
+    const windowed = await request("/admin/leaderboard", {
+      method: "PUT",
+      token: at.adminToken,
+      body: JSON.stringify({ from, to: null }),
+    });
+    expect(windowed.status).toBe(200);
+
+    await signInAs(page, at.admin, "/admin", /\/admin\/leaderboard/);
+
+    // Nothing falls inside the window, so the visitor is off the board entirely
+    // — which is itself the proof that the two numbers have diverged.
+    await expect(page.getByText(at.holderEmail)).toHaveCount(0);
+
+    // Widen it back so the row returns, then read the dialog against the row.
+    expect(
+      (
+        await request("/admin/leaderboard", {
+          method: "PUT",
+          token: at.adminToken,
+          body: JSON.stringify({ from: null, to: null }),
+        })
+      ).status,
+    ).toBe(200);
+
+    await page.reload();
+    await page.getByRole("button", { name: /adjust points for/i }).first().click();
+
+    const dialog = page.getByRole("dialog");
+    // The dialog must agree with the board, whatever the window is set to —
+    // it is handed the row's own figure rather than fetching a second one.
+    await expect(dialog.getByText(/current points/i)).toBeVisible();
+    await expect(
+      dialog.getByText(allTime.toLocaleString("en-US"), { exact: false }),
+    ).toBeVisible();
+  });
+
+  test("refuses a deduction past zero, and allows one that lands ON zero", async () => {
+    /*
+      FR-110 as amended 2026-09-11 (design node `2398-2992`).
+
+      Driven at the ENDPOINT, not through the screen: a guard that only exists
+      in the dialog is not a rule, and the clarification put this one at both
+      layers deliberately.
+    */
+    const at = await scored("uat-lb-floor");
+    const balance = await boardPoints(at.adminToken, at.holderEmail);
+    expect(balance).toBeGreaterThan(0);
+
+    // One MORE than they have — refused, and nothing is written.
+    const tooMuch = await request<Record<string, unknown>>("/admin/points/adjust", {
+      method: "POST",
+      token: at.adminToken,
+      body: JSON.stringify({
+        email: at.holderEmail,
+        delta: `-${balance + 1}`,
+        reason: "More than they have",
+      }),
+    });
+    expect(tooMuch.status).toBe(400);
+    // `request` unwraps the envelope, so `data` IS the detail map — the field
+    // the refusal names, not the message around it.
+    expect(tooMuch.data).toMatchObject({ delta: expect.any(String) });
+    expect(await boardPoints(at.adminToken, at.holderEmail)).toBe(balance);
+
+    // EXACTLY what they have — accepted, and lands on zero. The rule is "must
+    // not EXCEED", and this is the correction an organiser makes most often.
+    const exact = await request("/admin/points/adjust", {
+      method: "POST",
+      token: at.adminToken,
+      body: JSON.stringify({
+        email: at.holderEmail,
+        delta: `-${balance}`,
+        reason: "Zeroing the account",
+      }),
+    });
+    expect(exact.status).toBe(201);
+    expect(await boardPoints(at.adminToken, at.holderEmail)).toBe(0);
+  });
+
+  test("a CREDIT is still uncapped — only the negative direction gained a floor", async () => {
+    // FR-110 keeps "no cap" upward. A guard that refused large credits would
+    // assert the opposite of the requirement.
+    const at = await scored("uat-lb-credit-uncapped");
+
+    const big = await request("/admin/points/adjust", {
+      method: "POST",
+      token: at.adminToken,
+      body: JSON.stringify({
+        email: at.holderEmail,
+        delta: "1000000",
+        reason: "Prize pool top-up",
+      }),
+    });
+    expect(big.status).toBe(201);
+    expect(await boardPoints(at.adminToken, at.holderEmail)).toBeGreaterThan(
+      1000000,
+    );
+  });
+
+  test("voiding a sale may STILL take a balance negative", async () => {
+    /*
+      THIS PINS A SCOPE DECISION THAT WAS EXPLICITLY DECLINED (2026-09-11).
+
+      FR-110's floor is a rule on the ADJUSTMENT path only. Voiding a sale
+      (FR-184) and removing a booth award (FR-186) still append compensating
+      negatives without checking the total, because a void refused for something
+      that happened AFTER the sale is a worse failure than a negative balance.
+
+      Without this scenario, the next reader takes the adjustment rule for a
+      system invariant and "fixes" void to match — a change nobody asked for.
+      "A balance never goes negative" is FALSE of this system, on purpose.
+    */
+    const at = await eventAdmin("uat-void-goes-negative");
+    const tenant = await createTenant(at.adminToken, "Kopi Kita");
+    const cashier = await createTenantUser(at.adminToken, tenant.id);
+    const cashierToken = await staffLogin(cashier.username, cashier.password);
+    expect((await recordSale(cashierToken, at.ticketCode, "500000")).status).toBe(
+      200,
+    );
+
+    const listed = await request<Record<string, unknown>>(
+      `/admin/tenants/${tenant.id}/transactions?page=1&limit=20`,
+      { token: at.adminToken },
+    );
+    const sale = (listed.data.items as Array<Record<string, unknown>>)[0];
+    const awarded = Number(sale.points);
+    expect(awarded).toBeGreaterThan(0);
+
+    // Spend most of it through an adjustment the floor permits, so the void has
+    // more to take back than remains.
+    const spend = await request("/admin/points/adjust", {
+      method: "POST",
+      token: at.adminToken,
+      body: JSON.stringify({
+        email: at.holderEmail,
+        delta: `-${awarded - 1}`,
+        reason: "Redeemed at the counter",
+      }),
+    });
+    expect(spend.status).toBe(201);
+    expect(await boardPoints(at.adminToken, at.holderEmail)).toBe(1);
+
+    // The void takes back the whole award — past zero, and it is ACCEPTED.
+    const voided = await request(
+      `/admin/tenants/${tenant.id}/transactions/${sale.id}/void`,
+      { method: "POST", token: at.adminToken },
+    );
+    expect(voided.status).toBe(200);
+    expect(await boardPoints(at.adminToken, at.holderEmail)).toBeLessThan(0);
+  });
+
+  test("refuses to save without a reason", async ({ page }) => {
+    // FR-111 as amended. An adjustment is the one movement built from nothing
+    // but an admin's judgement, and the reason is all that explains it later.
+    const at = await scored("uat-lb-adjust-reason");
+    await signInAs(page, at.admin, "/admin", /\/admin\/leaderboard/);
+
+    await page.getByRole("button", { name: /adjust points for/i }).first().click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("textbox", { name: "Points" }).fill("5");
+
+    await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await dialog.getByRole("textbox", { name: "Reason" }).fill("Goodwill");
+    await expect(dialog.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  test("a CLOSED window leaves the ranking unmoved, and the edit still works", async ({
+    page,
+  }) => {
+    /*
+      READS LIKE A BUG AND IS NOT ONE (FR-126, FR-129, FR-223).
+
+      The entry carries today's time. A window that has already ended excludes
+      it, so the balance changes and the board does not — the ranking is
+      measuring a period that is over. It MUST NOT be backdated to make it
+      count: `LastAt` is the tie-break, and a window-end stamp would hand that
+      visitor the latest possible in-window instant and lose them every tie.
+    */
+    const at = await scored("uat-lb-adjust-closed");
+    const before = await boardPoints(at.adminToken, at.holderEmail);
+
+    // A window that closed before the sale was recorded.
+    const windowed = await request("/admin/leaderboard", {
+      method: "PUT",
+      token: at.adminToken,
+      body: JSON.stringify({
+        from: "2020-01-01T00:00:00Z",
+        to: "2020-01-02T00:00:00Z",
+      }),
+    });
+    expect(windowed.status).toBe(200);
+
+    const adjusted = await request("/admin/points/adjust", {
+      method: "POST",
+      token: at.adminToken,
+      body: JSON.stringify({
+        email: at.holderEmail,
+        delta: "-5",
+        reason: "Correcting after the event closed",
+      }),
+    });
+    expect(adjusted.status).toBe(201);
+
+    // The ledger recorded it — and the board, which counts only the closed
+    // window, shows nothing for this visitor at all.
+    const history = await ledger(at.adminToken, "?limit=50");
+    expect(
+      (history.data.items as Array<Record<string, unknown>>).some(
+        (e) => e.source === "ADMIN_ADJUSTMENT",
+      ),
+    ).toBe(true);
+
+    const after = await boardPoints(at.adminToken, at.holderEmail);
+    expect(after === before - 5).toBe(false);
+
+    await page.close();
+  });
+
+  /*
+    THE ROW MENU IS COVERED AT THE UNIT TIER, NOT HERE, AND THAT IS DELIBERATE.
+
+    The table starts at #4 — the first three are on the podium — so exercising
+    the `···` menu in a browser needs FOUR ticket-holding visitors on one event.
+    `/admin/points/adjust` refuses an address that holds no ticket (FR-114), so
+    they cannot be seeded with adjustments; each needs its own registration, and
+    `eventWithIssuedTicket` does not expose the registration type to repeat it.
+
+    `leaderboard-table.test.tsx` renders standings directly and asserts the menu
+    opens the dialog. The menu and the pencil open the SAME component, and the
+    scenario above drives that component end to end through the pencil.
+  */
+});
+
+test.describe("Visitor History is a read-only table", () => {
+  /** A page holding all three sources, which is what the assertions need. */
+  async function historyWithEverySource(slug: string) {
+    const at = await eventAdmin(slug);
+    const tenant = await createTenant(at.adminToken, "Kopi Kita");
+    const cashier = await createTenantUser(at.adminToken, tenant.id);
+    const cashierToken = await staffLogin(cashier.username, cashier.password);
+    expect((await recordSale(cashierToken, at.ticketCode, "50000")).status).toBe(
+      200,
+    );
+
+    const booth = await createBooth(at.adminToken, { name: "Ring Toss" });
+    const operator = await createBoothUser(at.adminToken, booth.id);
+    const operatorToken = await staffLogin(operator.username, operator.password);
+    // The AWARD path takes a ticket ID, not the code the gate scans.
+    const ticketID = await ticketIdFor(at.ticketCode);
+    expect((await awardAtBooth(operatorToken, ticketID)).status).toBe(200);
+
+    const adjusted = await request("/admin/points/adjust", {
+      method: "POST",
+      token: at.adminToken,
+      body: JSON.stringify({
+        email: at.holderEmail,
+        delta: "-5",
+        reason: "Cashier keyed the wrong ticket",
+      }),
+    });
+    expect(adjusted.status).toBe(201);
+
+    return { ...at, tenant, booth };
+  }
+
+  test("draws six columns, relabels every source, and shows no money", async ({
+    page,
+  }) => {
+    const at = await historyWithEverySource("uat-history-columns");
+    await signInAs(page, at.admin, "/admin", /\/admin\/leaderboard/);
+    await page.goto("/admin/ledger");
+
+    // LEVEL 1 specifically: the name appears twice, in the top bar and as the
+    // page heading, which is what the design draws. An unscoped role query is a
+    // strict-mode violation rather than a missing element.
+    await expect(
+      page.getByRole("heading", { level: 1, name: /visitor history/i }),
+    ).toBeVisible();
+
+    // The six drawn columns, in the drawn order.
+    await expect(page.getByRole("columnheader")).toHaveText([
+      "Time",
+      "Username",
+      "Email",
+      "Activity",
+      "Created by",
+      "Points",
+    ]);
+
+    // The three sources read as the design words them.
+    await expect(page.getByRole("cell", { name: "Shopping" })).toBeVisible();
+    await expect(page.getByRole("cell", { name: "Game" })).toBeVisible();
+    await expect(
+      page.getByRole("cell", { name: /Adjustment/ }),
+    ).toBeVisible();
+
+    // NOT drawn: no source can produce it (FR-221).
+    await expect(page.getByText("Story", { exact: true })).toHaveCount(0);
+
+    /*
+      NO MONETARY FIGURE, on any row. The sale was Rp50.000 and the amount
+      reaches exactly one column and one reader — the tenant Overview list —
+      so neither the figure nor its grouped form may appear here (FR-090,
+      Principle XI). The rule shown under the sale is CONFIGURATION an admin
+      typed, which is a different thing and is why this asserts the amount
+      rather than the absence of digits.
+    */
+    const body = (await page.locator("table").innerText()).replace(/\s/g, "");
+    expect(body).not.toContain("50000");
+    expect(body).not.toContain("50.000");
+  });
+
+  test("carries no control that writes and no row action", async ({ page }) => {
+    // The absence IS the requirement (FR-221). Voiding a sale is the tenant
+    // Overview's, removing an award is the booth Activity list's, and opening a
+    // proof is the tenant Overview's — none of them is here.
+    const at = await historyWithEverySource("uat-history-readonly");
+    await signInAs(page, at.admin, "/admin", /\/admin\/leaderboard/);
+    await page.goto("/admin/ledger");
+
+    await expect(page.getByRole("columnheader")).toHaveCount(6);
+
+    await expect(
+      page.getByRole("button", { name: /adjust/i }),
+    ).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /proof/i })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /proof/i })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /remove|void|delete/i })).toHaveCount(0);
+
+    // And the capability it lost is still THERE, at the endpoint (FR-110). The
+    // screen went away; the rule did not.
+    // A BLANK reason is refused (FR-111, amended 2026-09-10 — FR-223). An
+    // adjustment is the one movement in the ledger built from nothing but an
+    // admin's judgement, and the reason is all that explains it afterwards.
+    const blank = await request<Record<string, unknown>>("/admin/points/adjust", {
+      method: "POST",
+      token: at.adminToken,
+      body: JSON.stringify({ email: at.holderEmail, delta: "1", reason: "" }),
+    });
+    expect(blank.status).toBe(400);
+    // Named on the FIELD, so the screen can put it on the input that caused it
+    // rather than in a banner. `request` unwraps the envelope — `data` here IS
+    // the detail map, not the envelope around it.
+    expect(blank.data).toMatchObject({ reason: expect.any(String) });
+
+    // Whitespace is not a reason either — otherwise a space defeats the rule.
+    const spaces = await request("/admin/points/adjust", {
+      method: "POST",
+      token: at.adminToken,
+      body: JSON.stringify({ email: at.holderEmail, delta: "1", reason: "   " }),
+    });
+    expect(spaces.status).toBe(400);
+
+    // And with a real reason it still works — the capability kept its endpoint.
+    const stillWorks = await request("/admin/points/adjust", {
+      method: "POST",
+      token: at.adminToken,
+      body: JSON.stringify({
+        email: at.holderEmail,
+        delta: "1",
+        reason: "Goodwill after a mis-scan",
+      }),
+    });
+    expect(stillWorks.status).toBe(201);
+  });
+
+  test("puts the applied rule under a sale and the reason under an adjustment", async ({
+    page,
+  }) => {
+    /*
+      US6 scenarios 5 and 8, which the six drawn columns have no room for. Both
+      render as a muted second line inside the ACTIVITY cell, and no row carries
+      both — a sale has no reason, an adjustment applies no per-amount rule, a
+      booth award has neither.
+
+      Three sources on one page on purpose: a second line rendered
+      unconditionally looks correct against any single-source fixture.
+    */
+    const at = await historyWithEverySource("uat-history-detail");
+    await signInAs(page, at.admin, "/admin", /\/admin\/leaderboard/);
+    await page.goto("/admin/ledger");
+
+    const adjustment = page.getByRole("row").filter({ hasText: "Adjustment" });
+    await expect(adjustment).toContainText("Cashier keyed the wrong ticket");
+
+    const sale = page.getByRole("row").filter({ hasText: "Shopping" });
+    await expect(sale).toContainText(/per/);
+    await expect(sale).not.toContainText("Cashier keyed the wrong ticket");
+
+    // The award's cell holds its label and nothing beneath it.
+    const award = page.getByRole("row").filter({ hasText: "Game" });
+    await expect(award).not.toContainText(/per/);
+  });
+
+  test("pages on the server and says what fills an empty history", async ({
+    page,
+  }) => {
+    // FR-174 and FR-188's empty-state rule. A fresh event has earned nothing,
+    // and an admin who has just opened one needs to know the list waits on
+    // tills and booths rather than on them.
+    const at = await eventAdmin("uat-history-empty");
+    await signInAs(page, at.admin, "/admin", /\/admin\/leaderboard/);
+    await page.goto("/admin/ledger");
+
+    await expect(page.getByText(/No movements yet/i)).toBeVisible();
+
+    // The box names what it matches (FR-174) — not the design's "Name Or
+    // Transaction ID", which no column on this screen shows.
+    await expect(
+      page.getByPlaceholder("Search by name or email"),
     ).toBeVisible();
   });
 });

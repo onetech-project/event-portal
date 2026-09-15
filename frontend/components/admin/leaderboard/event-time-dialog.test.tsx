@@ -7,6 +7,13 @@ const setLeaderboardWindow = mock();
 
 mock.module("next/navigation", () => ({
   useRouter: () => ({ refresh, push: mock(), replace: mock() }),
+  // The full surface, not just `useRouter`. `mock.module` replaces a module for
+  // the whole test PROCESS, so a partial mock here surfaces as
+  // "Export named 'usePathname' not found" in a NEIGHBOURING file — a failure
+  // that never names this one. The adjust dialog (FR-223) pulled `useRouter`
+  // into this tree, which is what made it matter here.
+  usePathname: () => "/admin/leaderboard",
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 mock.module("@/services/admin/leaderboard", () => ({
@@ -80,18 +87,21 @@ describe("EventTimeDialog", () => {
   });
 
   /**
-   * FR-131's whole point, said where the admin is about to act.
-   *
-   * An admin who believes this edits scores will not touch it mid-event — which
-   * is exactly when it is safe to, because it only decides which entries are
-   * COUNTED.
+   * What the duration is FOR, said where the admin is about to set it: the
+   * countdown the visitor page shows. The dialog used to say instead that the
+   * window "moves no points and changes no history"; that sentence was replaced
+   * on 2026-09-15.
    */
-  it("says that changing the duration moves no points", async () => {
+  it("says the duration drives the visitor page's countdown", async () => {
     const user = userEvent.setup();
     render(<EventTimeDialog from={null} to={null} />);
     await open(user);
 
-    expect(screen.getByText(/moves no points/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /controls the countdown timer shown on the visitor page/i,
+      ),
+    ).toBeInTheDocument();
   });
 
   // A refusal keeps the dialog OPEN with what was typed still in it: closing

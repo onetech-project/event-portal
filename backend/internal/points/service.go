@@ -170,6 +170,31 @@ func (s *Service) ResolveTicket(ctx context.Context, eventID uuid.UUID, rawCode 
 		return TicketHolder{}, apperr.NotFound(apperr.CodeTicketNotFound, "That ticket was not recognised.")
 	}
 
+	/*
+	   The leaderboard window, BETWEEN the lookup and admission (spec 028 FR-275).
+
+	   After the lookup, so a code that is not a ticket for this event is still
+	   "not recognised" whatever the window's state (FR-078, FR-142) — checking
+	   the window first would answer a QR from a cereal box with "points have
+	   closed". Before admission, because a closed window is true for every
+	   visitor, and "send them to the gate first" is a useless instruction once
+	   nobody can earn.
+
+	   THIS IS A READ THE SCAN ONCE GAVE UP. `handler.go` records dropping the
+	   settings read from the hottest operator path when the minimum amount was
+	   withdrawn. This one is a primary-key read, and it is what refusing at the
+	   SCAN costs — do not remove it for the same reason a second time. The write
+	   paths re-check inside their transactions; this one is advisory, so an
+	   operator is never shown a form over a visitor who cannot earn.
+	*/
+	window, err := s.repo.LeaderboardWindowState(ctx, eventID)
+	if err != nil {
+		return TicketHolder{}, err
+	}
+	if err := requireLeaderboardOpen(window); err != nil {
+		return TicketHolder{}, err
+	}
+
 	if err := requireAdmitted(holder); err != nil {
 		return TicketHolder{}, err
 	}
@@ -230,6 +255,31 @@ func requireAdmitted(holder TicketHolder) error {
 		"This ticket has not been scanned at the entrance yet. Please check in at the gate first.")
 }
 
+// requireLeaderboardOpen refuses a credit outside the event's leaderboard
+// window (spec 028 FR-275).
+//
+// The window's state is PostgreSQL's answer, not a comparison made here — see
+// LeaderboardWindowState for why. Both refusals carry the window in the
+// envelope's `data`, so a surface can name it without parsing this message.
+//
+// It gates the till and the booth ONLY. An admin adjustment after close is
+// permitted by decision (2026-09-10): it moves the balance at its own time and
+// not the ranking. That is why this lives beside requireAdmitted and never in
+// Repository.Credit, which Adjust shares.
+func requireLeaderboardOpen(window EarningWindow) error {
+	data := map[string]any{"from": window.From, "to": window.To}
+	switch {
+	case window.NotYetOpen:
+		return apperr.Conflict(apperr.CodeLeaderboardNotOpen,
+			"Points can't be earned at this event yet.").WithData(data)
+	case window.Closed:
+		return apperr.Conflict(apperr.CodeLeaderboardClosed,
+			"Points can no longer be earned at this event.").WithData(data)
+	default:
+		return nil
+	}
+}
+
 // SaleRequest is what a till submits.
 type SaleRequest struct {
 	EventID  uuid.UUID
@@ -271,6 +321,25 @@ type SaleResult struct {
 // buyer would serialise behind it. `db.AfterCommit` is how that is expressed
 // rather than remembered.
 func (s *Service) RecordSale(ctx context.Context, req SaleRequest) (SaleResult, error) {
+	// A DATA-VALIDITY REFUSAL, NOT A BUSINESS FLOOR (FR-080, revised).
+	//
+	// There is no minimum transaction any more (FR-068, withdrawn): the tenant
+	// rule already expresses any floor an organiser wants — MULTIPLY pays
+	// nothing below one step, and a CONDITIONS threshold IS a floor, written
+	// where a reader can see it. A separate scalar was a second way to say the
+	// same thing, and the two could disagree.
+	//
+	// So ANY POSITIVE AMOUNT IS ACCEPTED, however small, and priced by the rule.
+	// Rp1 is a sale; it simply earns nothing, and FR-087 records it with a
+	// zero-delta ledger entry because the sale happened.
+	//
+	// It sits FIRST, before the ticket lookup, because it needs nothing: a
+	// malformed amount is refusable without touching the database.
+	if req.Amount.LessThanOrEqual(decimal.Zero) {
+		return SaleResult{}, apperr.BadRequest(apperr.CodeValidation,
+			"Enter a transaction amount greater than zero.")
+	}
+
 	holder, err := s.ResolveTicket(ctx, req.EventID, req.TicketCode)
 	if err != nil {
 		return SaleResult{}, err
@@ -281,18 +350,31 @@ func (s *Service) RecordSale(ctx context.Context, req SaleRequest) (SaleResult, 
 		return SaleResult{}, err
 	}
 
-	// FR-080: refused by the API independently of any disabled control in a
-	// browser. A till is a device other people can reach.
-	if req.Amount.LessThan(settings.MinTransactionAmount) {
-		return SaleResult{}, apperr.BadRequest(apperr.CodeValidation,
-			fmt.Sprintf("The minimum transaction is Rp %s.", settings.MinTransactionAmount.StringFixed(0)))
-	}
-
+	// Priced HERE, before the transaction opens below. Principles IV, VII and XI
+	// each forbid extra work between BEGIN and COMMIT, and resolving the rule is
+	// exactly the kind that would sit under the balance row lock. Do not move
+	// this call inside `db.InTx`.
 	awarded := settings.PointsFor(req.Amount)
+	appliedStep, appliedPerStep := settings.appliedMultiplyRule()
 
 	var result SaleResult
 	err = db.InTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
 		repo := s.repo.WithTx(tx)
+
+		// THE AUTHORITATIVE WINDOW CHECK, and it is the FIRST statement here on
+		// purpose (spec 028 FR-275). `now()` inside this transaction is the very
+		// instant the ledger entry below receives as `created_at`, so an entry
+		// this admits is an entry the ranking counts. First, because it takes no
+		// lock: it precedes every statement that does, so it lengthens no lock
+		// hold — the rule the note above the pricing call protects. A refusal
+		// rolls everything back, uploads unclaimed included.
+		window, err := repo.LeaderboardWindowState(txCtx, req.EventID)
+		if err != nil {
+			return err
+		}
+		if err := requireLeaderboardOpen(window); err != nil {
+			return err
+		}
 
 		// The amount is stored on the transaction and NOT carried into the
 		// ledger entry below: the ledger is a points record (FR-104), and the
@@ -327,8 +409,8 @@ func (s *Service) RecordSale(ctx context.Context, req SaleRequest) (SaleResult, 
 			Delta:                awarded,
 			CreatedBy:            req.Cashier,
 			TransactionID:        &transactionID,
-			AppliedStepAmount:    &settings.StepAmount,
-			AppliedPointsPerStep: &settings.PointsPerStep,
+			AppliedStepAmount:    appliedStep,
+			AppliedPointsPerStep: appliedPerStep,
 		}, holder.Name)
 		if err != nil {
 			return err
@@ -515,6 +597,19 @@ func (s *Service) AwardPoints(ctx context.Context, req AwardRequest) (AwardResul
 	var result AwardResult
 	err = db.InTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
 		repo := s.repo.WithTx(tx)
+
+		// The window, FIRST and inside the transaction (spec 028 FR-275), for the
+		// reasons RecordSale gives — and one more that is the booth's own: it
+		// precedes the claim below, so a refused award cannot have spent the
+		// visitor's allowance. (A rollback would return it anyway; checking first
+		// means there is nothing to return.)
+		window, err := repo.LeaderboardWindowState(txCtx, req.EventID)
+		if err != nil {
+			return err
+		}
+		if err := requireLeaderboardOpen(window); err != nil {
+			return err
+		}
 
 		awarded, err := repo.ClaimBoothAward(txCtx, req.BoothID, holder.TicketID, periodStart, booth.Limit)
 		if err != nil {

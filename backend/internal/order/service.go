@@ -207,7 +207,16 @@ func (s *Service) bookOnce(ctx context.Context, req BookRequest) (OrderRecord, e
 		// fee edit never changes what this order shows or charges. Read on
 		// THIS transaction — a pool read here would take a second connection
 		// while quota row locks are held, starving the pool under load.
-		activeFees, err := s.repo.ListActiveFeesTx(ctx, tx)
+		//
+		// SCOPED BY EVENT since spec 027 FR-228: this returns the UNION of the
+		// active GLOBAL rows and this event's own, globals first. It is still
+		// ONE query — two scopes must not become two round trips, for exactly
+		// the reason the paragraph above gives.
+		//
+		// `computeFeeLines` below is unchanged arithmetic. Only its input set
+		// moved, which is why an event with no fees of its own is priced
+		// `subtotal + globals` rather than at its subtotal alone.
+		activeFees, err := s.repo.ListActiveFeesTx(ctx, tx, req.EventID)
 		if err != nil {
 			return err
 		}

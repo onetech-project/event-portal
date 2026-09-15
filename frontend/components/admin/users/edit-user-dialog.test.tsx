@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
 
@@ -72,6 +72,23 @@ function withQuery(ui: React.ReactNode) {
   );
 }
 
+/** A clipboard that accepts — or, with `refuse`, rejects — what it is given. */
+function withClipboard({ refuse = false } = {}) {
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText: refuse
+        ? async () => {
+            throw new Error("NotAllowedError");
+          }
+        : async () => {},
+    },
+  });
+}
+
+const saveButton = () => screen.getByRole("button", { name: "Save changes" });
+const isDisabled = (el: HTMLElement) => el.hasAttribute("disabled");
+
 function renderDialog(over: Record<string, unknown> = {}) {
   return withQuery(
     <EditUserDialog
@@ -120,20 +137,132 @@ describe("EditUserDialog", () => {
     expect(screen.getByText(/will not be shown again/)).toBeTruthy();
   });
 
-  /** The proposal travels with the save, which is where it becomes real. */
+  /**
+   * The proposal travels with the save, which is where it becomes real — and,
+   * since 2026-09-15, only once it has been copied (FR-196).
+   */
   it("sends the proposed password only when the dialog is saved", async () => {
+    withClipboard();
     renderDialog();
 
-    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await userEvent.click(saveButton());
     expect(sentEdits()[0]?.[0]?.password).toBeUndefined();
     updateUser.mockClear();
 
     await userEvent.click(
       screen.getByRole("button", { name: /Generate new password/ }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Copy password" }),
+    );
+    await waitFor(() => expect(isDisabled(saveButton())).toBe(false));
+    await userEvent.click(saveButton());
 
     expect(sentEdits()[0]?.[0]?.password).toMatch(/^[A-Za-z0-9]{12}$/);
+  });
+
+  /**
+   * ─────────────────────────────────────────────────────────────────────────
+   * THE CREATE WIZARD'S CONTROL, AND ITS RULE (FR-196, 2026-09-15).
+   *
+   * The dialog drew its own — a readonly box and a "Generate another" link,
+   * with no copy button — so an admin could save a password they had no way to
+   * take. Saving is the last moment it can be seen.
+   * ─────────────────────────────────────────────────────────────────────────
+   */
+  it("offers no password and never gates Save until one is proposed", async () => {
+    renderDialog();
+
+    expect(screen.queryByRole("button", { name: "Copy password" })).toBeNull();
+    expect(isDisabled(saveButton())).toBe(false);
+  });
+
+  it("renders the wizard's control once a password is proposed, with Save locked", async () => {
+    renderDialog();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Generate new password/ }),
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Copy password" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Generate a different password" }),
+    ).toBeInTheDocument();
+    expect(isDisabled(saveButton())).toBe(true);
+  });
+
+  it("unlocks Save once the password has been copied", async () => {
+    withClipboard();
+    renderDialog();
+    await userEvent.click(
+      screen.getByRole("button", { name: /Generate new password/ }),
+    );
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Copy password" }),
+    );
+
+    await waitFor(() => expect(isDisabled(saveButton())).toBe(false));
+  });
+
+  /**
+   * A REFUSED clipboard unlocks too, as it does in the wizard: the value is
+   * still on screen to select by hand, and blocking on a browser permission
+   * would make the dialog unusable in a browser that says no.
+   */
+  it("unlocks Save when the browser refuses the copy", async () => {
+    withClipboard({ refuse: true });
+    renderDialog();
+    await userEvent.click(
+      screen.getByRole("button", { name: /Generate new password/ }),
+    );
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Copy password" }),
+    );
+
+    await waitFor(() => expect(isDisabled(saveButton())).toBe(false));
+  });
+
+  /**
+   * Rerolling RE-LOCKS. Otherwise the admin copies one password, rerolls, and
+   * saves the second — the account gets a credential nobody holds.
+   */
+  it("locks Save again when a different password is generated", async () => {
+    withClipboard();
+    renderDialog();
+    await userEvent.click(
+      screen.getByRole("button", { name: /Generate new password/ }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Copy password" }),
+    );
+    await waitFor(() => expect(isDisabled(saveButton())).toBe(false));
+    const first = screen.getByText(/^[A-Za-z0-9]{12}$/).textContent;
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Generate a different password" }),
+    );
+
+    expect(isDisabled(saveButton())).toBe(true);
+    expect(screen.getByText(/^[A-Za-z0-9]{12}$/).textContent).not.toBe(first);
+  });
+
+  /** One warning sentence, the shared one — the dialog's private one is gone. */
+  it("carries the shared warning and not its old one", async () => {
+    renderDialog();
+    await userEvent.click(
+      screen.getByRole("button", { name: /Generate new password/ }),
+    );
+
+    expect(
+      screen.getAllByText(
+        /Ensure you copy this password\. It will not be shown again\./i,
+      ),
+    ).toHaveLength(1);
+    expect(screen.queryByText(/once you save/i)).toBeNull();
   });
 
   /**

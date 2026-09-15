@@ -1,5 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "bun:test";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, mock } from "bun:test";
 
 import { ScanPrompt } from "./scan-prompt";
 
@@ -11,7 +12,7 @@ describe("ScanPrompt", () => {
       <ScanPrompt
         title="QRIS Manjo Required"
         instruction="Please ensure the visitor completes their payment first."
-        href="/tenant/scan"
+        onScan={mock()}
       />,
     );
 
@@ -23,17 +24,33 @@ describe("ScanPrompt", () => {
     );
   });
 
-  it("sends the operator to the scanner its workspace owns", () => {
+  /**
+   * A BUTTON, not a link, and the assertion is on the role because that is the
+   * whole difference.
+   *
+   * This used to be a `<Link>` to `/tenant/scan`: the press navigated, and the
+   * arriving page opened the camera. So the browser was asked for the device on
+   * a screen the operator had not looked at yet — and Chrome remembers a camera
+   * refusal per origin PERMANENTLY, which is how an Android handset ends up
+   * silently unable to scan with no prompt ever shown again.
+   *
+   * A link here would restore that. The role test is what refuses it.
+   */
+  it("opens the camera from the press rather than navigating away", async () => {
+    const onScan = mock();
     render(
       <ScanPrompt
         title="Game Completion Required"
         instruction="…"
-        href="/game-master/scan"
+        onScan={onScan}
       />,
     );
 
-    expect(
-      screen.getByRole("link", { name: /scan ticket now/i }),
-    ).toHaveAttribute("href", "/game-master/scan");
+    expect(screen.queryByRole("link", { name: /scan ticket now/i })).toBeNull();
+    await userEvent.click(
+      screen.getByRole("button", { name: /scan ticket now/i }),
+    );
+
+    expect(onScan).toHaveBeenCalled();
   });
 });

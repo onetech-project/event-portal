@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/manjo/ticketing/backend/internal/order/ordersql"
 	"github.com/manjo/ticketing/backend/pkg/apperr"
@@ -91,16 +92,36 @@ type OrderFilter struct {
 	Page   httpx.PageRequest
 }
 
-// AttendeeFilter narrows the admin attendee list. A nil field means "no filter".
+// AttendeeFilter narrows the Attendance Overview. A nil field means "no filter".
 type AttendeeFilter struct {
 	OrderID *uuid.UUID
 	EventID *uuid.UUID
-	// Search matches a PARTIAL attendee name or email, or an order number
-	// (spec 022 FR-053). This is the operator's recovery route for an undelivered
-	// registration: the registrant is never shown the address their ticket went
-	// to, so a lookup demanding the exact address is not a recovery route.
+	// Search matches a PARTIAL attendee name or TICKET CODE, and nothing else
+	// (spec 027 FR-270).
+	//
+	// IT MATCHED THE EMAIL AND THE ORDER NUMBER UNTIL 2026-09-14. Spec 022
+	// FR-053 — locate a registration without knowing the exact address — now runs
+	// through the ORDERS list, whose search covers `buyer_email` and whose
+	// registration orders carry the registrant as buyer. Narrowing that list
+	// would break FR-053 outright.
 	Search *string
-	Page   httpx.PageRequest
+	// Kind partitions single tickets from package ones: "package", "single", or
+	// nil for both (FR-262). The value is the schema's word even though the
+	// screen reads "Bundle" — a URL is not a label.
+	Kind *string
+	// Status is a `master_ticket_status` NAME: USED, ACTIVE or REVOKED (FR-262).
+	// It narrows the LIST and deliberately NOT the summary cards, which are
+	// navigation (FR-234).
+	Status *string
+	// ScannedBy narrows to tickets one user admitted (FR-268). Only an admitted
+	// ticket has a scanner, so this implicitly excludes every ACTIVE one.
+	ScannedBy *uuid.UUID
+	// ValidatedFrom and ValidatedTo bound the list by ADMISSION time (FR-264).
+	// A range applied drops every unadmitted ticket, because `validated_at` is
+	// NULL and NULL fails both comparisons — the requirement, not an accident.
+	ValidatedFrom *time.Time
+	ValidatedTo   *time.Time
+	Page          httpx.PageRequest
 }
 
 // paging renders a filter's page as the cache-key component. Kept here so the
@@ -210,7 +231,18 @@ func (s *AdminService) listOrders(ctx context.Context, filter OrderFilter) (http
 // names on one page rather than on every attendee in the system.
 func (s *AdminService) ListAttendees(ctx context.Context, filter AttendeeFilter) (httpx.Page[AttendeeSummary], error) {
 	filter.Page = filter.Page.Normalize()
-	key := cache.AttendeesAdminKey(filter.OrderID, filter.EventID, filter.Search, paging(filter.Page))
+	// Every filter dimension reaches the key. One left out is one whose rows get
+	// served under another filter's name (FR-262, FR-010).
+	key := cache.AttendeesAdminKey(cache.AttendeesAdminFilter{
+		OrderID:       filter.OrderID,
+		EventID:       filter.EventID,
+		Search:        filter.Search,
+		Kind:          filter.Kind,
+		Status:        filter.Status,
+		ScannedBy:     filter.ScannedBy,
+		ValidatedFrom: filter.ValidatedFrom,
+		ValidatedTo:   filter.ValidatedTo,
+	}, paging(filter.Page))
 	return cache.Through(ctx, s.cache, key,
 		func(ctx context.Context) (httpx.Page[AttendeeSummary], error) {
 			return s.listAttendees(ctx, filter)
@@ -230,6 +262,11 @@ func (s *AdminService) listAttendees(ctx context.Context, filter AttendeeFilter)
 		OrderID:       toNullUUID(filter.OrderID),
 		TicketTypeIds: ticketTypeIDs,
 		Search:        filter.Search,
+		Kind:          filter.Kind,
+		Status:        filter.Status,
+		ScannedBy:     toNullUUID(filter.ScannedBy),
+		ValidatedFrom: toTimestamptz(filter.ValidatedFrom),
+		ValidatedTo:   toTimestamptz(filter.ValidatedTo),
 	})
 	if err != nil {
 		return httpx.Page[AttendeeSummary]{}, fmt.Errorf("count attendees: %w", err)
@@ -243,6 +280,11 @@ func (s *AdminService) listAttendees(ctx context.Context, filter AttendeeFilter)
 		OrderID:       toNullUUID(filter.OrderID),
 		TicketTypeIds: ticketTypeIDs,
 		Search:        filter.Search,
+		Kind:          filter.Kind,
+		Status:        filter.Status,
+		ScannedBy:     toNullUUID(filter.ScannedBy),
+		ValidatedFrom: toTimestamptz(filter.ValidatedFrom),
+		ValidatedTo:   toTimestamptz(filter.ValidatedTo),
 		RowLimit:      int32(page.Limit()),
 		RowOffset:     int32(page.Offset()),
 	})
@@ -250,19 +292,25 @@ func (s *AdminService) listAttendees(ctx context.Context, filter AttendeeFilter)
 		return httpx.Page[AttendeeSummary]{}, fmt.Errorf("list attendees: %w", err)
 	}
 
-	names, err := s.ticketTypeNames(ctx, rows)
-	if err != nil {
-		return httpx.Page[AttendeeSummary]{}, err
-	}
-
 	out := make([]AttendeeSummary, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, AttendeeSummary{
-			Name:           strv(row.Name),
-			Email:          strv(row.Email),
-			TicketTypeName: names[row.TicketTypeID],
-			OrderNumber:    row.OrderNumber,
-			IsRegistration: row.IsRegistration,
+			Name:       strv(row.Name),
+			Email:      strv(row.Email),
+			TicketCode: row.TicketCode,
+			// The KIND, not the product (FR-267). No ticket-type name lookup
+			// happens for this list any more — the partition is a plain
+			// `package_id IS NOT NULL` test, so the batched name query the old
+			// Ticket type column needed is gone.
+			IsPackage: row.IsPackage,
+			// NIL until the holder is admitted, and also nil for a ticket
+			// admitted before migration 000051 — the migration backfills nothing.
+			// Both render a hyphen (FR-267).
+			ValidatedAt: timePtr(row.ValidatedAt),
+			Scanner:     strv(row.ScannerName),
+			// NEVER nil now: every row is an issued ticket (FR-266), so the
+			// "No ticket yet" case this field used to carry no longer exists.
+			TicketStatus: row.TicketStatus,
 		})
 	}
 	return httpx.NewPage(out, page, total), nil
@@ -310,17 +358,38 @@ func toNullUUID(id *uuid.UUID) uuid.NullUUID {
 	return uuid.NullUUID{UUID: *id, Valid: true}
 }
 
+// toTimestamptz widens an optional instant into the nullable type the generated
+// parameters take. An absent bound means "no bound", never the zero time.
+func toTimestamptz(t *time.Time) pgtype.Timestamptz {
+	if t == nil {
+		return pgtype.Timestamptz{}
+	}
+	return pgtype.Timestamptz{Time: *t, Valid: true}
+}
+
+// timePtr narrows a nullable timestamp back to the pointer the DTOs carry.
+//
+// Principle III applied to a scalar: `pgtype` is the storage library's way of
+// saying "absent", and the wire contract says it with nil.
+func timePtr(ts pgtype.Timestamptz) *time.Time {
+	if !ts.Valid {
+		return nil
+	}
+	t := ts.Time
+	return &t
+}
+
 // --- Fee master administration (clarified 2026-08-05) -----------------------
 
-// Fees returns every fee master row for the admin panel.
-// Fees returns one page of the fee master rows.
+// GlobalFees returns one page of the GLOBAL fee rows — the /super-admin/fees
+// page, which is the only surface that edits them (spec 027 FR-228).
 //
 // Deliberately uncached, and it must stay that way: `fees` is not in the cache's
 // closed family registry, and Constitution Principle VII's surface list would
 // need amending before it could be (spec 021 research R5).
-func (s *AdminService) Fees(ctx context.Context, page httpx.PageRequest) (httpx.Page[FeeAdminView], error) {
+func (s *AdminService) GlobalFees(ctx context.Context, page httpx.PageRequest) (httpx.Page[FeeAdminView], error) {
 	page = page.Normalize()
-	total, err := s.repo.CountFees(ctx)
+	total, err := s.repo.CountGlobalFees(ctx)
 	if err != nil {
 		return httpx.Page[FeeAdminView]{}, err
 	}
@@ -329,39 +398,91 @@ func (s *AdminService) Fees(ctx context.Context, page httpx.PageRequest) (httpx.
 	}
 	page = page.ClampTo(total)
 
-	rows, err := s.repo.ListFees(ctx, page)
+	rows, err := s.repo.ListGlobalFees(ctx, page)
 	if err != nil {
 		return httpx.Page[FeeAdminView]{}, err
 	}
 	out := make([]FeeAdminView, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, toFeeAdminView(row))
+		// editable: a Super Admin reaching this surface may write every row on
+		// it, because every row on it is global and this is where globals are
+		// edited.
+		out = append(out, toFeeAdminView(row, true))
 	}
 	return httpx.NewPage(out, page, total), nil
 }
 
-// CreateFee adds a fee master row. It affects only future bookings — existing
-// orders keep the lines frozen at their booking time.
-func (s *AdminService) CreateFee(ctx context.Context, req FeeRequest) (FeeAdminView, error) {
+// FeesForEvent returns the UNION an event's Fee tab shows: the active and
+// inactive GLOBAL rows, plus that event's own (spec 027 FR-228).
+//
+// THE GLOBAL ROWS COME BACK `editable: false` FOR EVERY CALLER, the Super Admin
+// included. See FeeAdminView.Editable for why that is not an oversight.
+func (s *AdminService) FeesForEvent(ctx context.Context, eventID uuid.UUID, page httpx.PageRequest) (httpx.Page[FeeAdminView], error) {
+	page = page.Normalize()
+	total, err := s.repo.CountFeesForEvent(ctx, eventID)
+	if err != nil {
+		return httpx.Page[FeeAdminView]{}, err
+	}
+	if total == 0 {
+		return httpx.EmptyPage[FeeAdminView](page), nil
+	}
+	page = page.ClampTo(total)
+
+	rows, err := s.repo.ListFeesForEvent(ctx, eventID, page)
+	if err != nil {
+		return httpx.Page[FeeAdminView]{}, err
+	}
+	out := make([]FeeAdminView, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toFeeAdminView(row, row.EventID != nil))
+	}
+	return httpx.NewPage(out, page, total), nil
+}
+
+// CreateFee adds a fee row. It affects only future bookings — existing orders
+// keep the lines frozen at their booking time.
+//
+// `scope` is the event the fee belongs to, or nil for a global fee. The CALLER
+// supplies it: /super-admin/fees takes it from the body, /admin/fees from the
+// session, and neither reads it from the other's source.
+func (s *AdminService) CreateFee(ctx context.Context, req FeeRequest, scope *uuid.UUID) (FeeAdminView, error) {
 	if err := req.Validate(); err != nil {
 		return FeeAdminView{}, err
 	}
-	row, err := s.repo.CreateFee(ctx, strings.TrimSpace(req.Name), req.FeeType, req.Value.Decimal(), req.Position, req.IsActive)
+	name := strings.TrimSpace(req.Name)
+
+	if err := s.refuseGlobalNameClash(ctx, name, scope, uuid.Nil); err != nil {
+		return FeeAdminView{}, err
+	}
+
+	row, err := s.repo.CreateFee(ctx, name, req.FeeType, req.Value.Decimal(), req.Position, req.IsActive, scope)
 	if errors.Is(err, ErrFeeNameTaken) {
 		return FeeAdminView{}, apperr.Conflict(apperr.CodeValidation, "A fee with this name already exists.")
 	}
 	if err != nil {
 		return FeeAdminView{}, err
 	}
-	return toFeeAdminView(row), nil
+	return toFeeAdminView(row, row.EventID != nil || scope == nil), nil
 }
 
-// UpdateFee rewrites a fee master row; future bookings pick the change up.
-func (s *AdminService) UpdateFee(ctx context.Context, id uuid.UUID, req FeeRequest) (FeeAdminView, error) {
+// UpdateFee rewrites a fee row; future bookings pick the change up.
+//
+// `scope` is the event the CALLER may write, or nil for a caller writing global
+// rows. A mismatch is a 404 rather than a 403: an Admin has no business
+// learning that another event's fee exists.
+func (s *AdminService) UpdateFee(ctx context.Context, id uuid.UUID, req FeeRequest, scope *uuid.UUID) (FeeAdminView, error) {
 	if err := req.Validate(); err != nil {
 		return FeeAdminView{}, err
 	}
-	row, err := s.repo.UpdateFee(ctx, id, strings.TrimSpace(req.Name), req.FeeType, req.Value.Decimal(), req.Position, req.IsActive)
+	if err := s.authoriseFeeScope(ctx, id, scope); err != nil {
+		return FeeAdminView{}, err
+	}
+	name := strings.TrimSpace(req.Name)
+	if err := s.refuseGlobalNameClash(ctx, name, scope, id); err != nil {
+		return FeeAdminView{}, err
+	}
+
+	row, err := s.repo.UpdateFee(ctx, id, name, req.FeeType, req.Value.Decimal(), req.Position, req.IsActive)
 	if errors.Is(err, ErrNotFound) {
 		return FeeAdminView{}, apperr.NotFound(apperr.CodeValidation, "Fee not found.")
 	}
@@ -371,11 +492,14 @@ func (s *AdminService) UpdateFee(ctx context.Context, id uuid.UUID, req FeeReque
 	if err != nil {
 		return FeeAdminView{}, err
 	}
-	return toFeeAdminView(row), nil
+	return toFeeAdminView(row, row.EventID != nil || scope == nil), nil
 }
 
-// DeleteFee removes a fee master row; orders keep their frozen snapshots.
-func (s *AdminService) DeleteFee(ctx context.Context, id uuid.UUID) error {
+// DeleteFee removes a fee row; orders keep their frozen snapshots.
+func (s *AdminService) DeleteFee(ctx context.Context, id uuid.UUID, scope *uuid.UUID) error {
+	if err := s.authoriseFeeScope(ctx, id, scope); err != nil {
+		return err
+	}
 	err := s.repo.DeleteFee(ctx, id)
 	if errors.Is(err, ErrNotFound) {
 		return apperr.NotFound(apperr.CodeValidation, "Fee not found.")
@@ -383,10 +507,205 @@ func (s *AdminService) DeleteFee(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
-func toFeeAdminView(row FeeRow) FeeAdminView {
+// authoriseFeeScope refuses a write whose target is outside the caller's scope
+// (spec 027 FR-228).
+//
+// `scope == nil` is the global-fee writer (/super-admin/fees) and may touch
+// only GLOBAL rows — it is not an "everything" pass. A scoped caller may touch
+// only rows carrying their own event, and NEVER a global row: that is the whole
+// point of giving an event Admin the Fee tab at all.
+//
+// Both refusals are 404, not 403. An Admin must not learn from an error message
+// that another event's fee exists, and a "you may not edit PPN here" 403 would
+// invite a client to try the other surface.
+func (s *AdminService) authoriseFeeScope(ctx context.Context, id uuid.UUID, scope *uuid.UUID) error {
+	row, err := s.repo.GetFee(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return apperr.NotFound(apperr.CodeValidation, "Fee not found.")
+	}
+	if err != nil {
+		return err
+	}
+	switch {
+	case scope == nil:
+		if row.EventID != nil {
+			return apperr.NotFound(apperr.CodeValidation, "Fee not found.")
+		}
+	default:
+		if row.EventID == nil || *row.EventID != *scope {
+			return apperr.NotFound(apperr.CodeValidation, "Fee not found.")
+		}
+	}
+	return nil
+}
+
+// refuseGlobalNameClash refuses an EVENT fee that takes the name of an active
+// GLOBAL fee (spec 027 FR-228).
+//
+// NO INDEX CAN DO THIS. The two rows differ in event_id, so they are
+// legitimately distinct and the partial unique indexes accept both — and then
+// booking applies both, putting two "PPN" lines on one order and charging
+// twice. `order_fees` freezes whatever was computed, so nothing downstream can
+// catch it afterwards. This check is the only thing standing between a typo and
+// a double charge.
+//
+// It does not apply to a global fee being written: two global rows of one name
+// are refused by `fees_global_name_key` in the database.
+func (s *AdminService) refuseGlobalNameClash(ctx context.Context, name string, scope *uuid.UUID, excludeID uuid.UUID) error {
+	if scope == nil {
+		return nil
+	}
+	taken, err := s.repo.ActiveGlobalFeeNameTaken(ctx, name, excludeID)
+	if err != nil {
+		return err
+	}
+	if !taken {
+		return nil
+	}
+	return apperr.Conflict(apperr.CodeValidation,
+		"A platform-wide fee already uses this name, and it is applied to every event. Choose another name.")
+}
+
+// toFeeAdminView projects a row for the wire. `scope` and `editable` are
+// COMPUTED HERE and stored nowhere (Principle III): scope from `event_id`,
+// editable from the caller's authority over that scope.
+func toFeeAdminView(row FeeRow, editable bool) FeeAdminView {
+	scope := FeeScopeGlobal
+	if row.EventID != nil {
+		scope = FeeScopeEvent
+	}
 	return FeeAdminView{
 		ID: row.ID, Name: row.Name, FeeType: row.FeeType,
 		Value: money.From(row.Value), Position: row.Position, IsActive: row.IsActive,
+		Scope: scope, EventID: row.EventID, Editable: editable,
 		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
+}
+
+// orderStatuses and ticketStatuses are the master lists the summaries zero-fill
+// from, in the order an operator reads them.
+//
+// Literal rather than read from the tables: the ids are a schema contract
+// (migration 0013 for orders, 000026 for tickets) and these names travel on the
+// wire already. A status added to either table without touching this list would
+// be missing from a card, which is why `isKnownOrderStatus` keeps the same four.
+var (
+	orderStatuses  = []string{"PENDING", "PAID", "CANCELLED", "EXPIRED"}
+	ticketStatuses = []string{"ACTIVE", "USED", "REVOKED"}
+)
+
+// OrdersSummary reports the orders page's card row: one count per status, and
+// the two revenue figures (spec 027 FR-234, FR-242).
+//
+// ═════════════════════════════════════════════════════════════════════════════
+// TWO READS, TWO FILTER SETS, ONE RESPONSE — AND THAT IS THE REQUIREMENT.
+//
+// The COUNTS ignore `filter.Status`: the cards must narrow with the search and
+// the event filter so they agree with the rows beneath them, and NOT with the
+// status filter, which is how an operator switches between statuses. Narrowing
+// them would make the other three read zero.
+//
+// The REVENUE respects it, because it is a sum of money and a status-blind
+// total would contradict the rows printed underneath it. Filtering to PENDING
+// yields Rp0, correctly — those orders exist and none of them has paid.
+//
+// Passing `filter.Status` to both, or to neither, breaks one of the two
+// silently. There is no version of this where they take the same arguments.
+// ═════════════════════════════════════════════════════════════════════════════
+func (s *AdminService) OrdersSummary(ctx context.Context, filter OrderFilter) (OrderListSummary, error) {
+	ticketTypeIDs, scoped, err := s.ticketTypeScope(ctx, filter.EventID)
+	if err != nil {
+		return OrderListSummary{}, err
+	}
+	if scoped && len(ticketTypeIDs) == 0 {
+		// The event has no ticket types, so no order can reference it. All
+		// zeroes — never an unfiltered count, and never unfiltered revenue.
+		return OrderListSummary{Statuses: zeroFill(orderStatuses, nil)}, nil
+	}
+
+	rows, err := s.repo.queries.CountOrdersByStatusAdmin(ctx, ordersql.CountOrdersByStatusAdminParams{
+		TicketTypeIds: ticketTypeIDs,
+		Search:        filter.Search,
+	})
+	if err != nil {
+		return OrderListSummary{}, fmt.Errorf("count orders by status: %w", err)
+	}
+
+	// The status filter IS passed here. See the block above.
+	revenue, err := s.repo.queries.OrdersRevenueAdmin(ctx, ordersql.OrdersRevenueAdminParams{
+		Status:        filter.Status,
+		TicketTypeIds: ticketTypeIDs,
+		Search:        filter.Search,
+	})
+	if err != nil {
+		return OrderListSummary{}, fmt.Errorf("orders revenue: %w", err)
+	}
+
+	counts := make(map[string]int64, len(rows))
+	for _, row := range rows {
+		counts[row.Status] = row.Total
+	}
+	return OrderListSummary{
+		Statuses:      zeroFill(orderStatuses, counts),
+		GrossRevenue:  money.From(revenue.Gross),
+		NetRevenue:    money.From(revenue.Net),
+		SettledOrders: revenue.SettledOrders,
+	}, nil
+}
+
+// AttendeesSummary counts ticket holders per admission state (spec 027 FR-235).
+//
+// The total is the SUM OF THE BUCKETS rather than a separate count, so the card
+// can never report a figure its own breakdown does not add up to.
+func (s *AdminService) AttendeesSummary(ctx context.Context, filter AttendeeFilter) (AttendeeListSummary, error) {
+	ticketTypeIDs, scoped, err := s.ticketTypeScope(ctx, filter.EventID)
+	if err != nil {
+		return AttendeeListSummary{}, err
+	}
+	if scoped && len(ticketTypeIDs) == 0 {
+		return AttendeeListSummary{Statuses: zeroFill(ticketStatuses, nil)}, nil
+	}
+
+	// EVERY filter narrows these counts EXCEPT `Status`, and its absence is the
+	// requirement (FR-260). The cards are navigation (FR-234): picking one status
+	// must leave the other three readable, so an operator can see what they would
+	// be switching TO. Narrowing on status would collapse them to zero, which
+	// reads as missing data rather than as a filter's effect.
+	rows, err := s.repo.queries.CountAttendeesByTicketStatusAdmin(ctx,
+		ordersql.CountAttendeesByTicketStatusAdminParams{
+			TicketTypeIds: ticketTypeIDs,
+			Search:        filter.Search,
+			Kind:          filter.Kind,
+			ScannedBy:     toNullUUID(filter.ScannedBy),
+			ValidatedFrom: toTimestamptz(filter.ValidatedFrom),
+			ValidatedTo:   toTimestamptz(filter.ValidatedTo),
+		})
+	if err != nil {
+		return AttendeeListSummary{}, fmt.Errorf("count attendees by ticket status: %w", err)
+	}
+
+	counts := make(map[string]int64, len(rows))
+	var holders int64
+	for _, row := range rows {
+		counts[row.Status] = row.Total
+		holders += row.Total
+	}
+	return AttendeeListSummary{
+		TicketHolders: holders,
+		Statuses:      zeroFill(ticketStatuses, counts),
+	}, nil
+}
+
+// zeroFill projects a master list against the counts a GROUP BY returned.
+//
+// A status with no rows is absent from that result, and rendering only what
+// came back would make it vanish from the card row — which reads as a broken
+// card rather than an empty bucket (FR-234, and FR-009 says the same for the
+// sold breakdown).
+func zeroFill(statuses []string, counts map[string]int64) []StatusCount {
+	out := make([]StatusCount, 0, len(statuses))
+	for _, status := range statuses {
+		out = append(out, StatusCount{Status: status, Total: counts[status]})
+	}
+	return out
 }

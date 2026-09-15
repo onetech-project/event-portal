@@ -168,7 +168,8 @@ func TestOneOrderChangeInvalidatesEveryWarmFilterVariant(t *testing.T) {
 	}
 
 	// Attendee lists share the same scope and go with them.
-	_, ok, err := f.cache.Get(ctx, cache.AttendeesAdminKey(nil, &ev.ID, nil, firstPage))
+	_, ok, err := f.cache.Get(ctx, cache.AttendeesAdminKey(
+		cache.AttendeesAdminFilter{EventID: &ev.ID}, firstPage))
 	require.NoError(t, err)
 	require.False(t, ok, "attendee variants share the orders scope")
 
@@ -198,9 +199,36 @@ func TestBookingRefreshesTheAdminAttendeeList(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	// ─────────────────────────────────────────────────────────────────────────
+	// BOOKING INVALIDATES THIS LIST AND ADDS NOTHING TO IT, AND BOTH HALVES
+	// MATTER (FR-266).
+	//
+	// This assertion read `Len(after.Items, 2)` until 2026-09-14: booking creates
+	// two attendee SLOTS, and the list returned slots. It returns issued TICKETS
+	// now, and a booking issues none — the order is PENDING and nothing is
+	// fulfilled until it settles. So the correct post-booking list is EMPTY.
+	//
+	// The cached entry must still have been discarded. A stale one would be
+	// indistinguishable from this empty answer today, and wrong the moment the
+	// order settles and tickets appear.
+	// ─────────────────────────────────────────────────────────────────────────
+	// CHECKED BEFORE THE RE-READ, because reading repopulates the entry and would
+	// make a stale cache indistinguishable from a fresh one.
+	require.False(t, f.attendeeVariantCached(t), "the booking must have discarded the cached list")
+
 	after, err := f.admin.ListAttendees(ctx, order.AttendeeFilter{})
 	require.NoError(t, err)
-	require.Len(t, after.Items, 2, "the two new attendee slots must be visible immediately")
+	require.Empty(t, after.Items, "a booking issues no tickets, so it adds no rows here")
+}
+
+// attendeeVariantCached reports whether the unfiltered attendee list is in the
+// cache right now.
+func (f adminCacheFixture) attendeeVariantCached(t *testing.T) bool {
+	t.Helper()
+	_, ok, err := f.cache.Get(context.Background(),
+		cache.AttendeesAdminKey(cache.AttendeesAdminFilter{}, firstPage))
+	require.NoError(t, err)
+	return ok
 }
 
 // An empty result is a legitimate cached value: an event with no orders must not

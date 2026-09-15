@@ -71,6 +71,39 @@ interface DataTableProps<TData extends RowData, TValue> {
   rowClassName?: (row: TData) => string | undefined;
 }
 
+/**
+ * Whether a column has asked to be frozen against the horizontal scroll.
+ *
+ * ═════════════════════════════════════════════════════════════════════════════
+ * A COLUMN OPTS IN; THE SHELL DOES NOT DECIDE FOR IT (FR-257).
+ *
+ * These tables carry more columns than a narrow window fits — a ticket row alone
+ * holds two date windows, one column per order status and the remaining figure —
+ * so the row's controls are the first thing to scroll out of reach, on the
+ * surface where they are most used.
+ *
+ * It lives HERE rather than in each table because one shared shell renders all
+ * of them: a freeze applied per-table is one a new table silently does not get.
+ * What each table still chooses is WHICH column, through `meta.frozen`.
+ * ═════════════════════════════════════════════════════════════════════════════
+ */
+function isFrozen(column: { columnDef: { meta?: unknown } }): boolean {
+  return (
+    (column.columnDef.meta as { frozen?: boolean } | undefined)?.frozen === true
+  );
+}
+
+/*
+ * THE STICKY CELL NEEDS ITS OWN OPAQUE BACKGROUND, and the two rows do not share
+ * one: the header row carries `bg-card`, the body sits on the container's
+ * `bg-background`. A transparent sticky cell lets the columns it is meant to
+ * float over read straight through it.
+ *
+ * The left border is not decoration either — without an edge, a frozen column
+ * reads as the last column of a table that happens to have stopped scrolling.
+ */
+const FROZEN_CELL = "sticky right-0 z-10 border-l border-border";
+
 export default function DataTable<TData extends RowData, TValue>({
   columns,
   data,
@@ -152,7 +185,12 @@ export default function DataTable<TData extends RowData, TValue>({
                       // Uppercase, small, letterspaced — the design's column
                       // labels. `text-muted-foreground` rather than a literal
                       // grey so the light theme is not an afterthought.
-                      className="text-xs font-bold uppercase tracking-wider text-muted-foreground"
+                      className={[
+                        "text-xs font-bold uppercase tracking-wider text-muted-foreground",
+                        isFrozen(header.column) ? `${FROZEN_CELL} bg-card` : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
                     >
                       {header.isPlaceholder ? null : (
                         <table.FlexRender header={header} />
@@ -183,7 +221,14 @@ export default function DataTable<TData extends RowData, TValue>({
                     .join(" ")}
                 >
                   {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id}>
+                    <TableCell
+                      key={cell.id}
+                      className={
+                        isFrozen(cell.column)
+                          ? `${FROZEN_CELL} bg-background`
+                          : undefined
+                      }
+                    >
                       <table.FlexRender cell={cell} />
                     </TableCell>
                   ))}

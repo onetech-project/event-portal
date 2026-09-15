@@ -109,6 +109,15 @@ export const queryKeys = {
     ["admin", "booths", "options", query] as const,
   /** The whole catalogue in selector form — not a page, so it has no paging key. */
   adminEventOptions: ["admin", "events", "options"] as const,
+  /**
+   * The Attendance Overview's Scanner options (spec 027 FR-268).
+   *
+   * KEYED ON THE SCOPE as well as the search: the Admin's copy is their own
+   * event and the Super Admin's is whichever event is filtered, so one cache
+   * entry serving both would offer an operator the wrong event's keepers.
+   */
+  adminScannerOptions: (scope: string, eventId: string) =>
+    ["admin", "attendees", "scanners", scope, eventId] as const,
   adminEvent: (id: string) => ["admin", "events", id] as const,
   adminTicketTypes: (eventId: string) =>
     ["admin", "ticket-types", eventId] as const,

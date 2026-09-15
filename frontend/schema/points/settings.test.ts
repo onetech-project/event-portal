@@ -1,6 +1,11 @@
 import { describe, expect, it } from "bun:test";
 
-import { settingsProblems, wholeNumberProblem } from "./settings";
+import {
+  groupRupiah,
+  settingsProblems,
+  ungroupRupiah,
+  wholeNumberProblem,
+} from "./settings";
 
 describe("wholeNumberProblem", () => {
   it("accepts a number and refuses what is not one", () => {
@@ -24,41 +29,118 @@ describe("wholeNumberProblem", () => {
 
 describe("settingsProblems", () => {
   const valid = {
-    stepAmount: "10000",
-    pointsPerStep: "10",
-    minTransactionAmount: "10000",
+    tenantRule: {
+      mode: "MULTIPLY" as const,
+      multiply: { amount: "10000", point: "10" },
+      conditions: [],
+    },
     defaultBoothAward: "10",
     defaultAwardLimit: "1",
     unlimited: false,
-    // Empty is the shipped state: the column defaults to `user` and an
-    // organiser who has expressed no preference must not be blocked by it.
-    usernamePrefix: "",
+    socialPointsPerUpload: "10",
+    socialUploadLimit: "1",
   };
+
+  const withConditions = (
+    conditions: { operator: string; amount: string; point: string }[],
+  ) => ({
+    ...valid,
+    tenantRule: {
+      ...valid.tenantRule,
+      mode: "CONDITIONS" as const,
+      conditions: conditions as typeof valid.tenantRule.conditions,
+    },
+  });
 
   it("accepts the shipped defaults", () => {
     expect(settingsProblems(valid)).toEqual({});
   });
 
-  // The ONE field that must be positive: PointsFor divides by it.
-  it("refuses a zero step amount", () => {
-    expect(settingsProblems({ ...valid, stepAmount: "0" }).step_amount).toMatch(
+  // The ONE value that must be positive: the award divides by it.
+  it("refuses a zero multiply amount", () => {
+    const problems = settingsProblems({
+      ...valid,
+      tenantRule: {
+        ...valid.tenantRule,
+        multiply: { amount: "0", point: "10" },
+      },
+    });
+    expect(problems["tenant_rule.multiply.amount"]).toMatch(
       /greater than zero/,
     );
   });
 
   /**
-   * FR-073 is five rules, not one rule five times.
+   * FR-073 and FR-214 are several rules, not one rule several times.
    *
    * A validator demanding "greater than zero" everywhere would pass every
-   * refusal test above while making three specification-permitted
-   * configurations unsaveable. This is the test that would catch it.
+   * refusal test above while making specification-permitted configurations
+   * unsaveable. This is the test that would catch it.
    */
   it("permits zero where the specification permits it", () => {
-    expect(settingsProblems({ ...valid, pointsPerStep: "0" })).toEqual({});
-    expect(settingsProblems({ ...valid, minTransactionAmount: "0" })).toEqual(
+    expect(
+      settingsProblems({
+        ...valid,
+        tenantRule: {
+          ...valid.tenantRule,
+          multiply: { amount: "10000", point: "0" },
+        },
+      }),
+    ).toEqual({});
+    expect(settingsProblems({ ...valid, defaultBoothAward: "0" })).toEqual({});
+    expect(settingsProblems({ ...valid, socialPointsPerUpload: "0" })).toEqual(
       {},
     );
-    expect(settingsProblems({ ...valid, defaultBoothAward: "0" })).toEqual({});
+    // Zero here switches submissions OFF — a setting, and the only way to turn
+    // the source off at all.
+    expect(settingsProblems({ ...valid, socialUploadLimit: "0" })).toEqual({});
+  });
+
+  // FR-214 says so explicitly: an organiser clearing the list must not be
+  // refused, or they are stranded with rules they cannot remove.
+  it("permits an empty condition list", () => {
+    expect(settingsProblems(withConditions([]))).toEqual({});
+  });
+
+  /*
+   * FR-214 requires a refusal to name WHICH rule was wrong, and the key shape
+   * must match the API's exactly — a server refusal and a local one have to land
+   * on the same row, or one of them renders nowhere.
+   */
+  it("names the offending rule by index", () => {
+    const problems = settingsProblems(
+      withConditions([
+        { operator: ">", amount: "10000", point: "10" },
+        { operator: ">", amount: "", point: "20" },
+      ]),
+    );
+    expect(Object.keys(problems)).toEqual(["tenant_rule.conditions[1].amount"]);
+  });
+
+  it("refuses an operator outside the closed set", () => {
+    // `≥` is what the SCREEN draws for `>=`. If a glyph ever reaches the value
+    // instead of the label, this is what catches it.
+    const problems = settingsProblems(
+      withConditions([{ operator: "≥", amount: "10000", point: "10" }]),
+    );
+    expect(Object.keys(problems)).toContain(
+      "tenant_rule.conditions[0].operator",
+    );
+  });
+
+  // BOTH branches are validated, whichever mode is active: the inactive one
+  // becomes active the moment the toggle is flipped (FR-211), so accepting a
+  // broken one only defers the failure.
+  it("validates the inactive branch too", () => {
+    const problems = settingsProblems({
+      ...withConditions([]),
+      tenantRule: {
+        mode: "CONDITIONS" as const,
+        multiply: { amount: "0", point: "10" },
+        conditions: [],
+      },
+    });
+    expect(Object.keys(problems)).toContain("tenant_rule.multiply.amount");
   });
 
   it("refuses a stated limit below 1", () => {
@@ -80,39 +162,94 @@ describe("settingsProblems", () => {
   it("names every offending field at once", () => {
     const problems = settingsProblems({
       ...valid,
-      stepAmount: "0",
-      pointsPerStep: "-1",
+      tenantRule: {
+        ...valid.tenantRule,
+        multiply: { amount: "0", point: "-1" },
+      },
+      defaultBoothAward: "-1",
     });
     expect(Object.keys(problems).sort()).toEqual([
-      "points_per_step",
-      "step_amount",
+      "default_booth_award",
+      "tenant_rule.multiply.amount",
+      "tenant_rule.multiply.point",
     ]);
   });
 
   /*
-   * The handle prefix (spec 027), and EMPTY is the case that matters.
+   * THE HANDLE PREFIX IS NOT VALIDATED HERE ANY MORE, and its three tests are
+   * gone rather than moved.
    *
-   * It is the one field a blank form must not refuse. The pattern below is the
-   * column's own CHECK, repeated in the browser so the message lands beside the
-   * box instead of arriving as a constraint violation.
+   * It left this payload with its column (migration 000039): it is an event's
+   * own setting, not a point rule, and the API no longer stores, validates or
+   * serves it. FR-219 removed its editor too, so nothing can write it and the
+   * column's DEFAULT and CHECK are the whole enforcement. The pattern comes
+   * back, beside the event form, when Event Management gains one.
    */
-  it("accepts an empty handle prefix, which means the default", () => {
-    expect(settingsProblems({ ...valid, usernamePrefix: "" })).toEqual({});
+});
+
+/*
+ * ───────────────────────────────────────────────────────────────────────────
+ * THE PAIR THAT KEEPS A DOT OUT OF THE DATABASE (FR-220).
+ *
+ * A `CONDITIONS` threshold is displayed and TYPED as `20.000` and stored as
+ * `20000`. The reason the second half matters more than it looks: the stored
+ * string is unmarshalled into a Go `decimal.Decimal`, where a dot is a DECIMAL
+ * POINT — so `"20.000"` prices as twenty rupiah, matches almost every sale, and
+ * awards 1000× low without erroring anywhere.
+ *
+ * The round trip is asserted in both directions for that reason, not for
+ * symmetry.
+ * ───────────────────────────────────────────────────────────────────────────
+ */
+describe("groupRupiah", () => {
+  it("groups by threes from the right", () => {
+    expect(groupRupiah("20000")).toBe("20.000");
+    expect(groupRupiah("100000")).toBe("100.000");
+    expect(groupRupiah("1234567")).toBe("1.234.567");
   });
 
-  it("accepts letters, digits, hyphens and underscores", () => {
-    expect(
-      settingsProblems({ ...valid, usernamePrefix: "jive-2026_x" }),
-    ).toEqual({});
+  it("leaves a short number alone", () => {
+    expect(groupRupiah("0")).toBe("0");
+    expect(groupRupiah("999")).toBe("999");
   });
 
-  // A prefix appears in EVERY visitor handle at the event, so anything that
-  // would not survive being pasted into one is named here.
-  it("refuses a handle prefix the column would refuse", () => {
-    for (const prefix of ["jive fest", "jive's", "jive/26", "a".repeat(21)]) {
-      expect(
-        settingsProblems({ ...valid, usernamePrefix: prefix }),
-      ).toHaveProperty("username_prefix");
+  it("returns anything that is not a run of digits untouched", () => {
+    // An empty box, a half-typed value and a paste the validator is about to
+    // refuse must all show what was TYPED. Rewriting a malformed entry into
+    // something plausible hides the mistake the refusal is about to name.
+    expect(groupRupiah("")).toBe("");
+    expect(groupRupiah("20.000")).toBe("20.000");
+    expect(groupRupiah("12a")).toBe("12a");
+  });
+});
+
+describe("ungroupRupiah", () => {
+  it("strips the grouping", () => {
+    expect(ungroupRupiah("20.000")).toBe("20000");
+    expect(ungroupRupiah("1.234.567")).toBe("1234567");
+  });
+
+  it("leaves an ungrouped value alone", () => {
+    expect(ungroupRupiah("20000")).toBe("20000");
+    expect(ungroupRupiah("")).toBe("");
+  });
+
+  /*
+   * ZERO SURVIVES, and this is the assertion that keeps it reachable.
+   *
+   * The till's `formatAmountEntry` strips leading zeros, which is right there
+   * and wrong here: `Add Rule` seeds a threshold of `0`, so a strip that also
+   * dropped zeros would make the seeded value impossible to type back once it
+   * had been changed.
+   */
+  it("does not touch digits, so a zero threshold survives", () => {
+    expect(ungroupRupiah("0")).toBe("0");
+    expect(ungroupRupiah("000")).toBe("000");
+  });
+
+  it("round-trips whatever the admin typed back to plain digits", () => {
+    for (const digits of ["0", "500", "20000", "1234567"]) {
+      expect(ungroupRupiah(groupRupiah(digits))).toBe(digits);
     }
   });
 });

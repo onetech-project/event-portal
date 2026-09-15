@@ -631,14 +631,18 @@ func TestAnAttendeeSlotIsStampedWithItsEventsHandlePrefix(t *testing.T) {
 
 	ev := testsupport.SeedEvent(t, pool, "handle-prefix", "PUBLISHED")
 	tt := testsupport.SeedTicketType(t, pool, ev.ID, "Regular", "150000.00", 10)
-	// An UPSERT, not an UPDATE. `SeedEvent` creates the event row directly and
-	// does not run the service that seeds its point settings (FR-074), so an
-	// UPDATE here matches nothing and the prefix silently stays default —
-	// which is exactly how this test first passed against the wrong value.
-	_, err := pool.Exec(ctx, `
-		INSERT INTO event_point_settings (event_id, username_prefix)
-		VALUES ($1, 'jive')
-		ON CONFLICT (event_id) DO UPDATE SET username_prefix = 'jive'`, ev.ID)
+	// A plain UPDATE now, and the UPSERT this used to need is gone with the
+	// reason for it. The prefix moved to `events` (migration 000039), and
+	// `SeedEvent` creates that row — so there is always a row to update.
+	//
+	// It used to live on `event_point_settings`, which `SeedEvent` does NOT
+	// create: it writes the event directly rather than running the service that
+	// seeds point settings (FR-074), so an UPDATE matched nothing and the prefix
+	// silently stayed default — which is exactly how this test first passed
+	// against the wrong value. The move removed that trap along with the
+	// reach-across it came from.
+	_, err := pool.Exec(ctx,
+		`UPDATE events SET username_prefix = 'jive' WHERE id = $1`, ev.ID)
 	require.NoError(t, err)
 
 	var slotID uuid.UUID

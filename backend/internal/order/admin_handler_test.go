@@ -80,8 +80,10 @@ func TestAdminAttendeesEndpointReturnsAPage(t *testing.T) {
 	e, f := newAdminOrderAPI(t)
 	ord := testsupport.SeedOrder(t, f.pool, "ORD-ATT-HTTP", "PAID")
 	for i := 0; i < 3; i++ {
-		testsupport.SeedAttendee(t, f.pool, ord.ID, f.reg.ID,
+		a := testsupport.SeedAttendee(t, f.pool, ord.ID, f.reg.ID,
 			fmt.Sprintf("Guest %d", i), fmt.Sprintf("g%d@example.com", i))
+		// Only issued tickets are rows (FR-266); this test is about PAGING them.
+		testsupport.SeedTicket(t, f.pool, fmt.Sprintf("HTTP23400%d", i), ord.ID, a, "ACTIVE")
 	}
 
 	rec, body := getPage(t, e, "/api/v1/super-admin/attendees?limit=2")

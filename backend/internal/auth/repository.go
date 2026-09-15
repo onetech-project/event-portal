@@ -190,8 +190,38 @@ func (r *Repository) GetByID(ctx context.Context, id uuid.UUID) (User, error) {
 	}, nil
 }
 
+// GetProfile reads everything the profile page renders, for one account
+// (spec 027 FR-224).
+//
+// Separate from GetByID rather than an extension of it: that one exists to
+// authenticate — it carries the password hash and nothing about scope — and
+// widening it would put a credential hash on the path of a read that renders a
+// screen.
+func (r *Repository) GetProfile(ctx context.Context, id uuid.UUID) (Profile, error) {
+	row, err := r.queries.GetProfile(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Profile{}, ErrNotFound
+	}
+	if err != nil {
+		return Profile{}, fmt.Errorf("get profile: %w", err)
+	}
+	return Profile{
+		Username:          row.Username,
+		DisplayName:       row.DisplayName,
+		Email:             row.Email,
+		RoleID:            row.RoleID,
+		Role:              row.RoleName,
+		ScopeKind:         row.ScopeKind,
+		EventName:         row.EventName,
+		PasswordChangedAt: row.PasswordChangedAt,
+	}, nil
+}
+
 // SetPassword replaces a user's password hash. The caller is responsible for
 // ending the sessions that should not survive it.
+//
+// It also stamps `password_changed_at` — in the query, not here, so that every
+// caller gets it (FR-226). See queries/auth.sql.
 func (r *Repository) SetPassword(ctx context.Context, id uuid.UUID, hash string) error {
 	if err := r.queries.SetUserPassword(ctx, authsql.SetUserPasswordParams{UserID: id, PasswordHash: hash}); err != nil {
 		return fmt.Errorf("set password: %w", err)

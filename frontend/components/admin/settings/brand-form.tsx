@@ -8,7 +8,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
 import { StatusAlert } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
-import { saveBrandColor } from "@/services/admin/brand";
+import { type BrandSurface, saveBrandColor } from "@/services/admin/brand";
 
 /**
  * The event's brand colour (FR-057, FR-058).
@@ -27,7 +27,24 @@ import { saveBrandColor } from "@/services/admin/brand";
  * screen says it out loud — an admin who saves a colour and sees nothing change
  * will otherwise save it again.
  */
-export function BrandForm({ color }: Readonly<{ color: string | null }>) {
+export function BrandForm({
+  color,
+  surface = { workspace: "admin" },
+}: Readonly<{
+  color: string | null;
+  /**
+   * Which event this writes (spec 027 FR-230).
+   *
+   * Defaults to the caller's own event, taken from their session — which is
+   * what makes another event's branding unaddressable from `/admin/event`. The
+   * Super Admin's event detail passes its event explicitly, because a Super
+   * Admin administers none and would otherwise have no route to this form.
+   *
+   * Defaulted HERE rather than relying on the action's own default, so the call
+   * this component makes is always explicit about which event it is writing.
+   */
+  surface?: BrandSurface;
+}>) {
   const router = useRouter();
   const [value, setValue] = useState(color ?? "");
   const [error, setError] = useState<string | null>(null);
@@ -49,6 +66,7 @@ export function BrandForm({ color }: Readonly<{ color: string | null }>) {
 
       const outcome = await saveBrandColor(
         value.trim() === "" ? null : value.trim(),
+        surface,
       );
       if (outcome.status === "success") {
         setSaved(true);

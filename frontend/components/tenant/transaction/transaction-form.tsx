@@ -12,6 +12,7 @@ import { OperatorSuccessModal } from "@/components/operator/success-modal";
 import { VisitorCard } from "@/components/operator/visitor-card";
 import { Card, CardContent } from "@/components/ui/card";
 import { uploadProof } from "@/lib/points/upload-proof";
+import { isLeaderboardWindowRefusal } from "@/lib/ticket/scan-refusal";
 import { amountIsReady, parseRupiah } from "@/schema/points/transaction";
 import { recordSale } from "@/services/points/record-sale";
 import type { SaleRecorded, TicketScan } from "@/types/points/tenant";
@@ -56,9 +57,7 @@ export function TransactionForm({ scan }: Readonly<{ scan: TicketScan }>) {
     // the submit button and was removed as off-design — so nothing now explains
     // the dead button to an operator whose amount is already valid. The proof
     // panel's own heading is what has to carry that.
-    amountIsReady(amount, scan.min_transaction_amount) &&
-    parsed !== null &&
-    proof !== null;
+    amountIsReady(amount) && parsed !== null && proof !== null;
 
   /*
    * Upload FIRST, then record — both inside the one confirmation (changed
@@ -100,6 +99,17 @@ export function TransactionForm({ scan }: Readonly<{ scan: TicketScan }>) {
         setSale(outcome.sale);
         return;
       }
+      /*
+       * The leaderboard window closed — or had not opened — between the scan
+       * and this press (spec 028 FR-275). The sale can never go through, so
+       * there is nothing on this form worth keeping: RE-READ the page, whose
+       * scan now refuses too and returns the cashier to the scanner with the
+       * notice that names the window. Toasting here as well would say it twice.
+       */
+      if (isLeaderboardWindowRefusal(outcome.code)) {
+        router.refresh();
+        return;
+      }
       // A problem WITH THE AMOUNT stays beside the amount box and nowhere
       // else: it points at a control the operator has to change, and a toast
       // that scrolls away would leave them looking at an unexplained field.
@@ -122,7 +132,7 @@ export function TransactionForm({ scan }: Readonly<{ scan: TicketScan }>) {
 
   return (
     <div className="space-y-4">
-      <BackHeading title="Complete Transaction" href="/tenant/scan" />
+      <BackHeading title="Complete Transaction" href="/tenant" />
 
       <VisitorCard
         name={scan.visitor_name}
@@ -142,7 +152,6 @@ export function TransactionForm({ scan }: Readonly<{ scan: TicketScan }>) {
               // refusal of the new one.
               setApiError(null);
             }}
-            minimum={scan.min_transaction_amount}
             error={apiError}
             disabled={pending}
           />
@@ -174,12 +183,20 @@ export function TransactionForm({ scan }: Readonly<{ scan: TicketScan }>) {
           "The transaction has been saved and the points have been credited to the visitor's account."
         }
         /*
-          The workspace HOME, not the scanner (changed 2026-09-03).
-          It used to land on `/tenant/scan`, which opens a live camera the
-          instant the confirmation clears — so a sale ending three seconds after
-          it was recorded put the operator straight into a viewfinder they had
-          not asked for. Home carries "SCAN TICKET NOW", so the next customer is
-          still one tap away and the camera opens on an intent.
+          The workspace HOME, and it must arrive there CLOSED (2026-09-03,
+          re-established 2026-09-11).
+
+          This used to land on `/tenant/scan`, which opened a live camera the
+          instant the confirmation cleared — so a sale ending three seconds
+          after it was recorded put the operator straight into a viewfinder they
+          had not asked for.
+
+          `/tenant/scan` no longer exists: home IS the scanner now. What keeps
+          this decision alive is that `ScanWorkspace` reopens the camera on NO
+          clean arrival, so home renders "SCAN TICKET NOW" and the next customer
+          is one tap away with the camera opening on an intent. (The
+          `resumeOnArrival` prop that could have undone 2026-09-03 was removed on
+          2026-09-14, when the gate stopped using it too.)
 
           `replace`, so the browser's back button does not land the operator on
           a spent form with a stale confirmation over it.

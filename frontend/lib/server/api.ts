@@ -37,16 +37,16 @@ type Envelope<T> = {
 };
 
 /**
- * Numeric envelope codes callers branch on.
- *
- * Source of truth: `backend/pkg/apperr/apperr.go:97-158`. Callers branch on
- * these rather than on message text, which is why the numbers and not the
- * strings are the contract.
+ * Numeric envelope codes callers branch on. Source of truth: `apperr.Numeric`
+ * in `backend/pkg/apperr/apperr.go` — named rather than line-numbered, because
+ * the range drifts every time a code is added. Callers branch on these rather
+ * than on message text, which is why the numbers are the contract.
  */
 export const API_CODES = {
   success: 200000,
   validation: 400001,
   insufficientQuota: 400002,
+  hasOrders: 400008, // An ordered ticket type or package cannot be deleted.
   termsNotAccepted: 400003,
   /**
    * An icon key outside the recognised catalogue, from the admin content
@@ -64,10 +64,9 @@ export const API_CODES = {
   paymentAlreadyStarted: 409004,
   paymentNotStarted: 409005,
   /**
-   * A second payment session opened for one order. Also reachable and also
-   * missing from the client this replaces: a guest double-submitting checkout
-   * hits it, and it is the difference between "you are already paying, here is
-   * the code" and an unexplained error.
+   * A second payment session for one order, hit by a guest double-submitting
+   * checkout — the difference between "you are already paying, here is the
+   * code" and an unexplained error. Missing from the client this replaces.
    */
   paymentSessionDuplicate: 409006,
   /**
@@ -115,12 +114,13 @@ export const API_CODES = {
    * stamped, so this one comes from a unique index refusing the correction.
    */
   awardAlreadyReversed: 409014,
+  leaderboardNotOpen: 409015, // Spec 028 FR-275: outside the leaderboard window.
+  leaderboardClosed: 409016, // Both carry `{ from, to }`; see lib/server/scan-refusal.ts.
   orderExpired: 410001,
   rateLimited: 429001,
   internal: 500000,
   paymentInitiationFailed: 502001,
-  /** Transport failure — the server never answered. */
-  network: 0,
+  network: 0, // Transport failure — the server never answered.
 } as const;
 
 /**

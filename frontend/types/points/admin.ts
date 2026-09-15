@@ -87,25 +87,78 @@ export type BoothAward = {
   username: string;
 };
 
-/** The event's point configuration (FR-065 to FR-074). */
+/** Which of the two tenant pricing rules is in force (FR-211). */
+export type TenantRuleMode = "MULTIPLY" | "CONDITIONS";
+
+/**
+ * How a rule compares a sale against its threshold (FR-213).
+ *
+ * THE VALUE IS THE ASCII SYMBOL, and that is what is stored and sent. The screen
+ * renders `>=` and `<=` as `≥` and `≤`; those glyphs are presentation only and
+ * must never reach the wire — a confusable character inside an operator is
+ * invisible in a diff and matches nothing on the server.
+ */
+export type TenantRuleOperator = ">" | "<" | ">=" | "<=" | "=";
+
+/** `MULTIPLY`: every completed step of `amount` earns `point` (FR-212). */
+export type TenantRuleMultiply = {
+  amount: string;
+  point: string;
+};
+
+/**
+ * One `CONDITIONS` rule (FR-213).
+ *
+ * There is no id and no position: resolution is by highest matching reward, so
+ * order is presentation and never data.
+ */
+export type TenantRuleCondition = {
+  operator: TenantRuleOperator;
+  amount: string;
+  point: string;
+};
+
+/**
+ * The whole tenant rule: both modes, and the selector.
+ *
+ * BOTH BRANCHES ARE ALWAYS PRESENT. `mode` says which one prices a sale; the
+ * other is RETAINED, not applied (FR-211) — which is what makes a mode switch
+ * reversible without retyping. The API refuses a partial document rather than
+ * merging it into what is stored, so a save always sends the whole thing.
+ */
+export type TenantRule = {
+  mode: TenantRuleMode;
+  multiply: TenantRuleMultiply;
+  conditions: TenantRuleCondition[];
+};
+
+/** The event's point configuration (FR-065 to FR-074, FR-211 to FR-216). */
 export type PointSettings = {
-  step_amount: string;
-  points_per_step: string;
-  min_transaction_amount: string;
+  tenant_rule: TenantRule;
   default_booth_award: string;
   /** null means UNLIMITED — a real setting, not a missing one. */
   default_award_limit: number | null;
   /** The global every booth follows until it overrides. Never null. */
   default_award_period: AwardPeriod;
+  /** What one self-service submission awards (FR-216). */
+  social_points_per_upload: string;
   /**
-   * What every visitor handle at this event starts with — `jive` gives
-   * `jive_04817263` (spec 027).
+   * How many submissions one visitor may make PER DAY, refilling at midnight
+   * Asia/Jakarta (FR-216).
    *
-   * Never empty on the way OUT: the column defaults to `user`. Empty on the way
-   * IN means "leave it as the default", which the API normalises.
+   * There is no period field because the period is FIXED — do not infer one is
+   * coming. Zero switches submissions off; there is deliberately no "unlimited",
+   * because this cap is the only control on an unverified point source.
    */
-  username_prefix: string;
+  social_upload_limit: number;
 };
+
+/*
+ * `username_prefix` WAS HERE and is gone from this payload. The column moved to
+ * `events` (migration 000039) and this API no longer stores, validates or serves
+ * it. Its editor arrives with Event Management (FR-219); until then the seeded
+ * value stands and nothing can write it.
+ */
 
 /** The event's brand colour, or null for the design system's own palette. */
 export type Brand = { brand_primary_color: string | null };
@@ -245,6 +298,12 @@ export type LedgerSource = "TENANT_SALE" | "BOOTH_AWARD" | "ADMIN_ADJUSTMENT";
 export type LedgerEntry = {
   id: string;
   email: string;
+  /**
+   * The visitor's display handle (FR-221), shown beside the address that keys
+   * the balance. An EMPTY string is a handle that was never chosen — never
+   * null, so nothing has to branch to draw the avatar's initials.
+   */
+  username: string;
   source: LedgerSource;
   /** Signed. Negative is ordinary — an admin correcting a mis-keyed award. */
   delta: string;
@@ -262,7 +321,16 @@ export type LedgerEntry = {
    */
   applied_step_amount: string | null;
   applied_points_per_step: string | null;
-  has_proof: boolean;
+  /**
+   * There is no `has_proof`, removed 2026-09-10 with FR-221. It said whether a
+   * per-row proof CONTROL should be drawn, and this screen became read-only —
+   * the proof opens from the tenant Overview now.
+   *
+   * `balance_after` above is deliberately KEPT though this screen no longer
+   * renders it: it states a ledger FACT (FR-104, FR-106) rather than describing
+   * a control. Remove the field that implies a control; keep the field that
+   * states a fact.
+   */
 };
 
 /**
@@ -296,8 +364,23 @@ export type Standing = {
    * two tickets held by the same person show the same name.
    */
   username: string;
-  /** May be negative: an admin adjustment is unrestricted. */
+  /**
+   * Points earned INSIDE the leaderboard window (FR-127).
+   *
+   * May be negative: a void or a booth-award reversal can take a total below
+   * zero. An ADJUSTMENT can no longer (FR-110, amended 2026-09-11) — but the
+   * other two paths still can, so nothing may assume this is non-negative.
+   */
   points: string;
+  /**
+   * The ALL-TIME total for this event, which is NOT `points` — that counts only
+   * the window. Identical until a window is set.
+   *
+   * Carried so the adjustment dialog can refuse a deduction past it before the
+   * round trip (FR-110, FR-223). The endpoint refuses it too; this is the
+   * courtesy, not the rule.
+   */
+  balance: string;
   /**
    * When this email last scored inside the window — the tie-break (FR-129).
    * Carried so a screen can explain why two equal scores are ordered as they
