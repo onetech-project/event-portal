@@ -3,12 +3,13 @@
 import { useState, useTransition } from "react";
 
 import { ConfirmDestructiveDialog } from "@/components/shared/confirm-destructive-dialog";
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { PackageFormDialog } from "@/components/shared/event-detail/package-form-dialog";
 import { PackagesTable } from "@/components/shared/event-detail/packages-table";
 import { Button } from "@/components/ui/button";
-import { StatusAlert } from "@/components/ui/feedback";
 import { applyInvalidations } from "@/lib/client/apply-invalidations";
 import { useAdminEventTicketTypes } from "@/hooks/admin/useAdminEventTicketTypes";
+import { useFormErrors } from "@/hooks/useFormErrors";
 import { deletePackage } from "@/services/ticket/save-package";
 import type { EventAdminDetail } from "@/types/event/event";
 import type { PackageAdminView } from "@/types/ticket/package";
@@ -46,7 +47,9 @@ export function PackagesPanel({
   const [editing, setEditing] = useState<PackageAdminView | null>(null);
   const [creating, setCreating] = useState(false);
   const [confirming, setConfirming] = useState<PackageAdminView | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  // The delete's refusal. It renders no field, so every sentence is unplaced
+  // and shown — field errors included, which `message` alone dropped (FR-016b).
+  const refusal = useFormErrors({ rendered: [] });
   const [pending, startTransition] = useTransition();
 
   // A package is composed FROM ticket types, so its form needs the list. Read
@@ -58,19 +61,22 @@ export function PackagesPanel({
 
   function remove(row: PackageAdminView) {
     setConfirming(null);
-    setMessage(null);
+    refusal.clear();
     startTransition(async () => {
       const result = await deletePackage(eventId, row.id, workspace);
       applyInvalidations(result);
       if (result.status === "success") return;
       // The API's own sentence, unchanged (FR-019).
-      setMessage(result.message ?? "It could not be deleted.");
+      refusal.apply({
+        ...result,
+        message: result.message ?? "It could not be deleted.",
+      });
     });
   }
 
   return (
     <div className="space-y-4">
-      {message ? <StatusAlert>{message}</StatusAlert> : null}
+      <FormErrorAlert errors={refusal.unplaced} />
 
       <div className="flex flex-wrap items-center justify-end gap-2">
         <Button size="sm" onClick={() => setCreating(true)}>

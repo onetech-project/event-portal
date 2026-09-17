@@ -3,11 +3,12 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Lock, User } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
 import { useForm } from "react-hook-form";
 
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { StatusAlert } from "@/components/ui/feedback";
 import { PasswordInput } from "@/components/ui/password-input";
+import { useFormErrors } from "@/hooks/useFormErrors";
 import {
   staffSignInSchema,
   type StaffSignInForm as Values,
@@ -67,8 +68,6 @@ export function StaffSignInForm({ subtitle }: Props) {
   const next = params.get("next") ?? undefined;
   const sessionExpired = params.get("reason") === "expired";
 
-  const [message, setMessage] = useState<string | null>(null);
-
   const {
     register,
     handleSubmit,
@@ -79,8 +78,22 @@ export function StaffSignInForm({ subtitle }: Props) {
     defaultValues: { username: "", password: "" },
   });
 
+  /*
+    THE TWO BOXES ARE THE ONLY PLACES A REFUSAL CAN LAND, AND THE ALERT TAKES
+    EVERYTHING ELSE (FR-016b).
+
+    This looped over `fieldErrors` handing every name to `setError`, so a field
+    error under any name but these two was filed where nothing renders it — and
+    with no message beside it, the form re-rendered unchanged.
+  */
+  const refusal = useFormErrors({
+    rendered: RENDERED,
+    place: (name, sentence) =>
+      setError(name as keyof Values, { type: "server", message: sentence }),
+  });
+
   const onSubmit = handleSubmit(async (values) => {
-    setMessage(null);
+    refusal.clear();
     const result = await signIn(values, next);
 
     if (result.status === "success" && result.redirectTo) {
@@ -88,16 +101,13 @@ export function StaffSignInForm({ subtitle }: Props) {
       return;
     }
 
-    for (const [field, error] of Object.entries(result.fieldErrors ?? {})) {
-      setError(field as keyof Values, { message: error });
-    }
-    if (result.message) setMessage(result.message);
+    refusal.apply(result);
   });
 
-  // Suppressed once a real error is present: telling someone their session
-  // expired directly above "those details are incorrect" explains the wrong
-  // thing about the attempt they just made.
-  const showExpiry = sessionExpired && !message;
+  // Suppressed once the alert has something to say: telling someone their
+  // session expired directly above "those details are incorrect" explains the
+  // wrong thing about the attempt they just made.
+  const showExpiry = sessionExpired && refusal.unplaced.length === 0;
 
   return (
     <div className="w-full max-w-lg rounded-[24px] border border-white/8 bg-[#151a26] px-6 py-8 shadow-[0_20px_20px_rgba(0,0,0,0.5)]">
@@ -136,7 +146,7 @@ export function StaffSignInForm({ subtitle }: Props) {
             </StatusAlert>
           ) : null}
 
-          {message ? <StatusAlert>{message}</StatusAlert> : null}
+          <FormErrorAlert errors={refusal.unplaced} />
 
           {/*
             Labelled "Username", and that is now the whole truth: spec 027
@@ -218,6 +228,9 @@ export function StaffSignInForm({ subtitle }: Props) {
   );
 }
 
+/** The fields this form renders an error under — and so the only names placed. */
+const RENDERED = ["username", "password"] as const;
+
 /** The input treatment the design specifies, in one place. */
 const FIELD_CLASS =
   "h-[51px] w-full rounded-[12px] border border-white/8 bg-[#0a0e17] py-4 pl-11 pr-4 text-sm font-medium text-white placeholder:text-[#757575] focus:outline-none focus:ring-2 focus:ring-[#cb1c4f]/60";
@@ -229,6 +242,10 @@ const FIELD_CLASS =
  * the 44px left inset on the field is for. It is `aria-hidden` and the label is
  * real: an icon that conveyed the field's meaning on its own would leave a
  * screen-reader user with an unlabelled box.
+ *
+ * `z-10` is what keeps it on screen for the password. `PasswordInput` wraps its
+ * box in a `relative` span, and two positioned siblings paint in DOM order — so
+ * without it the field's opaque background is drawn over the lock.
  */
 function SignInField({
   label,
@@ -251,7 +268,7 @@ function SignInField({
         {label}
       </label>
       <div className="relative flex items-center">
-        <span className="pointer-events-none absolute left-4 text-[#9ca3af]">
+        <span className="pointer-events-none absolute left-4 z-10 text-[#9ca3af]">
           {icon}
         </span>
         {children}

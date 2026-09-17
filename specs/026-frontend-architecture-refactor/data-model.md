@@ -105,9 +105,10 @@ The shape every form binds to through the framework's form-action state (FR-015)
 | Field | Meaning | Rule |
 |---|---|---|
 | Status | success / validation failure / business error | Distinguishes a field problem from a rejected operation |
-| Field errors | Keyed to submitted field names | FR-016 — must land on the field that produced them |
+| Field errors | Keyed to submitted field names | FR-016 — must land on the field that produced them; any that cannot are shown in the form's own alert (FR-016b, entity 18) |
 | Submitted values | Echoed back | FR-017 — a failed submission must not clear the form |
-| Message | The API's own text for business errors | FR-019 — never a generic failure |
+| Message | The API's own text for business errors | FR-019 — never a generic failure. **Carried beside field errors, never instead of them** (FR-016b, added 2026-09-17) — whether it is *shown* is entity 18's display rule, not the action's decision |
+| Code | The API's registered number | FR-019a — never the status-only default (entity 17) |
 | **Invalidated keys** | The keys this write affected, from the shared registry | **FR-005b-i** — the action names them; the browser applies them |
 
 **Authorization is per-action, not inherited.** An action is a reachable endpoint; being
@@ -454,6 +455,123 @@ own header already explains — it can confirm a sibling exists, never that the 
 anything. And because the commit hook lints **staged files only**, a listed module stays
 unexamined until someone touches it. The list's guarantee is bounded accordingly: it stops
 the untested set growing; it does not certify the tested set.
+
+---
+
+## 16. Validation Field Map (added 2026-09-17)
+
+The `data` of a `400001` refusal, as the API sends it (FR-016a). It is an API-side shape, and
+it is recorded here because every silent form in the 2026-09-17 audit began as a value in it
+that was not what this entity now says.
+
+| Field | Type | Rule |
+|---|---|---|
+| key | request JSON field name, dotted/indexed for nested values (`attendees[0].email`) | **Exactly** the name the request used. One documented exception: `gender` for `gender_id` (research R52) |
+| value | sentence | Written for the person filling the form, in the house voice. Never a timestamp, identifier, enum spelling or fragment ("required", "too_short") |
+
+**Absent when no single field owns the refusal** — the refusal is then its message alone.
+`tenant_rule` on the point settings document is the example (research R52): no input
+carries it, so an entry for it would be a field error nothing can place.
+
+**Context never lives here.** A parent event's dates, a current balance, a limit: they go in
+the message, or — where only the frontend can format them — the frontend supplies them
+(entity 19). The shape this replaced put the event's dates in as values, and a client
+reading values as messages filed them under names no input carries.
+
+**Validation rules**: enforced by review and by the frontend's defensive filter, which drops a
+value that contains no letter or parses as an RFC3339 timestamp (research R53). The filter is
+not the guarantee; it is what stops a regression in this entity from being silent again.
+
+---
+
+## 17. Error Code Registry Entry (added 2026-09-17)
+
+One declared error code, as `backend/pkg/apperr/apperr.go` holds it and the frontend reads it
+(FR-019a).
+
+| Field | Type | Rule |
+|---|---|---|
+| code | string constant `Code*` | Declared in `apperr.go`; never a string literal at a raise site (two operational exceptions recorded in research R51) |
+| number | status × 1000 + sub-code | **MUST appear as a `case` in `Numeric`.** Falling through to the status-only default is the defect this entity exists to forbid |
+| shared group | optional | A number several codes deliberately share because clients branch on the group: `400001` validation, `400008` "something depends on this", `401001` session, `404001` not found |
+| speakable | frontend flag | The code's message is written for the reader and is shown verbatim (`SPEAKABLE_CODES`); otherwise the generic line |
+
+**Numbers assigned on 2026-09-17** (research R50, R54):
+
+| Code | Number | Speakable |
+|---|---|---|
+| `SLUG_NOT_UNIQUE` | 400010 | yes |
+| `ORDER_NOT_PAID` | 400011 | yes |
+| `EVENT_HAS_ORDERS` | 400008 (joins the group) | yes, already |
+| `PACKAGE_COMPOSITION_LOCKED` | 409022 | yes |
+| `LEADERBOARD_ACCOUNT_TAKEN` (new) | 409023 | yes |
+| `INVALID_CREDENTIALS` | 401003 (leaves `401001`) | yes |
+| `FORBIDDEN` | 403001, unchanged | **becomes** speakable |
+
+**Enforcement**: a `go/ast` test reading the constants and `Numeric`'s case clauses, not a
+hand-kept list (research R51). Two hand-kept lists already exist in `apperr_test.go` and both
+had drifted.
+
+**State transitions**: a code, once numbered, keeps its number. Moving one out of a shared
+group (`INVALID_CREDENTIALS`) is a contract change and moves every client that branched on the
+group in the same change.
+
+---
+
+## 18. Placed and Unplaced Errors (added 2026-09-17)
+
+What a form does with a refusal, owned by one shared piece (FR-016b, FR-016c).
+
+| Field | Type | Rule |
+|---|---|---|
+| rendered | list of field names the form renders an error slot for | Declared by the form, explicitly. Matches exactly or as a path prefix (`attendees` covers `attendees.0.email`) |
+| placed | field name → sentence | Field errors whose name is rendered; handed to the form's own error mechanism (RHF `setError`, or local state) |
+| unplaced | list of sentences | Field errors whose name is **not** rendered — shown in the form's alert |
+| message | sentence, optional | From the action result (entity 4) |
+
+**Display rule**: the alert shows `unplaced`, and shows `message` **when anything is unplaced
+or nothing was placed**. When every field error landed on an input, the message is omitted —
+"Some fields are missing or invalid." above errors that already name the fields is noise.
+
+**Where the alert renders**: inside the open form or dialog, never on the page behind it
+(FR-016b). Four surfaces routed the message outward on 2026-09-17 — tenant, booth, edit user,
+delete user — and the text sat under a blurred backdrop.
+
+**Why the form declares `rendered`** rather than the piece inferring it: a zod schema's keys
+are not error slots (a switch has none; a range shows one of two), most forms have no schema,
+and the library's own registry is internal (research R55). A wizard passes the current step's
+names, and moves back to the step owning a placed error.
+
+**State transitions**: `apply(result)` replaces the previous refusal entirely; `clear()` runs on
+a new submission and when a dialog reopens. A refusal never accumulates onto the last one.
+
+---
+
+## 19. Window Refusal Sentence and Datetime Bound (added 2026-09-17)
+
+The one form-specific entity in this addendum (FR-016d), because it is the one whose words
+the API cannot write.
+
+**Sentence**: *"Must fall within the event: {start} — {end}"*.
+
+| Part | Source | Rule |
+|---|---|---|
+| start, end | the event the ticket form already holds | Formatted as the range control formats a value, `DD/MM/YYYY, HH.mm`, in the browser's zone |
+| separator | the range control's own | `" — "` (`date-picker.tsx:326-330`) |
+| trigger | a placed field error on `eventStart`, `eventEnd` or `salesEnd` | **And** the form's own values fall outside the event it holds. Otherwise the API's sentence stands — the event may have moved after the dialog opened, and stale dates would be a confident wrong answer |
+
+**Datetime bound**: the date picker's `min`/`max` accept `YYYY-MM-DD` (day-granular, today's
+behaviour) or `YYYY-MM-DDTHH:mm`. With a datetime, the day part drives the calendar and a
+value merged on the bound's own day is clamped to the bound's time.
+
+| Bound given | Calendar | Time on the bound's day |
+|---|---|---|
+| `2026-09-01` | days before the 1st disabled | any |
+| `2026-09-01T09:23` | days before the 1st disabled | clamped to ≥ 09:23 |
+
+Only the ticket form passes datetimes. The leaderboard dialog keeps day bounds because its
+server rule is day-granular (`ranking.go:478-480`), which is the condition the picker's own
+documentation set.
 
 ---
 

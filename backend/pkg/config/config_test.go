@@ -440,3 +440,34 @@ func TestLoadRefusesAnUnknownTimezone(t *testing.T) {
 	assert.Contains(t, err.Error(), "APP_TIMEZONE",
 		"the refusal must name the variable an operator has to fix")
 }
+
+// Spec 029 research R3: identification is optional, a weak key is not.
+func TestVisitorSurfaceIsOffWhenTheSecretIsUnset(t *testing.T) {
+	setRequired(t)
+
+	cfg, err := config.Load()
+
+	require.NoError(t, err)
+	assert.False(t, cfg.VisitorSurfaceEnabled())
+}
+
+func TestLoadRefusesAVisitorSecretTooShortToSign(t *testing.T) {
+	setRequired(t)
+	t.Setenv("VISITOR_TOKEN_SECRET", "short")
+
+	_, err := config.Load()
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "VISITOR_TOKEN_SECRET")
+}
+
+func TestLoadAcceptsAVisitorSecretOfUsableLength(t *testing.T) {
+	setRequired(t)
+	t.Setenv("VISITOR_TOKEN_SECRET", "0123456789abcdef0123456789abcdef")
+
+	cfg, err := config.Load()
+
+	require.NoError(t, err)
+	assert.True(t, cfg.VisitorSurfaceEnabled())
+	assert.Equal(t, "0123456789abcdef0123456789abcdef", cfg.VisitorTokenSecret)
+}

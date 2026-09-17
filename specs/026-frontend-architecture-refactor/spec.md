@@ -89,7 +89,9 @@ it is allowed to do, one file holds one thing, and a commit-time gate keeps all 
 true instead of trusting it to stay true.
 
 **Nothing a visitor or an admin can see or do changes.** This is a structural change
-measured by what stays identical, not by new capability.
+measured by what stays identical, not by new capability. *One exception, added
+2026-09-17:* a refusal that was silent, generic, raw or wrong now reaches the reader as
+what it is (FR-016a, FR-016b, FR-019a, FR-019b).
 
 ## Clarifications
 
@@ -246,6 +248,16 @@ measured by what stays identical, not by new capability.
 - Q: Does the Playwright acceptance suite also run under Bun, or does Node stay a prerequisite for that tier? → A: **It runs under Bun**, on the maintainer's evidence: Bun 1.4 states "Playwright now runs on Bun … run your suite with `playwright test` and a `playwright.config.ts`". The claim is nonetheless **gated on the suite's own bar rather than on the release note** — the full suite green in **both cache modes**, which is what the Constitution already demands of every change — because the failure mode of getting this wrong is not a build error but a degraded acceptance gate, and Principle VIII makes that gate the pre-merge condition for everything else. If it does not clear that bar, Node is retained for this tier alone and the reason is recorded. See FR-065.
 
 - Q: Does the migration also bump Next.js, given Bun states its build support against 16.3 and this repository is on 16.2.12? → A: **Yes — 16.3, with Turbopack and the React Compiler.** Bun 1.4 names the combination it supports ("`bun --bun next build` works on Next.js 16.3 with Turbopack and the React Compiler"), and once Node is out of the image there is no second build path to fall back to, so tracking the stated-supported configuration is worth more than staying on the older minor. The consequence is accepted deliberately: this enlarges an already-large refactor with a framework bump and two build-pipeline changes, so a red acceptance run has more than one suspect, and the landing order MUST separate the version bump from the runtime migration so the suspects can be told apart. See FR-067.
+
+### Session 2026-09-17
+
+Trigger: a ticket-type save whose admission window fell outside the event's dates showed **nothing**. The API refused with `400001` and attached the parent event's dates as `data`; `actionFailure` read those date strings as field messages, filed them under `event_start_date`/`event_end_date` — names no input carries — and, having found "field errors", dropped the API's sentence. An audit of every form found the same silence, or a generic line in place of the API's reason, on the free registration form, the leaderboard duration and point adjustment dialogs, the create-user wizard, and elsewhere.
+
+- Q: When the server rejects a submission, what should guarantee the user sees why — a fix to the backend's error format, a catch-all in every form, or both? → A: **Both.** The API's validation `data` becomes strictly a map from submitted field names to readable sentences, and the frontend stops depending on that being true: the action keeps the API's message beside any field errors, and every form shows whatever did not land on a visible input in an alert inside the open form or dialog. Backend-only was rejected because the next mismatched field name would be silent again; frontend-only because it would keep rendering context values (dates, ids) as if they were messages. Patching the audited forms one by one was rejected for both reasons. See FR-016a, FR-016b.
+- Q: When the backend refuses for a business reason that has no registered error number, or refuses on permission (403), should the user see the backend's own sentence? → A: **Yes — by registering, not by loosening.** Every declared error code gets its own number *(read at planning as "a registered number", shared groups kept — see FR-019a and research R50)*, the user-facing ones (including `FORBIDDEN`) join the frontend's list of messages safe to show, and a backend test fails when a declared code has no number. Found unregistered and reaching the user as "Something went wrong": `SLUG_NOT_UNIQUE`, `EVENT_HAS_ORDERS` (raised as a 400 although its comment says 409), `PACKAGE_COMPOSITION_LOCKED`, `ORDER_NOT_PAID`. This is the third time — `apperr.go` records two earlier ones — so the test is the point, not the list. Showing every 4xx message was rejected: the 4xx set includes framework and parse text ("Invalid request body.", "rate limit exceeded") that FR-019 deliberately keeps off the screen. See FR-019a.
+- Q: Should this fix also cover the forms that show the *wrong* message, and the three defects the audit found that are not about displaying errors? → A: **The wrong messages, yes; the other three, no — each is recorded as its own fix.** The wrong messages share the root (how a refusal becomes what the reader sees) and the same tests. The other three need a permission-route change, a migration with its `SCHEMA.md` update, and new server-side validation — different review, and folded in they would give a red acceptance run more suspects than it can separate. See FR-019b, Out of Scope.
+- Q: How should we prove that every form shows an error that doesn't land on an input, including forms written after this fix? → A: **One shared piece, a lint rule that requires it, and acceptance scenarios for the reachable paths.** A single form-error alert (component or hook) owns FR-016b; a rule in `frontend/eslint-rules/` refuses a form that handles a server action's result without it; the shared piece is unit-tested; and each audited path the real interface can reach gets an acceptance scenario seen failing first (Principle VIII). A scenario per form was rejected — most forms cannot be driven into an unmatched refusal through the real API without contriving state, and scenarios would still prove nothing about the next form. Scenarios alone were rejected for that same last reason: the free registration form and the leaderboard dialogs drifted after their flows were covered. See FR-016c, SC-064.
+- Q: When a ticket type's admission or sales dates fall outside the event, what should the admin see, and should the date picker stop it happening? → A: **The error sits under the range that caused it and names the event's dates; the picker also bounds hours on the event's first and last day.** Shown under "Event Start - End" or "Sales Start - End" as *"Must fall within the event: {start} — {end}"*, dates formatted as the form already formats them. *(Planning, research R56: the separator is the range control's own " — ".)* The server check stays authoritative: a window stranded by an event reschedule cannot be prevented by any picker, and editing any field of such a ticket type must still say why it was refused. See FR-016d.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -476,6 +488,10 @@ code review.
   working; its next navigation or write is refused.
 - **JavaScript unavailable or still loading.** Read-only content must be present. Forms
   that submit before hydration completes must not be silently swallowed.
+- **A server refusal naming a field the form does not render.** The API objects under a
+  name no input carries — a mapping entry missing from the action, a key the form never
+  had, or a value that was context rather than a message. The submission must not look
+  like it did nothing: the objection appears in the form's own alert (FR-016b).
 - **Double submission.** Two rapid submits, or a resubmitted form after a back
   navigation, must not create two orders or two payments.
 - **Long-running money flows.** The payment step watches for settlement that arrives via
@@ -1065,6 +1081,33 @@ retention and alerting are explicitly a separate specification (see Out of Scope
   names**, and the form MUST surface them against the corresponding inputs — through the
   library's own error API, so a server-reported error and a client-reported one render
   identically.
+- **FR-016a**: The API's `data` on a validation refusal (`400001`) MUST be a map from
+  **request field names to sentences written for the person filling the form**, and nothing
+  else. Context that explains a refusal — the parent event's dates, a current balance, a
+  limit — MUST travel inside the message, never as `data` values a client could mistake
+  for field messages. A refusal that concerns no single field carries no `data`. One
+  documented exception to "request field names": `gender` (and `attendees[i].gender`) where
+  the request field is `gender_id`, because the reader chose a gender, not an identifier
+  (research R52).
+- **FR-016b**: No server refusal may leave a form unchanged. The action MUST return the
+  API's message alongside any field errors rather than instead of them, and every form MUST
+  show, in an alert **inside the open form or dialog**, any error that did not attach to an
+  input it renders — including a field error under a name the form does not have. FR-016
+  remains the intended path; this is the guarantee for when it misses.
+- **FR-016c**: FR-016b MUST be delivered by **one shared form-error piece** (component or
+  hook) that every form handling a server action's result uses, and a lint rule in
+  `frontend/eslint-rules/`, run by the commit gate (FR-053), MUST refuse a form that handles
+  such a result without it. The shared piece is unit-tested for the unmatched-name case.
+- **FR-016d**: A ticket type refused because its admission window falls outside its event
+  (`checkEventWindowWithin`, spec 015 FR-005), or its sales window ends after the event
+  (`checkSalesWindowWithin`), MUST show the refusal **under the offending range control** —
+  "Event Start - End" or "Sales Start - End" — reading *"Must fall within the event: {start}
+  — {end}"*. The two dates are the event's own, formatted and joined exactly as the range
+  control displays a range; the form renders them from the event it already holds, since the API cannot know
+  the reader's display time zone. This applies equally when the admin changed only an
+  unrelated field of a ticket type stranded by an event reschedule. The range pickers MUST
+  also bound the **time** on the event's first and last day, not only the day; the server
+  check remains authoritative.
 - **FR-017**: A failed submission MUST preserve the values the user entered. With form
   state owned by the library this is structural rather than something each action arranges:
   a rejected submission leaves the form untouched, and no action needs to echo values back.
@@ -1072,6 +1115,31 @@ retention and alerting are explicitly a separate specification (see Out of Scope
   using the library's own submitting state.
 - **FR-019**: Business errors returned by the API MUST reach the user as their specific
   message, not as a generic failure.
+- **FR-019a**: Every error code the API declares MUST map to a **registered number** — one of
+  its own, or a documented group it deliberately shares, as `400001` validation refusals and
+  `404001` not-found refusals do — enforced by a backend test that fails on any declared code
+  falling through to the status-only default. *(Planning, 2026-09-17, research R50: "its own
+  number" in the clarification is read as "registered", not "unique". Splitting the shared
+  groups would break frontend branches on `400001`, `401001` and `404001` and is not the
+  defect that was reported.)* A code whose message is written for the reader — a business refusal
+  or `FORBIDDEN` — MUST be on the frontend's list of messages shown verbatim. The generic
+  line remains only for codes whose message describes the system rather than the user's
+  situation.
+- **FR-019b**: A refusal MUST NOT be reported as a different refusal. Specifically:
+  - an expired or ended staff session is reported as that, never as "That password is not
+    correct." on the change-password form;
+  - a gate-keeper ticket read that fails for any reason other than an unknown ticket
+    (permission, authentication unavailable, server or network failure) is never reported
+    as "Ticket not recognised";
+  - a visitor whose visitor identity is missing or expired is sent back to identify
+    themselves, as the story mission form already does, rather than shown a generic line;
+  - a throttled visitor surface uses the same worded throttle message booking uses, never
+    the rate limiter's own text;
+  - a value the API cannot parse is reported against its field in words (a fee value of
+    `1,5`), not as "Invalid request body.";
+  - two different refusals MUST NOT share one code where a form branches on the code — the
+    leaderboard-link clash on social links currently borrows `SOCIAL_PLATFORM_ALREADY_LINKED`
+    and names the wrong reason.
 - **FR-020**: A successful write MUST cause every affected view to reflect the change
   without a manual reload.
 - **FR-021**: Server actions MUST be organised under a dedicated directory, grouped by
@@ -2660,6 +2728,18 @@ retention and alerting are explicitly a separate specification (see Out of Scope
   React Compiler**, and the version bump is a **separate landing** from the runtime
   migration. Demonstrated by the build output and by the two changes appearing as separate
   commits, so a red acceptance run has one suspect at a time (FR-067).
+- **SC-064**: **No audited refusal is silent, generic, raw or wrong.** Demonstrated three
+  ways: an acceptance scenario for each audited path the real interface can reach — at
+  minimum a ticket type whose admission or sales window falls outside its event, a free
+  registration whose date of birth the API rejects, a leaderboard duration starting outside
+  the event, a point deduction exceeding a balance that moved, a duplicate event slug,
+  deleting an event with orders, a ticket type in a package that stops selling, a blank
+  tenant name, a blank booth points-per-visitor, a username taken between the availability
+  check and Create, a decimal in a whole-number point setting, and editing a user deleted
+  meanwhile — each seen failing before its fix and asserting the
+  refusal's words, not only that an alert exists; a backend test failing on any declared
+  error code without its own number (FR-019a); and the lint rule refusing a form built
+  without the shared form-error piece (FR-016c).
 
 
 ## Assumptions
@@ -2681,7 +2761,12 @@ retention and alerting are explicitly a separate specification (see Out of Scope
   change. Second, FR-005d **is** a backend change: it narrows which callers may assert a
   forwarded address. It is included because the refactor is what makes it both necessary
   and finally safe, and excluding it would leave the per-address protections in FR-005c
-  trivially evadable. No endpoint, request shape, response shape or status code changes.
+  trivially evadable. No endpoint or request shape changes. **One exception, added
+  2026-09-17: the error envelope** — refusal `data` becomes a field → sentence map
+  (FR-016a), six error codes gain or move numbers (FR-019a: `SLUG_NOT_UNIQUE` 400010,
+  `ORDER_NOT_PAID` 400011, `EVENT_HAS_ORDERS` 400008, `PACKAGE_COMPOSITION_LOCKED` 409022,
+  `LEADERBOARD_ACCOUNT_TAKEN` 409023, `INVALID_CREDENTIALS` 401001 → 401003), and the rate
+  limiter and value decoding answer in sentences (FR-019b). No status code changes.
 - **The acceptance suite's dependencies are modest and carry no install step.** Its five
   declared dependencies resolve to 22 packages totalling roughly 45MB — not the ~150MB
   first estimated — and none of them downloads a browser on install. Browsers live in a
@@ -2721,7 +2806,9 @@ retention and alerting are explicitly a separate specification (see Out of Scope
     exists to prevent. Two sightings of one fingerprint across two routes make a framework
     router defect a live possibility worth reporting upstream if it recurs.
 - **The API's numeric envelope contract is preserved** through the new server wrapper —
-  the same codes callers branch on today.
+  the same envelope shape, and the same codes callers branch on today, **except** the six
+  numbers FR-019a registers or moves on 2026-09-17. Every client branch on a moved number
+  (`sign-in.ts` on 401001) moves in the same change.
 - **The admin login exchange keeps its shape**: credentials in, a token with an expiry
   out. What changes is where that token is put.
 - **The camera QR scanner, rich-text editor, icon picker, countdown timers and payment
@@ -2828,8 +2915,20 @@ retention and alerting are explicitly a separate specification (see Out of Scope
   with no coverage profile and no threshold — a real gap, and not this specification's
   (FR-061). It has a different runner, a different baseline and no commit gate to attach
   to, and belongs to a change that can carry all three.
-- Any change to the Go API's endpoints, contracts, or behaviour.
+- Any change to the Go API's endpoints, contracts, or behaviour — **except its error
+  envelope**, which the 2026-09-17 clarifications change: validation `data` shape
+  (FR-016a), the code registry (FR-019a), and refusals that borrow another's code (FR-019b).
 - Any change to the database schema.
-- Visual redesign, copy changes, or new product capability.
+- Visual redesign or new product capability. Copy changes only where a refusal is currently
+  silent, generic, raw or wrong (FR-016a, FR-019b).
+- **Three defects found by the 2026-09-17 form audit, each its own fix** — none is about how
+  an error is displayed, and none is verified by running:
+  - The Admin workspace's content and terms cards call `/super-admin/events/{id}/…`
+    (`services/event/save-content-block.ts`, `save-terms.ts`) although the API serves
+    event-scoped `/admin/event/…` routes, so an event Admin's writes are likely refused 403.
+  - Deleting an event likely fails with a server error: its `event_point_settings` row,
+    seeded on create, is held by an `ON DELETE RESTRICT` foreign key the delete never clears.
+  - A package's sales end is bounded only by the date picker; the API never checks it
+    against the event, unlike a ticket type's (`checkSalesWindowWithin`).
 - The backend's own structure, which Principles I–III already govern.
 - Anything in Constitution Principle VI's out-of-scope list.

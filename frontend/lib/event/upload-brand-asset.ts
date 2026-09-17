@@ -4,6 +4,7 @@ import {
   type BrandKind,
 } from "@/services/event/brand-upload";
 import type { EventWorkspace } from "@/services/event/save-event";
+import { compressForUpload } from "@/lib/upload/compress-image";
 
 /**
  * One sentence for both ways an upload can fail — a refused response and a
@@ -42,6 +43,15 @@ export const BRAND_UPLOAD_FAILED =
  * constraint the policy pins.
  * ─────────────────────────────────────────────────────────────────────────────
  *
+ * ## A BANNER IS COMPRESSED; A LOGO IS NOT (spec 029 FR-076, FR-077)
+ *
+ * A banner is a photograph across the top of a page, and a re-encode at quality
+ * 0.7 is invisible on it. A logo is not: it is usually a PNG with a transparent
+ * background, and JPEG has no transparency — compressing one would put a white
+ * rectangle behind every organiser's mark, on every screen it appears on. So
+ * the logo travels in its original format, at its original type, and FR-077
+ * says so in as many words.
+ *
  * ## Why it runs at SAVE and not when the file is chosen
  *
  * On the create path the event does not exist yet while its banner is being
@@ -58,7 +68,10 @@ export async function uploadBrandImage(
   kind: BrandKind,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
-    const minted = await mintBrandUpload(eventId, workspace, kind, file.type);
+    // Compress FIRST, because the credential pins the content type — and only
+    // for a banner (FR-077).
+    const upload = kind === "banner" ? await compressForUpload(file) : file;
+    const minted = await mintBrandUpload(eventId, workspace, kind, upload.type);
     if (minted.status !== "success" || !minted.credential) {
       return {
         ok: false,
@@ -71,7 +84,7 @@ export async function uploadBrandImage(
     for (const [field, value] of Object.entries(minted.credential.fields)) {
       body.append(field, value);
     }
-    body.append("file", file);
+    body.append("file", upload);
 
     // No headers at all: `fetch` supplies the multipart boundary.
     const response = await fetch(minted.credential.url, {
@@ -96,6 +109,9 @@ export async function uploadBrandImage(
 
     return { ok: true };
   } catch {
+    // Every failure here — a refused upload, a dead connection, an
+    // `ImageEncodeError` from the re-encode — is the same event to the
+    // operator: the image did not land, choose it again.
     return { ok: false, error: BRAND_UPLOAD_FAILED };
   }
 }

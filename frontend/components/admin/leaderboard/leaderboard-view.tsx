@@ -28,7 +28,18 @@ import type { Leaderboard } from "@/types/points/admin";
 export function LeaderboardView({
   leaderboard,
   query,
-}: Readonly<{ leaderboard: Leaderboard; query: string }>) {
+  eventStart,
+  eventEnd,
+}: Readonly<{
+  leaderboard: Leaderboard;
+  query: string;
+  /**
+   * The event's own first and last day, `YYYY-MM-DD`, for the duration dialog's
+   * calendars. Undefined when the page's event read failed — see the dialog.
+   */
+  eventStart?: string;
+  eventEnd?: string;
+}>) {
   const searching = query.trim() !== "";
   const nothingAtAll = leaderboard.podium.length === 0 && !searching;
 
@@ -44,7 +55,12 @@ export function LeaderboardView({
           </p>
         </div>
 
-        <EventTimeDialog from={leaderboard.from} to={leaderboard.to} />
+        <EventTimeDialog
+          from={leaderboard.from}
+          to={leaderboard.to}
+          eventStart={eventStart}
+          eventEnd={eventEnd}
+        />
       </div>
 
       {/*

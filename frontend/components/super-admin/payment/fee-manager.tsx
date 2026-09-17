@@ -8,14 +8,15 @@ import {
   trimPercent,
 } from "@/components/super-admin/payment/fee-form";
 import { ConfirmDestructiveDialog } from "@/components/shared/confirm-destructive-dialog";
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { StatusAlert } from "@/components/ui/feedback";
 import { ServerDataTable } from "@/components/ui/data-table/server-data-table";
 import { type DataTableFeatures } from "@/lib/data-table/features";
 import { createColumnHelper } from "@tanstack/react-table";
 import { useAdminFees } from "@/hooks/admin/useAdminFees";
+import { useFormErrors } from "@/hooks/useFormErrors";
 import { formatCurrency } from "@/lib/format";
 import type { FeeAdminView } from "@/types/payment/fee";
 import { applyInvalidations } from "@/lib/client/apply-invalidations";
@@ -37,7 +38,10 @@ export function FeeManager({ query }: { query: string }) {
 
   const router = useRouter();
   const [editing, setEditing] = useState<FeeAdminView | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  // The delete's refusal. It renders no field, so every sentence is unplaced
+  // and shown — field errors included, which `message` alone dropped (FR-016b).
+  // The form beside the table owns its own refusals.
+  const refusal = useFormErrors({ rendered: [] });
   const [pending, startTransition] = useTransition();
   /*
     The fee awaiting confirmation (FR-185). Deleting one changes what every
@@ -52,7 +56,7 @@ export function FeeManager({ query }: { query: string }) {
 
   function remove(id: string) {
     setConfirming(null);
-    setMessage(null);
+    refusal.clear();
     startTransition(async () => {
       const result = await deleteFee(id);
       // The keys the action named (FR-005b-i). A no-op on failure.
@@ -65,13 +69,16 @@ export function FeeManager({ query }: { query: string }) {
         router.refresh();
         return;
       }
-      setMessage(result.message ?? "The fee could not be deleted.");
+      refusal.apply({
+        ...result,
+        message: result.message ?? "The fee could not be deleted.",
+      });
     });
   }
 
   return (
     <>
-      {message ? <StatusAlert>{message}</StatusAlert> : null}
+      <FormErrorAlert errors={refusal.unplaced} />
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         <Card>

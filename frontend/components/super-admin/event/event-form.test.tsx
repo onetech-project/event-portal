@@ -365,6 +365,31 @@ describe("EventForm", () => {
     expect(updateEvent).toHaveBeenCalled();
   });
 
+  /**
+   * FR-016b: a refusal under a name this form has no slot for is shown anyway,
+   * in the alert at the TOP of the form. No message on purpose — a field map
+   * still arrives without one, and the sentence has to stand on its own.
+   */
+  it("shows a field error under a name it does not render at the top of the form", async () => {
+    updateEvent.mockResolvedValueOnce({
+      status: "error",
+      fieldErrors: {
+        ticket_types: "Two ticket types admit outside those dates.",
+      },
+    } as never);
+    render(<EventForm event={event} workspace="super-admin" />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    const form = screen.getByRole("form", { name: "Edit event" });
+    await waitFor(() =>
+      expect(form.firstElementChild?.textContent).toBe(
+        "Two ticket types admit outside those dates.",
+      ),
+    );
+    expect(screen.queryAllByText("Changes saved.").length).toBe(0);
+  });
+
   it("does not upload anything when no image was chosen", async () => {
     render(<EventForm event={event} workspace="super-admin" />);
 

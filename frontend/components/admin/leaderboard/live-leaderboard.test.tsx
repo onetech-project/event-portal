@@ -34,6 +34,7 @@ const { LiveLeaderboard } = await import("./live-leaderboard");
 const standing = (handle: string, rank: number, points: string): Standing => ({
   rank,
   username: handle,
+  username_is_default: true,
   email: `${handle}@example.com`,
   points,
   // The ALL-TIME total, which the adjust dialog caps deductions against

@@ -80,7 +80,7 @@ describe("LedgerTable", () => {
     expect(screen.queryByText("Kopi Kita")).toBeNull();
   });
 
-  it("relabels the three sources and never renders Story", () => {
+  it("relabels all four sources, Story included", () => {
     render(
       <LedgerTable
         entries={page([
@@ -97,6 +97,13 @@ describe("LedgerTable", () => {
             applied_step_amount: null,
             applied_points_per_step: null,
           }),
+          entry({
+            id: "e-4",
+            source: "VISITOR_SUBMISSION",
+            created_by: null,
+            applied_step_amount: null,
+            applied_points_per_step: null,
+          }),
         ])}
         query=""
       />,
@@ -105,8 +112,10 @@ describe("LedgerTable", () => {
     expect(screen.getByText("Shopping")).toBeTruthy();
     expect(screen.getByText("Game")).toBeTruthy();
     expect(screen.getByText("Adjustment")).toBeTruthy();
-    // No source can produce it; it arrives with a later spec, alongside one.
-    expect(screen.queryByText("Story")).toBeNull();
+    // Spec 029 FR-051: the source exists now, and so does its label.
+    expect(screen.getByText("Story")).toBeTruthy();
+    // No staff author: the row reads "Visitor" rather than a blank.
+    expect(screen.getByText("Visitor")).toBeTruthy();
   });
 
   it("puts each row type's own second line under its activity, and NO OTHER row's", () => {

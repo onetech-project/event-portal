@@ -378,6 +378,12 @@ func bindBooth(c echo.Context) (BoothRequest, map[string]bool, error) {
 	var req BoothRequest
 	body, _ := json.Marshal(raw)
 	if err := json.Unmarshal(body, &req); err != nil {
+		// One value is almost always the cause — "Use Special Points" switched on
+		// with the box left empty sends `award_override: ""` — so name it, and
+		// the dialog puts the refusal under that box (spec 026 FR-019b).
+		if refusal := httpx.FieldDecodeRefusal(body, &req, err); refusal != nil {
+			return BoothRequest{}, nil, refusal
+		}
 		return BoothRequest{}, nil, apperr.Wrap(err, http.StatusBadRequest, apperr.CodeValidation,
 			"The request body could not be parsed.")
 	}

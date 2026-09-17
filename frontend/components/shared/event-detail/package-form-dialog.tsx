@@ -2,9 +2,9 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -15,11 +15,11 @@ import {
 import { DatePicker } from "@/components/ui/date-picker";
 import { CurrencyInput } from "@/components/ui/currency-input";
 import { Field } from "@/components/ui/field";
-import { StatusAlert } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { TicketComponentPicker } from "@/components/ui/ticket-component-picker";
+import { useFormErrors } from "@/hooks/useFormErrors";
 import { applyInvalidations } from "@/lib/client/apply-invalidations";
 import { formatPriceEntry } from "@/lib/format/rupiah";
 import { toDateTimeLocal } from "@/lib/format";
@@ -59,6 +59,23 @@ import type { TicketTypeAdminView } from "@/types/ticket/ticket-type";
  * table's `Available` column is where that number is read.
  * ─────────────────────────────────────────────────────────────────────────────
  */
+
+/*
+  The names this dialog has an error SLOT for (FR-016b). `components` owns every
+  path beneath it — `components.0.quantity`, `components[1].ticket_type_id` — and
+  the sales range shows `start ?? end`, so both of its names are rendered.
+  `isActive` is not: the switch renders no error, so a refusal filed under it
+  goes to the dialog's alert.
+*/
+const RENDERED = [
+  "name",
+  "price",
+  "description",
+  "components",
+  "salesStart",
+  "salesEnd",
+] as const;
+
 export function PackageFormDialog({
   event,
   ticketTypes,
@@ -78,7 +95,6 @@ export function PackageFormDialog({
   onClose: () => void;
 }>) {
   const router = useRouter();
-  const [message, setMessage] = useState<string | null>(null);
   const isEditing = pkg !== undefined;
 
   /*
@@ -115,8 +131,25 @@ export function PackageFormDialog({
     },
   });
 
+  const refusal = useFormErrors({
+    rendered: RENDERED,
+    place: (name, sentence) =>
+      setError(
+        /*
+          AN ITEM'S REFUSAL IS PLACED ON THE LIST. The Tickets field shows one
+          line and reads `components.message` first; set under the item's own
+          path, a key it does not read — `quantity_per_unit` rather than
+          `quantity` — would be placed and still never seen.
+        */
+        (name.startsWith("components")
+          ? "components"
+          : name) as keyof FormValues,
+        { type: "server", message: sentence },
+      ),
+  });
+
   const onSubmit = handleSubmit(async (values) => {
-    setMessage(null);
+    refusal.clear();
 
     const result = await savePackage(event.id, workspace, values, pkg?.id);
     // The keys the action named (FR-005b-i). A no-op on failure.
@@ -128,10 +161,9 @@ export function PackageFormDialog({
       return;
     }
 
-    for (const [field, error] of Object.entries(result.fieldErrors ?? {})) {
-      setError(field as keyof FormValues, { message: error });
-    }
-    if (result.message) setMessage(result.message);
+    // What lands on an input goes there; the message, and a field error under
+    // a name this dialog has no slot for, go to the alert below (FR-016b).
+    refusal.apply(result);
   });
 
   return (
@@ -148,7 +180,7 @@ export function PackageFormDialog({
           </DialogTitle>
         </DialogHeader>
 
-        {message ? <StatusAlert>{message}</StatusAlert> : null}
+        <FormErrorAlert errors={refusal.unplaced} />
 
         <form onSubmit={onSubmit} className="space-y-4">
           <Field label="Name" error={errors.name?.message}>

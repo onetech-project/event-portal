@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 
 import { ConfirmDestructiveDialog } from "@/components/shared/confirm-destructive-dialog";
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { TicketFormDialog } from "@/components/shared/event-detail/ticket-form-dialog";
 import { TicketTypesTable } from "@/components/shared/event-detail/ticket-types-table";
 import { Button } from "@/components/ui/button";
@@ -12,6 +13,7 @@ import { strandedTicketTypes } from "@/lib/event/event-window";
 import { formatDateTime } from "@/lib/format";
 import { inventoryMoved } from "@/lib/ticket/inventory-drift";
 import { useAdminEventTicketTypes } from "@/hooks/admin/useAdminEventTicketTypes";
+import { useFormErrors } from "@/hooks/useFormErrors";
 import { deleteTicketType } from "@/services/ticket/save-ticket-type";
 import type { EventAdminDetail } from "@/types/event/event";
 import type { TicketTypeAdminView } from "@/types/ticket/ticket-type";
@@ -51,7 +53,9 @@ export function TicketsPanel({
   const [confirming, setConfirming] = useState<TicketTypeAdminView | null>(
     null,
   );
-  const [message, setMessage] = useState<string | null>(null);
+  // The delete's refusal. It renders no field, so every sentence is unplaced
+  // and shown — field errors included, which `message` alone dropped (FR-016b).
+  const refusal = useFormErrors({ rendered: [] });
   const [pending, startTransition] = useTransition();
 
   const { data: ticketTypes = [] } = useAdminEventTicketTypes(
@@ -78,7 +82,7 @@ export function TicketsPanel({
 
   function remove(row: TicketTypeAdminView) {
     setConfirming(null);
-    setMessage(null);
+    refusal.clear();
     startTransition(async () => {
       const result = await deleteTicketType(eventId, row.id, workspace);
       applyInvalidations(result);
@@ -88,7 +92,10 @@ export function TicketsPanel({
         `order_items.ticket_type_id` restricts the delete once anything has been
         ordered, and the API explains that in its own words.
       */
-      setMessage(result.message ?? "It could not be deleted.");
+      refusal.apply({
+        ...result,
+        message: result.message ?? "It could not be deleted.",
+      });
     });
   }
 
@@ -112,7 +119,7 @@ export function TicketsPanel({
         </StatusAlert>
       ) : null}
 
-      {message ? <StatusAlert>{message}</StatusAlert> : null}
+      <FormErrorAlert errors={refusal.unplaced} />
 
       {editedRowMoved && editingNow ? (
         <StatusAlert tone="info">

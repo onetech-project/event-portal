@@ -48,6 +48,9 @@
   --font-sans: var(--font-sans);
   --font-mono: var(--font-geist-mono);
   --font-heading: var(--font-sans);
+  /* The visitor leaderboard's display face (spec 029 FR-078), used by the
+     "Welcome to Millions Vault" title and nothing else. */
+  --font-display: var(--font-overlock);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -326,6 +329,60 @@
     --sidebar-border: rgb(255 255 255 / 0.08);
     --sidebar-accent: #1b2230;
     --sidebar-accent-foreground: #f3f4f6;
+
+    color-scheme: dark;
+  }
+
+  /*
+   * The visitor leaderboard's surface (spec 029, design nodes 928-2351, 1493-53).
+   *
+   * Dark UNCONDITIONALLY, unlike the staff theme above: the board has no theme
+   * switch, and a venue screen in light mode would be a different product. So
+   * there is no `.dark` half — every token is set here.
+   *
+   * `body:has(...)` for the reason the staff block gives: the identification
+   * and username dialogs are portalled to `<body>`, and tokens declared on the
+   * page's wrapper would never reach them.
+   *
+   * The crimson and the ground are the JIVE design's own, not an event's brand:
+   * this route group injects no brand colour, and the cyan that marks second
+   * and third place is `--highlight` at `:root`, shared with the staff podium.
+   *
+   * KEEP THESE HEX, for the staff block's reason: `oklch()` computes to
+   * `lab(...)` in Chromium and a colour assertion comparing strings fails.
+   */
+  body:has(.leaderboard-theme) {
+    /*
+      OUTFIT, for every surface in this route group (FR-078).
+
+      `font-family` is re-declared, not just the variable, and that is the whole
+      trick: `html { font-family: var(--font-sans) }` RESOLVES at <html>, and
+      body inherits the computed family rather than the reference — so pointing
+      `--font-sans` somewhere new here would change nothing on its own. Setting
+      both makes the variable the single place the face is named while the
+      declaration re-resolves it for this subtree, portalled dialogs included.
+    */
+    --font-sans: var(--font-outfit);
+    font-family: var(--font-sans);
+
+    --background: #0a0e17;
+    --foreground: #f3f3f3;
+    --card: #151a26;
+    --card-foreground: #f3f3f3;
+    --popover: #151a26;
+    --popover-foreground: #f3f3f3;
+    --primary: #cb1c4f;
+    --primary-foreground: #f3f3f3;
+    --ring: #cb1c4f;
+    --input: #262a36;
+    --border: rgb(255 255 255 / 0.06);
+    --muted: #1b2230;
+    --muted-foreground: #8b95a5;
+    --secondary: #1b2230;
+    --secondary-foreground: #f3f3f3;
+    --accent: #1b2230;
+    --accent-foreground: #f3f3f3;
+    --radius: 0.75rem;
 
     color-scheme: dark;
   }

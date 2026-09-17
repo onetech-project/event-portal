@@ -50,8 +50,14 @@ func newAdminScopedAPI(t *testing.T) (*echo.Echo, *pgxpool.Pool, *uuid.UUID) {
 	// A REAL order checker, not nil. `DeleteTicketType` refuses outright without
 	// one ("no order checker configured", a 500), so a delete test on a nil
 	// service fails before it reaches anything this file is about.
+	// The ORDER repository twice, and both are load-bearing: it is the order
+	// checker `DeleteTicketType` needs, and — since spec 029 FR-037 — the
+	// handle reissuer a prefix change calls. A service without the second
+	// writes a prefix that no handle follows, which is the behaviour the
+	// prefix test exists to refuse.
+	orders := order.NewRepository(pool)
 	h := event.NewHandler(event.NewService(pool, event.NewRepository(pool),
-		order.NewRepository(pool), testsupport.DiscardLogger()))
+		orders, testsupport.DiscardLogger()).WithHandleReissuer(orders))
 	h.RegisterAdminEventRoutes(e.Group("/api/v1"), func(echo.Context) (uuid.UUID, uuid.UUID, bool) {
 		if *acting == uuid.Nil {
 			return uuid.Nil, uuid.Nil, false
@@ -241,24 +247,24 @@ func TestAnUnscopedCallerIsRefusedTheAdminEventSurface(t *testing.T) {
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-// CHANGING THE PREFIX DOES NOT RESTAMP HANDLES ALREADY ISSUED.
+// CHANGING THE PREFIX RE-ISSUES EVERY DEFAULT HANDLE — AND NOTHING ELSE.
 //
-// Asked directly on 2026-09-11: "can prefix changes affect previous lists?"
-// The answer is NO, and it is a property of WHERE the prefix is read rather
-// than of anything this surface does.
+// THE ANSWER REVERSED ON 2026-09-15 (spec 029 FR-037, D-02). This test asserted
+// the opposite until then, and the comment above it argued the case: a handle
+// is a literal stamped at slot creation, so "a display name already shown to a
+// visitor must not change under them".
 //
-// `events.username_prefix` is consumed in exactly one place — the subquery
-// inside the attendee-slot INSERT — so a handle is a literal string from the
-// moment a slot exists. Every list that shows one (the leaderboard, the
-// attendee list, the ledger) reads `attendees.username`, never the event's
-// current prefix, so an event that changes it holds handles of two shapes from
-// that moment on.
+// What that reasoning missed is the SCREEN it produces. An event that renames
+// its prefix mid-event then shows two shapes on one leaderboard —
+// `JAVER_04817263` beside `JIVER_00918822` — and nobody reading it can tell
+// whether that is a rename in progress or a bug. The organiser asked for one
+// name for their event, and half of it silently opted out.
 //
-// THAT IS CORRECT AND MUST NOT BE "FIXED". A display name already shown to a
-// visitor must not change under them. This test exists so that a later backfill
-// — which would look like tidying — fails loudly instead.
+// So the rule is now: every DEFAULT handle follows the prefix, keeping its own
+// eight digits; a name the visitor CHOSE is theirs and is never touched
+// (FR-037). Spec 028 FR-169's "applies forward" sentence is superseded.
 // ═════════════════════════════════════════════════════════════════════════════
-func TestChangingThePrefixLeavesHandlesAlreadyIssuedAlone(t *testing.T) {
+func TestChangingThePrefixReissuesDefaultHandlesOnly(t *testing.T) {
 	e, pool, acting := newAdminScopedAPI(t)
 	ev := testsupport.SeedEvent(t, pool, "prefix-restamp", "PUBLISHED")
 	*acting = ev.ID
@@ -281,6 +287,12 @@ func TestChangingThePrefixLeavesHandlesAlreadyIssuedAlone(t *testing.T) {
 		RETURNING username`, orderID, tt.ID).Scan(&stamped))
 	require.Equal(t, "first_00000001", stamped)
 
+	// A second visitor at the same event who CHOSE their name (spec 029 FR-034).
+	_, err = pool.Exec(ctx,
+		`INSERT INTO visitor_usernames (event_id, email, username) VALUES ($1, $2, $3)`,
+		ev.ID, "arjuna@example.com", "Arjuna")
+	require.NoError(t, err)
+
 	// Now change the prefix through the surface under test.
 	rec := adminReq(t, e, http.MethodPut, "/api/v1/admin/event/prefix",
 		`{"username_prefix":"second"}`)
@@ -292,12 +304,29 @@ func TestChangingThePrefixLeavesHandlesAlreadyIssuedAlone(t *testing.T) {
 		`SELECT username_prefix FROM events WHERE id = $1`, ev.ID).Scan(&current))
 	assert.Equal(t, "second", current)
 
-	// ...and the handle issued before it is UNCHANGED.
+	// ...and so does the handle stamped BEFORE it, keeping its own digits.
 	var after string
 	require.NoError(t, pool.QueryRow(ctx,
 		`SELECT username FROM attendees WHERE order_id = $1`, orderID).Scan(&after))
-	assert.Equal(t, "first_00000001", after,
-		"a handle already shown to a visitor must not change under them")
+	assert.Equal(t, "second_00000001", after,
+		"a default handle must follow the event's prefix (FR-037)")
+
+	// A name the visitor CHOSE is theirs, and the re-issue does not touch it.
+	var chosen string
+	require.NoError(t, pool.QueryRow(ctx,
+		`SELECT username FROM visitor_usernames WHERE event_id = $1 AND email = $2`,
+		ev.ID, "arjuna@example.com").Scan(&chosen))
+	assert.Equal(t, "Arjuna", chosen,
+		"a chosen name is the visitor's, whatever the organiser renames")
+
+	// The response says HOW MANY names moved, so the editor can report it.
+	var body struct {
+		Data struct {
+			Reissued int `json:"reissued"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Equal(t, 1, body.Data.Reissued)
 }
 
 // The column's CHECK is what refuses a prefix that would put a space or a quote

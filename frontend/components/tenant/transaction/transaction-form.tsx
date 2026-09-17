@@ -8,14 +8,19 @@ import { BackHeading } from "@/components/operator/back-heading";
 import { AmountField } from "@/components/tenant/transaction/amount-field";
 import { ConfirmSaleDialog } from "@/components/tenant/transaction/confirm-dialog";
 import { ProofUploader } from "@/components/tenant/transaction/proof-uploader";
-import { OperatorSuccessModal } from "@/components/operator/success-modal";
+import { SuccessModal } from "@/components/shared/success-modal";
 import { VisitorCard } from "@/components/operator/visitor-card";
 import { Card, CardContent } from "@/components/ui/card";
+import { useFormErrors } from "@/hooks/useFormErrors";
+import { splitFormErrors } from "@/lib/form-errors";
 import { uploadProof } from "@/lib/points/upload-proof";
 import { isLeaderboardWindowRefusal } from "@/lib/ticket/scan-refusal";
 import { amountIsReady, parseRupiah } from "@/schema/points/transaction";
 import { recordSale } from "@/services/points/record-sale";
 import type { SaleRecorded, TicketScan } from "@/types/points/tenant";
+
+/** The one field a refusal can be shown beside; see "The amount is the one field". */
+const RENDERED = ["amount"] as const;
 
 /**
  * The till, assembled.
@@ -40,6 +45,14 @@ import type { SaleRecorded, TicketScan } from "@/types/points/tenant";
  * disagreement between the two is possible and is handled the honest way: the
  * server's message wins the field, because it saw the submission and knows the
  * configuration in force.
+ *
+ * ## The amount is the one field a refusal can land on
+ *
+ * `amount` is the only name this form renders an error slot for. A field error
+ * under it goes beside the box; EVERYTHING else a refusal carries — its message,
+ * and a field error under any other name — is the "Sale not recorded" toast
+ * (FR-016b). Before, a refusal's message was filed under the amount whatever it
+ * was about, and a field error under any other name was dropped.
  */
 export function TransactionForm({ scan }: Readonly<{ scan: TicketScan }>) {
   const router = useRouter();
@@ -47,7 +60,7 @@ export function TransactionForm({ scan }: Readonly<{ scan: TicketScan }>) {
   // The FILE, not a landed upload. Nothing has been sent yet — see below.
   const [proof, setProof] = useState<File | null>(null);
   const [proofError, setProofError] = useState<string | null>(null);
-  const [apiError, setApiError] = useState<string | null>(null);
+  const refusal = useFormErrors({ rendered: RENDERED });
   const [sale, setSale] = useState<SaleRecorded | null>(null);
   const [pending, startTransition] = useTransition();
 
@@ -78,7 +91,7 @@ export function TransactionForm({ scan }: Readonly<{ scan: TicketScan }>) {
     if (!ready || parsed === null || proof === null) return;
 
     startTransition(async () => {
-      setApiError(null);
+      refusal.clear();
       setProofError(null);
 
       const attached = await uploadProof(proof);
@@ -113,19 +126,21 @@ export function TransactionForm({ scan }: Readonly<{ scan: TicketScan }>) {
       // A problem WITH THE AMOUNT stays beside the amount box and nowhere
       // else: it points at a control the operator has to change, and a toast
       // that scrolls away would leave them looking at an unexplained field.
-      const aboutTheAmount = outcome.fieldErrors?.amount;
-      const message =
-        aboutTheAmount ??
-        outcome.message ??
-        "The sale was not recorded. Please try again.";
-
-      setApiError(message);
+      refusal.apply(outcome);
+      const { placed, unplaced } = splitFormErrors(outcome, RENDERED);
 
       // Everything else is about the SALE, and the operator is looking at the
       // button they just pressed — which is at the bottom of a form long
-      // enough to have scrolled the top out of view.
-      if (!aboutTheAmount) {
-        toast.error("Sale not recorded", { description: message });
+      // enough to have scrolled the top out of view. The toast says what the
+      // form's alert would: the message, and every field error no box shows.
+      if (unplaced.length > 0) {
+        toast.error("Sale not recorded", { description: unplaced.join(" ") });
+      } else if (Object.keys(placed).length === 0) {
+        // A refusal carrying no words at all still must not look like nothing
+        // happened.
+        toast.error("Sale not recorded", {
+          description: "The sale was not recorded. Please try again.",
+        });
       }
     });
   };
@@ -150,9 +165,9 @@ export function TransactionForm({ scan }: Readonly<{ scan: TicketScan }>) {
               // The server's objection described the previous submission. Keeping
               // it against a figure the operator has since changed reads as a
               // refusal of the new one.
-              setApiError(null);
+              refusal.clear();
             }}
-            error={apiError}
+            error={refusal.placed.amount}
             disabled={pending}
           />
         </CardContent>
@@ -174,7 +189,7 @@ export function TransactionForm({ scan }: Readonly<{ scan: TicketScan }>) {
         />
       </div>
 
-      <OperatorSuccessModal
+      <SuccessModal
         open={sale !== null}
         title="Success!"
         // FR-088, quoted rather than paraphrased. One expression so the string

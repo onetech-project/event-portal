@@ -51,6 +51,10 @@ type Service struct {
 	// made against PostgreSQL, and a cached ticket status gating a door is
 	// exactly the "cache as a second source of truth" Principle VII forbids.
 	cache cache.Lists
+	// admissions is told about every admission that happened (spec 029 FR-008).
+	// Optional, and nil is the default: Constitution Principle XI requires
+	// admission to behave exactly as it did before anything listened.
+	admissions AdmissionNotifier
 	// clock reads the instant the admission-window check compares against
 	// (spec 015). Injectable so the boundary cases — exactly at the start,
 	// exactly at the end, one moment before — are testable without sleeping.
@@ -91,6 +95,39 @@ func (s *Service) WithCache(c cache.Lists) *Service {
 // applying it. Principle VII bans a Redis round trip between BEGIN and COMMIT.
 func (s *Service) invalidateLists(ctx context.Context) {
 	cache.InvalidateAfterCommit(ctx, s.cache, cache.Orders())
+}
+
+// AdmissionNotifier hears about a ticket the gate has just admitted.
+//
+// Declared HERE, by the domain that admits, and satisfied in cmd/api — the
+// leaderboard that listens lives in another domain, and this one must never
+// learn that it exists (Principle II). It returns nothing on purpose: the
+// admission has already committed, and nothing a listener does may undo it or
+// be reported to the person at the gate as a failure.
+type AdmissionNotifier interface {
+	Admitted(ctx context.Context, eventID uuid.UUID, ticketCode string, admittedAt time.Time)
+}
+
+// WithAdmissionNotifier attaches the listener. Without one, admission is
+// exactly what it was before spec 029 (Constitution Principle XI, v9.0.0).
+func (s *Service) WithAdmissionNotifier(n AdmissionNotifier) *Service {
+	s.admissions = n
+	return s
+}
+
+// announceAdmission tells the listener, if there is one, about an admission the
+// guarded UPDATE just applied — and ONLY such an admission. Every refusal returns
+// before reaching it, and so does the losing side of a race, because the row
+// count is the one witness that this call admitted anybody.
+//
+// No transaction is open here: MarkTicketUsed is a single statement that has
+// already committed, so the listener's cache work sits outside it by
+// construction (Principles IV and VII).
+func (s *Service) announceAdmission(ctx context.Context, eventID uuid.UUID, code string, admittedAt time.Time) {
+	if s.admissions == nil {
+		return
+	}
+	s.admissions.Admitted(ctx, eventID, code, admittedAt)
 }
 
 // WithClock replaces the service's clock, following the same option shape the
@@ -293,7 +330,7 @@ func (s *Service) MarkUsed(ctx context.Context, rawCode string, admittedBy uuid.
 		}
 	}
 
-	applied, err := s.repo.MarkUsed(ctx, code, admittedBy)
+	applied, admittedAt, err := s.repo.MarkUsed(ctx, code, admittedBy)
 	if err != nil {
 		return MarkUsedResponse{}, err
 	}
@@ -303,6 +340,7 @@ func (s *Service) MarkUsed(ctx context.Context, rawCode string, admittedBy uuid.
 		// and that list is cached. Invalidation runs AFTER the write and outside
 		// any transaction (Principle VII).
 		s.invalidateLists(ctx)
+		s.announceAdmission(ctx, detail.EventID, code, admittedAt)
 		return MarkUsedResponse{TicketCode: code, Status: StatusUsed}, nil
 	}
 
@@ -336,6 +374,18 @@ func (s *Service) HolderByID(ctx context.Context, id uuid.UUID) (Holder, error) 
 // EmailHoldsTicketAt reports whether an address attended an event.
 func (s *Service) EmailHoldsTicketAt(ctx context.Context, eventID uuid.UUID, email string) (bool, error) {
 	return s.repo.EmailHoldsTicketAtEvent(ctx, eventID, email)
+}
+
+// EmailHoldsLiveTicketAt reports whether an address holds a live (not revoked)
+// ticket at an event. The visitor surface's identity check (spec 029).
+func (s *Service) EmailHoldsLiveTicketAt(ctx context.Context, eventID uuid.UUID, email string) (bool, error) {
+	return s.repo.EmailHoldsLiveTicketAt(ctx, eventID, email)
+}
+
+// EmailAdmittedAt reports whether any of an address's tickets at an event has
+// been through the gate (spec 029 FR-047).
+func (s *Service) EmailAdmittedAt(ctx context.Context, eventID uuid.UUID, email string) (bool, error) {
+	return s.repo.EmailAdmittedAt(ctx, eventID, email)
 }
 
 // MarkUsedAtGate admits a ticket on behalf of a gate keeper, for THEIR event
@@ -391,7 +441,7 @@ func (s *Service) MarkUsedAtGate(ctx context.Context, rawCode string, eventID, u
 				detail.EventStart.Format(time.RFC3339), detail.EventEnd.Format(time.RFC3339)))
 	}
 
-	applied, err := s.repo.MarkUsed(ctx, code, uuid.NullUUID{UUID: userID, Valid: userID != uuid.Nil})
+	applied, admittedAt, err := s.repo.MarkUsed(ctx, code, uuid.NullUUID{UUID: userID, Valid: userID != uuid.Nil})
 	if err != nil {
 		return MarkUsedResponse{}, err
 	}
@@ -402,6 +452,7 @@ func (s *Service) MarkUsedAtGate(ctx context.Context, rawCode string, eventID, u
 		// and that list is cached. Invalidation runs AFTER the write and outside
 		// any transaction (Principle VII).
 		s.invalidateLists(ctx)
+		s.announceAdmission(ctx, eventID, code, admittedAt)
 		return MarkUsedResponse{TicketCode: code, Status: StatusUsed}, nil
 	}
 

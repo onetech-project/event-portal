@@ -104,8 +104,17 @@ func TestNumericRegistry(t *testing.T) {
 		{http.StatusOK, apperr.CodeNotificationStatusUnknown, 200004},
 		{http.StatusOK, apperr.CodeNotificationContradiction, 200005},
 		{http.StatusOK, apperr.CodeNotificationOrderCancelled, 200006},
-		// Unregistered codes fall back to status*1000, staying in the scheme.
-		{http.StatusConflict, apperr.CodeEventHasOrders, 409000},
+		// A code nothing declares falls back to status*1000, staying in the
+		// scheme. A DECLARED code may not: TestEveryDeclaredCodeIsRegistered.
+		{http.StatusConflict, "NOT_A_DECLARED_CODE", 409000},
+		// Spec 026 FR-019a/FR-019b, 2026-09-17: four fall-throughs registered,
+		// one code given a number of its own, one new code.
+		{http.StatusBadRequest, apperr.CodeEventHasOrders, 400008},
+		{http.StatusBadRequest, apperr.CodeSlugNotUnique, 400010},
+		{http.StatusBadRequest, apperr.CodeOrderNotPaid, 400011},
+		{http.StatusUnauthorized, apperr.CodeInvalidCredentials, 401003},
+		{http.StatusConflict, apperr.CodePackageCompositionLocked, 409022},
+		{http.StatusConflict, apperr.CodeLeaderboardAccountTaken, 409023},
 		// Spec 027 FR-143: registered, so the gate keeper's "already used, at
 		// <time>" survives the frontend's speakable-code filter.
 		{http.StatusConflict, apperr.CodeAlreadyUsed, 409011},
@@ -116,6 +125,17 @@ func TestNumericRegistry(t *testing.T) {
 		// Spec 028 FR-275: the two leaderboard-window refusals.
 		{http.StatusConflict, apperr.CodeLeaderboardNotOpen, 409015},
 		{http.StatusConflict, apperr.CodeLeaderboardClosed, 409016},
+		// Spec 029: the visitor surface and the story mission.
+		{http.StatusBadRequest, apperr.CodeStoryProofMissing, 400009},
+		{http.StatusUnauthorized, apperr.CodeVisitorTokenInvalid, 401002},
+		{http.StatusNotFound, apperr.CodeVisitorNotRegistered, 404003},
+		{http.StatusConflict, apperr.CodeUsernameTaken, 409017},
+		{http.StatusConflict, apperr.CodeStorySubmissionsOff, 409018},
+		{http.StatusConflict, apperr.CodeStoryDailyLimitReached, 409019},
+		{http.StatusConflict, apperr.CodeStoryAlreadySubmitted, 409020},
+		{http.StatusConflict, apperr.CodeSubmissionAlreadyReversed, 409021},
+		{http.StatusServiceUnavailable, apperr.CodeVisitorSurfaceUnavailable, 503002},
+		{http.StatusServiceUnavailable, apperr.CodeObjectStoreUnavailable, 503003},
 	}
 	for _, tc := range tests {
 		t.Run(tc.code, func(t *testing.T) {

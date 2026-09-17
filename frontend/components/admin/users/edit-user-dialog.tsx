@@ -11,10 +11,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { GeneratedPasswordControl } from "@/components/shared/generated-password-control";
 import { PhoneInput } from "@/components/shared/phone-input";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { useFormErrors } from "@/hooks/useFormErrors";
 import { updateUser, type UserScope } from "@/services/admin/staff";
 import { proposePassword } from "@/lib/admin/propose-password";
 import type { StaffRow } from "@/types/points/admin";
@@ -64,20 +66,24 @@ import { RoleAssignmentFields } from "./role-assignment-fields";
  * new password while the admin held the old. An edit that proposes nothing is
  * never gated.
  * ─────────────────────────────────────────────────────────────────────────────
+ *
+ * A REFUSAL IS SHOWN HERE, INSIDE THE DIALOG (FR-016b, 2026-09-17). An
+ * `onFailed` prop used to hand it to the roster, which rendered it on the page
+ * behind this dialog — under the backdrop, so a Save refused because another
+ * admin had deleted the account left the dialog open with nothing in it
+ * changed. Only a save leaves the dialog now.
  */
 export function EditUserDialog({
   user,
   scope,
   onSaved,
   onCancel,
-  onFailed,
 }: Readonly<{
   /** null closes it. The dialog owns no open state of its own. */
   user: StaffRow | null;
   scope: UserScope;
   onSaved: (password?: string) => void;
   onCancel: () => void;
-  onFailed: (message: string) => void;
 }>) {
   /*
     ─────────────────────────────────────────────────────────────────────────
@@ -108,7 +114,10 @@ export function EditUserDialog({
   // Whether the PROPOSED password has been taken — copied, or a copy attempted
   // and refused. Meaningless while nothing is proposed.
   const [taken, setTaken] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  // The three inputs that show an error. A refusal naming anything else — the
+  // tenant or booth a move targets, or no field at all — is the dialog's alert.
+  // No `clear()` on reopening: the caller's `key` remounts this per opening.
+  const errors = useFormErrors({ rendered: ["username", "phone", "role_id"] });
   const [pending, startTransition] = useTransition();
 
   const superAdmin = scope === "super-admin";
@@ -137,7 +146,7 @@ export function EditUserDialog({
       (superAdmin && eventID !== (user.event_id ?? ""));
 
     startTransition(async () => {
-      setFieldErrors({});
+      errors.clear();
       const outcome = await updateUser(
         {
           id: user.id,
@@ -156,8 +165,7 @@ export function EditUserDialog({
         onSaved(proposed ?? undefined);
         return;
       }
-      setFieldErrors(outcome.fieldErrors ?? {});
-      onFailed(outcome.message ?? "That account could not be saved.");
+      errors.apply(outcome);
     });
   };
 
@@ -184,7 +192,9 @@ export function EditUserDialog({
         </DialogHeader>
 
         <div className="space-y-4">
-          <Field label="Username" error={fieldErrors.username} required>
+          <FormErrorAlert errors={errors.unplaced} />
+
+          <Field label="Username" error={errors.placed.username} required>
             <Input
               value={username}
               onChange={(e) => setUsername(e.target.value)}
@@ -197,7 +207,7 @@ export function EditUserDialog({
             capped at 15. An account created through the wizard and one corrected
             here must not end up storing the number two different ways.
           */}
-          <Field label="Phone number" error={fieldErrors.phone}>
+          <Field label="Phone number" error={errors.placed.phone}>
             <PhoneInput value={phone} onChange={setPhone} />
           </Field>
 
@@ -223,7 +233,7 @@ export function EditUserDialog({
             onRole={setRoleID}
             onTenant={setTenantID}
             onBooth={setBoothID}
-            error={fieldErrors.role_id}
+            error={errors.placed.role_id}
           />
 
           <div className="space-y-2 border-t pt-4">

@@ -44,7 +44,7 @@ func TestTicketReadsNameTheirOperationWhenStorageIsGone(t *testing.T) {
 			return err
 		}},
 		{"mark ticket used", func() error {
-			_, err := repo.MarkUsed(ctx, "TIX-GONE", uuid.NullUUID{})
+			_, _, err := repo.MarkUsed(ctx, "TIX-GONE", uuid.NullUUID{})
 			return err
 		}},
 		{"list tickets", func() error {

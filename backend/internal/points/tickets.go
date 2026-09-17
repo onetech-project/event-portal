@@ -41,6 +41,18 @@ type Tickets interface {
 	// who attended (FR-114) — so without this an adjustment could invent a
 	// balance, and a competitor, for a person who was never there.
 	HoldsTicketAt(ctx context.Context, eventID uuid.UUID, email string) (bool, error)
+
+	// HoldsLiveTicketAt reports whether an address holds an ACTIVE or USED
+	// ticket at an event — the visitor surface's "may this email be a visitor
+	// here" (spec 029 research R5). Narrower than HoldsTicketAt on purpose: a
+	// withdrawn ticket may still be corrected by an admin, but does not admit a
+	// visitor.
+	HoldsLiveTicketAt(ctx context.Context, eventID uuid.UUID, email string) (bool, error)
+
+	// AdmittedAt reports whether any ticket an address holds at an event has been
+	// through the gate. Per ADDRESS, because a story submission belongs to the
+	// email rather than to a ticket (spec 029 FR-047).
+	AdmittedAt(ctx context.Context, eventID uuid.UUID, email string) (bool, error)
 }
 
 // CanonicalEmail is the form every balance and ledger row keys on: trimmed and

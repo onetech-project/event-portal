@@ -73,6 +73,9 @@ const SOURCE_LABELS: Record<LedgerSource, string> = {
   TENANT_SALE: "Shopping",
   BOOTH_AWARD: "Game",
   ADMIN_ADJUSTMENT: "Adjustment",
+  // The design's "Story" value, rendered now that its source exists (spec 029
+  // FR-051): a visitor's own Instagram Story submission.
+  VISITOR_SUBMISSION: "Story",
 };
 
 /**
@@ -162,8 +165,11 @@ const columns = column.columns([
     // design's placeholder string, which reads as a tenant. The tenant or booth
     // is not a column here: an organisation's own movements are read on its own
     // page (FR-184, FR-188).
+    // A story submission has NO staff author — its author is the visitor the
+    // row already names (spec 029, Principle XI) — so it reads "Visitor" rather
+    // than a blank that looks like missing data.
     cell: ({ row }) => (
-      <span className="truncate">{row.original.created_by}</span>
+      <span className="truncate">{row.original.created_by ?? "Visitor"}</span>
     ),
   }),
   column.accessor("delta", {

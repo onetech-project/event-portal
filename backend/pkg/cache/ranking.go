@@ -62,6 +62,10 @@ type Ranking interface {
 	// window nobody has built would create a ranking of one.
 	Apply(ctx context.Context, w Window, email string, delta decimal.Decimal, occurredAt time.Time) error
 
+	// Admit adds a visitor the gate admitted to the window, on zero, at the
+	// moment of admission (Constitution v9.0.0, spec 029 FR-008).
+	Admit(ctx context.Context, w Window, email string, admittedAt time.Time) error
+
 	// Top returns the highest-scoring entries, ranked.
 	//
 	// Ties break by who reached the score FIRST, which a ZSET score cannot
@@ -88,8 +92,9 @@ type Ranking interface {
 	// no entry in this window.
 	Rank(ctx context.Context, w Window, email string) (RankEntry, bool, error)
 
-	// Drop discards a window's keys. Used by the reconciliation, which rebuilds
-	// from the ledger rather than trusting what is here.
+	// Drop discards a window's keys, so its next read rebuilds from the ledger.
+	// Used when a duration is saved: a ranking cached for it earlier has missed
+	// every entry applied while a different duration was set.
 	Drop(ctx context.Context, w Window) error
 
 	// Enabled reports whether this is a real store. False for NoOpRanking, so a
@@ -139,7 +144,8 @@ func (NoOpRanking) Materialise(context.Context, Window, []RankEntry) error {
 func (NoOpRanking) Apply(context.Context, Window, string, decimal.Decimal, time.Time) error {
 	return nil
 }
-func (NoOpRanking) Top(context.Context, Window, int) ([]RankEntry, error) { return nil, nil }
+func (NoOpRanking) Admit(context.Context, Window, string, time.Time) error { return nil }
+func (NoOpRanking) Top(context.Context, Window, int) ([]RankEntry, error)  { return nil, nil }
 func (NoOpRanking) Page(context.Context, Window, int, int) ([]RankEntry, error) {
 	return nil, nil
 }

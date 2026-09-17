@@ -263,6 +263,28 @@ async function applyChanges(page: Page) {
 }
 
 test.describe("The booth award an admin types is the one a game master grants", () => {
+  /**
+   * Spec 026 FR-019b, SC-064. A DECIMAL IN A WHOLE-NUMBER SETTING IS REFUSED
+   * UNDER THAT SETTING, BEFORE ANYTHING IS SENT.
+   *
+   * The screen's own check allowed two decimal places for every figure, and the
+   * daily upload limit is a whole number on the server. "2.5" passed the screen,
+   * failed to decode, and the admin read "The request body could not be parsed."
+   * at the top of a long form, nowhere near the box or the Apply button.
+   */
+  test("a decimal daily upload limit is refused under that limit", async ({
+    page,
+  }) => {
+    const at = await tillFor("uat-ps-decimal-limit");
+    await openPointManagement(page, at.admin);
+
+    await page.getByLabel("Daily upload limit").fill("2.5");
+
+    await expect(
+      page.getByRole("alert").filter({ hasText: /daily upload limit/i }),
+    ).toHaveText("Enter the daily upload limit as a whole number.");
+  });
+
   test("changing Standard Check-in changes what the next scan awards", async ({
     page,
   }) => {

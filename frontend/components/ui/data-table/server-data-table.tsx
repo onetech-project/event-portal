@@ -45,6 +45,7 @@ export function ServerDataTable<TData extends RowData, TValue>({
   header,
   emptyContent,
   rowClassName,
+  rowRef,
 }: Readonly<{
   columns: ColumnDef<DataTableFeatures, TData, TValue>[];
   /** One page as the API served it — not a bare array. */
@@ -56,6 +57,10 @@ export function ServerDataTable<TData extends RowData, TValue>({
   header?: React.ReactNode;
   emptyContent?: React.ReactNode;
   rowClassName?: (row: TData) => string | undefined;
+  /** Per-row ref, for a caller that measures its rows (see `DataTable`). */
+  rowRef?: (
+    row: TData,
+  ) => ((node: HTMLTableRowElement | null) => void) | undefined;
 }>) {
   return (
     <DataTable
@@ -76,6 +81,7 @@ export function ServerDataTable<TData extends RowData, TValue>({
       }}
       emptyContent={emptyContent}
       rowClassName={rowClassName}
+      rowRef={rowRef}
       headerContent={header}
     />
   );

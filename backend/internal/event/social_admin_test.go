@@ -16,6 +16,7 @@ import (
 
 	"github.com/manjo/ticketing/backend/internal/event"
 	"github.com/manjo/ticketing/backend/internal/testsupport"
+	"github.com/manjo/ticketing/backend/pkg/apperr"
 	"github.com/manjo/ticketing/backend/pkg/httpx"
 )
 
@@ -512,4 +513,130 @@ func byPlatformID(ps []event.SocialPlatformDTO) map[int16]event.SocialPlatformDT
 
 func itoa(id int16) string {
 	return strconv.Itoa(int(id))
+}
+
+// --- spec 029 FR-080: the account the leaderboard's mission names ------------
+//
+// The mission asks a visitor to follow the event's Instagram and Manjo's. Both
+// were LITERALS in a component until now, on a product sold to more than one
+// event. The event's half is one of the accounts its organiser already lists,
+// marked with `leaderboard`; Manjo's comes from the environment and is not here.
+
+func TestOnlyOneAccountPerEventMayBeTheLeaderboardsIs409(t *testing.T) {
+	/*
+		THE ASSERTION THIS BLOCK EXISTS FOR, and it is the DATABASE's answer
+		rather than a service's: a partial unique index on (event_id) WHERE
+		leaderboard. Two admins saving two accounts in the same second would
+		both read "none chosen" and both write, and the mission would then name
+		whichever row a later query happened to return first.
+	*/
+	e, pool := newPlatformAPI(t, nil)
+	ev := testsupport.SeedEvent(t, pool, "social-one-leaderboard", "PUBLISHED")
+	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/social-media"
+
+	rec := doJSON(t, e, http.MethodPost, base,
+		`{"platform_id":2,"url":"https://instagram.com/jive","username":"jive.expo","leaderboard":true}`)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+
+	// A second account, on a different platform, asking for the same place.
+	rec = doJSON(t, e, http.MethodPost, base,
+		`{"platform_id":5,"url":"https://tiktok.com/@jive","username":"jive.tiktok","leaderboard":true}`)
+	assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	// Its OWN number (spec 026 FR-019b): 409008 is the duplicate-platform
+	// refusal, and the console words that one as a platform already linked.
+	assert.Equal(t, apperr.Numeric(http.StatusConflict, apperr.CodeLeaderboardAccountTaken), codeFromBody(t, rec))
+	assert.Equal(t, 409023, codeFromBody(t, rec))
+	// The refusal names the OTHER row: the admin is looking at the one they
+	// just ticked, and nothing on it explains the refusal.
+	assert.Contains(t, rec.Body.String(), "Another account is already")
+
+	// And the first one still holds the place — a refused write changed nothing.
+	rec = doJSON(t, e, http.MethodGet, base, "")
+	var links []socialLinkView
+	require.NoError(t, json.Unmarshal(testsupport.UnwrapData(t, rec.Body.Bytes()), &links))
+	require.Len(t, links, 1)
+	assert.True(t, links[0].Leaderboard)
+	assert.Equal(t, "jive.expo", links[0].Username)
+}
+
+func TestTheLeaderboardsAccountCanBeMovedToAnotherPlatform(t *testing.T) {
+	// Turning the first one off frees the place. Without this the rule above
+	// would be a one-way door: an organiser who ticked the wrong account could
+	// never correct it.
+	e, pool := newPlatformAPI(t, nil)
+	ev := testsupport.SeedEvent(t, pool, "social-move-leaderboard", "PUBLISHED")
+	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/social-media"
+
+	rec := doJSON(t, e, http.MethodPost, base,
+		`{"platform_id":2,"url":"https://instagram.com/jive","username":"jive.expo","leaderboard":true}`)
+	require.Equal(t, http.StatusCreated, rec.Code)
+	var first socialLinkView
+	require.NoError(t, json.Unmarshal(testsupport.UnwrapData(t, rec.Body.Bytes()), &first))
+
+	rec = doJSON(t, e, http.MethodPut, base+"/"+first.ID.String(),
+		`{"platform_id":2,"url":"https://instagram.com/jive","username":"jive.expo","leaderboard":false}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	rec = doJSON(t, e, http.MethodPost, base,
+		`{"platform_id":5,"url":"https://tiktok.com/@jive","username":"jive.tiktok","leaderboard":true}`)
+	assert.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+}
+
+func TestAUsernameIsStoredWithoutItsAtSign(t *testing.T) {
+	// Typing the '@' is what anybody naming an account does, and "@jive.expo"
+	// and "jive.expo" must not become two spellings of one account.
+	e, pool := newPlatformAPI(t, nil)
+	ev := testsupport.SeedEvent(t, pool, "social-handle-sigil", "PUBLISHED")
+	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/social-media"
+
+	rec := doJSON(t, e, http.MethodPost, base,
+		`{"platform_id":2,"url":"https://instagram.com/jive","username":"  @jive.expo "}`)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+
+	var created socialLinkView
+	require.NoError(t, json.Unmarshal(testsupport.UnwrapData(t, rec.Body.Bytes()), &created))
+	assert.Equal(t, "jive.expo", created.Username)
+}
+
+func TestAnAccountWithoutAUsernameCannotBeTheLeaderboards(t *testing.T) {
+	// The flag exists to NAME an account. Ticked with no handle, the mission
+	// would print "our Instagram" while the console showed the choice as made.
+	e, pool := newPlatformAPI(t, nil)
+	ev := testsupport.SeedEvent(t, pool, "social-flag-needs-handle", "PUBLISHED")
+	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/social-media"
+
+	rec := doJSON(t, e, http.MethodPost, base,
+		`{"platform_id":2,"url":"https://instagram.com/jive","leaderboard":true}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "username")
+}
+
+func TestAMalformedUsernameIsRefusedBeforeItReachesAVisitor(t *testing.T) {
+	e, pool := newPlatformAPI(t, nil)
+	ev := testsupport.SeedEvent(t, pool, "social-handle-shape", "PUBLISHED")
+	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/social-media"
+
+	for _, handle := range []string{"jive expo", "jive/expo", strings.Repeat("j", 31)} {
+		rec := doJSON(t, e, http.MethodPost, base,
+			`{"platform_id":2,"url":"https://instagram.com/jive","username":"`+handle+`"}`)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, handle)
+	}
+}
+
+func TestAnEventWithNoMarkedAccountIsAnOrdinaryState(t *testing.T) {
+	// The ordinary state of a new event, and the page says "our Instagram" for
+	// it. A link with no handle at all is equally ordinary: a footer mark needs
+	// only a URL.
+	e, pool := newPlatformAPI(t, nil)
+	ev := testsupport.SeedEvent(t, pool, "social-no-account", "PUBLISHED")
+	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/social-media"
+
+	rec := doJSON(t, e, http.MethodPost, base,
+		`{"platform_id":2,"url":"https://instagram.com/jive"}`)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+
+	var created socialLinkView
+	require.NoError(t, json.Unmarshal(testsupport.UnwrapData(t, rec.Body.Bytes()), &created))
+	assert.Equal(t, "", created.Username)
+	assert.False(t, created.Leaderboard)
 }

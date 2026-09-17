@@ -13,9 +13,10 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Field } from "@/components/ui/field";
-import { StatusAlert } from "@/components/ui/feedback";
 import { DatePicker } from "@/components/ui/date-picker";
+import { useFormErrors } from "@/hooks/useFormErrors";
 import { toApiDateTime, toDateTimeLocal } from "@/lib/format";
 import { setLeaderboardWindow } from "@/services/admin/leaderboard";
 
@@ -39,19 +40,76 @@ import { setLeaderboardWindow } from "@/services/admin/leaderboard";
 export function EventTimeDialog({
   from: initialFrom,
   to: initialTo,
-}: Readonly<{ from: string | null; to: string | null }>) {
+  eventStart,
+  eventEnd,
+}: Readonly<{
+  from: string | null;
+  to: string | null;
+  /**
+   * The event's own start and end, as the API sends them, or null when the page
+   * could not read them.
+   *
+   * THE INSTANT, NOT A DAY, and the day is taken HERE rather than by the server
+   * component that reads it. `2026-09-01T00:00:00+07:00` and
+   * `2026-08-31T17:00:00Z` are the same moment, and slicing the first ten
+   * characters of the second gives the day BEFORE the event opens — so the
+   * calendar would disable the event's own first day wherever the API process
+   * runs on UTC. `toDateTimeLocal` resolves it in the reader's zone, which is
+   * the zone the calendar itself is drawn in, so the bounds and the days on
+   * screen cannot disagree.
+   *
+   * NULL LEAVES THE CALENDAR UNBOUNDED rather than blocking the dialog: the
+   * event read is a second request beside the ranking, and a duration an admin
+   * came here to fix must not become unreachable because it failed. The API
+   * refuses an out-of-range duration either way (clarified 2026-09-16), so the
+   * rule survives the degraded case — it simply arrives a round trip later.
+   */
+  eventStart?: string | null;
+  eventEnd?: string | null;
+}>) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [from, setFrom] = useState(toDateTimeLocal(initialFrom));
   const [to, setTo] = useState(toDateTimeLocal(initialTo));
-  const [message, setMessage] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+
+  /*
+    THE API NAMES WHICH END IT REFUSED, AND THAT END SAYS SO.
+
+    A duration outside the event is refused under `from` or `to`. This read `to`
+    alone and dropped the message for having a field map at all, so a refused
+    START reached the admin as "The duration was not saved. Please try again." —
+    no reason, and an invitation to press the same button (FR-016b, 2026-09-17).
+    Both pickers are error slots now; anything else goes to the alert inside
+    the form.
+  */
+  const errors = useFormErrors({ rendered: ["from", "to"] });
 
   const backwards = from !== "" && to !== "" && new Date(from) >= new Date(to);
 
+  /*
+    THE END CANNOT OPEN BEFORE THE START'S DAY, and the START is bounded by the
+    event alone (clarified 2026-09-16).
+
+    Deliberately asymmetric. Bounding the start by the chosen END as well would
+    trap an admin moving the whole duration later: every start they reach for is
+    disabled until they first clear an end they are about to replace. The
+    backwards check below still catches the same-day case the calendar cannot —
+    a start at 18:00 and an end at 09:00 on that one day are both legal picks.
+  */
+  const opensOn = dayOf(toDateTimeLocal(eventStart ?? null));
+  const closesOn = dayOf(toDateTimeLocal(eventEnd ?? null));
+  const startDay = dayOf(from);
+  const endOpensFrom =
+    opensOn && startDay
+      ? startDay > opensOn
+        ? startDay
+        : opensOn
+      : (startDay ?? opensOn);
+
   const save = () => {
     startTransition(async () => {
-      setMessage(null);
+      errors.clear();
 
       const outcome = await setLeaderboardWindow({
         // Empty means UNBOUNDED on that side, which is a real setting — the
@@ -65,16 +123,20 @@ export function EventTimeDialog({
         router.refresh();
         return;
       }
-      setMessage(
-        outcome.fieldErrors?.to ??
-          outcome.message ??
-          "The duration was not saved. Please try again.",
-      );
+      errors.apply(outcome);
     });
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        // A reopened dialog starts clean: the last refusal was about values
+        // the admin may since have changed.
+        errors.clear();
+        setOpen(next);
+      }}
+    >
       <DialogTrigger
         render={
           <Button
@@ -93,7 +155,8 @@ export function EventTimeDialog({
 
         <DialogDescription>
           Set the start and end times for the leaderboard. This controls the
-          countdown timer shown on the visitor page.
+          countdown timer shown on the visitor page. The duration has to fall
+          inside the event&apos;s own dates.
         </DialogDescription>
 
         <form
@@ -104,17 +167,33 @@ export function EventTimeDialog({
           aria-label="Leaderboard duration"
           className="space-y-4"
         >
-          {message ? <StatusAlert>{message}</StatusAlert> : null}
+          <FormErrorAlert errors={errors.unplaced} />
 
-          <Field label="Start Time">
-            <DatePicker type="single" value={from} onChange={setFrom} />
+          <Field label="Start Time" error={errors.placed.from}>
+            <DatePicker
+              type="single"
+              value={from}
+              onChange={setFrom}
+              min={opensOn}
+              max={closesOn}
+            />
           </Field>
 
           <Field
             label="End Time"
-            error={backwards ? "The end must come after the start." : undefined}
+            error={
+              backwards
+                ? "The end must come after the start."
+                : errors.placed.to
+            }
           >
-            <DatePicker type="single" value={to} onChange={setTo} />
+            <DatePicker
+              type="single"
+              value={to}
+              onChange={setTo}
+              min={endOpensFrom}
+              max={closesOn}
+            />
           </Field>
 
           <DialogFooter>
@@ -133,4 +212,9 @@ export function EventTimeDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+/** The `YYYY-MM-DD` half of a `YYYY-MM-DDTHH:mm` value, or undefined for "". */
+function dayOf(value: string): string | undefined {
+  return value === "" ? undefined : value.slice(0, 10);
 }

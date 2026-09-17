@@ -99,6 +99,7 @@ decides the question lint leaves open.
 | 4 | No file exceeds 500 lines | `max-lines` |
 | 5 | No file exports more than one React component | Custom rule |
 | 6 | A unit test sits beside the file it targets | Custom rule |
+| 7 | A form reads a server action's refusal through the shared form-error piece *(added 2026-09-17, FR-016c)* | Custom rule `contract/form-errors-shared` |
 
 Rules 2, 3 and 4 use tooling already installed — `eslint-plugin-import` 2.32.0 and
 `eslint-plugin-react` 7.37.5 arrive with the framework's config. **No new plugin is
@@ -114,6 +115,14 @@ required for any of the six.**
   that the requirement permits.
 - **Rule 6**: ESLint is a partial fit; a filename-to-subject existence check covers the
   half that matters.
+- **Rule 7** *(added 2026-09-17)*: what it refuses is a form that can lose a refusal, and
+  no installed rule knows what a server action's result is. It has two conditions
+  (`contracts/refusals.md` §4): nothing but the shared piece, the action translation and
+  tests may read `fieldErrors`; and a `"use client"` module that uses a `@/services/**`
+  call's result must import `@/hooks/useFormErrors`, `@/lib/form-errors` or a hosting
+  hook (`useAction`, `useBlockAction`, named in the rule's options). It landed with **no
+  baseline** — every form was migrated in the change that turned it on — and is tested
+  through ESLint's `Linter` API in `eslint-rules/form-errors-shared.test.ts`.
 
 ### Ordering constraint on rule 3
 

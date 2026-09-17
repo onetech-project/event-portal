@@ -136,12 +136,19 @@ const (
 	// Spec 024 (event social media). Every one of these is registered in Numeric
 	// below as well as declared here — the switch is explicit and its default is
 	// status*1000, so a code declared but not registered renders 400000/409000
-	// and silently loses the sub-code the contract promises. CodeSlugNotUnique is
-	// the standing example of that mistake; do not add a fourth.
+	// and silently loses the sub-code the contract promises. CodeSlugNotUnique was
+	// the standing example of that mistake until spec 026 registered it, and
+	// TestEveryDeclaredCodeIsRegistered now refuses the next one.
 	CodeInvalidSocialURL        = "INVALID_SOCIAL_URL"
 	CodeUnknownSocialPlatform   = "UNKNOWN_SOCIAL_PLATFORM"
 	CodeSocialPlatformLinked    = "SOCIAL_PLATFORM_ALREADY_LINKED"
 	CodeSocialPlatformNameTaken = "SOCIAL_PLATFORM_NAME_TAKEN"
+	// CodeLeaderboardAccountTaken reports a second social link claiming the
+	// leaderboard place an event allows only one of (spec 029, raised in
+	// event/social.go). Its own code since spec 026 FR-019b: it borrowed
+	// CodeSocialPlatformLinked, and a client branching on that number named the
+	// platform as the problem when the leaderboard place was.
+	CodeLeaderboardAccountTaken = "LEADERBOARD_ACCOUNT_TAKEN"
 
 	// Spec 026 (admin document download). A registration has no receipt at all
 	// (spec 022 FR-036) — there was no payment to prove — so asking for one is a
@@ -168,6 +175,30 @@ const (
 	// request was bad, it said nothing at all, and reporting silence as a
 	// credential failure would send an operator to reset a password that works.
 	CodeAuthUnavailable = "AUTH_UNAVAILABLE"
+
+	// Spec 029 (visitor leaderboard and story mission). Every one is registered
+	// in Numeric below: each refusal's value is the sentence it carries, and the
+	// frontend shows an API message only for a code it knows.
+	//
+	// CodeVisitorNotRegistered answers "no live ticket holds this email at this
+	// event" — and only that, whether or not the address exists elsewhere
+	// (FR-017). CodeVisitorTokenInvalid is a missing, expired, tampered or
+	// other-event visitor token. Neither is described as authentication: the
+	// visitor identity is an assertion (Principle XII).
+	CodeVisitorNotRegistered      = "VISITOR_NOT_REGISTERED"
+	CodeVisitorTokenInvalid       = "VISITOR_TOKEN_INVALID"
+	CodeVisitorSurfaceUnavailable = "VISITOR_SURFACE_UNAVAILABLE"
+	CodeUsernameTaken             = "USERNAME_TAKEN"
+	CodeStorySubmissionsOff       = "STORY_SUBMISSIONS_OFF"
+	CodeStoryDailyLimitReached    = "STORY_DAILY_LIMIT_REACHED"
+	CodeStoryAlreadySubmitted     = "STORY_ALREADY_SUBMITTED"
+	CodeStoryProofMissing         = "STORY_PROOF_MISSING"
+	CodeSubmissionAlreadyReversed = "SUBMISSION_ALREADY_REVERSED"
+	// CodeObjectStoreUnavailable is a 503: the store is off or unreachable, so
+	// an upload cannot start. Its own code so a visitor surface can say "try
+	// again in a few minutes" rather than "something went wrong" (spec 029
+	// FR-054).
+	CodeObjectStoreUnavailable = "OBJECTSTORE_UNAVAILABLE"
 
 	// Transport-level fallbacks used by the shared HTTP error handler.
 	CodeNotFound = "NOT_FOUND"
@@ -197,6 +228,9 @@ func Numeric(status int, code string) int {
 	// 400007, not 400004: that number belongs to CodeUnknownIcon above.
 	case CodeRegistrationHasNoReceipt:
 		return 400007
+	// 400009, not 400008: that number is shared by the two HasOrders codes below.
+	case CodeStoryProofMissing:
+		return 400009
 	// ─────────────────────────────────────────────────────────────────────────
 	// "SOMETHING ALREADY DEPENDS ON THIS", AND THE MESSAGE IS WORTH READING.
 	//
@@ -208,14 +242,33 @@ func Numeric(status int, code string) int {
 	// difference between an organiser understanding they are being protected and
 	// concluding the button is broken.
 	//
-	// `CodeEventHasOrders` is deliberately NOT here: it is raised as a 409, so it
-	// registers at 409000 and a 400-series sub-code would misdescribe its status.
-	// These two are BadRequests.
+	// `CodeEventHasOrders` joined on 2026-09-17 (spec 026 FR-019a). This comment
+	// used to exclude it as "raised as a 409", which was never true: both raise
+	// sites are BadRequests (event/admin_service.go), and the admin handler test
+	// and the acceptance suite pin the 400. Believing the comment, nobody
+	// registered it, so it rendered 400000 and the refusal an event delete
+	// exists to explain reached the operator as "Something went wrong".
 	// ─────────────────────────────────────────────────────────────────────────
-	case CodeTicketTypeHasOrders, CodePackageHasOrders:
+	case CodeTicketTypeHasOrders, CodePackageHasOrders, CodeEventHasOrders:
 		return 400008
-	case CodeUnauthorized, CodeInvalidCredentials, CodeInvalidSignature:
+	// 400010 and 400011 (spec 026 FR-019a). Both were declared and never
+	// registered, so both rendered 400000 — the fall-through
+	// TestEveryDeclaredCodeIsRegistered now refuses.
+	case CodeSlugNotUnique:
+		return 400010
+	case CodeOrderNotPaid:
+		return 400011
+	case CodeUnauthorized, CodeInvalidSignature:
 		return 401001
+	// 401003, OUT of the 401001 group (spec 026 FR-019b). A wrong password and
+	// an ended session shared a number, so the change-password form could not
+	// tell them apart and told an admin whose session had been ended elsewhere
+	// that the password they typed correctly was wrong. The status stays 401,
+	// so the sign-in lockout, which counts 401s, is unaffected.
+	case CodeInvalidCredentials:
+		return 401003
+	case CodeVisitorTokenInvalid:
+		return 401002
 	case CodeNotFound, CodeEventNotFound, CodeTicketTypeNotFound, CodeTicketNotFound,
 		CodeOrderNotFound, CodePackageNotFound:
 		return 404001
@@ -224,6 +277,9 @@ func Numeric(status int, code string) int {
 			return 404002
 		}
 		return 409001
+	// 404003, not 404002: that number is TERMS_MISSING's on a read.
+	case CodeVisitorNotRegistered:
+		return 404003
 	case CodeTermsChanged:
 		return 409002
 	case CodeTermsNotRecorded:
@@ -242,6 +298,10 @@ func Numeric(status int, code string) int {
 		return 500000
 	case CodeAuthUnavailable:
 		return 503001
+	case CodeVisitorSurfaceUnavailable:
+		return 503002
+	case CodeObjectStoreUnavailable:
+		return 503003
 	case CodePaymentInitiationFailed:
 		return 502001
 	// A duplicate reference is a conflict, not a gateway fault: the gateway
@@ -253,6 +313,15 @@ func Numeric(status int, code string) int {
 		return 409008
 	case CodeSocialPlatformNameTaken:
 		return 409009
+	// 409022 (spec 026 FR-019a): declared and never registered, so the refusal
+	// naming the package that holds a ticket type rendered 409000.
+	case CodePackageCompositionLocked:
+		return 409022
+	// 409023 (spec 026 FR-019b). The leaderboard-account refusal borrowed
+	// CodeSocialPlatformLinked, and the console maps that number to "already has
+	// a link for that platform" — naming the wrong reason.
+	case CodeLeaderboardAccountTaken:
+		return 409023
 	// 409010. The ticket is fine and the operator is fine; only this booth's
 	// allowance for this ticket is spent, which is a conflict and nothing else.
 	case CodeAwardLimitReached:
@@ -292,6 +361,18 @@ func Numeric(status int, code string) int {
 		return 409015
 	case CodeLeaderboardClosed:
 		return 409016
+	// 409017 to 409021 (spec 029). Each refusal's sentence is what the visitor
+	// or the admin acts on, so each is registered rather than left at 409000.
+	case CodeUsernameTaken:
+		return 409017
+	case CodeStorySubmissionsOff:
+		return 409018
+	case CodeStoryDailyLimitReached:
+		return 409019
+	case CodeStoryAlreadySubmitted:
+		return 409020
+	case CodeSubmissionAlreadyReversed:
+		return 409021
 	// The 200 band: outcomes that must not be retried and so cannot use a failing
 	// status line. Registering each is load-bearing rather than tidy — the default
 	// below is status*1000, so an unregistered code on a 200 renders 200000,

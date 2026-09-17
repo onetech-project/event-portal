@@ -594,6 +594,84 @@ receives 200, logs nothing and never commits. If a sign-in scenario times out on
    history. Three simultaneous changes to how components compile, run and are tested would
    make a red suite undiagnosable.
 
+## Scenario 20 — A refusal is never silent, generic, raw or wrong
+
+**Requirements**: FR-016a, FR-016b, FR-016c, FR-016d, FR-019a, FR-019b — SC-064.
+Contract: [contracts/refusals.md](contracts/refusals.md).
+
+**Who runs what.** The implementing agent runs only the specs named in each step below and
+names them in its report. The whole suite, in both cache modes and both throttling modes, is
+the maintainer's — and the Go suite MUST NOT run while any acceptance spec is running: they
+share `ticketing_test`, and a truncation mid-run presents as unrelated sign-in failures.
+
+1. **The reported case, in the browser.** Run
+   `bun run test:e2e -- specs/admin-event.spec.ts`. The stranded-window scenario moves an event
+   later through the API, edits only a ticket's name, and asserts under "Event Start - End":
+   *"Must fall within the event: {start} — {end}"*. **Seen failing first** against the tree
+   before the fix — it finds no text at all, which is the bug. Then open the ticket dialog by
+   hand on the event's first day: the time columns will not go earlier than the event's start.
+
+2. **The other silent paths.** Each asserts the refusal's **words**, scoped to its field
+   or dialog — never a bare `getByRole("alert")`, which Next's route announcer always matches.
+   Each was seen failing first.
+
+   | Spec | Refusal | Before the fix |
+   |---|---|---|
+   | `free-registration.spec.ts` | "Date of birth cannot be in the future." under the date of birth, with the browser clock three days ahead | "Something went wrong. Please try again." |
+   | `event-admin.spec.ts` | the leaderboard must start inside the event's dates | "The duration was not saved. Please try again." |
+   | `event-admin.spec.ts` | a deduction over a balance that moved after the dialog opened | "The adjustment was not saved. Please try again." |
+   | `admin-event.spec.ts` | the duplicate slug, in the API's words | "Something went wrong. Please try again." |
+   | `admin-console.spec.ts` | deleting an event whose ticket type was ordered, in the API's words | "Something went wrong. Please try again." |
+   | `admin-event.spec.ts` | a ticket type in a package cannot stop selling, naming the package | "Something went wrong. Please try again." |
+   | `booth-management.spec.ts` | "A name is required." under Tenant name | "required" |
+   | `booth-management.spec.ts` | "Enter the points per visitor as a number." under Points per Visitor, inside the dialog | nothing inside the dialog; a parse message behind its backdrop |
+   | `user-management.spec.ts` | a username taken between the check and Create, back on its step | "That account could not be created." |
+   | `user-management.spec.ts` | "That user was not found." inside the edit dialog | nothing inside the dialog |
+   | `point-settings.spec.ts` | `2.5` refused as not a whole number, under its field | "The request body could not be parsed." at the top of the form |
+
+3. **The wrong messages.** `profile.spec.ts` (a password change after the session was ended
+   elsewhere says the session ended, not that the password is wrong), `gate-keeper.spec.ts` (a
+   read refused for a reason other than an unknown ticket reaches the error boundary, not
+   "Ticket not recognised"), `event-social.spec.ts` (the leaderboard-link clash names its own
+   reason), `event-fees.spec.ts` (`1,5` is refused under Value), `visitor-leaderboard.spec.ts`
+(a rename after the visitor cookie is cleared opens identification rather than a generic
+line). Each arrangement is confirmed
+   when authored; one that cannot be reached through the API is recorded in the specification,
+   not approximated.
+
+4. **The registry cannot drift again.** In `backend/`, delete one `case` from `Numeric` and run
+   `./scripts/test.sh ./pkg/apperr/...`. The test **fails, naming the code**. Restore it; it
+   passes. Then confirm by reading the test that it collects the constants from the source —
+   a hand-kept list would pass this step and fail the next code someone adds.
+
+5. **The field map carries sentences.** Run the touched Go packages
+   (`./scripts/test.sh ./internal/event/... ./internal/auth/... ./internal/points/... ./internal/order/... ./pkg/...`).
+   `points/ledger_test.go`'s old `{"reason":"required"}` assertion now reads a sentence, and
+   `event/admin_service_test.go` asserts the window refusal's **keys**, not merely that data
+   exists.
+
+6. **The limiter speaks.** On the throttle rig, a refused request's body carries "Too many
+   attempts. Please wait a moment and try again." (`rate-limit.spec.ts`). With
+   `E2E_RATE_LIMIT_ENABLED=false` that scenario skips itself — the maintainer's run confirms it.
+
+7. **The gate refuses the next silent form.** Add a client component that calls a server
+   action and reads `result.message` without `useFormErrors`; stage it and attempt a commit.
+   **Refused**, naming rule B. Add a `result.fieldErrors` read outside the shared piece:
+   **refused**, naming rule A. Then run `bun test eslint-rules/` and confirm the rule's own test
+   **fails** with the rule's check removed. The whole-tree `bun run lint` passes with **no
+   baseline** — every form was migrated in the change that turned the rule on.
+
+8. **The unmatched name, by hand.** In a unit test of `splitFormErrors`, pass a field error
+   under a name the form does not render. It is **unplaced**, and the message is kept. Pass
+   one under a rendered name: it is **placed**, and the message is omitted. Pass a value that is
+   an RFC3339 timestamp through `actionFailure`: it never becomes a field error.
+
+9. **Know what it does not prove.** The audit that motivated this was read from source, not
+   driven in a browser; surfaces where a refusal is reachable only by contrived state are
+   guarded by the shared piece and the rule, not by a scenario each. The date-of-birth
+   scenario depends on a real disagreement about "today" between the browser and the API
+   that this change deliberately does not fix.
+
 ## What a complete run looks like
 
 ```bash
@@ -618,7 +696,7 @@ Both acceptance runs now build the frontend before they start, so each is slower
 was and neither tests a development server. `test:e2e:built` is gone — it described the
 default.
 
-All green, plus Scenarios 1–5, 7–9, 10–15, 16 and 17–19 walked by hand at least once, is the bar. The
+All green, plus Scenarios 1–5, 7–9, 10–15, 16, 17–19 and 20 walked by hand at least once, is the bar. The
 acceptance suite covers much of this, but the scenarios defined by *absence* — Scenario 2
 step 2, Scenario 4's last two rows, Scenario 8 step 6, Scenario 14 steps 5 and 6 — are the
 ones worth performing deliberately, because a green suite is not evidence that they hold.

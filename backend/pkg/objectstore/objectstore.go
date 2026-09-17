@@ -104,6 +104,13 @@ const (
 	TypeTenantProof Type = 1
 	TypeEventBanner Type = 2
 	TypeEventLogo   Type = 3
+
+	// The three proofs of one visitor story submission (spec 029, migration
+	// 000053). Three types rather than a role column, so (type_id, ref_id)
+	// still says what an upload is.
+	TypeStoryFollowEvent    Type = 4
+	TypeStoryFollowPlatform Type = 5
+	TypeStoryProof          Type = 6
 )
 
 // Visibility is how an object is exposed, and it is DERIVED FROM THE TYPE, in
@@ -149,6 +156,12 @@ var typePolicy = map[Type]struct {
 	TypeTenantProof: {prefix: "proofs", visibility: Private},
 	TypeEventBanner: {prefix: "brand", visibility: PublicRead},
 	TypeEventLogo:   {prefix: "brand", visibility: PublicRead},
+	// Story proofs are a visitor's screenshots of their own Instagram account.
+	// Their own PRIVATE prefix rather than proofs/, so the webhook, an audit and
+	// a future retention rule can each tell visitor evidence from a merchant's.
+	TypeStoryFollowEvent:    {prefix: "stories", visibility: Private},
+	TypeStoryFollowPlatform: {prefix: "stories", visibility: Private},
+	TypeStoryProof:          {prefix: "stories", visibility: Private},
 }
 
 // ErrUnknownType reports a type with no storage policy.

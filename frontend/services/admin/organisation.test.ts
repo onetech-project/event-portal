@@ -132,7 +132,7 @@ describe("saveBooth", () => {
   it("passes a validation refusal through", async () => {
     adminFetch.mockRejectedValue(
       new ApiError(400, API_CODES.validation, "Refused.", {
-        award_limit: "must be at least 1",
+        award_limit: "Set a limit of at least 1, or choose unlimited.",
       }),
     );
 
@@ -140,7 +140,7 @@ describe("saveBooth", () => {
 
     expect(result.status).toBe("error");
     expect(result.fieldErrors).toMatchObject({
-      award_limit: "must be at least 1",
+      award_limit: "Set a limit of at least 1, or choose unlimited.",
     });
   });
 

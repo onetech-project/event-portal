@@ -7,6 +7,19 @@ mock.module("@/services/points/mint-upload", () => ({
   mintProofUpload: (...args: unknown[]) => mintProofUpload(...args),
 }));
 
+/*
+  The re-encode is STUBBED, and has to be: happy-dom has no canvas, so the real
+  one throws here and every case below would collapse into "upload failed".
+  What it stands in for is exercised in `lib/upload/compress-image.test.ts`, and
+  proved end to end by the acceptance suite reading JPEG bytes back out of the
+  store after a PNG was attached.
+*/
+const compressForUpload = mock();
+mock.module("@/lib/upload/compress-image", () => ({
+  compressForUpload: (...args: unknown[]) => compressForUpload(...args),
+  ImageEncodeError: class ImageEncodeError extends Error {},
+}));
+
 const { uploadProof, UPLOAD_FAILED } = await import("./upload-proof");
 
 const CREDENTIAL = {
@@ -32,6 +45,10 @@ beforeEach(() => {
     status: "success",
     credential: CREDENTIAL,
   });
+  // The compressed file: a JPEG, renamed, and smaller than the original.
+  compressForUpload
+    .mockReset()
+    .mockImplementation(async () => fileOf("receipt.jpg", "image/jpeg", 700));
   sent = null;
   uploadOk = true;
   globalThis.fetch = mock((url: string, init: RequestInit) => {
@@ -46,9 +63,36 @@ describe("uploadProof", () => {
 
     expect(mintProofUpload).toHaveBeenCalledWith("image/jpeg");
     expect(sent?.url).toBe(CREDENTIAL.url);
+    // The COMPRESSED size, because that is what the store now holds (FR-076).
     expect(result).toEqual({
-      proof: { uploadId: "upload-1", sizeBytes: 1024 },
+      proof: { uploadId: "upload-1", sizeBytes: 700 },
     });
+  });
+
+  /*
+    COMPRESS, THEN MINT, THEN POST. The credential pins the content type, so
+    minting first would pin the ORIGINAL's — and the store would then refuse
+    the JPEG that follows, or accept it under a lie.
+  */
+  it("re-encodes before minting, and uploads what it produced", async () => {
+    const original = fileOf("receipt.png", "image/png", 4096);
+
+    await uploadProof(original);
+
+    expect(compressForUpload).toHaveBeenCalledWith(original);
+    expect(mintProofUpload).toHaveBeenCalledWith("image/jpeg");
+    const uploaded = (sent?.init.body as FormData).get("file") as File;
+    expect(uploaded.type).toBe("image/jpeg");
+    expect(uploaded.name).toBe("receipt.jpg");
+  });
+
+  it("reports a re-encode that failed as an upload that did not land", async () => {
+    compressForUpload.mockRejectedValue(new Error("no canvas"));
+
+    const result = await uploadProof(fileOf("receipt.png", "image/png", 4096));
+
+    expect(result).toEqual({ error: UPLOAD_FAILED });
+    expect(mintProofUpload).not.toHaveBeenCalled();
   });
 
   /**

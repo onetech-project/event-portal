@@ -18,7 +18,7 @@ import {
  * ─────────────────────────────────────────────────────────────────────────────
  * SHARED, AND THE WORDS ARE THE CALLER'S — EXCEPT THE TWO ANSWERS.
  *
- * It lives in `operator/` for the reason `OperatorSuccessModal` does: the gate
+ * It lives in `operator/` for the reason `SuccessModal` does: the gate
  * now ends exactly as the till does, and the confirmation in front of that
  * ending is the part that must not drift between them. The title and the
  * sentence are props, because a sale and an admission are not saying the same

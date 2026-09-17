@@ -2,6 +2,7 @@
 
 import { PencilLine } from "lucide-react";
 
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -46,18 +47,28 @@ import { cn } from "@/lib/utils";
  *
  * `pointer-events-none` and the disabled buttons are the other half: a click
  * landing during the fade must not save a form that is already clean.
+ *
+ * ## A refused Apply is explained HERE as well as at the top of the form
+ *
+ * The admin pressed Apply at the bottom of a long form, and the refusal used to
+ * render only at its top — off screen, so Apply read as a button that did
+ * nothing (FR-016b, 2026-09-17). `errors` is the form's unplaced sentences; the
+ * ones that belong to an input are on that input.
  */
 export function SaveCard({
   visible,
   onDiscard,
   pending,
   ready,
+  errors = [],
 }: Readonly<{
   /** Whether the form has unsaved changes. The ONLY thing deciding this card. */
   visible: boolean;
   onDiscard: () => void;
   pending: boolean;
   ready: boolean;
+  /** Why the last Apply was refused, where no input shows it. */
+  errors?: readonly string[];
 }>) {
   return (
     <div
@@ -87,6 +98,8 @@ export function SaveCard({
       )}
     >
       <div className="flex w-full max-w-2xl flex-wrap items-center gap-4 rounded-xl border border-border bg-card/95 p-4 shadow-lg backdrop-blur">
+        <FormErrorAlert errors={errors} className="basis-full" />
+
         <span
           aria-hidden
           className="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted"

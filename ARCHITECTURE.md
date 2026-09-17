@@ -640,6 +640,20 @@ restriction is a hard rule rather than a convention: a handler that mutated woul
 server action with a URL, reachable cross-origin, outside the framework's action-origin
 check.
 
+*The public leaderboard's live feed is a single-process FAN-OUT, and it is the one stream that
+is not per-subscriber* (spec 029, research R9). The checkout status stream and the staff
+leaderboard both do one read per subscriber per signal, which is correct for a handful of
+watchers and wrong for a venue full of phones: the public board is open on every visitor's
+screen at once. So `internal/points` runs one goroutine per event that has at least one public
+subscriber, subscribes to the live hub once, re-reads the Top 20 at most once per second per
+event, and fans the SAME encoded frame out to everyone; it stops when the last subscriber
+leaves. What differs per subscriber is one field — `changed` carries that visitor's own entry id
+and nobody else's — because a public frame may not name a participant ranked below 20. Redis
+pub/sub stays out (Principle VI): the hub lives in one process, so a second API instance would
+serve its own subscribers from its own reads and a change made on instance A would not wake a
+watcher on instance B. That limit is INHERITED from spec 028's live hub, not widened by this
+feature, and it is what the deployment must respect until an amendment says otherwise.
+
 *The tree states ownership.* Components are filed by audience and then by domain, and the
 domain names are the **same closed set the Go backend uses** — `admin`, `event`, `order`,
 `payment`, `ticket`, `notification`, `auth`, `points` — so one vocabulary describes both
@@ -647,7 +661,10 @@ halves and a contributor moving between them learns no second set. `auth` and `p
 joined the set in Constitution v6.8.0 (`auth` was named `identity` until v6.11.0 renamed it):
 `auth` owns authentication, sessions, users, roles, permissions and role assignments, and stays
 ONE domain because the per-request resolve query touches all of them; `points` owns visitor balances, the append-only ledger of
-Principle XI, and any ranking derived from it. The set remains closed — a further domain
+Principle XI, and any ranking derived from it. *(Constitution v9.0.0)* A ranking's membership
+also derives from the gate's admission record in `tickets`, which `points` READS and never
+writes; the signal that tells a cached ranking about an admission is optional to `ticket`, so
+removing `points` leaves admission exactly as it was. The set remains closed — a further domain
 needs a further amendment.
 
 **Where the transaction amount lives (Constitution v8.0.0).** `tenant_transactions.amount`
@@ -695,13 +712,28 @@ the component tree follows them:
 ```text
 components/super-admin/   the relocated console: events, orders, fees, validation
 components/admin/         one event: its organisations, staff, rules and brand
+  admin/story/            staff review of visitors' story submissions (spec 029)
 components/tenant/        the merchant till
 components/game-master/   the booth award panel
 components/gate-keeper/   the admission scanner
 components/visitor/       the guest journey — what `public/` was
+  visitor/points/         the public leaderboard, the recognised visitor's
+                          standing, and the Instagram Story mission (spec 029)
 components/auth/          sign-in, shared by every staff workspace
 components/shared/        used by more than one audience, and ONLY then
 ```
+
+**The visitor leaderboard is its own ROUTE GROUP, `app/(leaderboard)/`** (spec 029, research R1),
+and it is the first group that is not an audience. The audience is still the guest — its components
+live in `components/visitor/points/` — but a route group is **chrome**, and this surface has its
+own: an event logo and either "COME JOIN US!" or the visitor's chip, with no site header, no
+footer, no sales countdown and no booking steps. Everything under `app/(visitor)/` gets
+`SiteHeader` and `SiteFooter` from its layout, and everything under
+`(visitor)/events/(journey)/[slug]/` also gets `EventFrame`'s countdown and booking rail — which
+`event-frame.tsx` states a page may not opt out of. A sibling group is the only placement with no
+chrome to fight; the alternative was a pathname regex inside two client components, which is
+precisely what that file warns against. The address is unaffected: a route group adds no segment,
+so the page is still `/events/{slug}/leaderboard`.
 
 `shared/` is the rule that keeps this honest. The tenant, booth and gate workspaces all scan a
 ticket, and three near-copies of a camera-permission flow is precisely how three of them end up

@@ -582,6 +582,20 @@ test.describe("Admin console", () => {
     // And it is still listed for the admin.
     const orders = await adminOrders(token, { eventId: event.id });
     expect(orders.length).toBe(1);
+
+    // THE CONSOLE SAYS WHY, in the API's words (spec 026 FR-019a, SC-064).
+    // `EVENT_HAS_ORDERS` rendered 400000 until 2026-09-17 — not a speakable
+    // number — so the refusal this whole guard exists to explain reached the
+    // operator as "Something went wrong". `/\S/` skips Next's permanently empty
+    // route announcer, which also carries `role="alert"`.
+    const admin = new AdminConsole(page);
+    await admin.signIn(config.admin.username, config.admin.password);
+    await admin.openEvent(event.id);
+    await page.getByRole("button", { name: "Delete event" }).click();
+    await page.getByRole("button", { name: /yes, delete it/i }).click();
+    await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveText(
+      "This event cannot be deleted because one of its ticket types has been ordered.",
+    );
   });
 
   /**

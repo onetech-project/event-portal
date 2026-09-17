@@ -1,7 +1,7 @@
-# Specification Quality Checklist: Visitor Leaderboard & Self-Service Points
+# Specification Quality Checklist: Visitor Leaderboard, Story Mission & Default-Name Prefix
 
 **Purpose**: Validate specification completeness and quality before proceeding to planning
-**Created**: 2026-08-31
+**Created**: 2026-08-31 — **Revised**: 2026-09-15
 **Feature**: [spec.md](../spec.md)
 
 ## Content Quality
@@ -29,43 +29,27 @@
 - [x] Feature meets measurable outcomes defined in Success Criteria
 - [x] No implementation details leak into specification
 
-**Status: 16/16 pass.** Blocked on **D-01** (spec 027 landing), which is a sequencing dependency,
-not a spec defect.
+## Notes
 
-## Structural integrity (verified 2026-08-31)
+- **Revision 2026-09-15** rewrote the 2026-08-31 draft against the product requirements. It has 7 user
+  stories, FR-001..FR-077, SC-001..SC-012, A-01..A-15 and D-01..D-07, all sequential. FR-076/FR-077
+  (compression for every browser upload) and the FR-048 success dialog were added in a later
+  2026-09-15 clarification.
+- **Clarified 2026-09-15** (5 questions; recorded under Clarifications → Session 2026-09-15):
+  - per-event `/events/{slug}/leaderboard`, with `/leaderboard` forwarding (FR-001);
+  - no real prize, so email-only identification stands (FR-019);
+  - default names stay `{prefix}_{8 random digits}` (FR-031);
+  - chosen usernames are unique per event (FR-036);
+  - story claims require the leaderboard window and gate admission (FR-047, FR-055).
 
-- 46 functional requirements, sequential FR-001..FR-046, no gaps.
-- 10 success criteria, 9 assumptions, 5 dependencies — all sequential.
-- 0 `[NEEDS CLARIFICATION]` markers.
-
-## Decisions carried in from the 2026-08-31 session
-
-| Decision | Encoded in |
-|----------|------------|
-| Separate spec, not folded into 027 — new actor, new identity surface, new point source, public route | D-01, A-05 |
-| Identification is **unguarded by design** — email only, no proof of possession | FR-001, FR-002, A-01 |
-| Submissions are **not verified** — upload anything, get points | FR-016, A-04 |
-| Default display name `{prefix} - {random}`, prefix per event, `jivester` here | FR-009, A-03 |
-| A visitor's real name is **never** public | FR-010, SC-002 |
-| The submission cap is the **only** control on this source | FR-024, FR-025, SC-003 |
-
-## Two things this spec deliberately does not soften
-
-**It refuses to call the identity authentication** (FR-002). Constitution Principle XII forbids it,
-for the same reason Principle IX forbids describing an unenforceable throttle: a word in a document
-that the system does not implement is how the next reader gets it wrong. The spec says "identify
-themselves" and "recognised" throughout, never "log in".
-
-**It names the exposure rather than burying it** (A-01): anyone who knows an attendee's email can
-rename them on the public board and exhaust their submission cap. That combination — an unguarded
-identity *and* an unverified point source — is sharper than either decision alone, and it is why
-FR-013's admin name-reset and FR-042's admin reversal exist. Both are remedies for abuse that
-cannot be prevented by design, given the decisions taken.
-
-## Open, and deliberately so
-
-- **A-01's revisit trigger**: if a point ever acquires monetary or redeemable value, Principle XII
-  is void and must be reopened *before* that change ships. Nothing enforces this but the written
-  record; it belongs in the review of any future change to what points are worth.
-- **A-07's name-collision width**: four digits with retry. If an event runs far larger than
-  expected, the retry rate is the signal to widen it, not a defect.
+  0 markers remain; status is 16/16.
+- **Clarified 2026-09-16** (1 question; recorded under Clarifications → Session 2026-09-16): the
+  visitor leaderboard's typography is Outfit, with Overlock on the "Welcome to Millions Vault" title,
+  and the staff boards are untouched (FR-078). The requirement range is now FR-001..FR-078; naming a
+  typeface is product content — what the screens must look like — not an implementation detail, and
+  FR-078 states the no-third-party rule as an outcome rather than a mechanism.
+- **On "implementation details"**: the spec names a cookie, an object store, a cache and database
+  atomicity. These are binding constitutional constraints (Principles VII, X, XI, XII) restated as
+  outcomes, not design choices. Spec 028 follows the same convention.
+- **One decision reversed from spec 028**: FR-037 replaces spec 028 FR-169's "a prefix change MUST NOT
+  rename handles already stamped". D-02 records the spec text and the test that change with it.

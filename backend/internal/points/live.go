@@ -25,18 +25,71 @@ import (
 // fix then is the amendment we did not take now.
 // ─────────────────────────────────────────────────────────────────────────────
 //
-// It carries NO DATA. Subscribers are told that something moved and read the
-// ranking themselves, so there is one query producing the leaderboard rather
+// It carries NO STANDINGS. Subscribers are told that something moved and read
+// the ranking themselves, so there is one query producing the leaderboard rather
 // than a second shape maintained alongside it — and no way for the two to
 // disagree about what a standing is.
+//
+// It does carry WHO moved, for subscribers that ask (spec 029 research R9). The
+// public board tells a visitor "your entry changed" so their own total refreshes
+// without every viewer re-reading on every sale. Those emails stay inside this
+// process: the public stream turns them into the viewer's own opaque entry id,
+// and sends nobody else's.
 type LiveHub struct {
 	mu          sync.RWMutex
-	subscribers map[uuid.UUID]map[chan struct{}]struct{}
+	subscribers map[uuid.UUID]map[*liveSubscriber]struct{}
+}
+
+// liveSubscriber is one open stream. `track` is off for a plain Subscribe, so a
+// stream that never drains never accumulates a pending set either.
+type liveSubscriber struct {
+	ch    chan struct{}
+	track bool
+
+	mu     sync.Mutex
+	emails map[string]struct{}
+	all    bool
 }
 
 // NewLiveHub returns an empty hub. One per process.
 func NewLiveHub() *LiveHub {
-	return &LiveHub{subscribers: map[uuid.UUID]map[chan struct{}]struct{}{}}
+	return &LiveHub{subscribers: map[uuid.UUID]map[*liveSubscriber]struct{}{}}
+}
+
+// LiveChanges is a subscription that also reports which emails moved.
+type LiveChanges struct {
+	sub   *liveSubscriber
+	close func()
+}
+
+// C is the wake-up channel, with the same depth-one semantics as Subscribe.
+func (c *LiveChanges) C() <-chan struct{} { return c.sub.ch }
+
+// Drain returns every email published since the last drain, and whether a
+// publish named no email at all — which means every entry may have changed (a
+// prefix re-issue renames everyone). It resets both.
+//
+// Coalescing loses nothing: several publishes between two drains merge into one
+// set, so a stream that woke once still learns about every email.
+func (c *LiveChanges) Drain() (emails []string, all bool) {
+	c.sub.mu.Lock()
+	defer c.sub.mu.Unlock()
+	for email := range c.sub.emails {
+		emails = append(emails, email)
+	}
+	all = c.sub.all
+	c.sub.emails = map[string]struct{}{}
+	c.sub.all = false
+	return emails, all
+}
+
+// Close unsubscribes. The caller MUST call it, as with Subscribe.
+func (c *LiveChanges) Close() { c.close() }
+
+// SubscribeChanges is Subscribe plus the set of emails that moved.
+func (h *LiveHub) SubscribeChanges(eventID uuid.UUID) *LiveChanges {
+	sub := &liveSubscriber{ch: make(chan struct{}, 1), track: true, emails: map[string]struct{}{}}
+	return &LiveChanges{sub: sub, close: h.add(eventID, sub)}
 }
 
 // Subscribe registers interest in one event's ranking and returns the channel
@@ -51,20 +104,24 @@ func (h *LiveHub) Subscribe(eventID uuid.UUID) (<-chan struct{}, func()) {
 	// signal does not need a second one queued: "something moved" is not
 	// cumulative, and one pending wake-up produces exactly the same re-read as
 	// five would.
-	ch := make(chan struct{}, 1)
+	sub := &liveSubscriber{ch: make(chan struct{}, 1)}
+	return sub.ch, h.add(eventID, sub)
+}
 
+// add registers a subscriber and returns the function that removes it.
+func (h *LiveHub) add(eventID uuid.UUID, sub *liveSubscriber) func() {
 	h.mu.Lock()
 	if h.subscribers[eventID] == nil {
-		h.subscribers[eventID] = map[chan struct{}]struct{}{}
+		h.subscribers[eventID] = map[*liveSubscriber]struct{}{}
 	}
-	h.subscribers[eventID][ch] = struct{}{}
+	h.subscribers[eventID][sub] = struct{}{}
 	h.mu.Unlock()
 
-	return ch, func() {
+	return func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		if set, ok := h.subscribers[eventID]; ok {
-			delete(set, ch)
+			delete(set, sub)
 			// The event's map goes too when its last stream leaves, so an
 			// instance that has served a thousand events does not hold a
 			// thousand empty maps.
@@ -90,13 +147,26 @@ func (h *LiveHub) Subscribe(eventID uuid.UUID) (<-chan struct{}, func()) {
 // transaction" rule exists to prevent — and this is called after commit
 // precisely so it is outside one.
 // ─────────────────────────────────────────────────────────────────────────────
-func (h *LiveHub) Publish(eventID uuid.UUID) {
+//
+// `emails` names whose standing moved; none means every entry may have (spec
+// 029). Only subscriptions from SubscribeChanges record them.
+func (h *LiveHub) Publish(eventID uuid.UUID, emails ...string) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 
-	for ch := range h.subscribers[eventID] {
+	for sub := range h.subscribers[eventID] {
+		if sub.track {
+			sub.mu.Lock()
+			if len(emails) == 0 {
+				sub.all = true
+			}
+			for _, email := range emails {
+				sub.emails[email] = struct{}{}
+			}
+			sub.mu.Unlock()
+		}
 		select {
-		case ch <- struct{}{}:
+		case sub.ch <- struct{}{}:
 		default:
 		}
 	}

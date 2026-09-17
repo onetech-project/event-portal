@@ -106,6 +106,30 @@ describe("adjustVisitorPoints", () => {
     }
   });
 
+  it("files the API's `delta` refusal under the amount box", async () => {
+    /*
+      The API names what it was SENT, and it was sent a `delta`. The dialog's
+      box is `amount`, so without this mapping the balance refusal had no input
+      to land on and the admin read a generic line (FR-016b, 2026-09-17).
+    */
+    const sentence =
+      "The number of points deducted must not exceed the current total points.";
+    adminFetch.mockRejectedValue(
+      new actualLibServerApi.ApiError(
+        400,
+        actualLibServerApi.API_CODES.validation,
+        sentence,
+        { delta: sentence },
+      ),
+    );
+
+    const outcome = await adjustVisitorPoints({ ...base, sign: "deduct" });
+
+    expect(outcome.status).toBe("error");
+    expect(outcome.fieldErrors?.amount).toBe(sentence);
+    expect(outcome.fieldErrors).not.toHaveProperty("delta");
+  });
+
   it("refetches the leaderboard rather than patching it in the browser", async () => {
     // An adjustment moves a BALANCE and a RANKING as well as one row. A client
     // editing its own copy of totals the server derives is how the two drift.

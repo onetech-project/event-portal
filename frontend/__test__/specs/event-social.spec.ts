@@ -11,14 +11,15 @@ import {
   INSTAGRAM_PLATFORM_ID,
   listEventSocialLinks,
   listSocialPlatforms,
+  request,
   setSocialPlatformActive,
   updateSocialPlatform,
   WHATSAPP_PLATFORM_ID,
   YOUTUBE_PLATFORM_ID,
 } from "../support/api";
 import { resetDatabase, restoreSocialPlatforms, seedAdmin } from "../support/db";
-import { GuestJourney } from "../support/journey";
-import { clientIdentity } from "../support/env";
+import { AdminConsole, GuestJourney } from "../support/journey";
+import { clientIdentity, config } from "../support/env";
 
 // This file's own client identity, so its requests never draw on another
 // spec file's throttle allowance (frontend-architecture-refactor FR-038g-i).
@@ -353,6 +354,49 @@ test.describe("Authoring refusals reach the admin", () => {
     expect(links[0].url).toBe("https://instagram.com/first");
   });
 
+  /*
+    Spec 026 FR-019b, SC-064. A SECOND LEADERBOARD ACCOUNT NAMES ITS OWN REASON.
+
+    The refusal borrowed SOCIAL_PLATFORM_ALREADY_LINKED (409008), and the card
+    maps that number to "already has a link for that platform" — so an admin
+    ticking the leaderboard on a YouTube link, when Instagram already held it,
+    was told YouTube was taken. It was not; the leaderboard place was.
+  */
+  test("a second leaderboard account is refused for that reason, not as a duplicate platform", async ({
+    page,
+  }) => {
+    const { event } = await createSellableEvent(token, {
+      slug: "uat-social-board",
+      name: "Board",
+    });
+    const first = await request(`/super-admin/events/${event.id}/social-media`, {
+      method: "POST",
+      token,
+      body: JSON.stringify({
+        platform_id: INSTAGRAM_PLATFORM_ID,
+        url: "https://instagram.com/board_first",
+        username: "board_first",
+        leaderboard: true,
+      }),
+    });
+    expect(first.status).toBe(201);
+
+    const admin = new AdminConsole(page);
+    await admin.signIn(config.admin.username, config.admin.password);
+    await page.goto(`/super-admin/events/${event.id}?tab=social`);
+
+    await page.getByRole("combobox", { name: "Platform" }).click();
+    await page.getByRole("option", { name: "YouTube" }).click();
+    await page.getByLabel("URL", { exact: true }).fill("https://youtube.com/@board_second");
+    await page.getByLabel("Username", { exact: true }).fill("board_second");
+    await page.getByRole("switch", { name: "Use for the leaderboard" }).click();
+    await page.getByRole("button", { name: "Add link" }).click();
+
+    await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveText(
+      "Another account is already the one the leaderboard uses. Turn that one off first.",
+    );
+  });
+
   // FR-015.
   test("a malformed URL is refused and nothing is persisted", async () => {
     const { event } = await createSellableEvent(token, { slug: "uat-social-badurl", name: "Bad URL" });
@@ -372,7 +416,7 @@ test.describe("Curating the shared platform list", () => {
   // specs. Every write here must be undone, or a created platform leaks into
   // the "nine platforms are available" scenario above and fails it there.
   test.afterEach(async () => {
-    await restoreSocialPlatforms();
+    await restoreSocialPlatforms(token);
   });
 
   test("a new platform becomes linkable to an event immediately", async ({ page }) => {

@@ -95,15 +95,9 @@ const booth = (over: Partial<BoothRow> = {}): BoothRow => ({
   ...over,
 });
 
-function open(existing: BoothRow | null = null, onFailed = noop) {
+function open(existing: BoothRow | null = null) {
   return render(
-    <BoothForm
-      open
-      booth={existing}
-      onSaved={noop}
-      onCancel={noop}
-      onFailed={onFailed}
-    />,
+    <BoothForm open booth={existing} onSaved={noop} onCancel={noop} />,
   );
 }
 
@@ -137,15 +131,7 @@ async function submit(label: RegExp) {
 describe("BoothForm", () => {
   it("creates a booth from an empty form", async () => {
     const onSaved = mock();
-    render(
-      <BoothForm
-        open
-        booth={null}
-        onSaved={onSaved}
-        onCancel={noop}
-        onFailed={noop}
-      />,
-    );
+    render(<BoothForm open booth={null} onSaved={onSaved} onCancel={noop} />);
 
     await userEvent.type(nameBox(), "Ring Toss");
     await submit(/^create$/i);
@@ -443,22 +429,55 @@ describe("BoothForm", () => {
     expect(form.textContent).not.toMatch(/\b10\b/);
   });
 
-  it("reports a refusal to its caller and shows the field it names", async () => {
+  /*
+    A REFUSAL STAYS INSIDE THE DIALOG (FR-016b, 2026-09-17). It used to go to
+    the caller through `onFailed`, which rendered it on the page behind the
+    backdrop. The message and a field no input carries both land in the alert
+    at the top of the dialog; a field the dialog does render keeps its own slot.
+  */
+  it("shows a refusal inside the dialog, and the field it names on its input", async () => {
     saveBooth.mockImplementation(async () => ({
       status: "error",
       message: "A booth here already carries that name.",
-      fieldErrors: { name: "Already taken." },
+      fieldErrors: { name: "Already taken.", code: "That number is in use." },
     }));
-    const onFailed = mock();
 
-    open(null, onFailed);
+    open();
     await userEvent.type(nameBox(), "Ring Toss");
     await submit(/^create$/i);
 
-    await waitFor(() => expect(onFailed).toHaveBeenCalled());
-    expect(String(onFailed.mock.calls[0][0])).toContain("already carries");
-    expect(await screen.findByRole("alert")).toHaveTextContent(
+    const dialog = screen.getByRole("dialog");
+    expect(
+      await within(dialog).findByText(
+        "A booth here already carries that name.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("That number is in use."),
+    ).toBeInTheDocument();
+    const label = within(dialog).getByText("Booth name").closest("label");
+    expect(within(label!).getByRole("alert")).toHaveTextContent(
       "Already taken.",
     );
+  });
+
+  it("puts a limit refusal in the alert while its control is hidden", async () => {
+    // The limit row exists only while both switches are on. With "Use Special
+    // Points" off there is no input to carry it, so it must not vanish.
+    saveBooth.mockImplementation(async () => ({
+      status: "error",
+      message: "",
+      fieldErrors: { award_limit: "Set a limit of at least 1." },
+    }));
+
+    open();
+    await userEvent.type(nameBox(), "Ring Toss");
+    await submit(/^create$/i);
+
+    expect(
+      await within(screen.getByRole("dialog")).findByText(
+        "Set a limit of at least 1.",
+      ),
+    ).toBeInTheDocument();
   });
 });

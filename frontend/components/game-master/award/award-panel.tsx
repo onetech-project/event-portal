@@ -7,13 +7,18 @@ import { Button } from "@/components/ui/button";
 import { Gift } from "lucide-react";
 import { toast } from "sonner";
 import { BackHeading } from "@/components/operator/back-heading";
-import { OperatorSuccessModal } from "@/components/operator/success-modal";
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
+import { SuccessModal } from "@/components/shared/success-modal";
 import { VisitorCard } from "@/components/operator/visitor-card";
 import { Card, CardContent } from "@/components/ui/card";
-import { StatusAlert } from "@/components/ui/feedback";
+import { useFormErrors } from "@/hooks/useFormErrors";
+import { splitFormErrors } from "@/lib/form-errors";
 import { isLeaderboardWindowRefusal } from "@/lib/ticket/scan-refusal";
 import { awardPoints } from "@/services/points/award-points";
 import type { AwardRecorded, BoothScan } from "@/types/points/booth";
+
+/** The line for a failed award that carries no words of its own. */
+const NOT_RECORDED = "The award was not recorded. Try again.";
 
 /**
  * The booth operator's whole interaction: look, press, done.
@@ -48,7 +53,14 @@ import type { AwardRecorded, BoothScan } from "@/types/points/booth";
 export function AwardPanel({ scan }: Readonly<{ scan: BoothScan }>) {
   const router = useRouter();
   const [granted, setGranted] = useState<AwardRecorded | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
+  /*
+    WHY AN AWARD FAILED, IN FULL (FR-016b). This read the message, else a
+    fallback, so a refusal carrying only field errors was reported as the
+    generic line and its reason dropped. The panel has no inputs: no name is
+    rendered, and every sentence the refusal carries is the panel's alert and
+    its toast alike.
+  */
+  const refusal = useFormErrors({ rendered: [] });
   const [pending, startTransition] = useTransition();
 
   /*
@@ -63,7 +75,7 @@ export function AwardPanel({ scan }: Readonly<{ scan: BoothScan }>) {
   */
   const grant = () => {
     startTransition(async () => {
-      setFailure(null);
+      refusal.clear();
 
       const outcome = await awardPoints(scan.ticket.id);
       if (outcome.status === "success" && outcome.award) {
@@ -78,6 +90,9 @@ export function AwardPanel({ scan }: Readonly<{ scan: BoothScan }>) {
         router.refresh();
         return;
       }
+      // What the refusal says, as the alert would say it. The fixed sentences
+      // below stand in only for a refusal that carries no words at all.
+      const said = splitFormErrors(outcome, []).unplaced.join(" ");
       // 409010 is the allowance, and its message names the booth and the limit.
       // Anything else is a fault and must not be dressed up as a rule — so the
       // TITLE differs even though both now toast, because "this visitor has had
@@ -85,15 +100,14 @@ export function AwardPanel({ scan }: Readonly<{ scan: BoothScan }>) {
       if (outcome.code === 409010) {
         toast.warning("Award not available", {
           description:
-            outcome.message ??
-            "This visitor has already had this booth's award.",
+            said || "This visitor has already had this booth's award.",
         });
         return;
       }
-      const message =
-        outcome.message ?? "The award was not recorded. Try again.";
-      setFailure(message);
-      toast.error("Award not recorded", { description: message });
+      refusal.apply(
+        said ? outcome : { status: "error", message: NOT_RECORDED },
+      );
+      toast.error("Award not recorded", { description: said || NOT_RECORDED });
     });
   };
 
@@ -131,7 +145,7 @@ export function AwardPanel({ scan }: Readonly<{ scan: BoothScan }>) {
         </CardContent>
       </Card>
 
-      {failure ? <StatusAlert>{failure}</StatusAlert> : null}
+      <FormErrorAlert errors={refusal.unplaced} />
 
       <Button
         type="button"
@@ -142,7 +156,7 @@ export function AwardPanel({ scan }: Readonly<{ scan: BoothScan }>) {
         {pending ? "Awarding…" : "GIVE POINTS & FINISH"}
       </Button>
 
-      <OperatorSuccessModal
+      <SuccessModal
         open={granted !== null}
         title="Success!"
         description="The points have been credited to the visitor's account."

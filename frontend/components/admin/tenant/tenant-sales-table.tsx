@@ -6,10 +6,11 @@ import { useState, useTransition } from "react";
 
 import { ReceiptDialog } from "@/components/admin/tenant/receipt-dialog";
 import { ConfirmDestructiveDialog } from "@/components/shared/confirm-destructive-dialog";
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { SearchParamInput } from "@/components/super-admin/admin/search-param-input";
 import { Button } from "@/components/ui/button";
 import { ServerDataTable } from "@/components/ui/data-table/server-data-table";
-import { StatusAlert } from "@/components/ui/feedback";
+import { useFormErrors } from "@/hooks/useFormErrors";
 import { type DataTableFeatures } from "@/lib/data-table/features";
 import { formatCurrency } from "@/lib/format";
 import { initialsOf } from "@/lib/points/visitor-name";
@@ -44,7 +45,16 @@ export function TenantSalesTable({
   query,
 }: Readonly<{ tenantID: string; sales: Page<TenantSale>; query: string }>) {
   const [pending, startTransition] = useTransition();
-  const [problem, setProblem] = useState<string | null>(null);
+  /*
+    WHY A RECEIPT OR A VOID WAS REFUSED, IN FULL (FR-016b).
+
+    This read the message alone, so a refusal carrying only field errors
+    showed nothing at all. A row action has no inputs, so no name is rendered
+    and every sentence the refusal carries is this table's alert.
+  */
+  const refusal = useFormErrors({ rendered: [] });
+  // Not a refusal: the API answered, and there was nothing stored to show.
+  const [receiptGone, setReceiptGone] = useState(false);
 
   const [receipt, setReceipt] = useState<ProofLink[] | null>(null);
   /*
@@ -56,19 +66,20 @@ export function TenantSalesTable({
   const [voiding, setVoiding] = useState<TenantSale | null>(null);
 
   const openReceipt = (entryID: string) => {
-    setProblem(null);
+    refusal.clear();
+    setReceiptGone(false);
     startTransition(async () => {
       // Minted WHEN ASKED, for this one row (FR-094). A presigned read is
       // time-limited by design, so issuing one per row of a page would hand out
       // dozens that expire before anyone clicks.
       const result = await proofsForEntry(entryID);
       if (result.status === "error") {
-        setProblem(result.message ?? null);
+        refusal.apply(result);
         return;
       }
       const proofs = result.proofs ?? [];
       if (proofs.length === 0) {
-        setProblem("That sale's receipt is no longer stored.");
+        setReceiptGone(true);
         return;
       }
       // EVERY proof, not the first (FR-180). A sale may carry several photos of
@@ -79,24 +90,28 @@ export function TenantSalesTable({
   };
 
   const reverse = (saleID: string) => {
-    setProblem(null);
+    refusal.clear();
+    setReceiptGone(false);
     startTransition(async () => {
       const result = await voidSale(tenantID, saleID);
       setVoiding(null);
       // A second void arrives here as the API's own sentence, saying the first
-      // one worked. Showing it verbatim is the point (FR-184).
-      if (result.status === "error") {
-        // `?? null` rather than `?? "Something went wrong"`: an error with no
-        // message is a bug in the action, and inventing a sentence here would
-        // hide it behind reassuring copy.
-        setProblem(result.message ?? null);
-      }
+      // one worked. Showing it verbatim is the point (FR-184) — and no sentence
+      // is invented for a refusal that carries none: that is a bug in the
+      // action, and reassuring copy here would hide it.
+      if (result.status === "error") refusal.apply(result);
     });
   };
 
   return (
     <div className="space-y-4">
-      {problem ? <StatusAlert tone="error">{problem}</StatusAlert> : null}
+      <FormErrorAlert
+        errors={
+          receiptGone
+            ? ["That sale's receipt is no longer stored."]
+            : refusal.unplaced
+        }
+      />
       <ReceiptDialog proofs={receipt} onClose={() => setReceipt(null)} />
       <ConfirmDestructiveDialog
         open={voiding !== null}

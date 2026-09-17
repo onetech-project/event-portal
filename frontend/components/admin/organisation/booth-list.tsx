@@ -12,7 +12,6 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { SearchParamInput } from "@/components/super-admin/admin/search-param-input";
 import { SearchParamSelect } from "@/components/super-admin/admin/search-param-select";
 import { ServerDataTable } from "@/components/ui/data-table/server-data-table";
-import { StatusAlert } from "@/components/ui/feedback";
 import { type DataTableFeatures } from "@/lib/data-table/features";
 import type { Page } from "@/types/common/paging";
 import type { BoothRow } from "@/types/points/admin";
@@ -76,11 +75,9 @@ export function BoothList({
 }>) {
   const router = useRouter();
   const [creating, setCreating] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
 
   const done = () => {
     setCreating(false);
-    setMessage(null);
     // The list is a server component read, so re-running it is what shows the
     // new booth — there is no client query here to invalidate.
     router.refresh();
@@ -111,13 +108,14 @@ export function BoothList({
         </Button>
       </div>
 
-      {message ? <StatusAlert>{message}</StatusAlert> : null}
-
       {/*
         Mounted only while creating, and unmounted on cancel rather than left
         open with `open={false}`. Remounting is what resets the switch and the
         two controls inside it (FR-187) — a form kept alive between openings
         would offer the second booth whatever was typed for the first.
+
+        NO REFUSAL IS RENDERED ON THIS PAGE. The dialog shows its own, inside
+        itself (FR-016b): an alert here sat under the dialog's backdrop.
       */}
       {creating ? (
         <BoothForm
@@ -125,7 +123,6 @@ export function BoothList({
           booth={null}
           onSaved={done}
           onCancel={() => setCreating(false)}
-          onFailed={setMessage}
         />
       ) : null}
 

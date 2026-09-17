@@ -13,6 +13,7 @@
 
 import pg from "pg";
 
+import { flushCache } from "./api";
 import { assertDisposableDatabase, config } from "./env";
 
 const { Pool } = pg;
@@ -83,6 +84,12 @@ export async function closeDb(): Promise<void> {
  * row carries a `status_id` foreign key into it. Emptying it would refuse every
  * ticket insert, and `RESTART IDENTITY` would reset the seeded ids the
  * admission gate resolves USED by.
+ *
+ * Spec 029's three visitor tables — `visitor_usernames`, `story_submissions`,
+ * `visitor_story_allowance` — ARE truncated, and listed by name for
+ * `event_social_media`'s reason: each would CASCADE from `events` today, and a
+ * later change to that foreign key must not start leaking a chosen username or
+ * a spent daily allowance from one scenario into the next.
  */
 export async function resetDatabase(): Promise<void> {
   await db().query(`
@@ -91,6 +98,7 @@ export async function resetDatabase(): Promise<void> {
              uploads, booth_ticket_awards, visitor_point_ledger,
              visitor_point_balances, tenant_transactions, event_point_settings,
              sessions, user_roles, users, tenants, booths,
+             visitor_usernames, story_submissions, visitor_story_allowance,
              events, fees
     RESTART IDENTITY CASCADE
   `);
@@ -316,8 +324,24 @@ export async function ticketStatusOf(code: string): Promise<string> {
  * spec 024's platform CRUD introduced, is that a created, renamed or retired
  * platform survives into every later spec, and the failure surfaces somewhere
  * else entirely as "expected 9 platforms, got 10".
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * THE ROWS ARE NOT WHAT THE API READS, SO RESTORING THEM IS HALF THE JOB.
+ *
+ * The master list is served from cache, and a new link's platform is checked
+ * against that CACHED active list (`requireKnownPlatform`). These writes go
+ * around the service, so nothing invalidates it: after "a retired platform
+ * stops being offered" the table said Instagram was active again while the API
+ * went on refusing it — and the refusal surfaced two files later, in
+ * story-mission.spec.ts, as `400006 That social platform does not exist or is
+ * no longer offered` on a platform the database plainly offers.
+ *
+ * So the restore ends with the operator flush, through the real route. That
+ * route answers 200 with the cache off too, so this holds in both of
+ * Principle VII's modes.
+ * ─────────────────────────────────────────────────────────────────────────────
  */
-export async function restoreSocialPlatforms(): Promise<void> {
+export async function restoreSocialPlatforms(token: string): Promise<void> {
   // Dependent links FIRST. The foreign key is ON DELETE RESTRICT — deliberately,
   // so a platform any event links to cannot be deleted out from under it — which
   // means deleting a test-created platform fails while its link still exists.
@@ -341,4 +365,55 @@ export async function restoreSocialPlatforms(): Promise<void> {
     ) AS v(id, name, icon)
     WHERE m.id = v.id`);
   await db().query(`SELECT setval(pg_get_serial_sequence('master_social_media','id'), 9)`);
+
+  const flushed = await flushCache(token);
+  if (flushed.status !== 200) {
+    throw new Error(
+      `restoring the platform master: cache flush failed with ${flushed.status}: ${JSON.stringify(flushed.data)}`,
+    );
+  }
+}
+
+/**
+ * Holds every read of `events` until the returned function is called.
+ *
+ * Not fabricated state — nothing is written, and the transaction rolls back. It
+ * is the one precondition a streamed shell exists for, made deterministic: the
+ * data is not there yet.
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * Why throttling the browser was not enough.
+ *
+ * Whether a shell is SENT is decided on the server, before a byte reaches the
+ * browser. Next.js starts the server-component render, yields one task, and
+ * renders HTML from whatever has arrived by then; a layout whose fetch has
+ * already resolved is inlined, and its fallback is never emitted at all. The
+ * public event read is uncached and answers in 2-4ms on loopback, so it
+ * usually lost that race and occasionally won it — measured 2026-09-17: 1 in 25
+ * in isolation, and a failure in a full run, as a 90-second wait for a shell
+ * the document did not contain. Throttling the download only slows delivery of
+ * whichever document the server already chose.
+ *
+ * ACCESS EXCLUSIVE is the one table lock a plain SELECT waits on. It holds for
+ * the API as it would for any client, with the cache on or off — the detail
+ * read has no cache entry.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+export async function holdEventReads(): Promise<() => Promise<void>> {
+  const client = await db().connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("LOCK TABLE events IN ACCESS EXCLUSIVE MODE");
+  } catch (error) {
+    client.release();
+    throw error;
+  }
+
+  return async () => {
+    try {
+      await client.query("ROLLBACK");
+    } finally {
+      client.release();
+    }
+  };
 }

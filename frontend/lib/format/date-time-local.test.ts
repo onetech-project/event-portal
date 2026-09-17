@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
 import {
+  clampToBounds,
   formatDateTimeLocal,
   formatPeriodLabel,
   mergeDateAndTime,
@@ -130,5 +131,35 @@ describe("formatPeriodLabel", () => {
     expect(formatPeriodLabel("", "", new Date(2026, 1, 2))).toBe(
       "February 2026",
     );
+  });
+});
+
+describe("clampToBounds", () => {
+  // Spec 026 FR-016d. The reported refusal was reachable because 00:00 on an
+  // event's first day was selectable while the event began at 09:23.
+  it("holds a value on the bound's own day at the bound's time", () => {
+    expect(
+      clampToBounds("2026-09-01T00:00", "2026-09-01T09:23", "2026-09-24T09:23"),
+    ).toBe("2026-09-01T09:23");
+    expect(
+      clampToBounds("2026-09-24T23:00", "2026-09-01T09:23", "2026-09-24T09:23"),
+    ).toBe("2026-09-24T09:23");
+  });
+
+  it("leaves a value inside the bounds alone", () => {
+    expect(
+      clampToBounds("2026-09-10T12:00", "2026-09-01T09:23", "2026-09-24T09:23"),
+    ).toBe("2026-09-10T12:00");
+  });
+
+  // A DAY bound is the calendar's to enforce; the time on its day is free.
+  it("does nothing for a day bound", () => {
+    expect(clampToBounds("2026-09-01T00:00", "2026-09-01", "2026-09-24")).toBe(
+      "2026-09-01T00:00",
+    );
+  });
+
+  it("leaves an empty value empty", () => {
+    expect(clampToBounds("", "2026-09-01T09:23")).toBe("");
   });
 });

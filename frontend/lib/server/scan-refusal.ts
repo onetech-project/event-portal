@@ -14,26 +14,36 @@ function instant(value: unknown): string | null {
 
 /**
  * Turns a failed operator scan read into the refusal its workspace home names
- * (spec 027 FR-078, FR-170; spec 028 FR-275, research Decision 28).
+ * (spec 027 FR-078, FR-170; spec 028 FR-275, research Decision 28), or `null`
+ * when the failure is not a refusal at all.
  *
- * Shared by the till's and the booth's ticket pages, which ask the same
- * question of two endpoints and must refuse in the same words.
+ * Shared by the till's, the booth's and the gate's ticket pages, which ask the
+ * same question of three endpoints and must refuse in the same words.
  *
  * ─────────────────────────────────────────────────────────────────────────────
- * ANY OTHER FAILURE STILL READS AS "NOT RECOGNISED", AND THAT IS A KNOWN GAP.
+ * `null` MEANS RETHROW (spec 026 FR-019b, 2026-09-17).
  *
- * The plan (trap 7) asked for an unexpected failure — a 500, a timeout — to be
- * rethrown to the workspace's error boundary rather than tell an operator a real
- * ticket does not exist. The operator workspaces have NO error boundary
- * (measured 2026-09-15: only `(super-admin)` and `(visitor)` carry one), so a
- * rethrow would put the framework's default error page in front of a cashier
- * mid-queue. Until a boundary exists, the old answer stands for everything this
- * does not recognise.
+ * Every failure this did not recognise used to read as "not recognised", which
+ * told an operator a real ticket did not exist when the server had merely
+ * failed — or when their own session had ended. The gap was left open only
+ * because the operator workspaces had no error boundary to rethrow to. Each now
+ * has one, so a server fault, a transport failure or a refusal this does not
+ * name goes there, and the page says it could not load rather than that the
+ * ticket is bad.
  * ─────────────────────────────────────────────────────────────────────────────
  */
-export function refusalFromScanError(error: unknown): ScanRefusal {
-  if (!(error instanceof ApiError)) {
+export function refusalFromScanError(error: unknown): ScanRefusal | null {
+  if (!(error instanceof ApiError)) return null;
+
+  // An unknown code, or another event's ticket — deliberately the same answer
+  // (FR-142).
+  if (error.code === API_CODES.notFound) {
     return { reason: "not_found", from: null, until: null };
+  }
+
+  // The OPERATOR is signed out, not the ticket refused.
+  if (error.code === API_CODES.unauthorized) {
+    return { reason: "signed_out", from: null, until: null };
   }
 
   if (
@@ -57,5 +67,5 @@ export function refusalFromScanError(error: unknown): ScanRefusal {
     return { reason: "not_admitted", from: null, until: null };
   }
 
-  return { reason: "not_found", from: null, until: null };
+  return null;
 }

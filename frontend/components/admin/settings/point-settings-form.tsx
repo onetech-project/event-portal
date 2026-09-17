@@ -9,8 +9,10 @@ import { ActivityBasePointsCard } from "@/components/admin/settings/activity-bas
 import { SettingsSection } from "@/components/admin/settings/settings-section";
 import { TenantRuleEditor } from "@/components/admin/settings/tenant-rule-editor";
 import { UnitInput } from "@/components/admin/settings/unit-input";
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { StatusAlert } from "@/components/ui/feedback";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useFormErrors } from "@/hooks/useFormErrors";
 import { settingsProblems } from "@/schema/points/settings";
 import { savePointSettings } from "@/services/admin/point-settings";
 import type {
@@ -59,15 +61,40 @@ export function PointSettingsForm({
   const [saved, setSaved] = useState(settings);
   const [form, setForm] = useState(() => toForm(settings));
 
-  const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
   const [confirmed, setConfirmed] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+
+  /*
+    THE NAMES ARE THE API'S DOTTED PATHS, exactly as the cards and editors ask
+    `problem()` for them — and only those an editor on screen asks for.
+
+    The rule editor draws ONE mode's inputs, so the other mode's paths are not
+    rendered, and a condition row exists per condition. A refusal naming
+    anything else — `tenant_rule.mode`, a row that is not there, or no field at
+    all — goes to the alert, at the top of the form AND beside Apply. It used to
+    be read by name alone, so an unmatched path rendered nowhere (FR-016b,
+    2026-09-17).
+  */
+  const errors = useFormErrors({
+    rendered: [
+      "default_booth_award",
+      "default_award_limit",
+      "social_points_per_upload",
+      "social_upload_limit",
+      ...(form.tenantRule.mode === "MULTIPLY"
+        ? ["tenant_rule.multiply.amount", "tenant_rule.multiply.point"]
+        : form.tenantRule.conditions.flatMap((_, index) =>
+            ["operator", "amount", "point"].map(
+              (part) => `tenant_rule.conditions[${index}].${part}`,
+            ),
+          )),
+    ],
+  });
 
   const local = settingsProblems(form);
   // The server's objection outranks the local one: it saw the submission, and
   // its message names the figure actually in force.
-  const problem = (field: string) => serverErrors[field] ?? local[field];
+  const problem = (field: string) => errors.placed[field] ?? local[field];
   const ready = Object.keys(local).length === 0;
   const dirty = JSON.stringify(form) !== JSON.stringify(toForm(saved));
 
@@ -78,15 +105,13 @@ export function PointSettingsForm({
 
   const discard = () => {
     setForm(toForm(saved));
-    setServerErrors({});
-    setMessage(null);
+    errors.clear();
     setConfirmed(false);
   };
 
   const submit = () => {
     startTransition(async () => {
-      setServerErrors({});
-      setMessage(null);
+      errors.clear();
       setConfirmed(false);
 
       const outcome = await savePointSettings({
@@ -112,10 +137,7 @@ export function PointSettingsForm({
         router.refresh();
         return;
       }
-      if (outcome.fieldErrors) {
-        setServerErrors(outcome.fieldErrors as Record<string, string>);
-      }
-      if (outcome.message) setMessage(outcome.message);
+      errors.apply(outcome);
     });
   };
 
@@ -133,7 +155,7 @@ export function PointSettingsForm({
       */
       className="space-y-6 pb-28"
     >
-      {message ? <StatusAlert>{message}</StatusAlert> : null}
+      <FormErrorAlert errors={errors.unplaced} />
       {confirmed ? (
         <StatusAlert tone="success">
           Saved. New awards follow these values; awards already granted are
@@ -260,6 +282,7 @@ export function PointSettingsForm({
         onDiscard={discard}
         pending={pending}
         ready={ready}
+        errors={errors.unplaced}
       />
     </form>
   );

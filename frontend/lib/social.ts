@@ -1,4 +1,16 @@
+import { isLink } from "@/lib/url";
 import type { EventSocialLink } from "@/types/event/event";
+
+/*
+  THE href GUARD IS `isLink` (consolidated 2026-09-16).
+
+  This module used to carry its own `isRenderableUrl` with exactly the rule
+  `lib/url.ts` now holds: HTTP or HTTPS with a host. It matters here for a
+  reason the name did not say — a link whose URL is malformed must fall back
+  rather than render a dead target (FR-020), and the scheme half is an XSS
+  guard: `javascript:` is refused at write time, but a value already in the
+  database from any other route must not reach an href on a guest page.
+*/
 
 /**
  * The operator's own WhatsApp, and the header Help link's destination whenever
@@ -22,26 +34,6 @@ export const OPERATOR_WHATSAPP_URL = "https://wa.me/6285894311174";
 export const WHATSAPP_PLATFORM_ID = 1;
 
 /**
- * Whether a stored URL is safe to put in an href.
- *
- * A link whose URL is malformed must fall back rather than render a dead target
- * (FR-020). The scheme check is also an XSS guard: `javascript:` is refused at
- * write time, but a value already in the database from any other route must not
- * reach an href on a guest page.
- */
-export function isRenderableUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return (
-      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
-      parsed.host !== ""
-    );
-  } catch {
-    return false;
-  }
-}
-
-/**
  * The header Help link's destination.
  *
  * Total by construction: every branch returns a real URL, so the link is never
@@ -55,7 +47,7 @@ export function isRenderableUrl(url: string): boolean {
  */
 export function resolveHelpHref(links: EventSocialLink[] | undefined): string {
   const whatsapp = links?.find((l) => l.platform_id === WHATSAPP_PLATFORM_ID);
-  if (whatsapp && isRenderableUrl(whatsapp.url)) return whatsapp.url;
+  if (whatsapp && isLink(whatsapp.url)) return whatsapp.url;
   return OPERATOR_WHATSAPP_URL;
 }
 
@@ -63,7 +55,7 @@ export function resolveHelpHref(links: EventSocialLink[] | undefined): string {
 export function renderableLinks(
   links: EventSocialLink[] | undefined,
 ): EventSocialLink[] {
-  return (links ?? []).filter((l) => isRenderableUrl(l.url));
+  return (links ?? []).filter((l) => isLink(l.url));
 }
 
 /**

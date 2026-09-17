@@ -39,9 +39,11 @@ Constitution **Principle VIII** makes this an acceptance gate, not an optional t
   cache, so going around them makes the setup lie.
 
 ```bash
-# Postgres, Redis and Mailpit first — the runner does not own them. Mailpit is not
-# optional: the delivery specs read the real message off it (spec 016).
-REDIS_PORT=6380 docker compose up -d postgres redis mailpit && docker compose run --rm migrate up
+# Postgres, Redis, Mailpit and the object store first — the runner does not own
+# them. Mailpit is not optional: the delivery specs read the real message off it
+# (spec 016). Neither is the object store: the story mission and upload specs
+# read the stored bytes back (spec 029).
+REDIS_PORT=6380 docker compose up -d postgres redis mailpit objectstore objectstore-init && docker compose run --rm migrate up
 
 cd frontend && bun run test:e2e       # headless
 cd frontend && bun run test:e2e:slow  # headed, slowed down so a human can follow the flow

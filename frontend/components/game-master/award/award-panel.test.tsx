@@ -246,9 +246,15 @@ describe("AwardPanel", () => {
     );
 
     await waitFor(() => expect(awardPoints).toHaveBeenCalledTimes(1));
-    expect(
-      screen.getByRole("button", { name: "GIVE POINTS & FINISH" }),
-    ).toBeEnabled();
+    // WAITED FOR, not read once. The action resolving is not the transition
+    // settling: under the parallel unit run the button was still "Awarding…" at
+    // the instant this was read, and the assertion failed about one run in two
+    // (2026-09-17). What is asserted is where the button ENDS.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "GIVE POINTS & FINISH" }),
+      ).toBeEnabled(),
+    );
   });
 
   // A fault dressed as a rule tells an operator to stop trying when they should
@@ -297,6 +303,38 @@ describe("AwardPanel", () => {
 
     expect(await screen.findByText(/Something went wrong/)).toBeInTheDocument();
     expect(screen.queryByText(/This ticket is valid/)).toBeNull();
+  });
+
+  /*
+    FR-016b. No message, and a name the panel renders nothing for. This read the
+    message, else a fallback, so the operator was told only that the award was
+    not recorded — and would retry into the same unstated refusal.
+  */
+  it("shows a refusal that carries only a field error, in the panel and the toast", async () => {
+    const user = userEvent.setup();
+    awardPoints.mockResolvedValue({
+      status: "error",
+      fieldErrors: { ticket_id: "That ticket belongs to another event." },
+    });
+    render(
+      <>
+        <AwardPanel scan={SCAN} />
+        <Toaster />
+      </>,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "GIVE POINTS & FINISH" }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "That ticket belongs to another event.",
+    );
+    expect(await screen.findByText("Award not recorded")).toBeInTheDocument();
+    expect(
+      screen.getAllByText("That ticket belongs to another event."),
+    ).toHaveLength(2);
+    expect(screen.queryByText(/was not recorded\. Try again/)).toBeNull();
   });
 
   /**

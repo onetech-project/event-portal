@@ -46,7 +46,7 @@ func (s *Service) SetBrandColor(ctx context.Context, eventID uuid.UUID, color *s
 		if !hexColor.MatchString(trimmed) {
 			return nil, apperr.BadRequest(apperr.CodeValidation,
 				"Enter a colour as #RRGGBB or #RRGGBBAA.").
-				WithData(map[string]string{"brand_primary_color": "must be #RRGGBB or #RRGGBBAA"})
+				WithData(map[string]string{"brand_primary_color": "Enter a colour as #RRGGBB or #RRGGBBAA."})
 		}
 		color = &trimmed
 	}

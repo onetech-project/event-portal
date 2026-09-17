@@ -1,14 +1,34 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, mock } from "bun:test";
 
 import type { Page } from "@/types/common/paging";
 import type { FeeAdminView } from "@/types/payment/fee";
 
 mock.module("next/navigation", () => ({
-  useRouter: () => ({ refresh: () => {} }),
+  // Every hook the tab's search controls read: the tab is imported AFTER this
+  // stub now, so an export missing here fails the file at import.
+  useRouter: () => ({ refresh: () => {}, push: () => {}, replace: () => {} }),
+  usePathname: () => "/admin/event",
+  useSearchParams: () => new URLSearchParams(),
+}));
+const deleteEventFee = mock(async () => ({ status: "success" }) as never);
+// BOTH exports: the tab imports `trimPercent` from the fee form, which imports
+// `saveEventFee`, and a stub missing it fails the whole file at import.
+mock.module("@/services/payment/save-event-fee", () => ({
+  deleteEventFee,
+  saveEventFee: async () => ({ status: "success" }),
+}));
+mock.module("@/lib/client/apply-invalidations", () => ({
+  applyInvalidations: () => {},
 }));
 
-import { FeeTab } from "./fee-tab";
+const { FeeTab } = await import("./fee-tab");
 
 afterEach(cleanup);
 
@@ -166,5 +186,26 @@ describe("FeeTab", () => {
     render(<FeeTab fees={page([fee()])} surface={SURFACE} onEdit={() => {}} />);
 
     expect(screen.queryByText(/adds no fees of its own/i)).toBeNull();
+  });
+
+  /**
+   * FR-016b: a delete's refusal is shown whole. The tab renders no field, so a
+   * refusal that arrives as field errors — which reading `message` alone
+   * replaced with the generic line — reaches the alert as its own sentence.
+   */
+  it("shows a delete refusal's field errors in its alert", async () => {
+    deleteEventFee.mockResolvedValueOnce({
+      status: "error",
+      fieldErrors: { id: "That fee has already been deleted." },
+    } as never);
+    render(<FeeTab fees={page([fee()])} surface={SURFACE} onEdit={() => {}} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete Service fee" }));
+    fireEvent.click(screen.getByRole("button", { name: /yes, delete it/i }));
+
+    const sentence = await screen.findByText(
+      "That fee has already been deleted.",
+    );
+    expect(sentence.closest('[data-slot="alert"]')).not.toBeNull();
   });
 });

@@ -3,7 +3,7 @@ import { describe, expect, it } from "bun:test";
 
 import { useRankTransition, type Rankable } from "./useRankTransition";
 
-const row = (email: string, rank: number): Rankable => ({ email, rank });
+const row = (key: string, rank: number): Rankable => ({ key, rank });
 
 describe("useRankTransition", () => {
   it("animates nothing on the first ranking", () => {

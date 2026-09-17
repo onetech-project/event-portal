@@ -725,6 +725,101 @@ test.describe("user management", () => {
     expect(await staffLoginAttempt(cashier.username, cashier.password)).toBe(401);
   });
 
+  /*
+    Spec 026 FR-016b, SC-064. A USERNAME TAKEN BETWEEN THE CHECK AND CREATE SENDS
+    THE WIZARD BACK TO IT.
+
+    The availability check is advisory — a check one round trip old can be wrong
+    by the time the account is written — and the API's conflict is the
+    enforcement. It was filed under `username`, a field on step 1, while the
+    wizard stood on Confirm and showed "That account could not be created.",
+    naming neither the field nor the reason.
+  */
+  test("a username taken before Create returns the wizard to it, saying why", async ({
+    page,
+    context,
+  }) => {
+    const { admin, adminToken } = await anEventWithACashier("um-wizard-race");
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+
+    await signInAs(page, admin, "/admin", /\/admin\/leaderboard/);
+    await page.goto("/admin/user-management");
+
+    const username = `race_${Math.random().toString(36).slice(2, 8)}`;
+    const dialog = page.locator('[data-slot="dialog-content"]');
+
+    await page.getByRole("button", { name: "Add user" }).click();
+    await dialog.getByLabel("Full name").fill("Race Loser");
+    await dialog.getByLabel("Username").fill(username);
+    await dialog.getByRole("button", { name: "Next" }).click();
+    await dialog.getByRole("button", { name: "Gate Keeper" }).click();
+    await dialog.getByRole("button", { name: "Next" }).click();
+    await dialog.getByRole("button", { name: "Copy password" }).click();
+    await dialog.getByRole("button", { name: "Next" }).click();
+
+    // Somebody else takes the name while this wizard stands on Confirm.
+    const taken = await request("/admin/users", {
+      method: "POST",
+      token: adminToken,
+      body: JSON.stringify({
+        username,
+        display_name: "Race Winner",
+        email: `${username}@example.com`,
+        role_id: 4,
+      }),
+    });
+    expect(taken.status).toBe(201);
+
+    await dialog.getByRole("button", { name: "Create User" }).click();
+
+    await expect(dialog.getByText(/Step 1 of 4/)).toBeVisible();
+    await expect(
+      dialog.locator("label").filter({ hasText: "Username" }),
+    ).toContainText(
+      "That username is already taken. Usernames are unique across every event.",
+    );
+  });
+
+  /*
+    Spec 026 FR-016b, SC-064. A REFUSAL IS SHOWN IN THE DIALOG THAT WAS SAVED.
+
+    The edit dialog handed its refusal to the page behind it, where it rendered
+    under the dialog's backdrop — so the dialog stayed open and nothing in it
+    changed. The arrangement is another admin deleting the account first.
+  */
+  test("editing a user deleted meanwhile says so inside the dialog", async ({
+    page,
+  }) => {
+    const { admin, adminToken, cashier } =
+      await anEventWithACashier("um-edit-deleted");
+
+    await signInAs(page, admin, "/admin", /\/admin\/leaderboard/);
+    await page.goto("/admin/user-management");
+    await page
+      .getByRole("button", { name: `Actions for ${cashier.username}` })
+      .click();
+    await page.getByRole("menuitem", { name: "Edit" }).click();
+    const dialog = page.locator('[data-slot="dialog-content"]');
+    await expect(dialog.getByText("Edit user details")).toBeVisible();
+
+    const deleted = await request(`/admin/users/${cashier.id}`, {
+      method: "DELETE",
+      token: adminToken,
+    });
+    expect(deleted.status).toBe(204);
+
+    await dialog.getByLabel("Phone number").fill("81234567890");
+    await dialog.getByRole("button", { name: "Save changes" }).click();
+
+    await expect(dialog).toBeVisible();
+    // FORBIDDEN, not NOT_FOUND: a user who no longer exists is deliberately
+    // indistinguishable from one this admin may not reach (spec 027 FR-029).
+    // Its sentence is speakable since spec 026 FR-019a.
+    await expect(dialog.getByRole("alert")).toHaveText(
+      "That user is not available to you.",
+    );
+  });
+
   test("a finished wizard closes and announces the account", async ({
     page,
     context,

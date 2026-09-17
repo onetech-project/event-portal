@@ -38,6 +38,9 @@ var everySeededType = []objectstore.Type{
 	objectstore.TypeTenantProof,
 	objectstore.TypeEventBanner,
 	objectstore.TypeEventLogo,
+	objectstore.TypeStoryFollowEvent,
+	objectstore.TypeStoryFollowPlatform,
+	objectstore.TypeStoryProof,
 }
 
 func TestEverySeededTypeHasADeliberateStoragePolicy(t *testing.T) {
@@ -51,9 +54,12 @@ func TestEverySeededTypeHasADeliberateStoragePolicy(t *testing.T) {
 func TestOnlyBrandAssetsArePublic(t *testing.T) {
 	// The whole point of the feature AND the whole risk of it, in one table.
 	public := map[objectstore.Type]bool{
-		objectstore.TypeTenantProof: false,
-		objectstore.TypeEventBanner: true,
-		objectstore.TypeEventLogo:   true,
+		objectstore.TypeTenantProof:      false,
+		objectstore.TypeEventBanner:      true,
+		objectstore.TypeEventLogo:        true,
+		objectstore.TypeStoryFollowEvent:  false,
+		objectstore.TypeStoryFollowPlatform: false,
+		objectstore.TypeStoryProof:       false,
 	}
 
 	// The map above must cover every seeded type, or this test silently stops

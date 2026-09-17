@@ -35,20 +35,20 @@ import (
 // --- points.Ranking: the domain reaching the cached leaderboard ------------
 
 // The points domain must not see a Redis client, and `cache.Ranking` speaks in
-// windows while the domain speaks in one event and one moment. This is the hop.
+// windows while the domain speaks in bounds. This is the hop, and it is ONLY a
+// hop: every method files its call under the window it was handed.
 //
-// It writes to the ALL-TIME window only. A windowed ranking's bounds are in its
-// key, so a delta belongs to every window containing its timestamp — and this
-// process cannot know which windows an admin has configured without reading
-// them, which is a database call on the sale path. Materialising a window on
-// demand from the ledger is what fills the others; this keeps the common one
-// warm without putting a lookup between a cashier and their receipt.
+// Which rankings an entry belongs to is the domain's decision, made in
+// `points.Service.project`. It used to be made here — this adapter applied
+// every entry to the all-time window and nothing else, which left a board read
+// under a set duration serving a ranking no credit ever reached (2026-09-17).
 
 type pointsRankingAdapter struct{ ranking cache.Ranking }
 
 func (a pointsRankingAdapter) Apply(
 	ctx context.Context,
 	eventID uuid.UUID,
+	from, to *time.Time,
 	email string,
 	delta decimal.Decimal,
 	occurredAt interface{ UnixMicro() int64 },
@@ -61,15 +61,15 @@ func (a pointsRankingAdapter) Apply(
 		// under the wrong window.
 		return fmt.Errorf("points ranking: expected a time.Time, got %T", occurredAt)
 	}
-	// The ALL-TIME window, always. An award is applied to the window the event
-	// is currently configured with elsewhere; this adapter deliberately does
-	// not read that configuration, because doing so would put a settings read
-	// on the hot path of every credit.
-	//
-	// A configured window that is not materialised is left alone by Apply, and
-	// its first read rebuilds it from the ledger — which is why an award landing
-	// before anyone has opened the leaderboard is never lost.
-	return a.ranking.Apply(ctx, cache.Window{EventID: eventID}, email, delta, at)
+	return a.ranking.Apply(ctx, windowOf(eventID, from, to), email, delta, at)
+}
+
+func (a pointsRankingAdapter) Admit(ctx context.Context, eventID uuid.UUID, from, to *time.Time, email string, admittedAt time.Time) error {
+	return a.ranking.Admit(ctx, windowOf(eventID, from, to), email, admittedAt)
+}
+
+func (a pointsRankingAdapter) Drop(ctx context.Context, eventID uuid.UUID, from, to *time.Time) error {
+	return a.ranking.Drop(ctx, windowOf(eventID, from, to))
 }
 
 // windowOf builds the cache key's window from the domain's bounds. A nil bound
@@ -212,6 +212,14 @@ func (a pointsTicketsAdapter) HolderByID(ctx context.Context, id uuid.UUID) (poi
 
 func (a pointsTicketsAdapter) HoldsTicketAt(ctx context.Context, eventID uuid.UUID, email string) (bool, error) {
 	return a.tickets.EmailHoldsTicketAt(ctx, eventID, email)
+}
+
+func (a pointsTicketsAdapter) HoldsLiveTicketAt(ctx context.Context, eventID uuid.UUID, email string) (bool, error) {
+	return a.tickets.EmailHoldsLiveTicketAt(ctx, eventID, email)
+}
+
+func (a pointsTicketsAdapter) AdmittedAt(ctx context.Context, eventID uuid.UUID, email string) (bool, error) {
+	return a.tickets.EmailAdmittedAt(ctx, eventID, email)
 }
 
 // pointsHolder translates one domain's holder into the other's.
@@ -893,6 +901,30 @@ func (a orgPointsAdapter) AwardConfigs(ctx context.Context, eventID uuid.UUID) (
 // object removal are real invariants and live in `points`, where tests reach
 // them; an adapter is the wrong place for logic because nothing here is tested
 // directly.
+// pointsEventAdapter is the visitor leaderboard's view of a published event
+// (spec 029 research R6). It lives here, not in either domain, for the reason
+// every adapter in this file does: Principle II forbids points importing event.
+type pointsEventAdapter struct{ events *event.Service }
+
+func (a pointsEventAdapter) PublishedEvent(ctx context.Context, id uuid.UUID) (points.EventRef, error) {
+	detail, err := a.events.PublishedEventByID(ctx, id)
+	if errors.Is(err, event.ErrNotFound) {
+		return points.EventRef{}, points.ErrNotFound
+	}
+	if err != nil {
+		return points.EventRef{}, err
+	}
+	ref := points.EventRef{ID: detail.ID, Name: detail.Name, Slug: detail.Slug, EndDate: detail.EndDate}
+
+	// The logo is decoration, and a public board must not fail for one. A store
+	// that cannot answer leaves the header without an image rather than turning
+	// the whole board into an error.
+	if url, ok, logoErr := a.events.BrandAssetURL(ctx, id, objectstore.TypeEventLogo); logoErr == nil && ok {
+		ref.LogoURL = url
+	}
+	return ref, nil
+}
+
 type eventBrandAssetsAdapter struct {
 	repo *points.Repository
 	svc  *points.Service
@@ -912,4 +944,53 @@ func (a eventBrandAssetsAdapter) Current(ctx context.Context, kind objectstore.T
 		return "", false, err
 	}
 	return upload.ObjectKey, true, nil
+}
+
+// orderHandleReissuerAdapter lets the EVENT domain re-stamp default visitor
+// handles when its prefix changes (spec 029 FR-037, research R11).
+//
+// `attendees` belongs to the ORDER domain and the prefix to the event's, so the
+// one statement that touches both sides of the change is written where the
+// table lives and called through an interface the event domain declares. It
+// takes the transaction, because FR-038 makes the pair all-or-nothing.
+type orderHandleReissuerAdapter struct{ orders *order.Repository }
+
+func (a orderHandleReissuerAdapter) ReissueDefaultHandles(ctx context.Context, tx pgx.Tx, eventID uuid.UUID, prefix string) (int64, error) {
+	return a.orders.ReissueDefaultHandles(ctx, tx, eventID, prefix)
+}
+
+// pointsAdmissionAdapter puts a visitor the gate just admitted on the leaderboard
+// (spec 029 FR-008, FR-011; research R26 — Constitution v9.0.0).
+//
+// The ticket domain says WHICH ticket and WHEN; the points domain keys a ranking
+// on an ADDRESS. Resolving one to the other is the hop, so it happens here and in
+// neither domain. A holder that cannot be resolved is logged and dropped: the
+// admission has committed, a person is at the gate, and the ledger path lists
+// the visitor from `tickets` whether or not the cached ranking ever hears of it.
+type pointsAdmissionAdapter struct {
+	tickets *ticket.Service
+	points  *points.Service
+	log     *logger.Logger
+}
+
+func (a pointsAdmissionAdapter) Admitted(ctx context.Context, eventID uuid.UUID, ticketCode string, admittedAt time.Time) {
+	holder, err := a.tickets.Holder(ctx, ticketCode)
+	if err != nil {
+		a.log.WarnContext(ctx, "admitted holder not resolved; the cached ranking will list them on rebuild",
+			"event_id", eventID.String(), "error", err.Error())
+		return
+	}
+	a.points.RecordAdmission(ctx, eventID, holder.AttendeeEmail, admittedAt)
+}
+
+// leaderboardNotifierAdapter wakes every open board after a prefix change, so
+// the new names appear within one frame (FR-038).
+//
+// It publishes with NO email: a prefix change moves many visitors' names at
+// once, and "everyone's may have changed" is exactly what the hub's empty
+// publish means — every identified viewer then re-reads their own standing.
+type leaderboardNotifierAdapter struct{ points *points.Service }
+
+func (a leaderboardNotifierAdapter) PrefixChanged(eventID uuid.UUID) {
+	a.points.Live().Publish(eventID)
 }

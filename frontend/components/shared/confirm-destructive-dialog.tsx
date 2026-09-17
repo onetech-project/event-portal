@@ -3,6 +3,7 @@
 import { AlertTriangle } from "lucide-react";
 import { type ReactNode } from "react";
 
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -46,6 +47,7 @@ export function ConfirmDestructiveDialog({
   confirmLabel,
   pendingLabel,
   pending = false,
+  error = [],
   onConfirm,
   onCancel,
 }: Readonly<{
@@ -65,6 +67,15 @@ export function ConfirmDestructiveDialog({
   confirmLabel: string;
   pendingLabel?: string;
   pending?: boolean;
+  /**
+   * Why the confirmed action was REFUSED — `useFormErrors().unplaced`, or `[]`.
+   *
+   * Shown INSIDE this dialog, because this dialog is still open when the refusal
+   * arrives: the tenant and booth headers rendered theirs on the page behind it,
+   * under the backdrop, where a pressed "Yes, deactivate" appeared to do nothing
+   * (FR-016b, 2026-09-17).
+   */
+  error?: readonly string[];
   onConfirm: () => void;
   onCancel: () => void;
 }>) {
@@ -89,11 +100,12 @@ export function ConfirmDestructiveDialog({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
+        <FormErrorAlert errors={error} className="mx-4 w-auto" />
         <DialogFooter className="mx-0 mb-0 gap-3 sm:justify-center">
           <Button
             type="button"
             variant="outline"
-            className="flex-1"
+            className="flex-1 py-4"
             onClick={onCancel}
             disabled={pending}
           >
@@ -101,7 +113,7 @@ export function ConfirmDestructiveDialog({
           </Button>
           <Button
             type="button"
-            className="flex-1"
+            className="flex-1 py-4"
             onClick={onConfirm}
             disabled={pending}
           >

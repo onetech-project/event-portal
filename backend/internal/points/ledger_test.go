@@ -214,7 +214,8 @@ func TestAnAdjustmentNamesItsAuthorAndKeepsItsReason(t *testing.T) {
 	entry, err := f.adjust(t, "50", "Goodwill after a queue failure")
 	require.NoError(t, err)
 
-	assert.Equal(t, f.cashier, entry.CreatedBy)
+	require.NotNil(t, entry.CreatedBy)
+	assert.Equal(t, f.cashier, *entry.CreatedBy)
 	assert.Equal(t, "Goodwill after a queue failure", entry.Reason)
 
 	var author uuid.UUID
@@ -431,7 +432,9 @@ func TestAnAdjustmentIsRefusedWithoutAReason(t *testing.T) {
 		var appErr *apperr.Error
 		require.ErrorAs(t, err, &appErr)
 		// Named on the FIELD, so a screen can put it on the input that caused it.
-		assert.Equal(t, map[string]string{"reason": "required"}, appErr.Data)
+		// A SENTENCE, not the fragment "required" (spec 026 FR-016a): this value
+		// is what lands under the input.
+		assert.Equal(t, map[string]string{"reason": "Say why this adjustment was made."}, appErr.Data)
 		assert.Equal(t, 1, f.count(t, "visitor_point_ledger"),
 			"a refused adjustment still wrote an entry")
 	}

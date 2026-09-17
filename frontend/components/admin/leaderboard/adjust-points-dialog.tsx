@@ -4,6 +4,7 @@ import { TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -15,7 +16,6 @@ import {
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { StatusAlert } from "@/components/ui/feedback";
 import {
   Select,
   SelectContent,
@@ -23,6 +23,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { useFormErrors } from "@/hooks/useFormErrors";
 import { adjustVisitorPoints } from "@/services/points/adjust-visitor-points";
 
 /**
@@ -114,8 +115,19 @@ export function AdjustPointsDialog({
   const [sign, setSign] = useState<"add" | "deduct">("add");
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
-  const [message, setMessage] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+
+  /*
+    THE AMOUNT AND THE REASON ARE ERROR SLOTS; EVERYTHING ELSE IS THE ALERT.
+
+    This read `reason`, `amount` and `email` in turn and showed the first — and
+    the API's balance refusal is filed under `delta`, which it never read, so a
+    deduction refused because the balance moved while the dialog was open read
+    "The adjustment was not saved. Please try again." (FR-016b, 2026-09-17). The
+    action now maps `delta` onto `amount`, and a name with no input here — the
+    visitor's `email` — lands in the alert inside the form rather than nowhere.
+  */
+  const errors = useFormErrors({ rendered: ["amount", "reason"] });
 
   /*
     THE CALLER KEYS THIS COMPONENT BY VISITOR, which is what resets it.
@@ -138,7 +150,7 @@ export function AdjustPointsDialog({
   const save = () => {
     if (!target) return;
     startTransition(async () => {
-      setMessage(null);
+      errors.clear();
       const outcome = await adjustVisitorPoints({
         email: target.email,
         amount: amount.trim(),
@@ -151,13 +163,7 @@ export function AdjustPointsDialog({
         router.refresh();
         return;
       }
-      setMessage(
-        outcome.fieldErrors?.reason ??
-          outcome.fieldErrors?.amount ??
-          outcome.fieldErrors?.email ??
-          outcome.message ??
-          "The adjustment was not saved. Please try again.",
-      );
+      errors.apply(outcome);
     });
   };
 
@@ -210,7 +216,7 @@ export function AdjustPointsDialog({
           aria-label="Adjust visitor points"
           className="space-y-4"
         >
-          {message ? <StatusAlert>{message}</StatusAlert> : null}
+          <FormErrorAlert errors={errors.unplaced} />
 
           <div className="flex gap-3">
             <Field label="Action" className="w-40 shrink-0">
@@ -245,7 +251,11 @@ export function AdjustPointsDialog({
               </Select>
             </Field>
 
-            <Field label="Amount" className="flex-1">
+            <Field
+              label="Amount"
+              className="flex-1"
+              error={errors.placed.amount}
+            >
               <Input
                 aria-label="Points"
                 aria-invalid={overdrawn || undefined}
@@ -291,7 +301,11 @@ export function AdjustPointsDialog({
             star and tell assistive technology nothing, which is the half that
             matters and the half you cannot see by looking.
           */}
-          <Field label="Reason for adjustment" required>
+          <Field
+            label="Reason for adjustment"
+            required
+            error={errors.placed.reason}
+          >
             {/*
               REQUIRED (FR-111, amended). An adjustment is the one movement in
               the ledger built from nothing but an admin's judgement — a sale has

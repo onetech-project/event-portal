@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
 
@@ -7,7 +13,12 @@ import * as actualStaffService from "@/services/admin/staff";
 
 import type { StaffRow } from "@/types/points/admin";
 
-const updateUser = mock(async () => ({ status: "success" as const }));
+// Typed as the service's own result, so a FAILURE implementation type-checks.
+const updateUser = mock(
+  async (): ReturnType<typeof actualStaffService.updateUser> => ({
+    status: "success",
+  }),
+);
 
 /** The arguments the dialog sent, typed at the read site rather than on the mock. */
 const sentEdits = () =>
@@ -96,7 +107,6 @@ function renderDialog(over: Record<string, unknown> = {}) {
       scope="admin"
       onSaved={() => {}}
       onCancel={() => {}}
-      onFailed={() => {}}
       {...over}
     />,
   );
@@ -281,5 +291,53 @@ describe("EditUserDialog", () => {
         .getByRole("button", { name: "Save changes" })
         .hasAttribute("disabled"),
     ).toBe(true);
+  });
+
+  /*
+    A REFUSAL IS SHOWN INSIDE THE DIALOG THAT WAS SAVED (FR-016b, 2026-09-17).
+
+    It used to go to the roster through `onFailed`, which rendered it behind the
+    backdrop: the dialog stayed open and nothing in it changed. A field the
+    dialog renders keeps its own slot; anything else is the dialog's alert.
+  */
+  it("keeps a refusal inside the dialog and stays open", async () => {
+    updateUser.mockImplementationOnce(async () => ({
+      status: "error",
+      message: "That user was not found.",
+    }));
+    const onSaved = mock();
+    renderDialog({ onSaved });
+
+    await userEvent.click(saveButton());
+
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "That user was not found.",
+    );
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it("shows a field error no input here carries in the dialog's alert", async () => {
+    updateUser.mockImplementationOnce(async () => ({
+      status: "error",
+      fieldErrors: {
+        username: "That username is already taken.",
+        booth_id: "That booth belongs to another event.",
+      } as Record<string, string>,
+    }));
+    renderDialog();
+
+    await userEvent.click(saveButton());
+
+    const dialog = await screen.findByRole("dialog");
+    const username = within(dialog).getByText("Username").closest("label");
+    expect(await within(username!).findByRole("alert")).toHaveTextContent(
+      "That username is already taken.",
+    );
+    // `booth_id` has no input of its own, so it is the alert at the top.
+    expect(
+      within(dialog).getByText("That booth belongs to another event."),
+    ).toBeInTheDocument();
+    expect(username!.textContent).not.toContain("another event");
   });
 });

@@ -59,6 +59,10 @@ export default async function GameMasterTicketPage({
   } catch (error) {
     scan = null;
     refusal = refusalFromScanError(error);
+    // Not a refusal: a fault, or one this does not name. Rethrown to the
+    // workspace's error boundary rather than told as "not recognised" (spec 026
+    // FR-019b). A throw, not a redirect, so being inside the catch is fine.
+    if (!refusal) throw error;
   }
 
   if (!scan) {

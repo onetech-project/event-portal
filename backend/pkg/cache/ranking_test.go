@@ -2,6 +2,7 @@ package cache_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -257,9 +258,199 @@ func TestTheNoOpRankingAlwaysReportsUnbuilt(t *testing.T) {
 	w := window(time.Time{}, time.Time{})
 
 	require.NoError(t, r.Materialise(ctx, w, []cache.RankEntry{{Email: "a@example.com", Points: pts("10")}}))
+	require.NoError(t, r.Admit(ctx, w, "b@example.com", time.Now()))
 
 	built, err := r.Materialised(ctx, w)
 	require.NoError(t, err)
 	assert.False(t, built)
 	assert.False(t, r.Enabled())
+}
+
+/*
+────────────────────────────────────────────────────────────────────────────────
+ADMISSION IS MEMBERSHIP (spec 029 FR-008, FR-009; Constitution v9.0.0).
+
+A visitor the gate admits joins the ranking on zero, at the moment of admission.
+Hundreds of them can share that zero, which is the tie a `limit+1` read was never
+built for — so the widest tests below are about WHICH members make the cut.
+────────────────────────────────────────────────────────────────────────────────
+*/
+
+func TestAdmitAddsAMemberOnZeroAtItsMoment(t *testing.T) {
+	r, _ := newRanking(t)
+	ctx := context.Background()
+	w := window(time.Time{}, time.Time{})
+	require.NoError(t, r.Materialise(ctx, w, nil))
+	admitted := time.Now().Add(-time.Minute).Truncate(time.Microsecond).UTC()
+
+	require.NoError(t, r.Admit(ctx, w, "a@example.com", admitted))
+
+	top, err := r.Top(ctx, w, 10)
+	require.NoError(t, err)
+	require.Len(t, top, 1)
+	assert.True(t, top[0].Points.IsZero())
+	assert.True(t, admitted.Equal(top[0].LastAt), "the tie instant is the admission")
+}
+
+func TestAdmitDoesNothingToAWindowNobodyBuilt(t *testing.T) {
+	// The same rule Apply keeps: a member added to an unbuilt window is a
+	// ranking of one that PostgreSQL did not produce.
+	r, _ := newRanking(t)
+	ctx := context.Background()
+	w := window(time.Time{}, time.Time{})
+
+	require.NoError(t, r.Admit(ctx, w, "a@example.com", time.Now()))
+
+	built, err := r.Materialised(ctx, w)
+	require.NoError(t, err)
+	assert.False(t, built)
+	top, err := r.Top(ctx, w, 10)
+	require.NoError(t, err)
+	assert.Empty(t, top)
+}
+
+func TestAdmitNeverMovesAMemberAlreadyThere(t *testing.T) {
+	// A second ticket admitted for an address that already scored — or a
+	// signal arriving after a rebuild already counted it — must change nothing.
+	r, _ := newRanking(t)
+	ctx := context.Background()
+	w := window(time.Time{}, time.Time{})
+	scored := time.Now().Add(-time.Hour).Truncate(time.Microsecond).UTC()
+	require.NoError(t, r.Materialise(ctx, w, []cache.RankEntry{
+		{Email: "b@example.com", Points: pts("50"), LastAt: scored},
+	}))
+	first := time.Now().Add(-30 * time.Minute).Truncate(time.Microsecond).UTC()
+
+	require.NoError(t, r.Admit(ctx, w, "b@example.com", time.Now()))
+	require.NoError(t, r.Admit(ctx, w, "a@example.com", first))
+	require.NoError(t, r.Admit(ctx, w, "a@example.com", time.Now()))
+
+	b, ok, err := r.Rank(ctx, w, "b@example.com")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.True(t, pts("50").Equal(b.Points), "an admission moved a score")
+	assert.True(t, scored.Equal(b.LastAt), "an admission re-dated a scorer")
+
+	a, ok, err := r.Rank(ctx, w, "a@example.com")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.True(t, first.Equal(a.LastAt), "a second admission re-dated the first")
+}
+
+func TestAdmitIgnoresTheWindowsDates(t *testing.T) {
+	// Clarified 2026-09-17: the window decides which POINTS count, never who is
+	// on the board. An admission the day before the window opens still counts.
+	r, _ := newRanking(t)
+	ctx := context.Background()
+	from := time.Now().Add(-time.Hour)
+	to := time.Now().Add(-time.Minute)
+	w := window(from, to)
+	require.NoError(t, r.Materialise(ctx, w, nil))
+
+	require.NoError(t, r.Admit(ctx, w, "early@example.com", from.Add(-24*time.Hour)))
+	require.NoError(t, r.Admit(ctx, w, "late@example.com", to.Add(time.Hour)))
+
+	count, err := r.Count(ctx, w)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), count)
+}
+
+// wideTie builds a ranking where Redis's own order for a tie is the WRONG one:
+// `m29` sorts first in reverse lexicographic order and was admitted last.
+func wideTie(t *testing.T, r *cache.RedisRanking, w cache.Window) (time.Time, []string) {
+	t.Helper()
+	ctx := context.Background()
+	base := time.Now().Add(-time.Hour).Truncate(time.Microsecond).UTC()
+	require.NoError(t, r.Materialise(ctx, w, []cache.RankEntry{
+		{Email: "top@example.com", Points: pts("10"), LastAt: base},
+	}))
+	byAdmission := make([]string, 0, 30)
+	for i := range 30 {
+		email := fmt.Sprintf("m%02d@example.com", i)
+		require.NoError(t, r.Admit(ctx, w, email, base.Add(time.Duration(i)*time.Second)))
+		byAdmission = append(byAdmission, email)
+	}
+	return base, byAdmission
+}
+
+func emails(entries []cache.RankEntry) []string {
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.Email)
+	}
+	return out
+}
+
+func TestTopCutsAWideTieByAdmissionNotByMemberName(t *testing.T) {
+	r, _ := newRanking(t)
+	ctx := context.Background()
+	w := window(time.Time{}, time.Time{})
+	_, byAdmission := wideTie(t, r, w)
+
+	top, err := r.Top(ctx, w, 20)
+
+	require.NoError(t, err)
+	want := append([]string{"top@example.com"}, byAdmission[:19]...)
+	assert.Equal(t, want, emails(top))
+	assert.Equal(t, 20, top[19].Rank)
+}
+
+func TestPageAcrossAWideTieReturnsTheRightRows(t *testing.T) {
+	r, _ := newRanking(t)
+	ctx := context.Background()
+	w := window(time.Time{}, time.Time{})
+	_, byAdmission := wideTie(t, r, w)
+
+	// Positions 21–25: `top` holds 1, so these are admissions 20 to 24.
+	page, err := r.Page(ctx, w, 20, 5)
+
+	require.NoError(t, err)
+	assert.Equal(t, byAdmission[19:24], emails(page))
+}
+
+func TestAnUndatedMemberMaterialisesAndSortsLast(t *testing.T) {
+	// An admission predating migration 000051 has no moment. Materialised with
+	// none, it must neither fail the rebuild nor sort FIRST — a zero time is
+	// before everything, which is the wrong answer read literally.
+	r, _ := newRanking(t)
+	ctx := context.Background()
+	w := window(time.Time{}, time.Time{})
+	dated := time.Now().Add(-time.Hour).Truncate(time.Microsecond).UTC()
+
+	require.NoError(t, r.Materialise(ctx, w, []cache.RankEntry{
+		{Email: "aaa-undated@example.com", Points: pts("0")},
+		{Email: "zzz-dated@example.com", Points: pts("0"), LastAt: dated},
+	}))
+
+	top, err := r.Top(ctx, w, 10)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"zzz-dated@example.com", "aaa-undated@example.com"}, emails(top))
+	assert.True(t, top[1].LastAt.IsZero())
+
+	// And a rebuild made of nothing BUT undated members is still a rebuild.
+	require.NoError(t, r.Materialise(ctx, w, []cache.RankEntry{
+		{Email: "only@example.com", Points: pts("0")},
+	}))
+	count, err := r.Count(ctx, w)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), count)
+}
+
+func TestAnExactTieBreaksOnTheAddress(t *testing.T) {
+	// The ledger path's sortStandings ends in email, so the order is total. The
+	// cache must end the same way, or a flush re-orders two visitors who tied on
+	// score AND instant.
+	r, _ := newRanking(t)
+	ctx := context.Background()
+	w := window(time.Time{}, time.Time{})
+	same := time.Now().Add(-time.Hour).Truncate(time.Microsecond).UTC()
+	require.NoError(t, r.Materialise(ctx, w, []cache.RankEntry{
+		{Email: "b@example.com", Points: pts("5"), LastAt: same},
+		{Email: "a@example.com", Points: pts("5"), LastAt: same},
+	}))
+
+	top, err := r.Top(ctx, w, 10)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a@example.com", "b@example.com"}, emails(top))
 }

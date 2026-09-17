@@ -7,6 +7,17 @@ mock.module("@/services/event/brand-upload", () => ({
   attachBrandAsset: (...args: unknown[]) => attachBrandAsset(...args),
 }));
 
+/*
+  The re-encode is STUBBED because happy-dom has no canvas. Its own behaviour is
+  pinned in `lib/upload/compress-image.test.ts`; what matters HERE is which kind
+  goes through it — a banner does, a logo must not (FR-077).
+*/
+const compressForUpload = mock();
+mock.module("@/lib/upload/compress-image", () => ({
+  compressForUpload: (...args: unknown[]) => compressForUpload(...args),
+  ImageEncodeError: class ImageEncodeError extends Error {},
+}));
+
 const { uploadBrandImage, BRAND_UPLOAD_FAILED } =
   await import("./upload-brand-asset");
 
@@ -18,8 +29,8 @@ const CREDENTIAL = {
   max_bytes: 5242880,
 };
 
-function image(): File {
-  return new File(["x"], "banner.png", { type: "image/png" });
+function image(name = "banner.png"): File {
+  return new File(["x"], name, { type: "image/png" });
 }
 
 const realFetch = globalThis.fetch;
@@ -28,6 +39,11 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({ status: "success", credential: CREDENTIAL });
   attachBrandAsset.mockReset().mockResolvedValue({ status: "success" });
+  compressForUpload
+    .mockReset()
+    .mockImplementation(
+      async () => new File(["j"], "banner.jpg", { type: "image/jpeg" }),
+    );
   globalThis.fetch = mock(
     async () => new Response("", { status: 204 }),
   ) as never;
@@ -47,7 +63,8 @@ describe("uploadBrandImage", () => {
       "e1",
       "super-admin",
       "banner",
-      "image/png",
+      // A banner is re-encoded first, so the credential is pinned to JPEG.
+      "image/jpeg",
     );
     expect(attachBrandAsset).toHaveBeenCalledWith(
       "e1",
@@ -176,6 +193,55 @@ describe("uploadBrandImage", () => {
       ok: false,
       error: "That event no longer exists.",
     });
+  });
+
+  /*
+    FR-076 and FR-077, the pair that has to be read together: a banner is a
+    photograph and a re-encode is invisible on it, while a logo is usually a
+    transparent PNG — and JPEG has no transparency, so compressing one would put
+    a white rectangle behind an organiser's mark everywhere it appears.
+  */
+  it("re-encodes a banner before minting", async () => {
+    const chosen = image();
+
+    await uploadBrandImage(chosen, "e1", "super-admin", "banner");
+
+    expect(compressForUpload).toHaveBeenCalledWith(chosen);
+    const body = (globalThis.fetch as unknown as ReturnType<typeof mock>).mock
+      .calls[0][1].body as FormData;
+    expect((body.get("file") as File).type).toBe("image/jpeg");
+  });
+
+  it("leaves a logo in the format it was chosen in", async () => {
+    const chosen = image("logo.png");
+
+    await uploadBrandImage(chosen, "e1", "super-admin", "logo");
+
+    expect(compressForUpload).not.toHaveBeenCalled();
+    expect(mintBrandUpload).toHaveBeenCalledWith(
+      "e1",
+      "super-admin",
+      "logo",
+      "image/png",
+    );
+    const body = (globalThis.fetch as unknown as ReturnType<typeof mock>).mock
+      .calls[0][1].body as FormData;
+    expect((body.get("file") as File).type).toBe("image/png");
+    expect((body.get("file") as File).name).toBe("logo.png");
+  });
+
+  it("reports a banner whose re-encode failed as an upload that did not land", async () => {
+    compressForUpload.mockRejectedValue(new Error("no canvas"));
+
+    const result = await uploadBrandImage(
+      image(),
+      "e1",
+      "super-admin",
+      "banner",
+    );
+
+    expect(result).toEqual({ ok: false, error: BRAND_UPLOAD_FAILED });
+    expect(mintBrandUpload).not.toHaveBeenCalled();
   });
 });
 

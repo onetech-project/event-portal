@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, mock } from "bun:test";
 
@@ -141,6 +142,55 @@ describe("PackageFormDialog", () => {
       { ticketTypeId: ADULT, quantity: 2 },
       { ticketTypeId: CHILD, quantity: 2 },
     ]);
+  });
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════
+   * A REFUSAL THIS DIALOG CANNOT PLACE IS STILL SHOWN, INSIDE IT (FR-016b).
+   *
+   * `isActive` is a switch with no error slot, so a refusal filed under it has
+   * nowhere to land but the dialog's alert. No message on purpose: a field map
+   * still arrives without one, and the sentence must stand on its own.
+   * ═══════════════════════════════════════════════════════════════════════════
+   */
+  it("shows a field error under a name it does not render in its own alert", async () => {
+    savePackage.mockResolvedValueOnce({
+      status: "error",
+      fieldErrors: {
+        isActive: "A package with no sellable tickets cannot be active.",
+      },
+    } as never);
+    open({ pkg });
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    const sentence = await within(screen.getByRole("dialog")).findByText(
+      "A package with no sellable tickets cannot be active.",
+    );
+    expect(sentence.closest('[data-slot="alert"]')).not.toBeNull();
+  });
+
+  /**
+   * `components` owns every path beneath it, and the Tickets field shows ONE
+   * line — so an item's refusal lands there whatever the item key is spelled,
+   * rather than under a nested key the field never reads.
+   */
+  it("places a component's refusal on the Tickets field", async () => {
+    savePackage.mockResolvedValueOnce({
+      status: "error",
+      fieldErrors: {
+        "components[1].quantity_per_unit":
+          "Each ticket needs a quantity of at least 1.",
+      },
+    } as never);
+    open({ pkg });
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    const sentence = await screen.findByText(
+      "Each ticket needs a quantity of at least 1.",
+    );
+    expect(sentence.closest('[data-slot="alert"]')).toBeNull();
   });
 
   /**

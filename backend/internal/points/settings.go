@@ -92,27 +92,21 @@ func ValidateSettings(w *SettingsWrite) error {
 		return err
 	}
 	if w.SocialPointsPerUpload.IsNegative() {
-		return settingsRefusal("social_points_per_upload",
-			"The points per upload must be zero or more.", "must be zero or more")
+		return settingsRefusal("social_points_per_upload", "The points per upload must be zero or more.")
 	}
 	if w.SocialUploadLimit < 0 {
-		return settingsRefusal("social_upload_limit",
-			"The daily upload limit must be zero or more.", "must be zero or more")
+		return settingsRefusal("social_upload_limit", "The daily upload limit must be zero or more.")
 	}
 	if w.DefaultBoothAward.IsNegative() {
-		return settingsRefusal("default_booth_award", "The booth award must be zero or more.",
-			"must be zero or more")
+		return settingsRefusal("default_booth_award", "The booth award must be zero or more.")
 	}
 	if w.DefaultAwardLimit != nil && *w.DefaultAwardLimit < 1 {
-		return settingsRefusal("default_award_limit", "The award limit must be unlimited or at least 1.",
-			"must be unlimited or at least 1")
+		return settingsRefusal("default_award_limit", "The award limit must be unlimited or at least 1.")
 	}
 	switch w.DefaultAwardPeriod {
 	case PeriodLifetime, PeriodDay, PeriodWeek, PeriodMonth:
 	default:
-		return settingsRefusal("default_award_period",
-			"Choose a reset period of lifetime, day, week or month.",
-			"must be LIFETIME, DAY, WEEK or MONTH")
+		return settingsRefusal("default_award_period", "Choose a reset period of lifetime, day, week or month.")
 	}
 	return nil
 }
@@ -127,45 +121,39 @@ func validateTenantRule(r TenantRule) error {
 	switch r.Mode {
 	case TenantRuleMultiply, TenantRuleConditions:
 	default:
-		return settingsRefusal("tenant_rule.mode",
-			"Choose either the multiply rule or the condition rules.",
-			"must be MULTIPLY or CONDITIONS")
+		return settingsRefusal("tenant_rule.mode", "Choose either the multiply rule or the condition rules.")
 	}
 
 	// The ONE value that must be positive: PointsFor divides by it.
 	if r.Multiply.Amount.LessThanOrEqual(decimal.Zero) {
-		return settingsRefusal("tenant_rule.multiply.amount",
-			"The multiply amount must be greater than zero.", "must be greater than zero")
+		return settingsRefusal("tenant_rule.multiply.amount", "The multiply amount must be greater than zero.")
 	}
 	if r.Multiply.Point.IsNegative() {
-		return settingsRefusal("tenant_rule.multiply.point",
-			"The multiply points must be zero or more.", "must be zero or more")
+		return settingsRefusal("tenant_rule.multiply.point", "The multiply points must be zero or more.")
 	}
 
 	for i, condition := range r.Conditions {
 		field := fmt.Sprintf("tenant_rule.conditions[%d]", i)
 		if !condition.Operator.Valid() {
-			return settingsRefusal(field+".operator",
-				fmt.Sprintf("Rule %d needs a comparison of >, <, >=, <= or =.", i+1),
-				"must be >, <, >=, <= or =")
+			return settingsRefusal(field+".operator", fmt.Sprintf("Rule %d needs a comparison of >, <, >=, <= or =.", i+1))
 		}
 		if condition.Amount.IsNegative() {
-			return settingsRefusal(field+".amount",
-				fmt.Sprintf("Rule %d's transaction value must be zero or more.", i+1),
-				"must be zero or more")
+			return settingsRefusal(field+".amount", fmt.Sprintf("Rule %d's transaction value must be zero or more.", i+1))
 		}
 		if condition.Point.IsNegative() {
-			return settingsRefusal(field+".point",
-				fmt.Sprintf("Rule %d's reward points must be zero or more.", i+1),
-				"must be zero or more")
+			return settingsRefusal(field+".point", fmt.Sprintf("Rule %d's reward points must be zero or more.", i+1))
 		}
 	}
 	return nil
 }
 
-func settingsRefusal(field, message, detail string) error {
+// settingsRefusal names the offending field WITH the sentence, not a fragment
+// (spec 026 FR-016a). It took a separate `detail` — "must be zero or more" —
+// until 2026-09-17, and that fragment is what the settings screen put under
+// the input while the sentence went unread.
+func settingsRefusal(field, message string) error {
 	return apperr.BadRequest(apperr.CodeValidation, message).
-		WithData(map[string]string{field: detail})
+		WithData(map[string]string{field: message})
 }
 
 // SaveSettings validates and writes an event's configuration.

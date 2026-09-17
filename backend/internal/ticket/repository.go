@@ -110,25 +110,33 @@ func (r *Repository) GetStatusByCode(ctx context.Context, code string) (string, 
 	return status, nil
 }
 
-// MarkUsed performs the ACTIVE -> USED transition and reports whether it applied.
+// MarkUsed performs the ACTIVE -> USED transition and reports whether it applied,
+// and when.
 //
 // It is a single guarded UPDATE, so two admins scanning the same ticket at the
 // same moment cannot both be told they admitted it. A false result means the
 // ticket was not ACTIVE (already used, revoked, or nonexistent); the caller
 // distinguishes those by reading the status.
 //
+// `admittedAt` is the stored `validated_at`, returned by the same statement
+// rather than read afterwards, and is zero when nothing applied. It is what the
+// leaderboard orders a zero-point participant by (spec 029 FR-009).
+//
 // `admittedBy` is stamped into `validated_by` (FR-268) and may be invalid: a
 // caller with no actor resolver records no scanner, which renders as a hyphen
 // and is indistinguishable from a ticket admitted before migration 000051.
-func (r *Repository) MarkUsed(ctx context.Context, code string, admittedBy uuid.NullUUID) (bool, error) {
-	affected, err := r.queries.MarkTicketUsed(ctx, ticketsql.MarkTicketUsedParams{
+func (r *Repository) MarkUsed(ctx context.Context, code string, admittedBy uuid.NullUUID) (applied bool, admittedAt time.Time, err error) {
+	stamped, err := r.queries.MarkTicketUsed(ctx, ticketsql.MarkTicketUsedParams{
 		TicketCode:  code,
 		ValidatedBy: admittedBy,
 	})
-	if err != nil {
-		return false, fmt.Errorf("mark ticket used: %w", err)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, time.Time{}, nil
 	}
-	return affected > 0, nil
+	if err != nil {
+		return false, time.Time{}, fmt.Errorf("mark ticket used: %w", err)
+	}
+	return true, stamped.Time, nil
 }
 
 // ListByOrderID returns every ticket issued for an order, used when rendering (or
@@ -261,4 +269,31 @@ func (r *Repository) EmailHoldsTicketAtEvent(ctx context.Context, eventID uuid.U
 		return false, fmt.Errorf("check ticket for email: %w", err)
 	}
 	return holds, nil
+}
+
+// EmailHoldsLiveTicketAt reports whether an address holds an ACTIVE or USED
+// ticket at an event — the visitor surface's "may this email be a visitor here"
+// (spec 029). A revoked ticket does not count.
+func (r *Repository) EmailHoldsLiveTicketAt(ctx context.Context, eventID uuid.UUID, email string) (bool, error) {
+	holds, err := r.queries.EmailHoldsLiveTicketAt(ctx, ticketsql.EmailHoldsLiveTicketAtParams{
+		EventID: eventID,
+		Email:   email,
+	})
+	if err != nil {
+		return false, fmt.Errorf("check live ticket for email: %w", err)
+	}
+	return holds, nil
+}
+
+// EmailAdmittedAt reports whether any ticket an address holds at an event has
+// been admitted at the gate (spec 029 FR-047).
+func (r *Repository) EmailAdmittedAt(ctx context.Context, eventID uuid.UUID, email string) (bool, error) {
+	admitted, err := r.queries.EmailAdmittedAt(ctx, ticketsql.EmailAdmittedAtParams{
+		EventID: eventID,
+		Email:   email,
+	})
+	if err != nil {
+		return false, fmt.Errorf("check admission for email: %w", err)
+	}
+	return admitted, nil
 }

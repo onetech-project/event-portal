@@ -1,4 +1,10 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
 
@@ -6,7 +12,13 @@ import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
 // typed tuple and an error implementation type-checks. Declared bare, `.calls[0]`
 // is `[]` and every assertion on the arguments fails to compile — which
 // `next build` catches even when `tsc --noEmit` does not.
-type SaveResult = { status: "success" } | { status: "error"; message: string };
+type SaveResult =
+  | { status: "success" }
+  | {
+      status: "error";
+      message?: string;
+      fieldErrors?: Record<string, string>;
+    };
 const saveTenant = mock(
   async (input: {
     id?: string;
@@ -36,15 +48,7 @@ const noop = () => {};
 describe("TenantForm", () => {
   it("creates a tenant from an empty form", async () => {
     const onSaved = mock();
-    render(
-      <TenantForm
-        open
-        tenant={null}
-        onSaved={onSaved}
-        onCancel={noop}
-        onFailed={noop}
-      />,
-    );
+    render(<TenantForm open tenant={null} onSaved={onSaved} onCancel={noop} />);
 
     await userEvent.type(screen.getByLabelText(/name/i), "Kopi Kita");
     await userEvent.click(screen.getByRole("button", { name: /create/i }));
@@ -59,15 +63,7 @@ describe("TenantForm", () => {
       still offering either would imply the organiser gets to decide, and a form
       that POSTS either would let this dialog change something it does not show.
     */
-    render(
-      <TenantForm
-        open
-        tenant={null}
-        onSaved={noop}
-        onCancel={noop}
-        onFailed={noop}
-      />,
-    );
+    render(<TenantForm open tenant={null} onSaved={noop} onCancel={noop} />);
 
     expect(screen.getByLabelText(/tenant name/i)).toBeInTheDocument();
     expect(screen.queryByLabelText(/code/i)).toBeNull();
@@ -100,7 +96,6 @@ describe("TenantForm", () => {
         }}
         onSaved={noop}
         onCancel={noop}
-        onFailed={noop}
       />,
     );
 
@@ -113,28 +108,64 @@ describe("TenantForm", () => {
     expect(saveTenant.mock.calls[0][0]).toMatchObject({ id: "t1" });
   });
 
-  it("reports a refusal to its caller rather than swallowing it", async () => {
+  /*
+    A REFUSAL STAYS IN THE DIALOG (FR-016b, 2026-09-17).
+
+    It used to be handed to the caller through `onFailed`, which rendered it on
+    the page BEHIND this dialog — under the backdrop, where nobody could read
+    it. The prop is gone; the sentence is asserted INSIDE the dialog.
+  */
+  it("shows a refusal inside the dialog rather than handing it out", async () => {
     saveTenant.mockImplementation(async () => ({
       status: "error",
       message: "That code is already taken.",
     }));
-    const onFailed = mock();
+    const onSaved = mock();
 
-    render(
-      <TenantForm
-        open
-        tenant={null}
-        onSaved={noop}
-        onCancel={noop}
-        onFailed={onFailed}
-      />,
-    );
+    render(<TenantForm open tenant={null} onSaved={onSaved} onCancel={noop} />);
     await userEvent.type(screen.getByLabelText(/name/i), "Kopi Kita");
-    await userEvent.click(
-      screen.getByRole("button", { name: /save|create|add/i }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: /create/i }));
 
-    await waitFor(() => expect(onFailed).toHaveBeenCalled());
-    expect(String(onFailed.mock.calls[0][0])).toContain("already taken");
+    const dialog = screen.getByRole("dialog");
+    expect(
+      await within(dialog).findByText("That code is already taken."),
+    ).toBeInTheDocument();
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it("puts a refused name under the name box", async () => {
+    saveTenant.mockImplementation(async () => ({
+      status: "error",
+      fieldErrors: { name: "A name is required." },
+    }));
+
+    render(<TenantForm open tenant={null} onSaved={noop} onCancel={noop} />);
+    await userEvent.click(screen.getByRole("button", { name: /create/i }));
+
+    const label = screen.getByText("Tenant name").closest("label");
+    expect(await within(label!).findByRole("alert")).toHaveTextContent(
+      "A name is required.",
+    );
+  });
+
+  it("shows a field error no input carries in the dialog's alert", async () => {
+    // `code` has no box here (FR-183), so a refusal filed under it would have
+    // vanished — no message rides beside a field map.
+    saveTenant.mockImplementation(async () => ({
+      status: "error",
+      fieldErrors: { code: "That code is already taken." },
+    }));
+
+    render(<TenantForm open tenant={null} onSaved={noop} onCancel={noop} />);
+    await userEvent.type(screen.getByLabelText(/name/i), "Kopi Kita");
+    await userEvent.click(screen.getByRole("button", { name: /create/i }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(
+      await within(dialog).findByText("That code is already taken."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Tenant name").closest("label")?.textContent,
+    ).not.toContain("already taken");
   });
 });

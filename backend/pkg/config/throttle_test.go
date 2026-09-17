@@ -323,3 +323,63 @@ func TestRefillWindowIsBurstOverRate(t *testing.T) {
 	assert.Equal(t, time.Duration(0), config.ThrottlePolicy{Rate: 0, Burst: 10}.RefillWindow())
 	assert.Equal(t, time.Duration(0), config.ThrottlePolicy{Rate: -1, Burst: 10}.RefillWindow())
 }
+
+// Spec 029 research R17: four new surfaces, each with its own switch and shipped
+// thresholds, all refilling well inside the shared retention.
+func TestVisitorSurfaceThrottleDefaults(t *testing.T) {
+	setRequired(t)
+	cfg, err := config.Load()
+	require.NoError(t, err)
+	th := cfg.Throttle
+
+	assert.True(t, th.VisitorIdentify.Active(th.Enabled))
+	assert.Equal(t, 0.2, th.VisitorIdentify.Rate)
+	assert.Equal(t, 5, th.VisitorIdentify.Burst)
+	assert.True(t, th.VisitorUsername.Active(th.Enabled))
+	assert.Equal(t, 0.2, th.VisitorUsername.Rate)
+	assert.Equal(t, 5, th.VisitorUsername.Burst)
+	assert.True(t, th.VisitorSubmit.Active(th.Enabled))
+	assert.Equal(t, 0.5, th.VisitorSubmit.Rate)
+	assert.Equal(t, 10, th.VisitorSubmit.Burst)
+	assert.True(t, th.LeaderboardStream.Active(th.Enabled))
+	assert.Equal(t, 4, th.LeaderboardStream.MaxConns)
+
+	for _, p := range []config.ThrottlePolicy{th.VisitorIdentify, th.VisitorUsername, th.VisitorSubmit} {
+		assert.Less(t, p.RefillWindow(), th.IdleTTL)
+	}
+}
+
+func TestVisitorSurfaceThrottlesRefuseInvalidValues(t *testing.T) {
+	cases := []struct {
+		name    string
+		env     map[string]string
+		wantErr string
+	}{
+		{"identify zero rate", map[string]string{"RATE_LIMIT_VISITOR_IDENTIFY_RATE": "0"}, "RATE_LIMIT_VISITOR_IDENTIFY_RATE must be positive"},
+		{"username zero burst", map[string]string{"RATE_LIMIT_VISITOR_USERNAME_BURST": "0"}, "RATE_LIMIT_VISITOR_USERNAME_BURST must be at least 1"},
+		{"submit negative rate", map[string]string{"RATE_LIMIT_VISITOR_SUBMIT_RATE": "-1"}, "RATE_LIMIT_VISITOR_SUBMIT_RATE must be positive"},
+		{"stream zero ceiling", map[string]string{"RATE_LIMIT_LEADERBOARD_STREAM_MAX_CONNS": "0"}, "RATE_LIMIT_LEADERBOARD_STREAM_MAX_CONNS must be at least 1"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			setRequired(t)
+			for k, v := range c.env {
+				t.Setenv(k, v)
+			}
+			_, err := config.Load()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), c.wantErr)
+		})
+	}
+}
+
+func TestDisabledVisitorSurfaceSkipsValidation(t *testing.T) {
+	setRequired(t)
+	t.Setenv("RATE_LIMIT_VISITOR_SUBMIT_ENABLED", "false")
+	t.Setenv("RATE_LIMIT_VISITOR_SUBMIT_RATE", "0")
+
+	cfg, err := config.Load()
+
+	require.NoError(t, err)
+	assert.False(t, cfg.Throttle.VisitorSubmit.Active(cfg.Throttle.Enabled))
+}

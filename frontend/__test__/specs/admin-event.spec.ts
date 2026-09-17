@@ -4,12 +4,15 @@ import {
   adminLogin,
   bookAsAnotherGuest,
   createEvent,
+  createPackage,
   createTicketType,
   createFee,
   createSellableEvent,
   request,
+  updateEvent,
 } from "../support/api";
 import { resetDatabase, seedAdmin } from "../support/db";
+import { PNG_64, pngFixture } from "../support/images";
 import { clientIdentity, config } from "../support/env";
 import { GuestJourney, defaultHolder } from "../support/journey";
 import { settleOrder } from "../support/payment";
@@ -19,9 +22,14 @@ import { createEventAdmin, signInAs, staffLogin } from "../support/staff";
 // spec file's throttle allowance (frontend-architecture-refactor FR-038g-i).
 test.use(clientIdentity("admin-event"));
 
-/** A real 1x1 PNG, so the store's content-type pin sees an image. */
-const PNG_1PX =
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+/*
+  The banner and logo fixtures come from `support/images.ts` now.
+
+  The 1x1 stub this file used to carry is not a DECODABLE image, and since
+  spec 029 FR-076 the browser decodes every photo-type upload before sending
+  it — Chromium answers "The source image could not be decoded", which reaches
+  the operator as an upload that failed. A real image is the fixture now.
+*/
 
 /**
  * THE EVENT ADMIN'S EVENT MANAGEMENT (spec 027 FR-229 to FR-233, SC-027, SC-028).
@@ -928,25 +936,148 @@ test.describe("Event Admin: event management", () => {
     await expect(page.getByText(/sisa kuota/i)).toHaveCount(0);
   });
 
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════
+   * Spec 026 FR-019a, SC-064. A BUNDLED TICKET TYPE CANNOT STOP SELLING, AND
+   * THE DIALOG SAYS WHICH PACKAGE HOLDS IT.
+   *
+   * `PACKAGE_COMPOSITION_LOCKED` fell through to 409000, so the refusal naming
+   * the package reached the Admin as "Something went wrong" — a switch that
+   * would not stay off, with no reason anywhere on screen.
+   * ═══════════════════════════════════════════════════════════════════════════
+   */
+  test("turning off sales on a bundled ticket type names the package", async ({
+    page,
+  }) => {
+    /*
+      WHOLE-MINUTE DATES, and the reason is the defect this spec's addendum is
+      about. The dialog round-trips times at minute precision, so a ticket whose
+      admission window equals an event starting at 09:23:45 comes back at 09:23:00
+      — seconds before the event — and the save is refused for its WINDOW before
+      the package rule is ever reached. The first run of this scenario did exactly
+      that, reproducing the silent refusal the user reported.
+    */
+    const start = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    start.setUTCSeconds(0, 0);
+    const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+    const { event, ticketType } = await createSellableEvent(token, {
+      slug: "uat-admin-bundled",
+      price: "100000.00",
+      quota: 10,
+      startDate: start.toISOString(),
+      endDate: end.toISOString(),
+    });
+    const admin = await createEventAdmin(token, event.id);
+    const bundle = await createPackage(token, {
+      eventId: event.id,
+      name: "Weekend Bundle",
+      price: "150000.00",
+      ticketTypeIds: [ticketType.id],
+    });
+    await signInAs(page, admin, "/admin", /\/admin\/leaderboard/);
+    await page.goto("/admin/event?tab=tickets");
+
+    await ticketRowAction(page, ticketType.name, /Edit/);
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("switch", { name: "Sell Tickets" }).click();
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+
+    await expect(dialog.getByRole("alert")).toHaveText(
+      `This ticket type cannot become registration-only while it is part of package "${bundle.name}". Remove it from the package first.`,
+    );
+  });
+
   /*
     ─────────────────────────────────────────────────────────────────────────────
-    US4 §42–43 / SC-033's API HALF IS PROVEN IN THE GO SUITE, NOT HERE.
+    US4 §42–43 / SC-033. THE RULE ITSELF IS PROVEN IN THE GO SUITE; WHAT THE ADMIN
+    SEES WHEN IT REFUSES IS PROVEN HERE.
 
     `TestSalesMayNotEndAfterTheEventDoes`, `TestAnUpdateAlsoRefusesSalesPastTheEventsEnd`
-    and `checkEventWindowWithin`'s own tests assert both refusals directly against
-    the service, on create AND update, including that a row already violating the
-    sales rule can still be corrected.
+    and `checkEventWindowWithin`'s own tests assert both refusals against the
+    service, on create AND update.
 
-    Re-asserting them through a browser would need a round trip to learn the
-    event's dates (`SeededEvent` carries only id, slug and name) for no new
-    evidence: a validation rule is not a defect reachable only through the
-    assembled system, which is what Principle VIII reserves this tier for.
-
-    What DOES live here is the picker half — that the calendar disables the days
-    those rules refuse — covered by `date-picker.test.tsx` at the unit
-    tier and by the dialog scenarios above and below.
+    This file used to stop there, on the reasoning that a validation rule is not
+    a defect reachable only through the assembled system. The defect found on
+    2026-09-17 was exactly that: the rule held, and the DIALOG showed nothing —
+    the API's refusal was filed under names no input carries and its message
+    dropped. Only a browser sees that, so the scenario below pins it (spec 026
+    FR-016a, FR-016b, SC-064).
     ─────────────────────────────────────────────────────────────────────────────
   */
+
+  /**
+   * A ticket type stranded by its event moving is refused — and SAYS so, under
+   * the range that caused it — even when the admin changed only its name.
+   *
+   * Arranged the way it happens: the event is rescheduled LATER (event edits are
+   * deliberately not checked against their ticket types), leaving the ticket's
+   * admission window before the event. LATER, because sales are checked before
+   * admission and moving it earlier would trip the sales rule instead.
+   *
+   * WHOLE-MINUTE dates. The dialog round-trips times at minute precision, so
+   * seconds in the seeded dates would put the admission start before the event
+   * even without the reschedule — the scenario would pass without testing it.
+   */
+  test("a ticket stranded by its event moving is refused under its admission range", async ({
+    page,
+  }) => {
+    const minute = (days: number) => {
+      const at = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+      at.setUTCSeconds(0, 0);
+      return at.toISOString();
+    };
+    const { event, ticketType } = await createSellableEvent(token, {
+      slug: "uat-admin-stranded",
+      price: "100000.00",
+      quota: 10,
+      startDate: minute(30),
+      endDate: minute(31),
+    });
+    const admin = await createEventAdmin(token, event.id);
+
+    // Read once: the assertion below names these same instants.
+    const movedStart = minute(40);
+    const movedEnd = minute(41);
+    const moved = await updateEvent(token, event.id, {
+      name: event.name,
+      slug: event.slug,
+      status: "PUBLISHED",
+      start_date: movedStart,
+      end_date: movedEnd,
+    });
+    expect(moved.status).toBe(200);
+
+    await signInAs(page, admin, "/admin", /\/admin\/leaderboard/);
+    await page.goto("/admin/event?tab=tickets");
+    await ticketRowAction(page, ticketType.name, /Edit/);
+
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Name").fill(`${ticketType.name} renamed`);
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+
+    /*
+      THE EVENT'S DATES, as the range control writes a value (spec 026 FR-016d):
+      `DD/MM/YYYY, HH.mm`, local, joined with " — ". Computed here from what was
+      sent to `updateEvent` — a spec cannot import the app's formatter — with the
+      same local getters the browser uses, both running on this machine.
+    */
+    const shown = (iso: string) => {
+      const at = new Date(iso);
+      const pad = (n: number) => String(n).padStart(2, "0");
+      return (
+        `${pad(at.getDate())}/${pad(at.getMonth() + 1)}/${at.getFullYear()}, ` +
+        `${pad(at.getHours())}.${pad(at.getMinutes())}`
+      );
+    };
+    await expect(
+      dialog
+        .locator("label")
+        .filter({ hasText: "Event Start - End" })
+        .getByRole("alert"),
+    ).toHaveText(
+      `Must fall within the event: ${shown(movedStart)} — ${shown(movedEnd)}`,
+    );
+  });
 
   /**
    * US4 §44, FR-247. The time column CONTINUES past its last value, with the
@@ -1429,6 +1560,48 @@ test.describe("Event Admin: event management", () => {
 
   /**
    * ═══════════════════════════════════════════════════════════════════════════
+   * Spec 026 FR-019a, SC-064. A TAKEN SLUG IS REFUSED IN THE API'S OWN WORDS.
+   *
+   * `SLUG_NOT_UNIQUE` had no registered number and rendered 400000, which the
+   * console does not treat as speakable — so an organiser picking an address
+   * someone else already holds was told "Something went wrong", and nothing on
+   * the form said which field was the problem.
+   *
+   * The event is a DRAFT: a published one adds the rename warning, a second
+   * alert in the same form.
+   * ═══════════════════════════════════════════════════════════════════════════
+   */
+  test("a slug another event holds is refused, saying so", async ({ page }) => {
+    const holder = await createEvent(token, {
+      slug: "uat-slug-holder",
+      name: "Slug Holder",
+    });
+    const renamed = await createEvent(token, {
+      slug: "uat-slug-renamed",
+      name: "Slug Renamed",
+      status: "DRAFT",
+    });
+    await signInAsSuperAdmin(page);
+    await page.goto(`/super-admin/events/${renamed.id}?tab=edit`);
+
+    const form = page.getByRole("form", { name: /edit event/i });
+    const slug = form.getByLabel(/^Slug/);
+    // UNTIL IT STICKS. A fill that lands before the form hydrates is reset to
+    // the saved slug, and the save then SUCCEEDS — "Changes saved." — which is
+    // a green page for the wrong reason. Seen on the second run of this scenario.
+    await expect(async () => {
+      await slug.fill(holder.slug);
+      await expect(slug).toHaveValue(holder.slug, { timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
+    await page.getByRole("button", { name: /save changes/i }).click();
+
+    await expect(form.getByRole("alert")).toHaveText(
+      `The slug "${holder.slug}" is already used by another event.`,
+    );
+  });
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════
    * US4 §51, FR-252. A BANNER CHOSEN BEFORE THE EVENT EXISTS.
    *
    * The trap this covers: on create there is no event id while the file is
@@ -1462,16 +1635,9 @@ test.describe("Event Admin: event management", () => {
     await days.nth(20).click();
     await page.keyboard.press("Escape");
 
-    // A REAL PNG, so the store's content-type pin and the browser's own
-    // type sniffing both see an image rather than a renamed text file.
-    await dialog.getByLabel("Banner").setInputFiles({
-      name: "banner.png",
-      mimeType: "image/png",
-      buffer: Buffer.from(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-        "base64",
-      ),
-    });
+    // A REAL, DECODABLE PNG: the store's content-type pin, the browser's own
+    // sniffing and — since FR-076 — its decoder all have to accept it.
+    await dialog.getByLabel("Banner").setInputFiles(pngFixture("banner.png"));
 
     await dialog.getByRole("button", { name: /create event/i }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0, { timeout: 20_000 });
@@ -1497,6 +1663,74 @@ test.describe("Event Admin: event management", () => {
         return data.url;
       }, { timeout: 20_000 })
       .not.toBeNull();
+
+    /*
+      And what LANDED is a JPEG, although a PNG was chosen (spec 029 FR-076).
+
+      The re-encode happens in the browser, because the bytes never reach this
+      application — so the only honest proof is to fetch the stored object and
+      look at it. `FF D8 FF` is the JPEG start-of-image marker; a PNG would
+      begin `89 50 4E 47`, which is what this read before compression existed.
+    */
+    const { data: banner } = await request<{ url: string }>(
+      `/super-admin/events/${eventId}/brand/banner`,
+      { token },
+    );
+    const stored = Buffer.from(await (await fetch(banner.url)).arrayBuffer());
+    expect(
+      [...stored.subarray(0, 3)],
+      "the banner reached the store un-re-encoded",
+    ).toEqual([0xff, 0xd8, 0xff]);
+  });
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════
+   * SPEC 029 FR-077. A LOGO IS THE EXCEPTION, AND IT HAS TO BE.
+   *
+   * A logo is usually a PNG with a transparent background, and JPEG has no
+   * transparency — compressing one would put a white rectangle behind an
+   * organiser's mark on every screen it appears on. So this asserts the exact
+   * opposite of the banner above: the stored object is still a PNG, byte for
+   * byte what was chosen.
+   * ═══════════════════════════════════════════════════════════════════════════
+   */
+  test("a logo is stored in the format it was chosen in, uncompressed", async ({
+    page,
+  }) => {
+    const event = await createEvent(token, {
+      slug: "uat-logo-untouched",
+      name: "Logo Untouched",
+    });
+    await signInAsSuperAdmin(page);
+    await page.goto(`/super-admin/events/${event.id}?tab=others`);
+
+    const chosen = Buffer.from(PNG_64, "base64");
+    await page.getByLabel(/logo/i).setInputFiles(pngFixture("logo.png"));
+    await page.getByRole("button", { name: /save logo/i }).click();
+
+    await expect
+      .poll(
+        async () => {
+          const { data } = await request<{ url: string | null }>(
+            `/super-admin/events/${event.id}/brand/logo`,
+            { token },
+          );
+          return data.url ?? "";
+        },
+        { timeout: 20_000 },
+      )
+      .not.toBe("");
+
+    const { data: logo } = await request<{ url: string }>(
+      `/super-admin/events/${event.id}/brand/logo`,
+      { token },
+    );
+    const stored = Buffer.from(await (await fetch(logo.url)).arrayBuffer());
+    expect(
+      [...stored.subarray(0, 4)],
+      "the logo was re-encoded, which loses its transparency",
+    ).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    expect(stored.equals(chosen)).toBe(true);
   });
 
   /**
@@ -1520,11 +1754,7 @@ test.describe("Event Admin: event management", () => {
     await page.goto(`/super-admin/events/${event.id}?tab=edit`);
 
     const form = page.getByRole("form", { name: /edit event/i });
-    await form.getByLabel("Banner").setInputFiles({
-      name: "banner.png",
-      mimeType: "image/png",
-      buffer: Buffer.from(PNG_1PX, "base64"),
-    });
+    await form.getByLabel("Banner").setInputFiles(pngFixture("banner.png"));
     await form.getByRole("button", { name: "Cancel" }).click();
     await form.getByRole("button", { name: /save changes/i }).click();
 

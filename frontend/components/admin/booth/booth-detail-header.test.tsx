@@ -11,7 +11,13 @@ import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
 import type { BoothRow } from "@/types/points/admin";
 
 const refresh = mock();
-type SaveResult = { status: "success" } | { status: "error"; message: string };
+type SaveResult =
+  | { status: "success" }
+  | {
+      status: "error";
+      message?: string;
+      fieldErrors?: Record<string, string>;
+    };
 const saveBooth = mock(
   async (input: {
     id?: string;
@@ -351,7 +357,31 @@ describe("BoothDetailHeader", () => {
       within(dialog).getByRole("button", { name: /yes, deactivate/i }),
     );
 
-    expect(await screen.findByText(/awarded points/i)).toBeInTheDocument();
+    // INSIDE the confirmation, which is still open — not on the page behind
+    // its backdrop (FR-016b, 2026-09-17).
+    expect(
+      await within(dialog).findByText(/awarded points/i),
+    ).toBeInTheDocument();
     expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("shows a field error the confirmation has no input for", async () => {
+    // No message beside a field map — `actionFailure` drops it — so reading
+    // `message` alone showed nothing at all.
+    saveBooth.mockImplementation(async () => ({
+      status: "error",
+      fieldErrors: { is_active: "Staff are still signed in here." },
+    }));
+
+    render(<BoothDetailHeader booth={booth()} />);
+    await userEvent.click(screen.getByRole("button", { name: /deactivate/i }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: /yes, deactivate/i }),
+    );
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Staff are still signed in here.",
+    );
   });
 });

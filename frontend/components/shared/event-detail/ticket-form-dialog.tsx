@@ -2,9 +2,9 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -15,10 +15,14 @@ import {
 import { DatePicker } from "@/components/ui/date-picker";
 import { CurrencyInput } from "@/components/ui/currency-input";
 import { Field } from "@/components/ui/field";
-import { StatusAlert } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { useFormErrors } from "@/hooks/useFormErrors";
+import {
+  type WindowField,
+  windowRefusalSentence,
+} from "@/lib/ticket/ticket-window";
 import { applyInvalidations } from "@/lib/client/apply-invalidations";
 import { formatPriceEntry } from "@/lib/format/rupiah";
 import { toDateTimeLocal } from "@/lib/format";
@@ -64,6 +68,31 @@ import type { TicketTypeAdminView } from "@/types/ticket/ticket-type";
  * away is what carries the missing context.
  * ─────────────────────────────────────────────────────────────────────────────
  */
+
+/*
+  The names this dialog has an error SLOT for (FR-016b), and nothing else. Each
+  range shows `start ?? end`, so both of its names are rendered; `isVisible` is
+  not, because the switch renders no error. A refusal under any other name —
+  `event_start_date` on 2026-09-17 — goes to the dialog's own alert.
+*/
+/** The three names a window refusal lands on, which read the event's dates. */
+const WINDOW_FIELDS: ReadonlySet<string> = new Set<WindowField>([
+  "eventStart",
+  "eventEnd",
+  "salesEnd",
+]);
+
+const RENDERED = [
+  "name",
+  "quota",
+  "price",
+  "description",
+  "salesStart",
+  "salesEnd",
+  "eventStart",
+  "eventEnd",
+] as const;
+
 export function TicketFormDialog({
   event,
   workspace,
@@ -85,7 +114,6 @@ export function TicketFormDialog({
   onClose: () => void;
 }>) {
   const router = useRouter();
-  const [message, setMessage] = useState<string | null>(null);
   const isEditing = ticketType !== undefined;
 
   const {
@@ -93,6 +121,7 @@ export function TicketFormDialog({
     register,
     handleSubmit,
     setError,
+    getValues,
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({
     resolver: zodResolver(ticketTypeFormSchema),
@@ -111,8 +140,24 @@ export function TicketFormDialog({
     },
   });
 
+  const refusal = useFormErrors({
+    rendered: RENDERED,
+    place: (name, sentence) =>
+      setError(name as keyof FormValues, {
+        type: "server",
+        // A window refused as outside the event names the event's DATES
+        // (FR-016d) — the API cannot, not knowing the reader's zone. Only when
+        // this form's own values are outside the event it holds; otherwise that
+        // event is stale and the API's sentence is the honest one.
+        message:
+          (WINDOW_FIELDS.has(name)
+            ? windowRefusalSentence(name as WindowField, event, getValues())
+            : null) ?? sentence,
+      }),
+  });
+
   const onSubmit = handleSubmit(async (values) => {
-    setMessage(null);
+    refusal.clear();
 
     // The payload mapping lives in the action, not here: it is the same mapping
     // whether the submission came from this dialog or from a direct POST, and
@@ -134,10 +179,10 @@ export function TicketFormDialog({
       return;
     }
 
-    for (const [field, error] of Object.entries(result.fieldErrors ?? {})) {
-      setError(field as keyof FormValues, { message: error });
-    }
-    if (result.message) setMessage(result.message);
+    // What lands on an input goes there; everything else — the message, and a
+    // field error under a name this dialog has no slot for — goes to the alert
+    // below, so no refusal leaves the dialog unchanged (FR-016b).
+    refusal.apply(result);
   });
 
   return (
@@ -154,7 +199,7 @@ export function TicketFormDialog({
           </DialogTitle>
         </DialogHeader>
 
-        {message ? <StatusAlert>{message}</StatusAlert> : null}
+        <FormErrorAlert errors={refusal.unplaced} />
 
         <form onSubmit={onSubmit} className="space-y-4">
           <Field label="Name" error={errors.name?.message}>
@@ -231,7 +276,9 @@ export function TicketFormDialog({
                       type="range"
                       start={startField.value}
                       end={endField.value}
-                      max={dayOf(event.end_date)}
+                      // DATETIME bounds (FR-016d): the server compares exact
+                      // times, so the last day's hours stop at the event's end.
+                      max={toDateTimeLocal(event.end_date) || undefined}
                       placeholder="When this is on sale"
                       onChange={({ start, end }) => {
                         startField.onChange(start);
@@ -262,8 +309,8 @@ export function TicketFormDialog({
                       type="range"
                       start={startField.value}
                       end={endField.value}
-                      min={dayOf(event.start_date)}
-                      max={dayOf(event.end_date)}
+                      min={toDateTimeLocal(event.start_date) || undefined}
+                      max={toDateTimeLocal(event.end_date) || undefined}
                       placeholder="When this admits"
                       onChange={({ start, end }) => {
                         startField.onChange(start);
@@ -312,16 +359,4 @@ export function TicketFormDialog({
       </DialogContent>
     </Dialog>
   );
-}
-
-/**
- * The `YYYY-MM-DD` half of an API timestamp, for a calendar bound.
- *
- * The bound is a DAY, not an instant: an event ending at 17:00 must still leave
- * its own last day selectable, and `DatePicker` widens the upper bound
- * to end-of-day for exactly that reason.
- */
-function dayOf(timestamp: string | null | undefined): string | undefined {
-  if (!timestamp) return undefined;
-  return toDateTimeLocal(timestamp).slice(0, 10) || undefined;
 }

@@ -286,7 +286,13 @@ export type IssuedCredential = {
 };
 
 /** Where a point movement came from (Principle XI's closed set). */
-export type LedgerSource = "TENANT_SALE" | "BOOTH_AWARD" | "ADMIN_ADJUSTMENT";
+/**
+ * The closed set of Constitution Principle XI. `VISITOR_SUBMISSION` is a
+ * visitor's own story submission (spec 029) — the only source no member of
+ * staff triggers.
+ */
+export type LedgerSource =
+  "TENANT_SALE" | "BOOTH_AWARD" | "ADMIN_ADJUSTMENT" | "VISITOR_SUBMISSION";
 
 /**
  * One point movement.
@@ -309,7 +315,12 @@ export type LedgerEntry = {
   delta: string;
   balance_after: string;
   reason: string;
-  created_by: string;
+  /**
+   * The staff user's display name, or null for a `VISITOR_SUBMISSION` — that
+   * entry's author is the visitor it credits, not a member of staff (spec 029,
+   * Constitution Principle XI).
+   */
+  created_by: string | null;
   created_at: string;
   tenant_name: string;
   booth_name: string;
@@ -364,6 +375,11 @@ export type Standing = {
    * two tickets held by the same person show the same name.
    */
   username: string;
+  /**
+   * False when the visitor CHOSE this name, which is when an admin's "Reset
+   * username" has something to reset (spec 029 FR-041).
+   */
+  username_is_default: boolean;
   /**
    * Points earned INSIDE the leaderboard window (FR-127).
    *

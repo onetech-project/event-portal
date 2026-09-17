@@ -4,6 +4,7 @@ import {
   Award,
   Building2,
   CalendarCog,
+  Camera,
   History,
   Receipt,
   Store,
@@ -105,13 +106,19 @@ const LINKS = [
   { href: "/admin/tenants", label: "Tenant Management", icon: <Store /> },
   { href: "/admin/booths", label: "Booth Management", icon: <Building2 /> },
   /*
-    STORY MANAGEMENT IS NOT HERE, and its absence is deliberate.
+    STORY MANAGEMENT ARRIVED WITH ITS SCREEN (spec 029 US4, 2026-09-16).
 
-    The design draws it between Booth Management and Event Management. FR-218
-    forbids rendering a nav entry with no screen behind it: a link to a route
-    that does not exist is a dead end an admin has to discover by pressing it.
-    It arrives with its screen, not before.
+    It was absent here while the design drew it, because FR-218 forbids a nav
+    entry with no screen behind it — a link to a route that does not exist is a
+    dead end an admin discovers by pressing it. The screen exists now: the
+    Instagram Story mission grants points on trust, and this is where an
+    abusive claim is looked at and taken back.
   */
+  {
+    href: "/admin/story-management",
+    label: "Story Management",
+    icon: <Camera />,
+  },
   {
     href: "/admin/event",
     label: "Event Management",

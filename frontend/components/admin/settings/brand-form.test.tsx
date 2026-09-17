@@ -1,4 +1,10 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
 
@@ -109,7 +115,9 @@ describe("BrandForm", () => {
     const user = userEvent.setup();
     saveBrandColor.mockResolvedValue({
       status: "error",
-      fieldErrors: { brandPrimaryColor: "must be #RRGGBB or #RRGGBBAA" },
+      fieldErrors: {
+        brandPrimaryColor: "Enter a colour as #RRGGBB or #RRGGBBAA.",
+      },
     });
     render(<BrandForm color={null} />);
 
@@ -117,7 +125,30 @@ describe("BrandForm", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     expect(
-      await screen.findByText("must be #RRGGBB or #RRGGBBAA"),
+      await screen.findByText("Enter a colour as #RRGGBB or #RRGGBBAA."),
     ).toBeInTheDocument();
+  });
+
+  /**
+   * FR-016b: a refusal under a name this form has no input for is shown anyway,
+   * in the form's own alert. No message on purpose — a field map still arrives
+   * without one, and the sentence has to stand on its own.
+   */
+  it("shows a field error under a name it does not render in its alert", async () => {
+    const user = userEvent.setup();
+    saveBrandColor.mockResolvedValue({
+      status: "error",
+      fieldErrors: { event_id: "That event no longer exists." },
+    });
+    render(<BrandForm color={null} />);
+
+    await user.type(screen.getByLabelText(/Primary colour/), "#1E88E5");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    const form = screen.getByRole("form", { name: "Brand colour" });
+    const sentence = await within(form).findByText(
+      "That event no longer exists.",
+    );
+    expect(sentence.closest('[data-slot="alert"]')).not.toBeNull();
   });
 });

@@ -63,6 +63,34 @@ export function mergeDateAndTime(date: Date, current: string): string {
 }
 
 /**
+ * Holds `value` inside a DATETIME bound, and leaves it alone for a day bound
+ * (spec 026 FR-016d).
+ *
+ * A bound is `YYYY-MM-DD` or `YYYY-MM-DDTHH:mm`. A day bound is the calendar's
+ * to enforce, a whole day at a time, and nothing here changes it. A datetime
+ * bound adds what the calendar cannot: on the bound's own day, the TIME. An
+ * event starting at 09:23 left 00:00 on its first day selectable, and the
+ * server refused the window that invited — which is how the reported silent
+ * ticket refusal was reachable at all.
+ *
+ * The comparison is on the strings: `YYYY-MM-DDTHH:mm` sorts as time does.
+ * Applied when a value CHANGES, never on render — a stored value already outside
+ * the bounds still shows as it is, so the reader can see what they are changing.
+ */
+export function clampToBounds(
+  value: string,
+  min?: string,
+  max?: string,
+): string {
+  if (!value) return value;
+  if (min && min.length >= 16 && value < min.slice(0, 16))
+    return min.slice(0, 16);
+  if (max && max.length >= 16 && value > max.slice(0, 16))
+    return max.slice(0, 16);
+  return value;
+}
+
+/**
  * The `{period}` in the Attendance Overview's caption (spec 028 FR-264).
  *
  * ═════════════════════════════════════════════════════════════════════════════

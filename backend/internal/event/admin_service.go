@@ -595,10 +595,14 @@ func toTicketTypeView(row TicketTypeRow, soldByStatus []SoldBucket) TicketTypeAd
 // (FR-236's stranded-ticket notice), never refused here.
 func checkSalesWindowWithin(req TicketTypeRequest, parent EventAdminView) error {
 	if req.SalesEnd.After(parent.EndDate) {
+		// Keyed by the FIELD the request sent, with a sentence (spec 026
+		// FR-016a). This carried the parent event's end date as `data` until
+		// 2026-09-17, and a client reading `data` as field messages filed a
+		// timestamp under a name no input has — the form showed nothing.
 		return apperr.BadRequest(apperr.CodeInvalidDateRange,
-			"sales_end must not be after the event's own end date.").
-			WithData(map[string]any{
-				"event_end_date": parent.EndDate,
+			"Sales must end by the time the event ends.").
+			WithData(map[string]string{
+				"sales_end": "Sales must end by the time the event ends.",
 			})
 	}
 	return nil
@@ -616,13 +620,27 @@ func checkSalesWindowWithin(req TicketTypeRequest, parent EventAdminView) error 
 // types — and the admin console warns about the windows stranded in between
 // (FR-005a, FR-005b).
 func checkEventWindowWithin(req TicketTypeRequest, parent EventAdminView) error {
-	if req.EventStart.Before(parent.StartDate) || req.EventEnd.After(parent.EndDate) {
+	startsEarly := req.EventStart.Before(parent.StartDate)
+	endsLate := req.EventEnd.After(parent.EndDate)
+	if startsEarly || endsLate {
+		// Keyed by the offending FIELD, with a sentence and no dates (spec 026
+		// FR-016a). This carried the parent event's dates as `data` until
+		// 2026-09-17: a client reading `data` as field messages filed two
+		// timestamps under names no input has, and the ticket dialog showed
+		// NOTHING — the defect that started that audit. The dates are the
+		// form's to render (FR-016d): it holds the event, and only it knows the
+		// reader's display zone.
+		const sentence = "Must fall within the event's own dates."
+		fields := map[string]string{}
+		if startsEarly {
+			fields["event_start"] = sentence
+		}
+		if endsLate {
+			fields["event_end"] = sentence
+		}
 		return apperr.BadRequest(apperr.CodeInvalidDateRange,
-			"event_start and event_end must fall within the event's own dates.").
-			WithData(map[string]any{
-				"event_start_date": parent.StartDate,
-				"event_end_date":   parent.EndDate,
-			})
+			"The admission window must fall within the event's own dates.").
+			WithData(fields)
 	}
 	return nil
 }
@@ -692,23 +710,101 @@ func (s *Service) EventPrefix(ctx context.Context, eventID uuid.UUID) (PrefixVie
 	return PrefixView{UsernamePrefix: prefix}, nil
 }
 
-// SetEventPrefix writes it (spec 027 FR-230, spec 028 FR-037).
+// HandleReissuer re-stamps an event's default visitor handles under a new
+// prefix. Declared HERE, by the consumer, and satisfied by an adapter in
+// cmd/api over the order repository — `attendees` belongs to that domain, and
+// this one never imports it (Principle II).
+type HandleReissuer interface {
+	ReissueDefaultHandles(ctx context.Context, tx pgx.Tx, eventID uuid.UUID, prefix string) (int64, error)
+}
+
+// LeaderboardNotifier tells open boards that an event's names moved. Satisfied
+// by an adapter over the points domain's live hub.
+type LeaderboardNotifier interface {
+	PrefixChanged(eventID uuid.UUID)
+}
+
+// WithHandleReissuer attaches the re-stamping half of a prefix change. Without
+// it the prefix still writes and NO handle follows it, which is the behaviour
+// spec 029 FR-037 replaced — so the composition root always attaches one.
+func (s *Service) WithHandleReissuer(r HandleReissuer) *Service {
+	s.reissuer = r
+	return s
+}
+
+// WithLeaderboardNotifier attaches the after-commit signal to open boards.
+func (s *Service) WithLeaderboardNotifier(n LeaderboardNotifier) *Service {
+	s.notifier = n
+	return s
+}
+
+// SetEventPrefix writes the prefix AND re-issues every default handle at the
+// event (spec 027 FR-230, spec 029 FR-037, FR-038).
 //
-// It does NOT restamp existing handles, and nothing may add that later: a
-// display name already shown to a visitor must not change under them, so an
-// event that edits its prefix holds handles of two shapes from that moment on.
+// ─────────────────────────────────────────────────────────────────────────────
+// IT USED TO LEAVE EXISTING HANDLES ALONE. THAT WAS REVERSED ON 2026-09-15.
+//
+// The old rule read well — "a display name already shown to a visitor must not
+// change under them" — and produced a leaderboard showing two shapes at once,
+// `JAVER_04817263` beside `JIVER_00918822`, which nobody could read as anything
+// but a fault. An organiser renaming their event's prefix means all of it.
+//
+// ONE TRANSACTION, because FR-038 makes the re-issue all-or-nothing for the
+// event: the prefix write takes the `events` row lock, and the re-stamp runs
+// against the same transaction. A booking racing this is ordered by the
+// `FOR SHARE OF e` the order domain's statements now take (research R11).
+//
+// A name the visitor CHOSE is never touched: it lives in `visitor_usernames`,
+// which this statement cannot reach.
+// ─────────────────────────────────────────────────────────────────────────────
 func (s *Service) SetEventPrefix(ctx context.Context, eventID uuid.UUID, req PrefixRequest) (PrefixView, error) {
 	if err := req.Validate(); err != nil {
 		return PrefixView{}, err
 	}
-	prefix, err := s.repo.UpdateUsernamePrefix(ctx, eventID, strings.TrimSpace(req.UsernamePrefix))
-	if errors.Is(err, ErrNotFound) {
-		return PrefixView{}, apperr.NotFound(apperr.CodeNotFound, "Event not found.")
-	}
+	prefix := strings.TrimSpace(req.UsernamePrefix)
+
+	var saved string
+	var reissued int64
+	err := db.InTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
+		stored, err := s.repo.WithTx(tx).UpdateUsernamePrefix(txCtx, eventID, prefix)
+		if errors.Is(err, ErrNotFound) {
+			return apperr.NotFound(apperr.CodeNotFound, "Event not found.")
+		}
+		if err != nil {
+			return err
+		}
+		saved = stored
+
+		if s.reissuer == nil {
+			return nil
+		}
+		moved, err := s.reissuer.ReissueDefaultHandles(txCtx, tx, eventID, stored)
+		if err != nil {
+			return err
+		}
+		reissued = moved
+
+		// After COMMIT: every open board re-reads, so the new names appear
+		// within one frame (FR-038). A signal for a change that then rolled
+		// back would make the board flicker for no reason.
+		db.AfterCommit(txCtx, func(context.Context) {
+			if s.notifier != nil {
+				s.notifier.PrefixChanged(eventID)
+			}
+		})
+		return nil
+	})
 	if err != nil {
 		return PrefixView{}, err
 	}
-	return PrefixView{UsernamePrefix: prefix}, nil
+
+	// The COUNT, and no name: which event was renamed and how many handles
+	// followed is what an operator needs; whose they were is not (FR-074).
+	s.log.InfoContext(ctx, "event visitor handle prefix changed",
+		"route", "admin.event.prefix", "outcome", "reissued",
+		"event_id", eventID.String(), "reissued", reissued)
+
+	return PrefixView{UsernamePrefix: saved, Reissued: reissued}, nil
 }
 
 // EventTableStats reports the event table's uncached numbers: remaining quota

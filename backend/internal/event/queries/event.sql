@@ -11,6 +11,14 @@ SELECT id, name, slug, description, venue, address, start_date, end_date, banner
 FROM events
 WHERE slug = $1 AND status = 'PUBLISHED';
 
+-- name: GetPublishedEventByID :one
+-- The same published-only rule, keyed by id: the visitor leaderboard addresses
+-- events by id so a custom-slug edit mid-event cannot orphan an open board
+-- (spec 029 research R6). A draft answers no row, exactly as by slug.
+SELECT id, name, slug, description, venue, address, start_date, end_date, banner_url, status, scale
+FROM events
+WHERE id = $1 AND status = 'PUBLISHED';
+
 -- name: ListTicketTypesByEventID :many
 -- The GUEST list. Registration-only types are excluded here (spec 022 FR-006):
 -- they are obtained through /events/:slug/register/:id, never bought, so they must
@@ -535,7 +543,7 @@ ORDER BY id ASC;
 -- only the admin dropdown, and the admission's own rationale untrue.
 -- Ordered by platform id, which is the master list's own order (FR-021).
 -- name: ListEventSocialLinks :many
-SELECT id, event_id, platform_id, url, created_at, updated_at
+SELECT id, event_id, platform_id, url, username, leaderboard, created_at, updated_at
 FROM event_social_media
 WHERE event_id = $1
 ORDER BY platform_id ASC;
@@ -559,15 +567,16 @@ SET is_active = $2, updated_by = $3, updated_at = now()
 WHERE id = $1;
 
 -- name: CreateEventSocialLink :one
-INSERT INTO event_social_media (event_id, platform_id, url, created_by)
-VALUES ($1, $2, $3, $4)
-RETURNING id, event_id, platform_id, url, created_at, updated_at;
+INSERT INTO event_social_media (event_id, platform_id, url, username, leaderboard, created_by)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id, event_id, platform_id, url, username, leaderboard, created_at, updated_at;
 
 -- The `AND event_id = $2` is what turns a link id belonging to ANOTHER event into
 -- a 404 rather than a cross-event edit. Dropping it silently creates an IDOR.
 -- name: UpdateEventSocialLink :execrows
 UPDATE event_social_media
-SET platform_id = $3, url = $4, updated_by = $5, updated_at = now()
+SET platform_id = $3, url = $4, username = $5, leaderboard = $6,
+    updated_by = $7, updated_at = now()
 WHERE id = $1 AND event_id = $2;
 
 -- name: DeleteEventSocialLink :execrows
@@ -594,10 +603,17 @@ RETURNING id, brand_primary_color;
 -- into that form would let a careless save of unrelated fields change every
 -- future visitor's display name at this event.
 --
--- EXISTING HANDLES ARE NOT RESTAMPED, and must never be. `attendees.username` is
--- stamped at slot CREATION, so an event that changes its prefix holds handles of
--- two shapes from that moment. That is correct — a handle already shown to a
--- visitor must not change under them — and no backfill may "tidy" it.
+-- EVERY DEFAULT HANDLE IS RE-STAMPED WITH IT, in the SAME transaction (spec 029
+-- FR-037, FR-038). This statement writes only the column; the caller runs the
+-- order domain's `ReissueDefaultHandles` beside it, because `attendees` belongs
+-- there.
+--
+-- That reverses spec 028's rule, which held existing handles fixed on the
+-- grounds that "a handle already shown to a visitor must not change under
+-- them". What it produced instead was a leaderboard showing two shapes at once,
+-- `JAVER_04817263` beside `JIVER_00918822`, which reads as a fault rather than
+-- as a rename. A name the visitor CHOSE is still never touched: it lives in
+-- `visitor_usernames`.
 --
 -- The CHECK on the column is what refuses a prefix containing a space or a
 -- quote; it is not decoration, and this statement relies on it rather than

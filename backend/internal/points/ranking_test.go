@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/manjo/ticketing/backend/internal/points"
+	"github.com/manjo/ticketing/backend/internal/testsupport"
 )
 
 /*
@@ -37,7 +38,7 @@ func (f fixture) creditAt(t *testing.T, email, delta string, at time.Time) {
 		Email:     email,
 		Source:    points.SourceAdminAdjustment,
 		Delta:     decimal.RequireFromString(delta),
-		CreatedBy: f.cashier,
+		CreatedBy: &f.cashier,
 	}, "")
 	require.NoError(t, err)
 
@@ -62,7 +63,27 @@ func (f fixture) creditAt(t *testing.T, email, delta string, at time.Time) {
 
 func (f fixture) setWindow(t *testing.T, from, to *time.Time) {
 	t.Helper()
-	_, err := f.svc.SetLeaderboardWindow(context.Background(), f.eventID, f.cashier,
+
+	/*
+		THE EVENT IS RE-DATED TO SPAN THE WINDOW FIRST, and that is not a
+		workaround (clarified 2026-09-16).
+
+		A duration must fall inside its event's own dates. `SeedEvent` puts the
+		event 30 days out, while every window in these tests is relative to NOW
+		— so without this the fixture describes something that cannot exist: an
+		event next month awarding points today. Widening the row is what an
+		event actually running this duration looks like, and the rule itself is
+		asserted directly in `leaderboard_window_test.go` rather than through
+		this helper.
+	*/
+	_, err := f.pool.Exec(context.Background(), `
+		UPDATE events
+		   SET start_date = LEAST(start_date, COALESCE($2, start_date) - interval '1 day'),
+		       end_date   = GREATEST(end_date, COALESCE($3, end_date) + interval '1 day')
+		 WHERE id = $1`, f.eventID, from, to)
+	require.NoError(t, err)
+
+	_, err = f.svc.SetLeaderboardWindow(context.Background(), f.eventID, f.cashier,
 		points.LeaderboardWindow{From: from, To: to})
 	require.NoError(t, err)
 }
@@ -121,7 +142,9 @@ func TestAMovementOutsideTheWindowIsExcluded(t *testing.T) {
 func TestTheWindowIsHalfOpen(t *testing.T) {
 	// [from, to). An entry exactly on the upper bound belongs to the NEXT
 	// window, or two adjacent windows double-count the instant they share.
-	f := newFixture(t, &noRanking{})
+	// Not admitted: the fixture's holder would otherwise be a participant on zero
+	// (spec 029 FR-008) and stand in a ranking this test is not about.
+	f := newFixture(t, &noRanking{}).notAdmitted(t)
 	f.creditAt(t, "lower@example.com", "10", at(2))
 	f.creditAt(t, "upper@example.com", "10", at(4))
 
@@ -163,7 +186,9 @@ func TestChangingTheWindowReDerivesWithoutAlteringAnything(t *testing.T) {
 func TestATieBreaksByWhoReachedItFirst(t *testing.T) {
 	// FR-129: deterministic, so two viewers at the same moment see the same
 	// order. The EARLIER scorer ranks higher.
-	f := newFixture(t, &noRanking{})
+	// Not admitted: the fixture's holder would otherwise be a participant on zero
+	// (spec 029 FR-008) and stand in a ranking this test is not about.
+	f := newFixture(t, &noRanking{}).notAdmitted(t)
 	f.creditAt(t, "later@example.com", "40", at(5))
 	f.creditAt(t, "earlier@example.com", "40", at(2))
 
@@ -206,8 +231,10 @@ func TestANegativeTotalRanksLast(t *testing.T) {
 func TestAnEmptyRankingIsEmptyRatherThanAnError(t *testing.T) {
 	// FR-133: the screen renders an explicit empty state, so this must return an
 	// empty ranking rather than fail — "nobody has scored" is an ordinary
-	// answer, and the commonest one before an event opens.
-	f := newFixture(t, &noRanking{})
+	// answer, and the commonest one before an event opens. Since spec 029 FR-008
+	// it is "nobody has scored AND nobody is through the gate", so the fixture's
+	// holder is left outside.
+	f := newFixture(t, &noRanking{}).notAdmitted(t)
 
 	standings, window, err := f.svc.Leaderboard(context.Background(), f.eventID, 50)
 
@@ -228,8 +255,18 @@ func TestTheLedgerFallbackReturnsTheSameOrderAsTheCache(t *testing.T) {
 	f.creditAt(t, "ada@example.com", "40", at(5))
 	f.creditAt(t, "bo@example.com", "40", at(2))
 	f.creditAt(t, "cy@example.com", "90", at(3))
+	// Participants on nothing, dated and not (Constitution v9.0.0): they are
+	// the rows a flush would re-order first, because a zero instant is the one
+	// the two sorts could read in opposite directions.
+	f.seedAdmitted(t, "eve@example.com", ptrTime(at(4)))
+	f.seedAdmitted(t, "fay@example.com", nil)
+	f.seedAdmitted(t, "dee@example.com", ptrTime(at(1)))
 
 	fromLedger := f.ranking(t)
+	require.Equal(t, []string{
+		"cy@example.com", "bo@example.com", "ada@example.com",
+		"dee@example.com", "eve@example.com", "fay@example.com",
+	}, emailsOf(fromLedger))
 
 	replay := &replayRanking{}
 	replayed := newFixtureWith(t, replay, f)
@@ -268,6 +305,111 @@ func TestReconciliationReportsDriftAndRebuildsFromTheLedger(t *testing.T) {
 	assert.True(t, drifting.materialised[0].Points.Equal(decimal.RequireFromString("40")))
 }
 
+/*
+────────────────────────────────────────────────────────────────────────────────
+ADMISSION IS MEMBERSHIP (spec 029 FR-008, FR-009; Constitution v9.0.0).
+
+A visitor the gate has admitted is a participant on zero points, with or without
+a single ledger entry. The fixture's own holder, ada, is seeded USED with no
+`validated_at` — an admission predating migration 000051 — so she is on every
+ranking below that does not credit her, and she is the undated one.
+────────────────────────────────────────────────────────────────────────────────
+*/
+
+// seedAdmitted issues a ticket at the fixture's event to `email` and admits it
+// at `admittedAt` — nil for an admission with no recorded moment. Go-tier
+// seeding, as `newFixture` does for ada: the acceptance suite arranges this
+// through the real gate instead.
+func (f fixture) seedAdmitted(t *testing.T, email string, admittedAt *time.Time) {
+	t.Helper()
+	pool := f.pool
+	ticketType := testsupport.SeedTicketType(t, pool, f.eventID, "GA-"+uuid.NewString()[:8], "100000", 10)
+	order := testsupport.SeedOrder(t, pool, "ORD-"+uuid.NewString()[:8], "PAID")
+	attendee := testsupport.SeedAttendee(t, pool, order.ID, ticketType.ID, "Holder", email)
+	ticketID := testsupport.SeedTicket(t, pool, "TIX-"+uuid.NewString()[:8], order.ID, attendee, "USED")
+	_, err := pool.Exec(context.Background(),
+		`UPDATE tickets SET validated_at = $2 WHERE id = $1`, ticketID, admittedAt)
+	require.NoError(t, err)
+}
+
+func TestAnAdmittedHolderOnNoPointsIsAParticipant(t *testing.T) {
+	f := newFixture(t, &noRanking{})
+	f.creditAt(t, "bo@example.com", "100", at(2))
+
+	standings := f.ranking(t)
+
+	require.Equal(t, []string{"bo@example.com", "ada@example.com"}, emailsOf(standings))
+	assert.True(t, standings[1].Points.IsZero(), "an admission moves no points")
+	assert.Equal(t, 2, standings[1].Rank)
+}
+
+func TestZeroPointParticipantsRankByEarliestAdmission(t *testing.T) {
+	// FR-009: a participant who never scored reached their zero when the gate
+	// admitted them. Seeded out of order, so insertion order cannot pass this.
+	f := newFixture(t, &noRanking{})
+	f.seedAdmitted(t, "third@example.com", ptrTime(at(3)))
+	f.seedAdmitted(t, "first@example.com", ptrTime(at(1)))
+	f.seedAdmitted(t, "second@example.com", ptrTime(at(2)))
+
+	standings := f.ranking(t)
+
+	// ada's admission has no recorded moment, so she ranks after every dated one.
+	assert.Equal(t, []string{
+		"first@example.com", "second@example.com", "third@example.com", "ada@example.com",
+	}, emailsOf(standings))
+}
+
+func TestAnAdmissionOutsideTheWindowStillCounts(t *testing.T) {
+	// Clarified 2026-09-17: the window decides which POINTS count, never who is
+	// on the board.
+	f := newFixture(t, &noRanking{})
+	f.seedAdmitted(t, "early@example.com", ptrTime(at(1)))
+	f.creditAt(t, "bo@example.com", "10", at(6))
+	f.setWindow(t, ptrTime(at(5)), ptrTime(at(7)))
+
+	standings := f.ranking(t)
+
+	assert.Equal(t, []string{"bo@example.com", "early@example.com", "ada@example.com"},
+		emailsOf(standings))
+}
+
+func TestAHolderTheGateHasNotAdmittedIsNotAParticipant(t *testing.T) {
+	f := newFixture(t, &noRanking{}).notAdmitted(t)
+
+	standings, _, err := f.svc.Leaderboard(context.Background(), f.eventID, 50)
+
+	require.NoError(t, err)
+	assert.Empty(t, standings, "an issued ticket is recognised, but it is not on the board")
+}
+
+func TestAnAdmittedTicketWithNoAddressIsNotListed(t *testing.T) {
+	// FR-008 names an EMAIL holding a ticket. A holder with no address still
+	// earns under a placeholder key, and joins the ranking the way they always
+	// did — by scoring.
+	f := newFixture(t, &noRanking{})
+	f.seedAdmitted(t, "", ptrTime(at(1)))
+
+	standings := f.ranking(t)
+
+	assert.Equal(t, []string{"ada@example.com"}, emailsOf(standings))
+}
+
+func TestAZeroTotalFromMovementsTiesWithAdmissionsByTime(t *testing.T) {
+	// A credit and its reversal leave a zero reached at the reversal. It is the
+	// same total an admission stands on, so the instants decide between them.
+	f := newFixture(t, &noRanking{})
+	f.seedAdmitted(t, "before@example.com", ptrTime(at(2)))
+	f.creditAt(t, "cy@example.com", "50", at(3))
+	f.creditAt(t, "cy@example.com", "-50", at(3))
+	f.seedAdmitted(t, "after@example.com", ptrTime(at(4)))
+
+	standings := f.ranking(t)
+
+	assert.Equal(t, []string{
+		"before@example.com", "cy@example.com", "after@example.com", "ada@example.com",
+	}, emailsOf(standings))
+}
+
 // --- Ranking doubles --------------------------------------------------------
 
 // replayRanking serves back whatever it was materialised with, which is what a
@@ -275,7 +417,13 @@ func TestReconciliationReportsDriftAndRebuildsFromTheLedger(t *testing.T) {
 // other.
 type replayRanking struct{ entries []points.RankedEmail }
 
-func (r *replayRanking) Apply(context.Context, uuid.UUID, string, decimal.Decimal, interface{ UnixMicro() int64 }) error {
+func (r *replayRanking) Apply(context.Context, uuid.UUID, *time.Time, *time.Time, string, decimal.Decimal, interface{ UnixMicro() int64 }) error {
+	return nil
+}
+func (r *replayRanking) Drop(context.Context, uuid.UUID, *time.Time, *time.Time) error {
+	return nil
+}
+func (r *replayRanking) Admit(context.Context, uuid.UUID, *time.Time, *time.Time, string, time.Time) error {
 	return nil
 }
 func (r *replayRanking) Materialised(context.Context, uuid.UUID, *time.Time, *time.Time) (bool, error) {
@@ -308,7 +456,13 @@ type driftingRanking struct {
 	materialised []points.RankedEmail
 }
 
-func (d *driftingRanking) Apply(context.Context, uuid.UUID, string, decimal.Decimal, interface{ UnixMicro() int64 }) error {
+func (d *driftingRanking) Apply(context.Context, uuid.UUID, *time.Time, *time.Time, string, decimal.Decimal, interface{ UnixMicro() int64 }) error {
+	return nil
+}
+func (d *driftingRanking) Drop(context.Context, uuid.UUID, *time.Time, *time.Time) error {
+	return nil
+}
+func (d *driftingRanking) Admit(context.Context, uuid.UUID, *time.Time, *time.Time, string, time.Time) error {
 	return nil
 }
 func (d *driftingRanking) Materialised(context.Context, uuid.UUID, *time.Time, *time.Time) (bool, error) {

@@ -10,7 +10,8 @@ import {
   publicOrder,
 } from "../support/api";
 import { resetDatabase, seedAdmin } from "../support/db";
-import { clientIdentity } from "../support/env";
+import { clientIdentity, config } from "../support/env";
+import { AdminConsole } from "../support/journey";
 
 // This file's own client identity, so its requests never draw on another
 // spec file's throttle allowance (frontend-architecture-refactor FR-038g-i).
@@ -201,6 +202,31 @@ test.describe("Fee scope", () => {
    * the correct index impossible to install without deleting data.
    * ═══════════════════════════════════════════════════════════════════════════
    */
+  /**
+   * Spec 026 FR-019b, SC-064. A VALUE THE API CANNOT READ IS REFUSED UNDER ITS
+   * FIELD, IN WORDS.
+   *
+   * "1,5" is how a percentage is written wherever a comma is the decimal mark.
+   * The money type failed to decode it, the handler threw the decode error away,
+   * and the operator read "Invalid request body." at the top of the form —
+   * nothing naming the field, nothing saying what shape was wanted.
+   */
+  test("a fee value written with a comma is refused under the value", async ({
+    page,
+  }) => {
+    const admin = new AdminConsole(page);
+    await admin.signIn(config.admin.username, config.admin.password);
+    await page.goto("/super-admin/fees");
+
+    await page.getByLabel("Name", { exact: true }).fill("Service");
+    await page.getByLabel("Percentage").fill("1,5");
+    await page.getByRole("button", { name: "Add fee" }).click();
+
+    await expect(
+      page.locator("label").filter({ hasText: "Percentage" }).getByRole("alert"),
+    ).toHaveText("Enter a number, like 1.5.");
+  });
+
   test("a second platform fee of one name is refused", async () => {
     const token = await adminLogin();
 

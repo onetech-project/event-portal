@@ -3,11 +3,14 @@
 import { useState } from "react";
 
 import { ContentIcon } from "@/components/icons/content-icon";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
 import { EmptyState, StatusAlert } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { linkHost } from "@/lib/url";
 import {
   Select,
   SelectContent,
@@ -37,6 +40,9 @@ const PLATFORM_PLACEHOLDER = "Choose a platform…";
 const CODE_INVALID_URL = 400005;
 const CODE_UNKNOWN_PLATFORM = 400006;
 const CODE_ALREADY_LINKED = 409008;
+// 409023, the leaderboard place (spec 026 FR-019b), is deliberately NOT mapped
+// here: the API's own sentence names the other row, which this card cannot see,
+// and it reaches the default branch verbatim because the code is speakable.
 
 function messageFor(code: number | undefined, fallback: string): string {
   switch (code) {
@@ -72,14 +78,14 @@ const EXPECTED_HOSTS: Record<string, string[]> = {
 function hostWarning(platformName: string, url: string): string | null {
   const expected = EXPECTED_HOSTS[platformName];
   if (!expected || url.trim() === "") return null;
-  try {
-    const host = new URL(url).host.replace(/^www\./, "");
-    if (expected.some((e) => host === e || host.endsWith(`.${e}`))) return null;
-    return `That address is on ${host}, which is not a usual ${platformName} host. Save it anyway if it is correct.`;
-  } catch {
-    // Malformed URLs are the API's business (400005), not this warning's.
-    return null;
-  }
+  // Through `linkHost`, which lowercases and drops a leading `www.` — this used
+  // to parse its own URL, and two places deciding whether `WWW.TikTok.com`
+  // matches is how they come to disagree (consolidated 2026-09-16).
+  const host = linkHost(url);
+  // Malformed URLs are the API's business (400005), not this warning's.
+  if (host === null) return null;
+  if (expected.some((e) => host === e || host.endsWith(`.${e}`))) return null;
+  return `That address is on ${host}, which is not a usual ${platformName} host. Save it anyway if it is correct.`;
 }
 
 /**
@@ -106,6 +112,15 @@ export function SocialLinksCard({
 }) {
   const [platformId, setPlatformId] = useState("");
   const [url, setUrl] = useState("");
+  /*
+    THE HANDLE AND THE CHOICE (spec 029 FR-080). A link is a mark in the footer;
+    these two are what let the visitor leaderboard's mission ask people to
+    follow this account by name. The handle is optional — most links will never
+    carry one — and the choice cannot be made without it, which the API refuses
+    and this disables.
+  */
+  const [username, setUsername] = useState("");
+  const [leaderboard, setLeaderboard] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const { run, pending, message } = useBlockAction();
   // FR-185: a content block is deleted by a `"use server"` action that persists
@@ -122,6 +137,8 @@ export function SocialLinksCard({
   function reset() {
     setPlatformId("");
     setUrl("");
+    setUsername("");
+    setLeaderboard(false);
     setEditing(null);
   }
 
@@ -130,6 +147,8 @@ export function SocialLinksCard({
       kind: "social-media" as const,
       platform_id: Number(platformId),
       url: url.trim(),
+      username: username.trim(),
+      leaderboard,
     };
 
     run(async () => {
@@ -181,9 +200,17 @@ export function SocialLinksCard({
                   {/* break-all: a long profile URL must not force the admin
                       table to scroll horizontally. */}
                   <p className="break-all text-xs text-muted-foreground">
-                    {link.url}
+                    {link.username === "" ? link.url : `@${link.username}`}
                   </p>
                 </div>
+                {/* The one account the visitor mission names. A badge rather
+                    than a column: at most one link per event carries it, so a
+                    column would be empty on every other row. */}
+                {link.leaderboard ? (
+                  <Badge variant="success" className="shrink-0 rounded">
+                    Leaderboard
+                  </Badge>
+                ) : null}
                 <Button
                   type="button"
                   variant="outline"
@@ -193,6 +220,8 @@ export function SocialLinksCard({
                     setEditing(link.id);
                     setPlatformId(String(link.platform_id));
                     setUrl(link.url);
+                    setUsername(link.username);
+                    setLeaderboard(link.leaderboard);
                   }}
                 >
                   Edit
@@ -211,7 +240,7 @@ export function SocialLinksCard({
           </ul>
         ) : null}
 
-        <div className="grid gap-3 sm:grid-cols-[minmax(0,14rem)_1fr]">
+        <div className="grid gap-3 sm:grid-cols-[minmax(0,12rem)_1fr_minmax(0,12rem)]">
           <Field label="Platform">
             <Select
               value={platformId === "" ? null : platformId}
@@ -275,6 +304,41 @@ export function SocialLinksCard({
               onChange={(e) => setUrl(e.target.value)}
             />
           </Field>
+
+          <Field label="Username">
+            <Input
+              aria-label="Username"
+              placeholder="your-event"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+            />
+          </Field>
+        </div>
+
+        {/*
+          THE CHOICE, AND WHY IT IS A CHECKBOX RATHER THAN A COLUMN OF RADIOS.
+
+          At most one link per event may carry it — the database enforces that
+          with a partial unique index — so the control that moves it is on the
+          link being edited, and turning the other one off is what frees the
+          place. Ticking a second answers 409 with the sentence below, which
+          names the row the admin cannot see from here.
+        */}
+        <div className="flex items-center justify-between gap-4 rounded-md border p-3">
+          <div className="min-w-0">
+            <p className="text-sm font-medium">Use for the leaderboard</p>
+            <p className="text-xs text-muted-foreground">
+              {username.trim() === ""
+                ? "Give the account a username first."
+                : "The visitor mission asks people to follow this account. Only one account per event."}
+            </p>
+          </div>
+          <Switch
+            aria-label="Use for the leaderboard"
+            checked={leaderboard}
+            disabled={username.trim() === ""}
+            onCheckedChange={setLeaderboard}
+          />
         </div>
 
         {warning ? <p className="text-sm text-amber-600">{warning}</p> : null}

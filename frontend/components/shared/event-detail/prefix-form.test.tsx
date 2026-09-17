@@ -35,19 +35,23 @@ describe("PrefixForm", () => {
   });
 
   /**
-   * THE SCREEN MUST SAY THAT OLD HANDLES DO NOT CHANGE.
+   * THE SCREEN MUST SAY WHAT A RENAME DOES, AND THIS SENTENCE REVERSED.
    *
-   * They cannot: a handle is stamped when the ticket's slot is created, and
-   * every list reads that stored value. An organiser who renames mid-event sees
-   * two shapes side by side — and without this sentence they read it as a bug
-   * and go looking for the backfill the product must not have.
+   * It said the change affected new tickets only, because it did. Spec 029
+   * FR-037 re-issues every DEFAULT handle instead — the old rule left one
+   * leaderboard showing two shapes, which reads as a fault — and FR-039 makes
+   * the screen say so BEFORE saving, including the half that surprises: a name
+   * a visitor chose is theirs and does not move.
    */
-  it("says the change affects new tickets only", () => {
+  it("says every default name changes and chosen names do not", () => {
     render(<PrefixForm surface={surface} prefix="jive" />);
-    expect(screen.getByText(/affects new tickets only/i)).toBeInTheDocument();
     expect(
-      screen.getByText(/should not change under them/i),
+      screen.getByText(/renames every visitor still on a default name/i),
     ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Names visitors chose themselves are not changed/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/affects new tickets only/i)).toBeNull();
   });
 
   /** Nothing to save is not a save. */
@@ -91,5 +95,26 @@ describe("PrefixForm", () => {
     await waitFor(() =>
       expect(screen.getByText("Use 1–20 letters.")).toBeInTheDocument(),
     );
+  });
+
+  /**
+   * FR-016b: a refusal under a name this form has no input for is shown anyway,
+   * in the card's own alert rather than dropped. No message on purpose — a
+   * field map still arrives without one.
+   */
+  it("shows a field error under a name it does not render in its alert", async () => {
+    savePrefix.mockImplementationOnce(async () => ({
+      status: "error" as const,
+      fieldErrors: { event_id: "That event no longer exists." },
+    }));
+    render(<PrefixForm surface={surface} prefix="jive" />);
+
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "jazz" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /save prefix/i }));
+
+    const sentence = await screen.findByText("That event no longer exists.");
+    expect(sentence.closest('[data-slot="alert"]')).not.toBeNull();
   });
 });

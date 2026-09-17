@@ -31,6 +31,7 @@ const podium = [
   {
     rank: 1,
     username: "a",
+    username_is_default: true,
     email: "a@x.com",
     points: "50",
     balance: "50",

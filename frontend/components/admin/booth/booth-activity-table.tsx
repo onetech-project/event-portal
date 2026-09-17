@@ -6,10 +6,11 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { ConfirmDestructiveDialog } from "@/components/shared/confirm-destructive-dialog";
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { SearchParamInput } from "@/components/super-admin/admin/search-param-input";
 import { Button } from "@/components/ui/button";
 import { ServerDataTable } from "@/components/ui/data-table/server-data-table";
-import { StatusAlert } from "@/components/ui/feedback";
+import { useFormErrors } from "@/hooks/useFormErrors";
 import { type DataTableFeatures } from "@/lib/data-table/features";
 import { initialsOf } from "@/lib/points/visitor-name";
 import { reverseBoothAward } from "@/services/points/reverse-booth-award";
@@ -55,7 +56,13 @@ export function BoothActivityTable({
 }: Readonly<{ boothID: string; query: string; awards: Page<BoothAward> }>) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
-  const [problem, setProblem] = useState<string | null>(null);
+  /*
+    WHY A REMOVAL WAS REFUSED, IN FULL (FR-016b). This read the message alone,
+    so a refusal carrying only field errors showed nothing. The bin is not an
+    input: no name is rendered, and every sentence the refusal carries is this
+    table's alert.
+  */
+  const refusal = useFormErrors({ rendered: [] });
 
   /*
     The award awaiting confirmation (FR-185). Pressing the bin only SETS this —
@@ -66,17 +73,17 @@ export function BoothActivityTable({
   const [removing, setRemoving] = useState<BoothAward | null>(null);
 
   const remove = (award: BoothAward) => {
-    setProblem(null);
+    refusal.clear();
     startTransition(async () => {
       const result = await reverseBoothAward(boothID, award.id);
       setRemoving(null);
       if (result.status === "error") {
-        // `?? null` rather than an invented sentence: an error with no message
-        // is a bug in the action, and reassuring copy here would hide it. A
-        // second removal in particular arrives as the API's own words saying
-        // the first one worked, and an admin who clicked twice needs to read
-        // exactly that (FR-186).
-        setProblem(result.message ?? null);
+        // The refusal's own sentences, never an invented one: an error with
+        // nothing to say is a bug in the action, and reassuring copy here would
+        // hide it. A second removal in particular arrives as the API's own
+        // words saying the first one worked, and an admin who clicked twice
+        // needs to read exactly that (FR-186).
+        refusal.apply(result);
         return;
       }
       // The list, the visitor's balance and the leaderboard all move together,
@@ -88,7 +95,7 @@ export function BoothActivityTable({
 
   return (
     <div className="space-y-4">
-      {problem ? <StatusAlert tone="error">{problem}</StatusAlert> : null}
+      <FormErrorAlert errors={refusal.unplaced} />
       <ConfirmDestructiveDialog
         open={removing !== null}
         title="Remove this award?"

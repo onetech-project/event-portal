@@ -170,6 +170,27 @@ describe("TenantSalesTable", () => {
     expect(await screen.findByText(/already been voided/i)).toBeInTheDocument();
   });
 
+  it("shows a refusal that carries only a field error (FR-016b)", async () => {
+    // No message, and a name no input here renders. This read the message alone
+    // and showed nothing: the void was refused and the table looked unchanged.
+    voidSale.mockResolvedValue({
+      status: "error",
+      fieldErrors: { sale_id: "That sale belongs to another tenant." },
+    });
+    const user = userEvent.setup();
+    render(<TenantSalesTable tenantID="t1" sales={page([sale()])} query="" />);
+
+    await user.click(screen.getByRole("button", { name: /void the sale of/i }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(
+      within(dialog).getByRole("button", { name: /yes, void it/i }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "That sale belongs to another tenant.",
+    );
+  });
+
   it("labels the action VOID, not delete, because nothing is removed", async () => {
     render(<TenantSalesTable tenantID="t1" sales={page([sale()])} query="" />);
 

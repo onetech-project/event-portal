@@ -425,6 +425,21 @@ export async function setLeaderboardWindow(
   from: string | null,
   to: string | null,
 ): Promise<void> {
+  /*
+    THE EVENT IS WIDENED TO SPAN THE WINDOW FIRST (clarified 2026-09-16).
+
+    A duration must fall inside its event's own dates, and `createEvent`
+    defaults to 30–31 days out while every window these specs set is relative to
+    NOW. Without this the fixture asks for something that cannot exist — an
+    event next month awarding points today — and the API refuses it.
+
+    Through the real API, never the database: the same rule the suite follows
+    everywhere else, and `PUT /admin/event` is the route an organiser would use.
+    Widening only ever grows the span, so a ticket type already inside it stays
+    inside it.
+  */
+  await widenEventToSpan(adminToken, from, to);
+
   const { status, data } = await request("/admin/leaderboard", {
     method: "PUT",
     token: adminToken,
@@ -432,6 +447,66 @@ export async function setLeaderboardWindow(
   });
   if (status !== 200) {
     throw new Error(`setting the leaderboard window failed with ${status}: ${JSON.stringify(data)}`);
+  }
+}
+
+/** Grows the admin's own event so a window falls inside it. A no-op if it does. */
+async function widenEventToSpan(
+  adminToken: string,
+  from: string | null,
+  to: string | null,
+): Promise<void> {
+  if (from === null && to === null) return;
+
+  const current = await request("/admin/event", { token: adminToken });
+  if (current.status !== 200) {
+    throw new Error(`reading the event failed with ${current.status}: ${JSON.stringify(current.data)}`);
+  }
+  const event = current.data as Record<string, unknown> & {
+    start_date: string;
+    end_date: string;
+  };
+
+  /*
+    EVERY BOUND THAT EXISTS HAS TO LAND INSIDE, which is why this works from the
+    span of both rather than widening each side independently. `{from: +24h, to:
+    null}` widened only the start under the first version — and a start after
+    the event's END is outside it just as surely as one before its beginning, so
+    the API refused a window this helper had just "fixed".
+
+    A day of margin on each side, so a bound set to the same instant as an edge
+    is comfortably inside rather than exactly on it.
+  */
+  const day = 24 * 60 * 60 * 1000;
+  const start = new Date(event.start_date).getTime();
+  const end = new Date(event.end_date).getTime();
+  const asked = [from, to]
+    .filter((value): value is string => value !== null)
+    .map((value) => new Date(value).getTime());
+  const wanted = {
+    start: Math.min(start, Math.min(...asked) - day),
+    end: Math.max(end, Math.max(...asked) + day),
+  };
+  if (wanted.start === start && wanted.end === end) return;
+
+  const { status, data } = await request("/admin/event", {
+    method: "PUT",
+    token: adminToken,
+    body: JSON.stringify({
+      name: event.name,
+      slug: event.slug,
+      description: event.description ?? null,
+      venue: event.venue,
+      address: event.address,
+      start_date: new Date(wanted.start).toISOString(),
+      end_date: new Date(wanted.end).toISOString(),
+      banner_url: event.banner_url ?? null,
+      status: event.status,
+      scale: event.scale ?? null,
+    }),
+  });
+  if (status !== 200) {
+    throw new Error(`widening the event failed with ${status}: ${JSON.stringify(data)}`);
   }
 }
 

@@ -67,6 +67,22 @@ var applyScript = redis.NewScript(`
 	return 1
 `)
 
+// admitScript adds a visitor the gate admitted, on zero, at the moment of
+// admission — and does nothing at all when the window has not been materialised,
+// for Apply's reason: a member added to an unbuilt window is a ranking of one.
+//
+// NX on BOTH writes (spec 029 FR-008, research R26). A second ticket for the same
+// address, a signal arriving after a rebuild already counted the visitor, or an
+// admission for somebody who has scored must change nothing: their score is the
+// ledger's, and their instant is either their last movement or an earlier
+// admission. Like Apply, it never touches the TTL.
+var admitScript = redis.NewScript(`
+	if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
+	redis.call('ZADD', KEYS[2], 'NX', 0, ARGV[1])
+	redis.call('HSETNX', KEYS[3], ARGV[1], ARGV[2])
+	return 1
+`)
+
 func (r *RedisRanking) Materialised(ctx context.Context, w Window) (bool, error) {
 	n, err := r.client.Exists(ctx, markerKey(w)).Result()
 	if err != nil {
@@ -127,6 +143,20 @@ func (r *RedisRanking) Apply(ctx context.Context, w Window, email string, delta 
 	return nil
 }
 
+// Admit ignores the window's dates, unlike Apply, and that difference is the rule
+// rather than an omission: the window decides which POINTS count, never who is
+// on the board (clarified 2026-09-17).
+func (r *RedisRanking) Admit(ctx context.Context, w Window, email string, admittedAt time.Time) error {
+	err := admitScript.Run(ctx, r.client,
+		[]string{markerKey(w), scoreKey(w), timeKey(w)},
+		email, strconv.FormatInt(admittedAt.UnixMicro(), 10),
+	).Err()
+	if err != nil {
+		return fmt.Errorf("ranking: admit: %w", err)
+	}
+	return nil
+}
+
 func (r *RedisRanking) Top(ctx context.Context, w Window, limit int) ([]RankEntry, error) {
 	if limit <= 0 {
 		return nil, nil
@@ -139,6 +169,35 @@ func (r *RedisRanking) Top(ctx context.Context, w Window, limit int) ([]RankEntr
 	}
 	if len(z) == 0 {
 		return nil, nil
+	}
+
+	/*
+		THE WHOLE TIE AT THE CUT, NOT ONE MEMBER PAST IT (research R26).
+
+		`limit+1` shows that a tie crosses the boundary; it does not bring the
+		tie. With one competitor either side that was enough. With hundreds of
+		admitted visitors on zero it is not: Redis orders equal scores by member,
+		so WHICH of them made the Top 20 was decided by their addresses sorted
+		backwards, and the re-sort below could only order the wrong people.
+
+		Every member above the boundary score is already here — a ZSET yields
+		higher scores first — so reading the members AT that score completes the
+		set the comparator needs. The cost is one HMGET per tied member per read.
+	*/
+	if len(z) > limit && z[limit].Score == z[limit-1].Score {
+		boundary := strconv.FormatFloat(z[limit-1].Score, 'f', -1, 64)
+		tied, err := r.client.ZRangeByScoreWithScores(ctx, scoreKey(w),
+			&redis.ZRangeBy{Min: boundary, Max: boundary}).Result()
+		if err != nil {
+			return nil, fmt.Errorf("ranking: top tie: %w", err)
+		}
+		above := z[:0:0]
+		for _, member := range z {
+			if member.Score != z[limit-1].Score {
+				above = append(above, member)
+			}
+		}
+		z = append(above, tied...)
 	}
 
 	entries, err := r.withTimes(ctx, w, z)
@@ -281,14 +340,20 @@ func sortRanked(entries []RankEntry) {
 			return entries[i].Points.GreaterThan(entries[j].Points)
 		}
 		a, b := entries[i].LastAt, entries[j].LastAt
-		switch {
-		case a.IsZero():
-			return false
-		case b.IsZero():
-			return true
-		default:
-			return a.Before(b)
+		if !a.Equal(b) {
+			switch {
+			case a.IsZero():
+				return false
+			case b.IsZero():
+				return true
+			default:
+				return a.Before(b)
+			}
 		}
+		// The address last, as the ledger path's sortStandings ends: a tie on
+		// score AND instant must not be left to Redis's member order, or a flush
+		// re-orders two visitors nothing distinguishes.
+		return entries[i].Email < entries[j].Email
 	})
 }
 

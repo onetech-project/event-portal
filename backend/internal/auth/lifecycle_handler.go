@@ -144,7 +144,7 @@ func (h *Handler) usernameAvailable(c echo.Context) error {
 	username := strings.TrimSpace(c.QueryParam("username"))
 	if username == "" {
 		return apperr.BadRequest(apperr.CodeValidation, "A username is required.").
-			WithData(map[string]string{"username": "required"})
+			WithData(map[string]string{"username": "A username is required."})
 	}
 
 	taken, err := h.svc.UsernameTaken(c.Request().Context(), username)
@@ -279,7 +279,7 @@ func (h *Handler) createAdmin(c echo.Context) error {
 		// (FR-043). There is nothing to fall back to, and defaulting to some
 		// event would be creating an administrator for a body nobody chose.
 		return apperr.BadRequest(apperr.CodeValidation, "Name the event this admin will administer.").
-			WithData(map[string]string{"event_id": "required"})
+			WithData(map[string]string{"event_id": "Name the event this admin will administer."})
 	}
 
 	created, err := h.svc.CreateStaffUser(c.Request().Context(), actor.UserID, NewStaffUser{

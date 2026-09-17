@@ -33,6 +33,7 @@ type PointsMetrics struct {
 	projectionFailed prometheus.Counter
 	reconcileChecked prometheus.Counter
 	reconcileDrifted prometheus.Counter
+	storySubmissions *prometheus.CounterVec
 }
 
 // NewPointsMetrics registers the points instruments on the given registry.
@@ -66,6 +67,15 @@ func NewPointsMetrics(registry prometheus.Registerer) *PointsMetrics {
 			Name: "points_reconcile_drifted_total",
 			Help: "Balances found to disagree with the ledger during reconciliation.",
 		}),
+		// The ONE labelled instrument here, and the label is bounded by
+		// construction: `credited` plus the refusal codes (spec 029 research
+		// R23). It is what makes an unverified point source legible — a day
+		// where refusals outnumber credits is worth seeing, and no surface
+		// reports that. It carries no event id, no email and no link.
+		storySubmissions: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "points_story_submissions_total",
+			Help: "Instagram Story mission claims, by outcome (credited, or the refusal's code).",
+		}, []string{"outcome"}),
 	}
 
 	if registry != nil {
@@ -74,6 +84,7 @@ func NewPointsMetrics(registry prometheus.Registerer) *PointsMetrics {
 			m.projectionFailed,
 			m.reconcileChecked,
 			m.reconcileDrifted,
+			m.storySubmissions,
 		)
 	}
 	return m
@@ -112,4 +123,13 @@ func (m *PointsMetrics) ObserveReconciliation(checked, drifted int) {
 	}
 	m.reconcileChecked.Add(float64(checked))
 	m.reconcileDrifted.Add(float64(drifted))
+}
+
+// ObserveStorySubmission counts one mission claim by its outcome: `credited`,
+// or the code of the refusal that stopped it (spec 029 FR-074).
+func (m *PointsMetrics) ObserveStorySubmission(outcome string) {
+	if m == nil {
+		return
+	}
+	m.storySubmissions.WithLabelValues(outcome).Inc()
 }

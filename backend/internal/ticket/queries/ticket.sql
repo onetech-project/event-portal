@@ -49,7 +49,7 @@ FROM tickets t
 JOIN master_ticket_status ms ON ms.id = t.status_id
 WHERE t.ticket_code = $1;
 
--- name: MarkTicketUsed :execrows
+-- name: MarkTicketUsed :one
 -- Single guarded UPDATE: two near-simultaneous calls cannot both succeed.
 --
 -- `validated_at` and `validated_by` record WHEN the holder was admitted and by
@@ -77,7 +77,13 @@ SET status_id = (SELECT id FROM master_ticket_status WHERE name = 'USED'),
     validated_by = sqlc.narg(validated_by)::uuid,
     updated_at = now()
 WHERE ticket_code = sqlc.arg(ticket_code)
-  AND status_id = (SELECT id FROM master_ticket_status WHERE name = 'ACTIVE');
+  AND status_id = (SELECT id FROM master_ticket_status WHERE name = 'ACTIVE')
+-- The stored moment comes back with the row (spec 029 research R26): the
+-- leaderboard orders zero-point participants by it, and a cached ranking told a
+-- Go clock reading instead would disagree with one rebuilt from this column. No
+-- row means the guard matched nothing, which is the "not applied" answer the
+-- row count used to give.
+RETURNING validated_at;
 
 -- name: ListTicketsByOrderID :many
 SELECT t.id, t.ticket_code, t.attendee_id, ms.name AS status
@@ -164,3 +170,36 @@ SELECT EXISTS (
     JOIN ticket_types tt ON tt.id = a.ticket_type_id
     WHERE tt.event_id = $1 AND lower(trim(a.email)) = $2
 )::boolean AS holds_ticket;
+
+-- name: EmailHoldsLiveTicketAt :one
+-- Whether an address holds a LIVE ticket at an event: ACTIVE (1) or USED (2).
+--
+-- Asked by the visitor surface (spec 029 research R5) before it accepts an
+-- email as a visitor, and again inside every visitor write. It differs from
+-- EmailHoldsTicketAtEvent above in exactly one respect, and deliberately: a
+-- REVOKED ticket does not count. An admin adjusting the balance of someone whose
+-- ticket was withdrawn is still correcting a real person; a visitor asserting an
+-- identity on a withdrawn ticket is not someone the event admits.
+SELECT EXISTS (
+    SELECT 1
+    FROM tickets t
+    JOIN attendees a ON a.id = t.attendee_id
+    JOIN ticket_types tt ON tt.id = a.ticket_type_id
+    WHERE tt.event_id = @event_id AND lower(trim(a.email)) = @email::text
+      AND t.status_id IN (1, 2)
+)::boolean AS holds_live_ticket;
+
+-- name: EmailAdmittedAt :one
+-- Whether ANY ticket this address holds at the event has been admitted (USED).
+--
+-- Per address, not per ticket: a story submission belongs to the email, so
+-- "any of their tickets was scanned in" is the admission rule it follows
+-- (spec 029 FR-047, spec 028 FR-170).
+SELECT EXISTS (
+    SELECT 1
+    FROM tickets t
+    JOIN attendees a ON a.id = t.attendee_id
+    JOIN ticket_types tt ON tt.id = a.ticket_type_id
+    WHERE tt.event_id = @event_id AND lower(trim(a.email)) = @email::text
+      AND t.status_id = 2
+)::boolean AS admitted;

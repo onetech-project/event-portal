@@ -69,6 +69,18 @@ interface DataTableProps<TData extends RowData, TValue> {
    * moved (spec 027 FR-177). The table stays ignorant of why.
    */
   rowClassName?: (row: TData) => string | undefined;
+  /**
+   * A ref callback per row, for a caller that has to MEASURE its rows — the
+   * leaderboards hand this to `useRowFlip`, which translates a row back to
+   * where it was and eases it to where it is (spec 029 FR-028).
+   *
+   * The same shape as `rowClassName` on purpose: both answer "what does this
+   * row get", and a table that grew two different idioms for that would make
+   * the next one a coin toss.
+   */
+  rowRef?: (
+    row: TData,
+  ) => ((node: HTMLTableRowElement | null) => void) | undefined;
 }
 
 /**
@@ -123,6 +135,7 @@ export default function DataTable<TData extends RowData, TValue>({
   footerContent,
   emptyContent,
   rowClassName,
+  rowRef,
 }: DataTableProps<TData, TValue>) {
   const [sorting, setSorting] = React.useState<SortingState>([]);
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>(
@@ -206,6 +219,7 @@ export default function DataTable<TData extends RowData, TValue>({
               table.getRowModel().rows.map((row) => (
                 <TableRow
                   key={row.id}
+                  ref={rowRef?.(row.original)}
                   data-state={
                     (row.getIsSelected() ||
                       (selectedRowId &&

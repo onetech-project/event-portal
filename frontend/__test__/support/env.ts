@@ -193,6 +193,13 @@ export const config = {
   pgServerKey: env("E2E_PG_SERVER_KEY", "uat-e2e-server-key"),
   pgClientKey: env("E2E_PG_CLIENT_KEY", "uat-e2e-client-key"),
   jwtSecret: env("E2E_JWT_SECRET", "uat-e2e-jwt-secret-long-enough-for-hs256"),
+  // Signs visitor tokens (spec 029 research R3). At least 32 bytes, or the API
+  // refuses to start; a fixed value keeps a token minted by one scenario valid
+  // for the next run's API process.
+  visitorTokenSecret: env(
+    "E2E_VISITOR_TOKEN_SECRET",
+    "e2e-visitor-token-secret-long-enough-for-hs256",
+  ),
 
   admin: {
     /**
@@ -392,6 +399,8 @@ export const CLIENT_SUBNETS = {
   "event-fees": 29,
   "admin-event": 30,
   "attendance-overview": 31,
+  "visitor-leaderboard": 32,
+  "story-mission": 33,
 } as const;
 
 /** Scenarios issued so far per file, so each gets its own fourth octet. */

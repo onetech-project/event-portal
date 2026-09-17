@@ -100,8 +100,15 @@ test.describe("A throttled surface refuses past its configured threshold", () =>
       // Spec 013 FR-012a's third carve-out (2026-08-19 amendment): a throttled
       // check is not an availability race — nobody was faster, the guest is
       // being asked to slow down, and reloading will not help.
-      const envelope = (await res.json()) as { code?: number };
+      const envelope = (await res.json()) as { code?: number; message?: string };
       expect(envelope.code).toBe(429001);
+
+      // And it SAYS so, in the sentence booking already shows (spec 026
+      // FR-019b). The limiter's own text was "rate limit exceeded", which every
+      // surface that shows a 429001 message passed straight to the reader.
+      expect(envelope.message).toBe(
+        "Too many attempts. Please wait a moment and try again.",
+      );
     }
   });
 
@@ -167,5 +174,136 @@ test.describe("With throttling off, nothing is refused for throttling", () => {
     }));
 
     expect(codes.every((c) => c !== 429)).toBe(true);
+  });
+});
+
+/**
+ * The visitor surface's own budgets (spec 029 research R17).
+ *
+ * Identification answers whether an email holds a ticket at an event, so it is
+ * worth enumerating — which is why it carries a per-address limit of its own
+ * rather than riding the unthrottled public group with the board.
+ *
+ * The rig leaves it at the SHIPPED numbers (0.2/s, burst 5), so this is
+ * evidence about the values that will actually run at a venue.
+ */
+test.describe("The visitor surface is throttled where it answers about people", () => {
+  test.skip(!config.rateLimitEnabled, "run with E2E_RATE_LIMIT_ENABLED=true");
+
+  /** A well-formed identification for an event that does not exist. */
+  function identifyRequest() {
+    return fetch(
+      `${throttled}/api/v1/leaderboard/33333333-3333-3333-3333-333333333333/visitor/identify`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "someone@example.com" }),
+      },
+    );
+  }
+
+  /**
+   * A visitor token minted on the throttled rig, for the two routes that need
+   * one. Identification itself is throttled, so this spends allowance — which
+   * is why it is called ONCE per scenario and the burst below is measured
+   * against a route that has its own budget.
+   */
+  async function visitorToken(): Promise<string | null> {
+    const response = await fetch(
+      `${throttled}/api/v1/leaderboard/33333333-3333-3333-3333-333333333333/visitor/identify`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "someone@example.com" }),
+      },
+    );
+    if (!response.ok) return null;
+    const body = (await response.json()) as { data?: { token?: string } };
+    return body.data?.token ?? null;
+  }
+
+  /** Fires `n` requests at one path and returns the statuses in order. */
+  async function burst(
+    n: number,
+    path: string,
+    init: RequestInit,
+  ): Promise<number[]> {
+    const codes: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const response = await fetch(`${throttled}${path}`, init);
+      codes.push(response.status);
+    }
+    return codes;
+  }
+
+  test("identification starts refusing once the burst is spent", async () => {
+    const codes: number[] = [];
+    for (let i = 0; i < 8; i++) codes.push((await identifyRequest()).status);
+
+    // The allowance is spent first: the limit shapes the traffic, it does not
+    // close the way in.
+    expect(codes[0]).not.toBe(429);
+    expect(
+      codes.some((code) => code === 429),
+      `expected a 429 among ${codes.join(",")}`,
+    ).toBe(true);
+
+    const refused = await identifyRequest();
+    if (refused.status === 429) {
+      const envelope = (await refused.json()) as { code?: number };
+      expect(envelope.code).toBe(429001);
+    }
+  });
+
+  /*
+    The two visitor WRITES. Neither needs a real event or a valid token to
+    prove the limiter binds: it is middleware, so a request spends allowance
+    before any handler decides what to say — which is exactly the hammering the
+    limit exists to make impractical.
+  */
+  test("changing a username starts refusing once the burst is spent", async () => {
+    const codes = await burst(
+      8,
+      "/api/v1/leaderboard/33333333-3333-3333-3333-333333333333/visitor/username",
+      {
+        method: "PUT",
+        headers: {
+          "content-type": "application/json",
+          "X-Visitor-Token": (await visitorToken()) ?? "not-a-token",
+        },
+        body: JSON.stringify({ username: "Arjuna" }),
+      },
+    );
+
+    expect(
+      codes.some((code) => code === 429),
+      `expected a 429 among ${codes.join(",")}`,
+    ).toBe(true);
+  });
+
+  test("minting story upload credentials starts refusing once the burst is spent", async () => {
+    const codes = await burst(
+      12,
+      "/api/v1/leaderboard/33333333-3333-3333-3333-333333333333/story/upload-credentials",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "X-Visitor-Token": (await visitorToken()) ?? "not-a-token",
+        },
+        body: JSON.stringify({
+          files: [
+            { role: "follow_event", content_type: "image/jpeg" },
+            { role: "follow_platform", content_type: "image/jpeg" },
+            { role: "story", content_type: "image/jpeg" },
+          ],
+        }),
+      },
+    );
+
+    expect(
+      codes.some((code) => code === 429),
+      `expected a 429 among ${codes.join(",")}`,
+    ).toBe(true);
   });
 });

@@ -180,4 +180,6 @@ QR is rendered on demand from `ticket_code` at PDF render time (spec FR-022).
 
 **Response 404**: no ticket with that code (flat response — it MUST NOT distinguish
 "malformed code" from "unknown code").
-**Response 429**: rate limit exceeded.
+**Response 429**: the request was throttled — `429001`, message "Too many attempts. Please wait
+a moment and try again." (amended 2026-09-17, spec 026 FR-019b; the message was the
+middleware's own "rate limit exceeded" before).

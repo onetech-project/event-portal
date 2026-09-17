@@ -32,6 +32,7 @@ describe("AdminShell", () => {
       "Leaderboard Management",
       "Tenant Management",
       "Booth Management",
+      "Story Management",
       "Event Management",
       "User Management",
       "Point Management",
@@ -52,9 +53,9 @@ describe("AdminShell", () => {
    * away the only route to a working screen, which is why both were re-parented
    * rather than dropped.
    *
-   * "Story Management" is the opposite case: the design draws it and there is no
-   * screen behind it, so rendering the entry would be a dead end an admin
-   * discovers by pressing it.
+   * "Story Management" was in this list until spec 029 shipped its screen
+   * (2026-09-16) — the same rule, applied the other way: an entry arrives WITH
+   * its screen, and now that the screen exists the entry belongs above.
    */
   it("carries no entry the design drew but this feature does not ship", () => {
     pathname = "/admin/tenants";
@@ -64,7 +65,7 @@ describe("AdminShell", () => {
       </AdminShell>,
     );
 
-    for (const gone of ["Branding", "Story Management"]) {
+    for (const gone of ["Branding"]) {
       expect(screen.queryByRole("link", { name: gone })).toBeNull();
     }
   });

@@ -228,6 +228,22 @@ describe("the admin credential", () => {
   });
 });
 
+describe("the visitor token (spec 029)", () => {
+  it("forwards a visitor token as its own header, never as a bearer credential", async () => {
+    await apiFetch("/leaderboard/abc/me", { visitorToken: "visitor-token-1" });
+
+    expect(sentHeaders()["X-Visitor-Token"]).toBe("visitor-token-1");
+    expect(sentHeaders()).not.toHaveProperty("Authorization");
+    expect(readSessionToken).not.toHaveBeenCalled();
+  });
+
+  it("sends no visitor header when there is no token", async () => {
+    await apiFetch("/leaderboard/abc");
+
+    expect(sentHeaders()).not.toHaveProperty("X-Visitor-Token");
+  });
+});
+
 describe("the visitor's address", () => {
   /**
    * FR-005c. Once the application server is the only caller, every visitor

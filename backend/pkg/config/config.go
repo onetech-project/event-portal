@@ -4,13 +4,15 @@
 package config
 
 import (
+	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/manjo/ticketing/backend/pkg/timezone"
+	"github.com/manjo/ticketing/backend/pkg/weblink"
 )
 
 // Config holds every setting the API needs. Values are read once at startup so a
@@ -211,6 +213,30 @@ type Config struct {
 	// unchanged.
 	Throttle ThrottleConfig
 
+	// VisitorTokenSecret signs the visitor token spec 029 issues when an email
+	// holding a ticket is supplied (research R3). It is an ASSERTION key, not a
+	// session key: the token proves the throttled, ticket-checked identification
+	// endpoint accepted that email for that event, and nothing more
+	// (Constitution Principle XII).
+	//
+	// Optional in the object store's sense. Empty switches visitor
+	// identification off — the public board still renders — while a value that is
+	// present but too short to be a key refuses startup, because a weak secret is
+	// a configuration error that nothing at request time could report.
+	VisitorTokenSecret string
+
+	// PlatformName and PlatformInstagram are MANJO'S OWN, not an event's (spec
+	// 029 FR-080).
+	//
+	// The visitor mission asks people to follow and tag two accounts: the
+	// event's, which its organiser chooses from the accounts they already list,
+	// and the platform's, which is the same at every event and is nobody's to
+	// change from a console. Both default rather than being required — an
+	// unnamed account on a live mission is worse than a default that is right
+	// for every deployment this ships to.
+	PlatformName      string
+	PlatformInstagram string
+
 	// TrustedProxyCIDRs decides where the client address comes from. Empty —
 	// the default — means it is taken from the connection and X-Forwarded-For is
 	// ignored, because a per-client throttle keyed on a header any caller can set
@@ -222,6 +248,10 @@ type Config struct {
 // URL and the explicit kill switch collapse to the same answer so callers never
 // have to test two things.
 func (c *Config) CacheActive() bool { return c.CacheEnabled && c.RedisURL != "" }
+
+// VisitorSurfaceEnabled reports whether visitor identification can issue a
+// token. Unset means the surface answers "unavailable"; it never means "unsigned".
+func (c *Config) VisitorSurfaceEnabled() bool { return c.VisitorTokenSecret != "" }
 
 // ObjectStoreActive reports whether the store should be built at all. Both the
 // empty endpoint and the explicit kill switch collapse to the same answer, so
@@ -301,6 +331,9 @@ func (l *loader) duration(key string, def time.Duration) time.Duration {
 	return d
 }
 
+// MinVisitorTokenSecretBytes is the shortest VISITOR_TOKEN_SECRET accepted.
+const MinVisitorTokenSecretBytes = 32
+
 // Load reads configuration from the environment, reporting every problem it finds
 // at once rather than failing on the first.
 func Load() (*Config, error) {
@@ -372,6 +405,11 @@ func Load() (*Config, error) {
 		ObjectStoreUseTLS:        l.boolean("OBJECTSTORE_USE_TLS", false),
 		ObjectStorePublicBaseURL: l.str("OBJECTSTORE_PUBLIC_BASE_URL", ""),
 		ObjectStoreEnabled:       l.boolean("OBJECTSTORE_ENABLED", true),
+
+		VisitorTokenSecret: l.str("VISITOR_TOKEN_SECRET", ""),
+
+		PlatformName:      l.str("PLATFORM_NAME", "Manjo"),
+		PlatformInstagram: strings.TrimPrefix(l.str("PLATFORM_INSTAGRAM_USERNAME", "manjoindonesia"), "@"),
 
 		Throttle:          l.throttle(),
 		TrustedProxyCIDRs: l.cidrs("TRUSTED_PROXY_CIDRS"),
@@ -448,6 +486,13 @@ func Load() (*Config, error) {
 		l.errs = append(l.errs, fmt.Errorf(
 			"CACHE_TTL must be positive, got %s", cfg.CacheTTL))
 	}
+	// HS256 with a short key is forgeable offline, and a forged visitor token
+	// would skip the identification throttle and ticket check it exists to prove.
+	if cfg.VisitorSurfaceEnabled() && len(cfg.VisitorTokenSecret) < MinVisitorTokenSecretBytes {
+		l.errs = append(l.errs, fmt.Errorf(
+			"VISITOR_TOKEN_SECRET must be at least %d bytes when set, got %d",
+			MinVisitorTokenSecretBytes, len(cfg.VisitorTokenSecret)))
+	}
 	if cfg.PaymentWindow <= 0 {
 		l.errs = append(l.errs, fmt.Errorf(
 			"PAYMENT_WINDOW must be positive, got %s", cfg.PaymentWindow))
@@ -479,15 +524,17 @@ func Load() (*Config, error) {
 // The message names the problem rather than just the variable, because the
 // operator reading it at boot cannot see the value from the log line alone.
 func validateBaseURL(raw string) error {
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		return fmt.Errorf("is not a usable address: %w", err)
-	}
-	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+	// The rule is pkg/weblink's (consolidated 2026-09-16); these sentences stay
+	// here because an operator reads them at boot, out of a log line that does
+	// not show the value.
+	_, err := weblink.Parse(raw)
+	switch {
+	case errors.Is(err, weblink.ErrScheme):
 		return fmt.Errorf("must be an http:// or https:// address, got %q", raw)
-	}
-	if parsed.Host == "" {
+	case errors.Is(err, weblink.ErrNoHost):
 		return fmt.Errorf("has no host, got %q", raw)
+	case err != nil:
+		return fmt.Errorf("is not a usable address: %w", err)
 	}
 	return nil
 }

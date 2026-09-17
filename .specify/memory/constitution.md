@@ -1,5 +1,67 @@
 <!--
 Sync Impact Report
+Version change: 8.1.0 -> 9.0.0 (MAJOR - an existing NON-NEGOTIABLE principle's rule is
+redefined in a backward-incompatible direction. Principle XI's "no ranking may be presented
+that the ledger cannot reproduce" no longer holds: a ranking may now list a visitor who has no
+ledger entry at all. Behaviour the previous version forbade outright is now required. This
+project's own precedent — 6.13.0 -> 7.0.0 and 7.0.0 -> 8.0.0 — versions that shape as MAJOR.)
+
+Trigger: 2026-09-17. A direction that a visitor the gate has admitted appear on the
+leaderboard even on zero points (spec 029 FR-008, clarified 2026-09-17). Task T181 in
+specs/029-visitor-leaderboard/tasks.md gates that work on this amendment.
+
+Modified sections:
+- Principle XI - "Rankings derive from the ledger" becomes "Rankings derive from PostgreSQL".
+  A ranking's POINTS still derive from the ledger alone; its MEMBERSHIP derives from the ledger
+  and the gate's admission record, with the moment of admission as the tie instant of a member
+  who never scored and an undated admission ranking last. Two MUSTs travel with it: reading the
+  admission record never writes a ledger entry or moves a balance, and the admission signal is
+  optional to the domain that admits, so the subsystem stays severable.
+- Principle VII - the ranking surface admitted by 6.9.0. "A ranking the ledger cannot
+  reproduce" becomes "a ranking PostgreSQL cannot reproduce from the ledger and the admission
+  record", and the incremental-update rule admits an admission adding a member at zero in
+  place, under the same four constraints, with the rebuild and the reconciliation reading both
+  records.
+- Principle VI - the Redis scope paragraph's "Principle XI requires its ranking to derive from
+  the ledger in PostgreSQL, and that is unchanged" restated to match. Redis is still never the
+  source; only the PostgreSQL side widened.
+
+Removed sections: none.
+
+Adjacent and UNCHANGED, stated so the amendment is not read wider than it is: exactly four
+sources move points; gate admission still MUST NOT write a ledger entry or change a balance; a
+balance is still reconstructible from the ledger alone.
+
+Cost recorded rather than elided. Until now "who is on the board, and in what order" could be
+checked against one append-only table that only the points domain writes. It now rests on two,
+and the second - `tickets` - belongs to the ticket domain, is mutable (its status moves), and
+was never designed as a points record: `validated_at` is NULL for every admission before
+migration 000051, so some members have no instant at all and their order is a rule (undated
+last) rather than a fact. The points domain reads that table in SQL. ARCHITECTURE.md §3.2
+forbids cross-domain JOINs only for writes, so the read is permitted, but it is exactly the
+coupling through the database that Principle II's rationale warns about: a change to how the
+ticket domain records admission now moves a leaderboard.
+
+Two failure modes this amendment creates, named so they are not discovered:
+1. A cached ranking missing an admission. A credit reaches the cache after its own commit; an
+   admission reaches it only through a signal from another domain. A lost signal leaves the
+   visitor off the cached board until its TTL or a reconciliation - the drift class Principle
+   VII already accepts for credits, now with a second writer in a second domain.
+2. A ranking computed from the ledger alone. Any reader, report or check that aggregates only
+   `visitor_point_ledger` now produces a ranking that disagrees with the board, and "the ledger
+   can reproduce it" is no longer a valid test of a ranking.
+
+Companion updates in this change (AGENTS.md requires all three):
+- PRD.md - the leaderboard carve-out's scope line, and the cache paragraph that placed "a
+  ranking the ledger could not reproduce" out of scope.
+- ARCHITECTURE.md - the `points` domain's ownership line: it derives rankings from its ledger
+  and READS the gate's admission record, which it never writes.
+- SCHEMA.md - comments only: the USED status seed and `tickets.validated_at` now also make a
+  holder a leaderboard participant and date one on zero. No schema object changes.
+-->
+
+<!--
+Sync Impact Report
 Version change: 8.0.0 -> 8.1.0 (MINOR - materially expanded guidance inside an existing
 principle. Nothing the previous version required is withdrawn; what is added is a rule about
 WHO EXECUTES the gate, not about whether it applies.)
@@ -1514,7 +1576,8 @@ lock, pub/sub, Redis Cluster or any multi-node topology) remains out of scope un
 principle, with one addition: amendment 6.11.0 admits **sessions as a Principle VII cache**,
 never as a store — PostgreSQL still owns every session, and a Redis flush signs nobody out.
 The leaderboard admitted above does NOT relax this: Principle XI requires its
-ranking to derive from the ledger in PostgreSQL, and that is unchanged. Amendment 6.9.0
+ranking to derive from PostgreSQL — its points from the ledger and, since v9.0.0, its
+membership from the ledger and the gate's admission record — and never from Redis. Amendment 6.9.0
 grants the accelerator that 6.8.0 said would need its own amendment — per-email point totals
 held in Redis and updated as interactions commit — and grants it as a Principle VII CACHE,
 not as a second store. It is therefore still the one admitted Redis use, not a second one:
@@ -1585,19 +1648,22 @@ subject to all of the following rules. Every rule is a MUST.
   grows, so the cost of recomputing it rises for the life of the event while the answer
   changes on every scan. It is admitted subject to the incremental-update rule below and to
   Principle XI, which keeps the ledger authoritative. What is NOT admitted: a total that
-  exists only here, or a ranking the ledger cannot reproduce.
+  exists only here, or a ranking PostgreSQL cannot reproduce from the ledger and the gate's
+  admission record *(v9.0.0; it read "the ledger" alone until then)*.
 * **Incremental update is admitted for the point-total surface, and for no other.** Every
   other cached surface is DISCARDED and refilled on the write that changes it. The point
   totals admitted above MAY instead be adjusted in place as each interaction commits, because
   discarding a total whose only recovery is a full ledger aggregate turns every write into the
-  expensive read it was meant to avoid. Four constraints make this an addition to the
-  invalidation rule rather than an escape from it, and all four are MUSTs. The adjustment
-  happens AFTER the transaction commits and outside it, per Principle XI. Every total MUST
-  remain rebuildable from the ledger alone, on demand and at service start. A lost adjustment
-  is a foreseeable drift rather than an impossibility, so the system MUST provide a
-  reconciliation that recomputes from the ledger and reports what differed — an incremental
-  counter with no way to check it is a number nobody can defend. And where the two disagree,
-  the ledger is right and the cached value is replaced, never the reverse.
+  expensive read it was meant to avoid. A gate admission MAY likewise add its visitor to the
+  ranking in place, at zero, under the same constraints *(v9.0.0)*. Four constraints make this
+  an addition to the invalidation rule rather than an escape from it, and all four are MUSTs.
+  The adjustment happens AFTER the write commits and outside its transaction, per Principle XI.
+  Every total MUST remain rebuildable from the ledger alone, and the ranking's membership from
+  the ledger and the admission record, on demand and at service start. A lost adjustment is a
+  foreseeable drift rather than an impossibility, so the system MUST provide a reconciliation
+  that recomputes from those records and reports what differed — an incremental counter with
+  no way to check it is a number nobody can defend. And where the two disagree, PostgreSQL is
+  right and the cached value is replaced, never the reverse.
 * **Invalidation is triggered by an event, not by time.** Every committed write that
   changes cached data MUST invalidate the affected entries so the next read returns
   post-write content; a transaction that rolls back MUST NOT invalidate. This covers
@@ -1906,12 +1972,26 @@ covers. Every rule below is a MUST.
   staff-created entry by its source alone. An entry that cannot be attributed to *someone* is
   not an audit trail; an entry that attributes a visitor's action to a member of staff is
   worse than none.
-* **Rankings derive from the ledger.** No second store may hold an authoritative ranking, and
-  no ranking may be presented that the ledger cannot reproduce. A cache in front of a ranking
-  read is governed by Principle VII and its enumerated-surface rule, which admits exactly one
-  as of amendment 6.9.0: the per-email totals and the ranking over them, held as a derived,
-  rebuildable copy. That admission changes nothing in this principle — the ledger remains the
-  record, the cached total is a convenience, and where they disagree the ledger is right.
+* **Rankings derive from PostgreSQL: points from the ledger, membership from the ledger and
+  the gate** *(redefined v9.0.0)*. A ranking's POINTS MUST derive from the ledger alone. Its
+  MEMBERSHIP MUST derive from exactly two records: the ledger, and the gate's admission record.
+  A visitor whose email holds a ticket the gate has admitted at that event is a member on zero
+  points, with or without a single entry. Among equal totals, a member who has never scored
+  reached theirs at the moment of admission, and one whose admission has no recorded moment
+  ranks after every one that has. No second store may hold an authoritative ranking, and no
+  ranking may be presented that those two records cannot reproduce.
+
+  Two further rules bind this, and both are MUSTs. **Reading the admission record MUST NOT
+  write a ledger entry or move a balance**: being ON a ranking is not being credited, and the
+  purchase-journey bullet above is unchanged. **Whatever tells a ranking about an admission
+  MUST be optional to the domain that admits**: absent, admission behaves exactly as it did
+  before this subsystem existed, which is what keeps the subsystem severable.
+
+  A cache in front of a ranking read is governed by Principle VII and its enumerated-surface
+  rule, which admits exactly one as of amendment 6.9.0: the per-email totals and the ranking
+  over them, held as a derived, rebuildable copy. That admission changes nothing in this
+  principle — the ledger remains the record of points, the admission record the record of who
+  was admitted, the cached ranking a convenience, and where they disagree PostgreSQL is right.
 * **Awarding points MUST NOT depend on the cache.** A tenant sale, a booth award and an admin
   adjustment MUST all commit and appear in the ledger while the cache is unreachable. Only the
   ranking read may degrade, per Principle VII's fail-open rule.
@@ -2297,4 +2377,4 @@ Versioning policy (semantic versioning for governance):
 - MINOR: New principle or materially expanded guidance added.
 - PATCH: Wording clarifications and non-semantic fixes.
 
-**Version**: 8.1.0 | **Ratified**: 2026-07-31 | **Last Amended**: 2026-09-08
+**Version**: 9.0.0 | **Ratified**: 2026-07-31 | **Last Amended**: 2026-09-17

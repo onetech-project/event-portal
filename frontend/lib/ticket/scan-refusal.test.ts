@@ -88,6 +88,18 @@ describe("isRefusalReason", () => {
 });
 
 describe("refusalCopy", () => {
+  // Spec 026 FR-019b. The operator's session ended, so the ticket was never
+  // read — the sentence must not blame the code, and must say what to do.
+  it("tells a signed-out operator what happened and what to do, naming no ticket", () => {
+    const copy = refusalCopy("signed_out", { code: "TIX1", ...noInstants });
+
+    expect(copy.title).toBe("You have been signed out");
+    expect(copy.description).toBe(
+      "Your session has ended, so nothing was checked. Sign out and sign in again to keep scanning.",
+    );
+    expect(copy.description).not.toContain("TIX1");
+  });
+
   // The two sentences that shipped before the address changed, word for word.
   it("keeps the not-recognised and not-checked-in sentences", () => {
     expect(refusalCopy("not_found", { code: "TIX1", ...noInstants })).toEqual({

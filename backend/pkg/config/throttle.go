@@ -118,9 +118,22 @@ type ThrottleConfig struct {
 	// Lockout refuses one identifier after repeated failures, which is a
 	// different guarantee from StaffLogin above and not a substitute for it.
 	Lockout LockoutPolicy
+
+	// Spec 029. The visitor surface is unauthenticated by design (Principle
+	// XII), so each of its writes carries its own per-address switch.
+	//
+	// None of these is the daily story ALLOWANCE. That one keys on an email any
+	// caller can type, and a limit keyed on a value the caller sets is not a
+	// throttle (Principle IX) — it lives in the database, not here.
+	VisitorIdentify ThrottlePolicy
+	VisitorUsername ThrottlePolicy
+	VisitorSubmit   ThrottlePolicy
+	// LeaderboardStream caps concurrent public board streams per address, the
+	// same held-open shape as StatusStream.
+	LeaderboardStream StreamPolicy
 }
 
-// ratePolicies returns the four rate-shaped surfaces with the names their
+// ratePolicies returns the rate-shaped surfaces with the names their
 // settings carry, for validation and for the startup report.
 func (t ThrottleConfig) ratePolicies() []struct {
 	name   string
@@ -135,6 +148,9 @@ func (t ThrottleConfig) ratePolicies() []struct {
 		{"RATE_LIMIT_CHECKOUT", t.Checkout},
 		{"RATE_LIMIT_REGISTER", t.Register},
 		{"RATE_LIMIT_STAFF_LOGIN", t.StaffLogin},
+		{"RATE_LIMIT_VISITOR_IDENTIFY", t.VisitorIdentify},
+		{"RATE_LIMIT_VISITOR_USERNAME", t.VisitorUsername},
+		{"RATE_LIMIT_VISITOR_SUBMIT", t.VisitorSubmit},
 	}
 }
 
@@ -213,6 +229,36 @@ func (l *loader) throttle() ThrottleConfig {
 			Enabled:   l.boolean("AUTH_LOCKOUT_ENABLED", true),
 			Threshold: l.integer("AUTH_LOCKOUT_THRESHOLD", 5),
 			Window:    l.duration("AUTH_LOCKOUT_WINDOW", 15*time.Minute),
+		},
+		// Visitor identification (spec 029 R17). It confirms whether an address
+		// attended, so it is the enumeration-sensitive surface and gets the
+		// tightest rate that still lets someone retype a mistyped email a few
+		// times. 5 burst / 0.2 per second refills in 25s.
+		VisitorIdentify: ThrottlePolicy{
+			Enabled: l.boolean("RATE_LIMIT_VISITOR_IDENTIFY_ENABLED", true),
+			Rate:    l.float("RATE_LIMIT_VISITOR_IDENTIFY_RATE", 0.2),
+			Burst:   l.integer("RATE_LIMIT_VISITOR_IDENTIFY_BURST", 5),
+		},
+		// Username changes: the rename exposure Principle XII accepts is bounded
+		// by this, not prevented by it.
+		VisitorUsername: ThrottlePolicy{
+			Enabled: l.boolean("RATE_LIMIT_VISITOR_USERNAME_ENABLED", true),
+			Rate:    l.float("RATE_LIMIT_VISITOR_USERNAME_RATE", 0.2),
+			Burst:   l.integer("RATE_LIMIT_VISITOR_USERNAME_BURST", 5),
+		},
+		// Story mission: one mission is a credential call followed by a submit,
+		// so the burst is looser than identification's. Refills in 20s.
+		VisitorSubmit: ThrottlePolicy{
+			Enabled: l.boolean("RATE_LIMIT_VISITOR_SUBMIT_ENABLED", true),
+			Rate:    l.float("RATE_LIMIT_VISITOR_SUBMIT_RATE", 0.5),
+			Burst:   l.integer("RATE_LIMIT_VISITOR_SUBMIT_BURST", 10),
+		},
+		// A visitor may have the board open on a phone and a laptop, and a venue
+		// screen shares an address with nobody. Four covers that without letting
+		// one address hold the process's fan-out open.
+		LeaderboardStream: StreamPolicy{
+			Enabled:  l.boolean("RATE_LIMIT_LEADERBOARD_STREAM_ENABLED", true),
+			MaxConns: l.integer("RATE_LIMIT_LEADERBOARD_STREAM_MAX_CONNS", 4),
 		},
 	}
 }
@@ -311,6 +357,12 @@ func validateThrottle(t ThrottleConfig, errs *[]error) {
 		*errs = append(*errs, fmt.Errorf(
 			"RATE_LIMIT_STATUS_STREAM_MAX_CONNS must be at least 1, got %d — a ceiling of zero accepts no stream at all",
 			t.StatusStream.MaxConns))
+	}
+
+	if t.LeaderboardStream.Enabled && t.LeaderboardStream.MaxConns < 1 {
+		*errs = append(*errs, fmt.Errorf(
+			"RATE_LIMIT_LEADERBOARD_STREAM_MAX_CONNS must be at least 1, got %d — a ceiling of zero accepts no stream at all",
+			t.LeaderboardStream.MaxConns))
 	}
 
 	if t.IdleTTL <= 0 {

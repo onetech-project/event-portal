@@ -171,8 +171,10 @@ func (h *AdminHandler) listFees(c echo.Context) error {
 
 func (h *AdminHandler) createFee(c echo.Context) error {
 	var req FeeRequest
-	if err := c.Bind(&req); err != nil {
-		return apperr.BadRequest(apperr.CodeValidation, "Invalid request body.")
+	// BindBody names the field when one value is the cause — a fee value of 1,5
+	// is refused under Value, not as a malformed request (spec 026 FR-019b).
+	if err := httpx.BindBody(c, &req, "Invalid request body."); err != nil {
+		return err
 	}
 	// Scope from the BODY on this surface: absent creates a global fee, present
 	// creates an event fee.
@@ -189,8 +191,10 @@ func (h *AdminHandler) updateFee(c echo.Context) error {
 		return apperr.BadRequest(apperr.CodeValidation, "id must be a valid UUID.")
 	}
 	var req FeeRequest
-	if err := c.Bind(&req); err != nil {
-		return apperr.BadRequest(apperr.CodeValidation, "Invalid request body.")
+	// BindBody names the field when one value is the cause — a fee value of 1,5
+	// is refused under Value, not as a malformed request (spec 026 FR-019b).
+	if err := httpx.BindBody(c, &req, "Invalid request body."); err != nil {
+		return err
 	}
 	// The Super Admin writes a row IN ITS OWN SCOPE: `req.EventID` says which
 	// scope the caller believes it is writing, and authoriseFeeScope refuses a
@@ -241,8 +245,10 @@ func (h *AdminHandler) createEventFee(c echo.Context) error {
 		return err
 	}
 	var req FeeRequest
-	if err := c.Bind(&req); err != nil {
-		return apperr.BadRequest(apperr.CodeValidation, "Invalid request body.")
+	// BindBody names the field when one value is the cause — a fee value of 1,5
+	// is refused under Value, not as a malformed request (spec 026 FR-019b).
+	if err := httpx.BindBody(c, &req, "Invalid request body."); err != nil {
+		return err
 	}
 	// REFUSED, not ignored (Principle XIII). Silently overwriting a body's
 	// event_id would train a client to send one and leave the next reader
@@ -267,8 +273,10 @@ func (h *AdminHandler) updateEventFee(c echo.Context) error {
 		return apperr.BadRequest(apperr.CodeValidation, "id must be a valid UUID.")
 	}
 	var req FeeRequest
-	if err := c.Bind(&req); err != nil {
-		return apperr.BadRequest(apperr.CodeValidation, "Invalid request body.")
+	// BindBody names the field when one value is the cause — a fee value of 1,5
+	// is refused under Value, not as a malformed request (spec 026 FR-019b).
+	if err := httpx.BindBody(c, &req, "Invalid request body."); err != nil {
+		return err
 	}
 	if err := req.RejectScopeInBody(); err != nil {
 		return err

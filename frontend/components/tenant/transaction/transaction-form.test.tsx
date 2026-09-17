@@ -7,7 +7,9 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { toast } from "sonner";
 
+import { Toaster } from "@/components/ui/sonner";
 import type { TicketScan } from "@/types/points/tenant";
 
 const replace = mock();
@@ -27,6 +29,24 @@ mock.module("@/services/points/mint-upload", () => ({
   mintProofUpload: (...args: unknown[]) => mintProofUpload(...args),
 }));
 
+/*
+  The browser-side re-encode (spec 029 FR-076) is STUBBED: happy-dom has no
+  canvas, so the real one throws and every sale below would fail at its proof.
+  The re-encode itself is pinned in `lib/upload/compress-image.test.ts`, and the
+  acceptance suite proves it by reading JPEG bytes out of the store.
+*/
+const COMPRESSED_BYTES = 700;
+mock.module("@/lib/upload/compress-image", () => ({
+  compressForUpload: async (file: File) => {
+    const compressed = new File(["j"], file.name.replace(/\.[^.]+$/, ".jpg"), {
+      type: "image/jpeg",
+    });
+    Object.defineProperty(compressed, "size", { value: COMPRESSED_BYTES });
+    return compressed;
+  },
+  ImageEncodeError: class ImageEncodeError extends Error {},
+}));
+
 const { TransactionForm } = await import("./transaction-form");
 
 const SCAN: TicketScan = {
@@ -44,6 +64,8 @@ function fileOf(size = 2048): File {
 }
 
 beforeEach(() => {
+  // Sonner's queue is module-global and outlives `cleanup`.
+  toast.dismiss();
   replace.mockReset();
   refresh.mockReset();
   recordSale.mockReset().mockResolvedValue({
@@ -172,7 +194,9 @@ describe("TransactionForm", () => {
         // decimal form, never sent as a JavaScript number.
         amount: "50000.00",
         proofUploads: ["upload-1"],
-        proofSizeBytes: 2048,
+        // The COMPRESSED size, not the 2 KB chosen: the store holds the
+        // re-encoded bytes, and the row must describe what is there (FR-076).
+        proofSizeBytes: COMPRESSED_BYTES,
       }),
     );
   });
@@ -237,13 +261,23 @@ describe("TransactionForm", () => {
 
   // The server saw the submission; this browser only saw a scan. If an admin
   // raises the floor in between, the API's refusal is the one that is true.
+  //
+  // A FIELD ERROR under `amount` since FR-016b. This fixture used to be a bare
+  // message, which the form filed under the amount whatever it was about; a
+  // message now goes to the toast (transaction-form.refusal.test.tsx).
   it("reports the API's refusal against the amount", async () => {
     const user = userEvent.setup();
     recordSale.mockResolvedValue({
       status: "error",
-      message: "The minimum transaction is Rp 25000.",
+      fieldErrors: { amount: "The minimum transaction is Rp 25000." },
+      message: "Some fields are missing or invalid.",
     });
-    render(<TransactionForm scan={SCAN} />);
+    render(
+      <>
+        <TransactionForm scan={SCAN} />
+        <Toaster />
+      </>,
+    );
 
     await fillIn(user, "2000000");
     await user.click(
@@ -258,6 +292,9 @@ describe("TransactionForm", () => {
     ).toBeInTheDocument();
     // And no success modal — a refused sale must not look like a recorded one.
     expect(screen.queryByText(/has been saved/)).toBeNull();
+    // Nor a toast: the box already says what is wrong, and the generic message
+    // above it would be noise.
+    expect(screen.queryByText("Sale not recorded")).toBeNull();
   });
 
   /**
@@ -291,7 +328,7 @@ describe("TransactionForm", () => {
     const user = userEvent.setup();
     recordSale.mockResolvedValue({
       status: "error",
-      message: "The minimum transaction is Rp 25000.",
+      fieldErrors: { amount: "The minimum transaction is Rp 25000." },
     });
     render(<TransactionForm scan={SCAN} />);
 
@@ -392,7 +429,7 @@ describe("TransactionForm", () => {
 
     await waitFor(() => expect(order).toEqual(["mint", "record"]));
     expect(recordSale.mock.calls[0][0].proofUploads).toEqual(["upload-1"]);
-    expect(recordSale.mock.calls[0][0].proofSizeBytes).toBe(2048);
+    expect(recordSale.mock.calls[0][0].proofSizeBytes).toBe(COMPRESSED_BYTES);
   });
 
   /**

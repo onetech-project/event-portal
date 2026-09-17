@@ -7,10 +7,11 @@ import { useEffect, useRef, useState, useTransition } from "react";
 
 import { BackHeading } from "@/components/operator/back-heading";
 import { OperatorConfirmDialog } from "@/components/operator/confirm-dialog";
-import { OperatorSuccessModal } from "@/components/operator/success-modal";
+import { SuccessModal } from "@/components/shared/success-modal";
 import { VisitorCard } from "@/components/operator/visitor-card";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { splitFormErrors } from "@/lib/form-errors";
 import { admitTicket } from "@/services/gate/admit-ticket";
 import type { GateTicket } from "@/types/gate/admission";
 
@@ -91,7 +92,12 @@ export function AdmissionPanel({ ticket }: Readonly<{ ticket: GateTicket }>) {
         return;
       }
 
-      const message = result.message ?? "That ticket could not be admitted.";
+      // Everything the refusal says, message AND field errors: the panel has no
+      // input to place one on, and reading the message alone dropped a field
+      // map's sentences for the fallback line (FR-016b).
+      const message =
+        splitFormErrors(result, []).unplaced.join(" ") ||
+        "That ticket could not be admitted.";
       if (result.code !== undefined && REFUSAL_CODES.has(result.code)) {
         unexplained.current = { message, ticket };
         router.refresh();
@@ -156,7 +162,7 @@ export function AdmissionPanel({ ticket }: Readonly<{ ticket: GateTicket }>) {
         onConfirm={admit}
       />
 
-      <OperatorSuccessModal
+      <SuccessModal
         open={admitted}
         title="Success!"
         description="The visitor has been admitted."

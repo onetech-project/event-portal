@@ -5,6 +5,7 @@ import { useState, useTransition } from "react";
 
 import { ConfirmDestructiveDialog } from "@/components/shared/confirm-destructive-dialog";
 import { FeeScopeBadge } from "@/components/shared/event-detail/fee-scope-badge";
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { trimPercent } from "@/components/super-admin/payment/fee-form";
 import { Pencil, Trash2 } from "lucide-react";
 
@@ -17,6 +18,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { ServerDataTable } from "@/components/ui/data-table/server-data-table";
 import { StatusAlert } from "@/components/ui/feedback";
 import { createColumnHelper } from "@tanstack/react-table";
+import { useFormErrors } from "@/hooks/useFormErrors";
 import { applyInvalidations } from "@/lib/client/apply-invalidations";
 import { type DataTableFeatures } from "@/lib/data-table/features";
 import { formatCurrency } from "@/lib/format";
@@ -67,12 +69,14 @@ export function FeeTab({
 }) {
   const router = useRouter();
   const [confirming, setConfirming] = useState<FeeAdminView | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  // The delete's refusal. It renders no field, so every sentence is unplaced
+  // and shown — field errors included, which `message` alone dropped (FR-016b).
+  const refusal = useFormErrors({ rendered: [] });
   const [pending, startTransition] = useTransition();
 
   function remove(id: string) {
     setConfirming(null);
-    setMessage(null);
+    refusal.clear();
     startTransition(async () => {
       const result = await deleteEventFee(surface, id);
       // The keys the action named (FR-005b-i). A no-op on failure.
@@ -83,7 +87,10 @@ export function FeeTab({
         router.refresh();
         return;
       }
-      setMessage(result.message ?? "The fee could not be deleted.");
+      refusal.apply({
+        ...result,
+        message: result.message ?? "The fee could not be deleted.",
+      });
     });
   }
 
@@ -121,7 +128,7 @@ export function FeeTab({
 
   return (
     <>
-      {message ? <StatusAlert>{message}</StatusAlert> : null}
+      <FormErrorAlert errors={refusal.unplaced} />
 
       {incomplete ? (
         <StatusAlert tone="info">

@@ -57,6 +57,9 @@ describe("ConsoleShell", () => {
       // Replaced the create-only Admins screen (spec 027 FR-182, FR-191): every
       // staff account is made in one place, Admins among them.
       "User Management",
+      // Spec 029 US4: Instagram Story claims across every event, which is the
+      // view that makes a pattern of abuse visible at all.
+      "Story Management",
       /*
         "Your password" was the last rail entry until 2026-09-11 and is
         deliberately gone (FR-227). It moved into the PROFILE, which is reached

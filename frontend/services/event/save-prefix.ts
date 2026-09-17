@@ -49,7 +49,7 @@ export async function savePrefix(
 
   try {
     await requireAdminSession();
-    await adminFetch<{ username_prefix: string }>(
+    await adminFetch<{ username_prefix: string; reissued: number }>(
       surface.workspace === "admin"
         ? "/admin/event/prefix"
         : `/super-admin/events/${encodeURIComponent(surface.eventId)}/prefix`,

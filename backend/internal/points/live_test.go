@@ -277,3 +277,53 @@ commit, never while the transaction is open, and never on rollback. What is
 unproven is only that these two call sites use it, which a reader can see in
 four lines of `service.go` and `ledger.go` and a reviewer should check there.
 */
+
+// Spec 029 research R9: a change-aware subscription learns WHO moved, and
+// coalescing several publishes into one wake-up loses none of them.
+func TestAChangeSubscriptionCollectsEveryEmailAcrossCoalescedPublishes(t *testing.T) {
+	hub := points.NewLiveHub()
+	event := uuid.New()
+	changes := hub.SubscribeChanges(event)
+	defer changes.Close()
+
+	hub.Publish(event, "ada@example.com")
+	hub.Publish(event, "bob@example.com")
+	hub.Publish(event, "ada@example.com")
+
+	require.True(t, waitFor(t, changes.C()))
+	emails, all := changes.Drain()
+	assert.ElementsMatch(t, []string{"ada@example.com", "bob@example.com"}, emails)
+	assert.False(t, all)
+
+	again, allAgain := changes.Drain()
+	assert.Empty(t, again, "a drain must reset what it returned")
+	assert.False(t, allAgain)
+}
+
+func TestAPublishNamingNobodyMarksEveryEntryChanged(t *testing.T) {
+	hub := points.NewLiveHub()
+	event := uuid.New()
+	changes := hub.SubscribeChanges(event)
+	defer changes.Close()
+
+	hub.Publish(event)
+
+	require.True(t, waitFor(t, changes.C()))
+	_, all := changes.Drain()
+	assert.True(t, all, "a prefix re-issue renames everyone, so every viewer must re-read")
+}
+
+func TestAPlainSubscriberIsStillWokenByAChangePublish(t *testing.T) {
+	hub := points.NewLiveHub()
+	event := uuid.New()
+	ch, done := hub.Subscribe(event)
+	defer done()
+	changes := hub.SubscribeChanges(event)
+	defer changes.Close()
+
+	hub.Publish(event, "ada@example.com")
+
+	assert.True(t, waitFor(t, ch))
+	assert.True(t, waitFor(t, changes.C()))
+	assert.Equal(t, 2, hub.Listeners(event))
+}

@@ -132,7 +132,7 @@ func TestMarkUsedFlipsAnActiveTicket(t *testing.T) {
 	ctx := context.Background()
 	testsupport.SeedTicket(t, f.pool, "USEME234AB", f.orderID, f.attendee, "ACTIVE")
 
-	applied, err := f.repo.MarkUsed(ctx, "USEME234AB", uuid.NullUUID{})
+	applied, _, err := f.repo.MarkUsed(ctx, "USEME234AB", uuid.NullUUID{})
 
 	require.NoError(t, err)
 	assert.True(t, applied)
@@ -147,9 +147,9 @@ func TestMarkUsedIsRejectedTheSecondTime(t *testing.T) {
 	ctx := context.Background()
 	testsupport.SeedTicket(t, f.pool, "ONCE234ABC", f.orderID, f.attendee, "ACTIVE")
 
-	first, err := f.repo.MarkUsed(ctx, "ONCE234ABC", uuid.NullUUID{})
+	first, _, err := f.repo.MarkUsed(ctx, "ONCE234ABC", uuid.NullUUID{})
 	require.NoError(t, err)
-	second, err := f.repo.MarkUsed(ctx, "ONCE234ABC", uuid.NullUUID{})
+	second, _, err := f.repo.MarkUsed(ctx, "ONCE234ABC", uuid.NullUUID{})
 	require.NoError(t, err)
 
 	assert.True(t, first)
@@ -161,7 +161,7 @@ func TestMarkUsedDoesNotConsumeARevokedTicket(t *testing.T) {
 	ctx := context.Background()
 	testsupport.SeedTicket(t, f.pool, "REVOKED234", f.orderID, f.attendee, "REVOKED")
 
-	applied, err := f.repo.MarkUsed(ctx, "REVOKED234", uuid.NullUUID{})
+	applied, _, err := f.repo.MarkUsed(ctx, "REVOKED234", uuid.NullUUID{})
 
 	require.NoError(t, err)
 	assert.False(t, applied)
@@ -180,7 +180,7 @@ func TestMarkUsedRecordsTheTransitionTime(t *testing.T) {
 	require.NoError(t, f.pool.QueryRow(ctx,
 		`SELECT updated_at::text FROM tickets WHERE ticket_code = $1`, "STAMP234AB").Scan(&before))
 
-	_, err := f.repo.MarkUsed(ctx, "STAMP234AB", uuid.NullUUID{})
+	_, _, err := f.repo.MarkUsed(ctx, "STAMP234AB", uuid.NullUUID{})
 	require.NoError(t, err)
 
 	require.NoError(t, f.pool.QueryRow(ctx,
@@ -194,7 +194,7 @@ func TestMarkUsedRecordsTheTransitionTime(t *testing.T) {
 func TestMarkUsedOnAnUnknownCodeAppliesNothing(t *testing.T) {
 	f := newTicketFixture(t)
 
-	applied, err := f.repo.MarkUsed(context.Background(), "GHOST234AB", uuid.NullUUID{})
+	applied, _, err := f.repo.MarkUsed(context.Background(), "GHOST234AB", uuid.NullUUID{})
 
 	require.NoError(t, err)
 	assert.False(t, applied)

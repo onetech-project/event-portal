@@ -25,12 +25,15 @@ import (
 	"github.com/manjo/ticketing/backend/pkg/objectstore"
 )
 
-// Ledger sources — the closed set of Principle XI. Spec 028 adds a fourth,
-// VISITOR_SUBMISSION; a fifth requires amending the constitution.
+// Ledger sources — the closed set of Principle XI. The fourth,
+// VISITOR_SUBMISSION, is a visitor's own story submission (spec 029) and the
+// only one a non-staff party can trigger; a fifth requires amending the
+// constitution.
 const (
-	SourceTenantSale      = "TENANT_SALE"
-	SourceBoothAward      = "BOOTH_AWARD"
-	SourceAdminAdjustment = "ADMIN_ADJUSTMENT"
+	SourceTenantSale        = "TENANT_SALE"
+	SourceBoothAward        = "BOOTH_AWARD"
+	SourceAdminAdjustment   = "ADMIN_ADJUSTMENT"
+	SourceVisitorSubmission = "VISITOR_SUBMISSION"
 )
 
 var (
@@ -133,10 +136,17 @@ type Entry struct {
 	Delta        decimal.Decimal
 	BalanceAfter decimal.Decimal
 
-	// CreatedBy names the author. Every entry has one — an entry that cannot be
-	// attributed to someone is not an audit trail.
-	CreatedBy     uuid.UUID
+	// CreatedBy names the STAFF author, and only a staff source has one. A
+	// VISITOR_SUBMISSION leaves it nil: the visitor it names is the entry's own
+	// Email plus StorySubmissionID, and inventing a staff author would lie in the
+	// audit trail (Principle XI). The database refuses either mistake
+	// (visitor_point_ledger_author).
+	CreatedBy     *uuid.UUID
 	TransactionID *uuid.UUID
+
+	// StorySubmissionID is the submission a VISITOR_SUBMISSION credits for
+	// (spec 029). Set on that source and on no other.
+	StorySubmissionID *uuid.UUID
 
 	// AppliedStepAmount and AppliedPointsPerStep record the rule IN FORCE when
 	// this figure was produced. Without them the arithmetic becomes

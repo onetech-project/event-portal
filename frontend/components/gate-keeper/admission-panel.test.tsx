@@ -207,6 +207,37 @@ describe("AdmissionPanel", () => {
     expect(screen.getAllByText("Not admitted")).toHaveLength(1);
   });
 
+  /*
+    Spec 026 FR-016b. A 400001 still takes the window's branch — it is re-read —
+    but what is held for the fallback is everything the refusal said. A field
+    map arrives without a message, and reading the message alone replaced its
+    sentence with "That ticket could not be admitted.".
+  */
+  it("holds a refusal's field errors, not the fallback line, for the re-read", async () => {
+    admitTicket.mockResolvedValue({
+      status: "error",
+      code: 400001,
+      fieldErrors: { admits_from: "This ticket admits from 16 September." },
+    });
+    const view = renderPanel();
+    await pressAdmit();
+    await confirm();
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+
+    view.rerender(
+      <>
+        <AdmissionPanel ticket={{ ...ADMISSIBLE }} />
+        <Toaster />
+      </>,
+    );
+
+    expect(await screen.findByText("Not admitted")).toBeInTheDocument();
+    expect(
+      screen.getByText("This ticket admits from 16 September."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/could not be admitted/i)).toBeNull();
+  });
+
   it("toasts a fault the re-read could not explain, and does not refresh", async () => {
     admitTicket.mockResolvedValue({
       status: "error",

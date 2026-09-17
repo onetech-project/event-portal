@@ -137,6 +137,11 @@ RETURNING balance;
 -- The record. INSERT only -- the table refuses UPDATE and DELETE outright, so
 -- there is deliberately no companion statement to this one.
 --
+-- `created_by` ($9) is NULL exactly for a VISITOR_SUBMISSION, whose author is
+-- the visitor it credits; `story_submission_id` ($15) is set for that source
+-- alone. visitor_point_ledger_author and _source_scope refuse any other mix
+-- (spec 029, Principle XI).
+--
 -- `reverses_ledger_entry_id` ($14) is set ONLY by a reversal and is NULL on
 -- every other path. Its partial unique index is what refuses a second reversal
 -- of the same entry, so this INSERT is allowed to fail with 23505 and that
@@ -146,8 +151,8 @@ INSERT INTO visitor_point_ledger (
     event_id, email, ticket_id, source, tenant_id, booth_id,
     delta, balance_after, created_by, transaction_id,
     applied_step_amount, applied_points_per_step, reason,
-    reverses_ledger_entry_id
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+    reverses_ledger_entry_id, story_submission_id
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 RETURNING id, created_at, balance_after;
 
 -- name: RecordTenantTransaction :one
@@ -169,6 +174,8 @@ RETURNING id, created_at;
 SELECT l.id, l.email, l.ticket_id, l.source, l.tenant_id, l.booth_id,
        l.delta, l.balance_after, l.created_by, l.reason, l.created_at,
        l.applied_step_amount, l.applied_points_per_step,
+       -- NULL for a VISITOR_SUBMISSION, which has no staff author (spec 029):
+       -- a LEFT JOIN, or those entries would vanish from the admin's history.
        u.display_name AS created_by_name,
        -- The visitor's display handle, beside the address that keys the
        -- balance (FR-221). COALESCE keeps sqlc typing it NON-nullable, which
@@ -188,16 +195,20 @@ SELECT l.id, l.email, l.ticket_id, l.source, l.tenant_id, l.booth_id,
        -- occurrence of that inference trap.)
        l.transaction_id
 FROM visitor_point_ledger l
-JOIN users u ON u.id = l.created_by
+LEFT JOIN users u ON u.id = l.created_by
 LEFT JOIN LATERAL (
     -- The handle, resolved per address exactly as the leaderboard, the booth
     -- Activity list and the tenant sales list resolve it (FR-169), so one
     -- visitor reads the same on every surface. Correlated on `l.event_id`
     -- rather than a parameter: the row already carries its event.
-    SELECT a.username
+    -- A CHOSEN name wins over the default handle (spec 029 FR-034); the
+    -- default is every visitor's until they choose one.
+    SELECT COALESCE(vu.username, a.username) AS username,
+           (vu.username IS NOT NULL) AS chosen
       FROM attendees a
       JOIN ticket_types tt ON tt.id = a.ticket_type_id
       JOIN orders o        ON o.id = a.order_id
+      LEFT JOIN visitor_usernames vu ON vu.event_id = tt.event_id AND vu.email = lower(a.email)
      WHERE tt.event_id = l.event_id
        AND a.email IS NOT NULL
        AND lower(a.email) = l.email
@@ -248,6 +259,58 @@ WHERE event_id = $1
   AND (sqlc.narg('to')::timestamptz IS NULL OR created_at < sqlc.narg('to')::timestamptz)
 GROUP BY email;
 
+-- name: RankingTotals :many
+-- The ranking's PARTICIPANTS and what each stands on (spec 029 FR-008, FR-009,
+-- research R26 — Constitution v9.0.0).
+--
+-- ─────────────────────────────────────────────────────────────────────────────
+-- TWO RECORDS, AND ONLY TWO. Points come from the ledger alone. Membership comes
+-- from the ledger and from the gate: an email holding a ticket the gate has
+-- admitted is on the ranking at zero, with or without an entry — and whenever it
+-- was admitted, because the window decides which POINTS count and never who is
+-- on the board.
+--
+-- `last_at` is the tie instant: the last in-window movement, else the EARLIEST
+-- admission. MIN ignores NULLs, so it is NULL only when every admission predates
+-- `validated_at` (migration 000051) — the caller ranks that after every dated
+-- one, and so must the cache.
+--
+-- NOT `SumLedgerByEmail` with a union bolted on. That query also rebuilds
+-- BALANCES, and a balance row for somebody who never scored is invented data.
+-- ─────────────────────────────────────────────────────────────────────────────
+WITH ledger AS (
+    SELECT l.email,
+           SUM(l.delta)::numeric          AS total,
+           MAX(l.created_at)::timestamptz AS last_at
+      FROM visitor_point_ledger l
+     WHERE l.event_id = @event_id
+       AND (sqlc.narg('from')::timestamptz IS NULL OR l.created_at >= sqlc.narg('from')::timestamptz)
+       AND (sqlc.narg('to')::timestamptz   IS NULL OR l.created_at <  sqlc.narg('to')::timestamptz)
+     GROUP BY l.email
+), admitted AS (
+    -- An attendee with no address is not a participant by admission: FR-008
+    -- names an EMAIL. Their points still rank under the placeholder key.
+    SELECT lower(trim(a.email))  AS email,
+           MIN(t.validated_at)   AS admitted_at
+      FROM tickets t
+      JOIN attendees a     ON a.id = t.attendee_id
+      JOIN ticket_types tt ON tt.id = a.ticket_type_id
+     WHERE tt.event_id = @event_id
+       AND t.status_id = (SELECT id FROM master_ticket_status WHERE name = 'USED')
+       AND NULLIF(trim(a.email), '') IS NOT NULL
+     GROUP BY lower(trim(a.email))
+)
+SELECT ledger.email::text             AS email,
+       ledger.total::numeric          AS total,
+       ledger.last_at::timestamptz    AS last_at
+  FROM ledger
+UNION ALL
+SELECT admitted.email::text           AS email,
+       0::numeric                     AS total,
+       admitted.admitted_at::timestamptz AS last_at
+  FROM admitted
+ WHERE NOT EXISTS (SELECT 1 FROM ledger WHERE ledger.email = admitted.email);
+
 -- name: TenantVisitors :many
 -- The visitors who earned points at one tenant (spec 027 FR-180).
 --
@@ -276,10 +339,14 @@ WITH totals AS (
     SELECT t.email, t.points, COALESCE(h.username, '')::text AS username
       FROM totals t
       LEFT JOIN LATERAL (
-          SELECT a.username
+          -- A CHOSEN name wins over the default handle (spec 029 FR-034); the
+          -- default is every visitor's until they choose one.
+          SELECT COALESCE(vu.username, a.username) AS username,
+                 (vu.username IS NOT NULL) AS chosen
             FROM attendees a
             JOIN ticket_types tt ON tt.id = a.ticket_type_id
             JOIN orders o        ON o.id = a.order_id
+            LEFT JOIN visitor_usernames vu ON vu.event_id = tt.event_id AND vu.email = lower(a.email)
            WHERE tt.event_id = @event_id
              AND a.email IS NOT NULL
              AND lower(a.email) = t.email
@@ -341,10 +408,14 @@ WITH sales AS (
       LEFT JOIN LATERAL (
           -- The handle, resolved per address exactly as the leaderboard
           -- resolves it (FR-169), so one visitor reads the same on both.
-          SELECT a.username
+          -- A CHOSEN name wins over the default handle (spec 029 FR-034); the
+          -- default is every visitor's until they choose one.
+          SELECT COALESCE(vu.username, a.username) AS username,
+                 (vu.username IS NOT NULL) AS chosen
             FROM attendees a
             JOIN ticket_types tt ON tt.id = a.ticket_type_id
             JOIN orders o        ON o.id = a.order_id
+            LEFT JOIN visitor_usernames vu ON vu.event_id = tt.event_id AND vu.email = lower(a.email)
            WHERE tt.event_id = @event_id
              AND a.email IS NOT NULL
              AND lower(a.email) = l.email
@@ -396,10 +467,14 @@ WITH awards AS (
           -- The handle, resolved per address exactly as the leaderboard and the
           -- tenant Overview resolve it (FR-169), so one visitor reads the same
           -- on every screen. It is not a column on the ledger.
-          SELECT a.username
+          -- A CHOSEN name wins over the default handle (spec 029 FR-034); the
+          -- default is every visitor's until they choose one.
+          SELECT COALESCE(vu.username, a.username) AS username,
+                 (vu.username IS NOT NULL) AS chosen
             FROM attendees a
             JOIN ticket_types tt ON tt.id = a.ticket_type_id
             JOIN orders o        ON o.id = a.order_id
+            LEFT JOIN visitor_usernames vu ON vu.event_id = tt.event_id AND vu.email = lower(a.email)
            WHERE tt.event_id = @event_id
              AND a.email IS NOT NULL
              AND lower(a.email) = l.email
@@ -494,12 +569,18 @@ UPDATE tenant_transactions
 -- the leaderboard's sources are the LEDGER (accelerated by the Redis sorted
 -- set) and the handle. A withdrawn status feature routed this through the
 -- balances table on 2026-09-04; taking it back out is what restores that.
+--
+-- A CHOSEN name (visitor_usernames, spec 029) wins over the default handle, and
+-- `username_chosen` says which one this is, so an admin surface can offer the
+-- reset only where there is something to reset (FR-041).
 SELECT DISTINCT ON (lower(a.email))
-       lower(a.email)::text           AS email,
-       COALESCE(a.username, '')::text AS username
+       lower(a.email)::text                             AS email,
+       COALESCE(vu.username, a.username, '')::text      AS username,
+       (vu.username IS NOT NULL)::boolean               AS username_chosen
   FROM attendees a
   JOIN ticket_types tt ON tt.id = a.ticket_type_id
   JOIN orders o        ON o.id = a.order_id
+  LEFT JOIN visitor_usernames vu ON vu.event_id = tt.event_id AND vu.email = lower(a.email)
  WHERE tt.event_id = @event_id
    AND a.email IS NOT NULL
    AND lower(a.email) = ANY(@emails::text[])
@@ -560,7 +641,15 @@ SELECT email, balance
 -- COUNT(*) OVER () rides along rather than being a second statement: a separate
 -- count would see a different set of rows if an award landed between the two,
 -- and the pager would then describe a page that was never served.
-WITH totals AS (
+--
+-- PARTICIPANTS, NOT SCORERS (spec 029 FR-008, research R26 — Constitution
+-- v9.0.0). `totals` is `RankingTotals` inlined: the ledger's in-window totals plus
+-- every admitted email with no in-window entry, on zero at its earliest
+-- admission. Inlined rather than shared because sqlc cannot compose queries, and
+-- the two MUST stay the same union — the podium reads one and this table the
+-- other, and a visitor on the podium but missing from the table's count is the
+-- disagreement that would expose it.
+WITH ledger AS (
     SELECT l.email,
            SUM(l.delta)::numeric        AS total,
            MAX(l.created_at)::timestamptz AS last_at
@@ -569,33 +658,56 @@ WITH totals AS (
        AND (sqlc.narg('from')::timestamptz IS NULL OR l.created_at >= sqlc.narg('from')::timestamptz)
        AND (sqlc.narg('to')::timestamptz   IS NULL OR l.created_at <  sqlc.narg('to')::timestamptz)
      GROUP BY l.email
+), admitted AS (
+    SELECT lower(trim(a.email)) AS email,
+           MIN(t.validated_at)  AS admitted_at
+      FROM tickets t
+      JOIN attendees a     ON a.id = t.attendee_id
+      JOIN ticket_types tt ON tt.id = a.ticket_type_id
+     WHERE tt.event_id = @event_id
+       AND t.status_id = (SELECT id FROM master_ticket_status WHERE name = 'USED')
+       AND NULLIF(trim(a.email), '') IS NOT NULL
+     GROUP BY lower(trim(a.email))
+), totals AS (
+    SELECT ledger.email, ledger.total, ledger.last_at
+      FROM ledger
+    UNION ALL
+    SELECT admitted.email, 0::numeric, admitted.admitted_at
+      FROM admitted
+     WHERE NOT EXISTS (SELECT 1 FROM ledger WHERE ledger.email = admitted.email)
 ), ranked AS (
     -- The ordering IS FR-129's: points descending, then the EARLIER instant
     -- first, then the address so the total order is stable. It must match
     -- sortStandings in Go exactly, or the cached ranking and this one would
-    -- disagree about who is second.
+    -- disagree about who is second. NULLS LAST: an admission with no recorded
+    -- moment ranks after every dated one (FR-009).
     SELECT t.email, t.total, t.last_at,
-           ROW_NUMBER() OVER (ORDER BY t.total DESC, t.last_at ASC, t.email ASC) AS position
+           ROW_NUMBER() OVER (ORDER BY t.total DESC, t.last_at ASC NULLS LAST, t.email ASC) AS position
       FROM totals t
 ), named AS (
     -- The handle, resolved per ADDRESS. One address at one event has one handle
     -- (FR-169), so this LATERAL returns the same value whichever ticket it
     -- reaches; the ORDER BY is what makes that true for rows written before
     -- migration 000027 collapsed them.
-    SELECT r.*, COALESCE(h.username, '')::text AS username
+    SELECT r.*, COALESCE(h.username, '')::text AS username,
+           COALESCE(h.chosen, false)::boolean AS username_chosen
       FROM ranked r
       LEFT JOIN LATERAL (
-          SELECT a.username
+          -- A CHOSEN name wins over the default handle (spec 029 FR-034); the
+          -- default is every visitor's until they choose one.
+          SELECT COALESCE(vu.username, a.username) AS username,
+                 (vu.username IS NOT NULL) AS chosen
             FROM attendees a
             JOIN ticket_types tt ON tt.id = a.ticket_type_id
             JOIN orders o        ON o.id = a.order_id
+            LEFT JOIN visitor_usernames vu ON vu.event_id = tt.event_id AND vu.email = lower(a.email)
            WHERE tt.event_id = @event_id
              AND lower(a.email) = r.email
            ORDER BY o.created_at, a.id
            LIMIT 1
       ) h ON TRUE
 )
-SELECT email, total, last_at, position, username,
+SELECT email, total, last_at, position, username, username_chosen,
        COUNT(*) OVER ()::bigint AS matched
   FROM named
  WHERE position > @skip::int
@@ -617,6 +729,17 @@ SELECT email, total, last_at, position, username,
 -- is deliberately left NULL here.
 INSERT INTO uploads (object_key, type_id, created_by, content_type)
 VALUES ($1, $2, $3, $4)
+RETURNING id, object_key, created_at;
+
+-- name: CreateVisitorUpload :one
+-- The intent row for a VISITOR's story proof (spec 029 research R14).
+--
+-- The same shape as CreateUpload with the uploader named by EMAIL rather than
+-- by a staff user: a visitor has no users row, and inventing one would be the
+-- attribution lie Principle XI forbids of the ledger. uploads_one_uploader
+-- refuses a row naming both or neither.
+INSERT INTO uploads (object_key, type_id, uploaded_by_email, content_type)
+VALUES (@object_key, @type_id, @uploaded_by_email, @content_type)
 RETURNING id, object_key, created_at;
 
 -- name: ClaimUploads :execrows
@@ -689,6 +812,11 @@ ORDER BY created_at;
 -- as an authorization record -- parsing it would make a naming change a
 -- privilege change.
 SELECT event_id FROM tenant_transactions WHERE id = $1;
+
+-- name: EventOfStorySubmission :one
+-- Which event a story submission belongs to: the story-proof half of the same
+-- scoping, resolved through the submission a proof's ref_id names (spec 029).
+SELECT event_id FROM story_submissions WHERE id = $1;
 
 -- name: UpdateEventPointSettings :one
 -- The admin's point configuration (FR-065 to FR-074).
@@ -773,10 +901,14 @@ LEFT JOIN LATERAL (
     -- Activity list and the tenant sales list resolve it (FR-169), so one
     -- visitor reads the same on every surface. Correlated on `l.event_id`
     -- rather than a parameter: the row already carries its event.
-    SELECT a.username
+    -- A CHOSEN name wins over the default handle (spec 029 FR-034); the
+    -- default is every visitor's until they choose one.
+    SELECT COALESCE(vu.username, a.username) AS username,
+           (vu.username IS NOT NULL) AS chosen
       FROM attendees a
       JOIN ticket_types tt ON tt.id = a.ticket_type_id
       JOIN orders o        ON o.id = a.order_id
+      LEFT JOIN visitor_usernames vu ON vu.event_id = tt.event_id AND vu.email = lower(a.email)
      WHERE tt.event_id = l.event_id
        AND a.email IS NOT NULL
        AND lower(a.email) = l.email
@@ -863,3 +995,230 @@ LIMIT $1;
 UPDATE uploads
    SET scan_state = $2, scanned_at = $3, scan_failure = sqlc.narg('scan_failure')
  WHERE id = $1;
+
+-- name: VisitorWindowTotal :one
+-- One visitor's in-window total: the figure their standing card shows and the
+-- one the ranking counts them by, so the card and the board cannot disagree
+-- (spec 029 FR-023, research R8).
+--
+-- ONE SUM, NOT A RANK. A visitor outside the Top 20 is never told their number
+-- (FR-026), and the cheapest guarantee of that is never computing it — this
+-- reads the visitor's own rows through idx_visitor_point_ledger_event_email and
+-- nobody else's. Half-open [from, to) like SumLedgerByEmail; a NULL bound is
+-- unbounded on that side.
+SELECT COALESCE(SUM(delta), 0)::numeric AS total
+FROM visitor_point_ledger
+WHERE event_id = @event_id
+  AND email = @email
+  AND (sqlc.narg('from')::timestamptz IS NULL OR created_at >= sqlc.narg('from')::timestamptz)
+  AND (sqlc.narg('to')::timestamptz IS NULL OR created_at < sqlc.narg('to')::timestamptz);
+
+-- name: VisitorAllowanceUsed :one
+-- How many story submissions a visitor has claimed on one Asia/Jakarta day
+-- (spec 029 FR-057). 0 when the day has no row yet — a row only exists once
+-- the first claim of the day has been counted.
+SELECT COALESCE((SELECT used FROM visitor_story_allowance
+                  WHERE event_id = @event_id AND email = @email AND day = @day), 0)::int AS used;
+
+-- name: ClaimStoryAllowance :one
+-- One visitor's daily story allowance, claimed ATOMICALLY (spec 029 FR-057, R12).
+--
+-- ─────────────────────────────────────────────────────────────────────────────
+-- THE CAP IS THIS STATEMENT. NOTHING READS AND THEN WRITES.
+--
+-- A story submission is granted on trust (FR-050), so this counter is the only
+-- bound on what one visitor can earn from the source — and a cap that can be
+-- raced is not a cap (Principle XII). The conditional upsert is the booth
+-- award's claim in another costume: it increments only while `used < limit`,
+-- and NO ROW RETURNED means the limit is reached, decided by the row lock
+-- rather than by whoever read first.
+--
+-- `day` is the Asia/Jakarta calendar day (PeriodStart), never the server's UTC
+-- one: a venue's midnight is the visitor's midnight.
+INSERT INTO visitor_story_allowance (event_id, email, day, used)
+VALUES (@event_id, @email, @day, 1)
+ON CONFLICT (event_id, email, day) DO UPDATE
+   SET used = visitor_story_allowance.used + 1,
+       updated_at = now()
+ WHERE visitor_story_allowance.used < @daily_limit::int
+RETURNING used;
+
+-- name: InsertStorySubmission :one
+-- The claim itself. `story_link_key` is the normalised duplicate key, NULL when
+-- no link was given; `story_submissions_one_per_link` refuses the second claim
+-- of one story (FR-062) — the index is the refusal, not a check performed here.
+INSERT INTO story_submissions (event_id, email, story_link, story_link_key, points_awarded, jakarta_day)
+VALUES (@event_id, @email, sqlc.narg('story_link')::text, sqlc.narg('story_link_key')::text,
+        @points_awarded, @jakarta_day)
+RETURNING id, submitted_at;
+
+-- name: ClaimStoryUpload :execrows
+-- Attaches ONE minted proof to the submission that justifies it (R12 step 6).
+--
+-- Every clause is a guard, and each refuses something different:
+--   - `type_id`       the proof is the ROLE it was minted for, not another;
+--   - `ref_id IS NULL` it has not already been claimed by an earlier submission;
+--   - `uploaded_by_email` it belongs to THIS visitor, not to somebody else who
+--     happened to be uploading at the same moment;
+--   - `object_key LIKE` it was minted for THIS event.
+-- A claim that matches nothing returns 0 rows, and the caller refuses the whole
+-- submission rather than crediting a claim whose evidence it could not attach.
+UPDATE uploads
+   SET ref_id = @submission_id, file_size_bytes = sqlc.narg('file_size_bytes')::bigint
+ WHERE id = @id
+   AND type_id = @type_id
+   AND ref_id IS NULL
+   AND uploaded_by_email = @uploaded_by_email
+   AND object_key LIKE 'stories/' || @event_id::text || '/%';
+
+-- name: ListStorySubmissions :many
+-- Story Management's list (spec 029 FR-064, FR-065, research R16).
+--
+-- ACTIVE rows only: a deleted submission leaves the list and stays in the
+-- ledger, because the correction is a compensating entry rather than an
+-- erasure (Principle XI).
+--
+-- The visitor is named three ways and all three are searchable, because staff
+-- looking for one submission have whichever the visitor gave them: the display
+-- NAME from the ticket, the display USERNAME the board shows, and the EMAIL.
+-- One box, three columns — the ledger list's shape.
+--
+-- COUNT(*) OVER () rides along rather than being a second statement: a separate
+-- count would see a different set of rows if a submission landed between the
+-- two, and the pager would describe a page that was never served.
+SELECT s.id,
+       s.event_id,
+       e.name AS event_name,
+       s.submitted_at,
+       s.email,
+       s.story_link,
+       s.points_awarded,
+       COALESCE(h.username, '') AS username,
+       COALESCE(h.visitor_name, '') AS visitor_name,
+       COUNT(*) OVER () AS total
+  FROM story_submissions s
+  JOIN events e ON e.id = s.event_id
+  LEFT JOIN LATERAL (
+      -- The handle and the ticket name, resolved per address exactly as every
+      -- other surface resolves them (FR-169, spec 029 FR-034): a chosen name
+      -- wins over the default handle.
+      SELECT COALESCE(vu.username, a.username) AS username,
+             a.name AS visitor_name
+        FROM attendees a
+        JOIN ticket_types tt ON tt.id = a.ticket_type_id
+        JOIN orders o        ON o.id = a.order_id
+        LEFT JOIN visitor_usernames vu ON vu.event_id = tt.event_id AND vu.email = lower(a.email)
+       WHERE tt.event_id = s.event_id
+         AND a.email IS NOT NULL
+         AND lower(a.email) = s.email
+       ORDER BY o.created_at, a.id
+       LIMIT 1
+  ) h ON TRUE
+ WHERE s.deleted_at IS NULL
+   AND (sqlc.narg('event_id')::uuid IS NULL OR s.event_id = sqlc.narg('event_id')::uuid)
+   AND (sqlc.narg('query')::text IS NULL
+        OR s.email ILIKE '%' || sqlc.narg('query')::text || '%'
+        OR COALESCE(h.username, '') ILIKE '%' || sqlc.narg('query')::text || '%'
+        OR COALESCE(h.visitor_name, '') ILIKE '%' || sqlc.narg('query')::text || '%')
+ ORDER BY s.submitted_at DESC, s.id DESC
+ LIMIT sqlc.arg('row_limit')::int OFFSET sqlc.arg('row_offset')::int;
+
+-- name: StorySubmissionForReversal :one
+-- The submission a member of staff is deleting, LOCKED (spec 029 FR-068).
+--
+-- Locked, unlike the booth award's equivalent, because this statement's answer
+-- is also what the UPDATE that follows depends on: two members of staff pressing
+-- Delete at the same moment must not both read an active row. Whether the CREDIT
+-- has already been reversed is still the unique index's decision, not this
+-- read's.
+--
+-- Scoped by event when an event is given (an Admin's session), so another
+-- event's id returns no row rather than reversing across a boundary. A Super
+-- Admin passes NULL and may reach any event's submission.
+SELECT s.id, s.event_id, s.email, s.points_awarded, l.id AS credit_entry_id
+  FROM story_submissions s
+  JOIN visitor_point_ledger l ON l.story_submission_id = s.id
+ WHERE s.id = @id
+   AND s.deleted_at IS NULL
+   AND (sqlc.narg('event_id')::uuid IS NULL OR s.event_id = sqlc.narg('event_id')::uuid)
+   FOR UPDATE OF s;
+
+-- name: MarkStorySubmissionDeleted :execrows
+-- Stamps who removed the submission and when. The row STAYS: Story Management
+-- stops listing it, and the ledger keeps both the credit and its reversal.
+UPDATE story_submissions
+   SET deleted_at = now(), deleted_by = @deleted_by
+ WHERE id = @id AND deleted_at IS NULL;
+
+-- name: StorySubmissionProofs :many
+-- The three proofs behind one submission, for a staff read (FR-066).
+--
+-- Scoped by EVENT in the statement when one is given, not by a check the caller
+-- remembers: another event's submission returns no rows, so a presigned
+-- credential cannot be minted for a proof the caller has no business seeing.
+SELECT up.id, up.object_key, up.type_id
+  FROM story_submissions s
+  JOIN uploads up ON up.ref_id = s.id AND up.type_id IN (4, 5, 6)
+ WHERE s.id = @id
+   AND (sqlc.narg('event_id')::uuid IS NULL OR s.event_id = sqlc.narg('event_id')::uuid)
+ ORDER BY up.type_id;
+
+-- name: UpsertVisitorUsername :one
+-- The name a visitor chose (spec 029 FR-034–FR-036).
+--
+-- ─────────────────────────────────────────────────────────────────────────────
+-- THE TWO REFUSALS ARE THE DATABASE'S, AND THAT IS THE DESIGN.
+--
+-- `visitor_usernames_unique_per_event` decides who holds a name: two visitors
+-- saving "Dotmod" and "DOTMOD" in the same instant leave exactly one holder
+-- because this statement refuses the second, not because a handler looked
+-- first. `visitor_usernames_shape` decides what a name may be, including the
+-- rule that it must not END in an underscore and eight digits — the shape of a
+-- default name under ANY prefix, which is what keeps a chosen name from ever
+-- looking like one a later prefix change failed to follow.
+--
+-- Both surface as constraint violations the caller maps to its own words.
+-- ─────────────────────────────────────────────────────────────────────────────
+INSERT INTO visitor_usernames (event_id, email, username)
+VALUES (@event_id, @email, @username)
+ON CONFLICT (event_id, email) DO UPDATE
+   SET username = EXCLUDED.username, set_at = now()
+RETURNING username;
+
+-- name: DeleteVisitorUsername :execrows
+-- Staff resetting a visitor's chosen name (spec 029 FR-041).
+--
+-- A DELETE, not an update: the visitor's display name is
+-- `COALESCE(chosen, default)`, so removing the chosen row returns them to their
+-- own automatic handle — under the CURRENT prefix, and following every prefix
+-- change from then on. Writing the default name into this table instead would
+-- freeze it, and the next rename would leave exactly one visitor behind.
+--
+-- It frees the name for somebody else at the same moment, which is the other
+-- half of the remedy (FR-036).
+DELETE FROM visitor_usernames WHERE event_id = @event_id AND email = @email;
+
+-- name: EventDates :one
+-- One event's own span, for the duration editor (spec 029, clarified
+-- 2026-09-16): a leaderboard window may not fall outside the event it belongs
+-- to.
+--
+-- Read HERE rather than through the event provider: that interface answers for
+-- PUBLISHED events only (the visitor surface's question), and a duration is
+-- routinely set on an event that has not been published yet. The `events` join
+-- is the same one Story Management's listing already makes.
+SELECT start_date, end_date FROM events WHERE id = $1;
+
+-- name: LeaderboardSocialAccount :one
+-- The account this event's mission asks visitors to follow (spec 029 FR-080).
+--
+-- ONE ROW AT MOST, and the database is what guarantees it: a partial unique
+-- index on (event_id) WHERE leaderboard. So this needs no ordering to be
+-- deterministic — there is nothing to order.
+--
+-- Read HERE rather than through the event domain for the same reason EventDates
+-- is: this is a visitor-surface read on every mission page, and the `events`
+-- join beside it is one this file already makes.
+SELECT sm.username
+  FROM event_social_media sm
+ WHERE sm.event_id = $1 AND sm.leaderboard AND sm.username IS NOT NULL;

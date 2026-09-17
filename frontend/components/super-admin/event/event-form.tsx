@@ -8,12 +8,14 @@ import { Controller, useForm, useWatch } from "react-hook-form";
 import { EventSlugField } from "@/components/super-admin/event/event-slug-field";
 import { EventStatusField } from "@/components/super-admin/event/event-status-field";
 import { RichTextEditor } from "@/components/super-admin/event/rich-text-editor";
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import { DatePicker } from "@/components/ui/date-picker";
 import { ImageDropzone } from "@/components/ui/image-dropzone";
 import { Field } from "@/components/ui/field";
 import { StatusAlert } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
+import { useFormErrors } from "@/hooks/useFormErrors";
 import { applyInvalidations } from "@/lib/client/apply-invalidations";
 import { slugify } from "@/lib/event/slugify";
 import { uploadBrandImage } from "@/lib/event/upload-brand-asset";
@@ -65,6 +67,22 @@ const EMPTY: EventValues = {
   status: "DRAFT",
 };
 
+// The names this form has an error SLOT for (FR-016b); the range shows either
+// date, so both. Anything else a refusal names — and a banner that did not
+// upload after a good save — goes to the alert at the top of the form.
+const RENDERED = [
+  "name",
+  "slug",
+  "venue",
+  "address",
+  "startDate",
+  "endDate",
+  "status",
+  "scale",
+  "bannerUrl",
+  "description",
+] as const;
+
 /** The saved record as the form's fields. */
 function toValues(event: EventAdminView): EventValues {
   return {
@@ -102,7 +120,6 @@ export function EventForm({
   onDone?: () => void;
 }>) {
   const router = useRouter();
-  const [message, setMessage] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
   const defaults = event ? toValues(event) : EMPTY;
@@ -118,6 +135,15 @@ export function EventForm({
   } = useForm<EventValues>({
     resolver: zodResolver(eventFormSchema),
     defaultValues: defaults,
+  });
+
+  const refusal = useFormErrors({
+    rendered: RENDERED,
+    place: (field, sentence) =>
+      setError(field as keyof EventValues, {
+        type: "server",
+        message: sentence,
+      }),
   });
 
   /*
@@ -145,8 +171,8 @@ export function EventForm({
     ═══════════════════════════════════════════════════════════════════════════
     THE FORM OWNS FOUR THINGS `reset()` CANNOT REACH, AND THIS PUTS THEM BACK.
 
-    `reset()` knows only about REGISTERED fields. `customSlug`, `banner`,
-    `message` and `saved` are component state beside the form, so a Cancel wired
+    `reset()` knows only about REGISTERED fields. `customSlug`, `banner`, the
+    refusal and `saved` are component state beside the form, so a Cancel wired
     to `reset` alone visibly restores the text boxes and silently leaves the
     rest (FR-252).
 
@@ -163,7 +189,7 @@ export function EventForm({
   */
   const resetOwnState = () => {
     setBanner(null);
-    setMessage(null);
+    refusal.clear();
     setSaved(false);
     // Back to where THIS form began: off for a create, on for an edit, because
     // an existing slug is already a decision someone made.
@@ -192,7 +218,7 @@ export function EventForm({
   }, [customSlug, name, setValue]);
 
   const onSubmit = handleSubmit(async (values) => {
-    setMessage(null);
+    refusal.clear();
     setSaved(false);
 
     const result = event
@@ -227,7 +253,7 @@ export function EventForm({
           "banner",
         );
         if (!uploaded.ok) {
-          setMessage(uploaded.error);
+          refusal.apply({ status: "error", message: uploaded.error });
           setBanner(null);
           router.refresh();
           return;
@@ -253,10 +279,7 @@ export function EventForm({
       return;
     }
 
-    for (const [field, error] of Object.entries(result.fieldErrors ?? {})) {
-      setError(field as keyof EventValues, { message: error });
-    }
-    if (result.message) setMessage(result.message);
+    refusal.apply(result);
   });
 
   return (
@@ -281,12 +304,8 @@ export function EventForm({
       */
       className="@container grid gap-4 @2xl:grid-cols-2 [&>*]:min-w-0"
     >
-      {message ? (
-        <div className="@2xl:col-span-2">
-          <StatusAlert>{message}</StatusAlert>
-        </div>
-      ) : null}
-      {saved && !message ? (
+      <FormErrorAlert errors={refusal.unplaced} className="@2xl:col-span-2" />
+      {saved && refusal.unplaced.length === 0 ? (
         <div className="@2xl:col-span-2">
           <StatusAlert tone="success">Changes saved.</StatusAlert>
         </div>

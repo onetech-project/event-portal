@@ -185,3 +185,36 @@ func TestAnUnclaimedUploadHasNoOwningEvent(t *testing.T) {
 
 	require.Error(t, err)
 }
+
+// Spec 029 research R14: an upload names exactly one uploader — a staff user or
+// a visitor's email, never both and never neither.
+func TestAVisitorUploadNamesItsEmailAndNoStaffUser(t *testing.T) {
+	f := newFixture(t, &noRanking{})
+
+	id, err := f.repo.CreateVisitorUpload(context.Background(),
+		"stories/"+uuid.NewString()+".jpg", objectstore.TypeStoryProof, f.email, "image/jpeg")
+	require.NoError(t, err)
+
+	var createdBy *uuid.UUID
+	var uploadedBy *string
+	require.NoError(t, f.pool.QueryRow(context.Background(),
+		`SELECT created_by, uploaded_by_email FROM uploads WHERE id = $1`, id).Scan(&createdBy, &uploadedBy))
+	assert.Nil(t, createdBy)
+	require.NotNil(t, uploadedBy)
+	assert.Equal(t, f.email, *uploadedBy)
+}
+
+func TestAnUploadMustNameExactlyOneUploader(t *testing.T) {
+	f := newFixture(t, &noRanking{})
+
+	_, neither := f.pool.Exec(context.Background(),
+		`INSERT INTO uploads (object_key, type_id, content_type) VALUES ($1, 6, 'image/jpeg')`,
+		"stories/"+uuid.NewString()+".jpg")
+	requireConstraint(t, neither, "uploads_one_uploader")
+
+	_, both := f.pool.Exec(context.Background(),
+		`INSERT INTO uploads (object_key, type_id, content_type, created_by, uploaded_by_email)
+		 VALUES ($1, 6, 'image/jpeg', $2, $3)`,
+		"stories/"+uuid.NewString()+".jpg", f.cashier, f.email)
+	requireConstraint(t, both, "uploads_one_uploader")
+}

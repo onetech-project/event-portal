@@ -39,6 +39,26 @@ func (r *Repository) WithTx(tx pgx.Tx) *Repository {
 // event, so a miss is a bug rather than a state to handle — and it is reported
 // as one instead of being papered over with defaults, which would silently
 // award points under a rule nobody configured.
+// LeaderboardSocialAccount is the handle this event's mission asks visitors to
+// follow, or "" when its organiser has marked none (spec 029 FR-080).
+//
+// NO ROWS IS AN ANSWER, not a failure: an event that has not chosen is the
+// ordinary state of a new one, and the page says "our Instagram" for it. The
+// partial unique index is what makes "the" account singular.
+func (r *Repository) LeaderboardSocialAccount(ctx context.Context, eventID uuid.UUID) (string, error) {
+	username, err := r.queries.LeaderboardSocialAccount(ctx, eventID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("leaderboard social account: %w", err)
+	}
+	if username == nil {
+		return "", nil
+	}
+	return *username, nil
+}
+
 func (r *Repository) Settings(ctx context.Context, eventID uuid.UUID) (Settings, error) {
 	row, err := r.queries.GetEventPointSettings(ctx, eventID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -152,7 +172,7 @@ func (r *Repository) Credit(ctx context.Context, entry Entry, visitorName string
 		BoothID:              nullUUID(entry.BoothID),
 		Delta:                entry.Delta,
 		BalanceAfter:         balance,
-		CreatedBy:            entry.CreatedBy,
+		CreatedBy:            nullUUID(entry.CreatedBy),
 		TransactionID:        nullUUID(entry.TransactionID),
 		AppliedStepAmount:    nullDecimal(entry.AppliedStepAmount),
 		AppliedPointsPerStep: nullDecimal(entry.AppliedPointsPerStep),
@@ -160,6 +180,7 @@ func (r *Repository) Credit(ctx context.Context, entry Entry, visitorName string
 		// NULL on every path but a reversal. When it is set, the partial unique
 		// index is what decides whether this INSERT is allowed to happen at all.
 		ReversesLedgerEntryID: nullUUID(entry.Reverses),
+		StorySubmissionID:     nullUUID(entry.StorySubmissionID),
 	})
 	if err != nil {
 		// A 23505 here is NOT a fault: it is the answer to "may this award be
@@ -214,11 +235,29 @@ func (r *Repository) CreateUpload(ctx context.Context, objectKey string, uploadT
 	row, err := r.queries.CreateUpload(ctx, pointssql.CreateUploadParams{
 		ObjectKey:   objectKey,
 		TypeID:      int16(uploadType),
-		CreatedBy:   createdBy,
+		CreatedBy:   uuid.NullUUID{UUID: createdBy, Valid: true},
 		ContentType: contentType,
 	})
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("create upload: %w", err)
+	}
+	return row.ID, nil
+}
+
+// CreateVisitorUpload records a visitor's intent to upload one story proof.
+//
+// The uploader is the canonical EMAIL, not a staff user — a visitor has no
+// users row (spec 029). Like CreateUpload, ref_id stays NULL until a submission
+// claims the row, and that NULL is what the sweeper reads.
+func (r *Repository) CreateVisitorUpload(ctx context.Context, objectKey string, uploadType objectstore.Type, email, contentType string) (uuid.UUID, error) {
+	row, err := r.queries.CreateVisitorUpload(ctx, pointssql.CreateVisitorUploadParams{
+		ObjectKey:       objectKey,
+		TypeID:          int16(uploadType),
+		UploadedByEmail: &email,
+		ContentType:     contentType,
+	})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("create visitor upload: %w", err)
 	}
 	return row.ID, nil
 }
@@ -273,6 +312,15 @@ func (r *Repository) EventOwning(ctx context.Context, upload Upload) (uuid.UUID,
 		}
 		if err != nil {
 			return uuid.Nil, fmt.Errorf("resolve event of transaction: %w", err)
+		}
+		return eventID, nil
+	case objectstore.TypeStoryFollowEvent, objectstore.TypeStoryFollowPlatform, objectstore.TypeStoryProof:
+		eventID, err := r.queries.EventOfStorySubmission(ctx, *upload.RefID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return uuid.Nil, fmt.Errorf("%w: no story submission %s", ErrNotFound, *upload.RefID)
+		}
+		if err != nil {
+			return uuid.Nil, fmt.Errorf("resolve event of story submission: %w", err)
 		}
 		return eventID, nil
 	default:
@@ -561,27 +609,322 @@ func nullableDecimal(v decimal.NullDecimal) *decimal.Decimal {
 	return &d
 }
 
-// TotalsByEmailWithTimes sums the ledger per address inside a window, carrying
-// each email's LAST scoring instant.
+// TotalsByEmailWithTimes reads the ranking's PARTICIPANTS inside a window: every
+// address with an in-window ledger entry, and every address the gate has
+// admitted, on zero (spec 029 FR-008, research R26 — Constitution v9.0.0).
 //
 // The instant is the tie-break (FR-129) and cannot be recovered from a total, so
 // it is aggregated alongside rather than looked up afterwards — a second query
 // would see a different set of rows if an award landed in between.
+//
+// An admission with no recorded moment arrives as the ZERO time, which both
+// sorts rank after every dated instant. Read literally a zero time is before
+// everything, so that rule is what keeps it from ranking first.
 func (r *Repository) TotalsByEmailWithTimes(ctx context.Context, eventID uuid.UUID, from, to *time.Time) ([]RankedEmail, error) {
-	rows, err := r.queries.SumLedgerByEmail(ctx, pointssql.SumLedgerByEmailParams{
+	rows, err := r.queries.RankingTotals(ctx, pointssql.RankingTotalsParams{
 		EventID: eventID,
 		From:    timestamptz(from),
 		To:      timestamptz(to),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("sum ledger by email: %w", err)
+		return nil, fmt.Errorf("ranking totals: %w", err)
 	}
 
 	out := make([]RankedEmail, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, RankedEmail{Email: row.Email, Points: row.Total, LastAt: row.LastAt.Time})
+		out = append(out, RankedEmail{Email: row.Email, Points: row.Total, LastAt: instantOrZero(row.LastAt)})
 	}
 	return out, nil
+}
+
+// instantOrZero reads a nullable instant, with NULL as the zero time — the
+// undated admission (FR-009).
+func instantOrZero(t pgtype.Timestamptz) time.Time {
+	if !t.Valid {
+		return time.Time{}
+	}
+	return t.Time
+}
+
+// StorySubmission is a recorded claim of the Instagram Story mission.
+type StorySubmission struct {
+	ID          uuid.UUID
+	SubmittedAt time.Time
+}
+
+// ErrStoryAllowanceSpent reports that the visitor has used today's allowance —
+// no row came back from the conditional upsert (spec 029 FR-058, research R12).
+var ErrStoryAllowanceSpent = errors.New("points: story allowance spent for the day")
+
+// ClaimStoryAllowance takes one slot of a visitor's daily allowance, or reports
+// ErrStoryAllowanceSpent. The claim is the CAP: nothing counts first.
+func (r *Repository) ClaimStoryAllowance(ctx context.Context, eventID uuid.UUID, email string, day time.Time, limit int32) (int32, error) {
+	used, err := r.queries.ClaimStoryAllowance(ctx, pointssql.ClaimStoryAllowanceParams{
+		EventID:    eventID,
+		Email:      CanonicalEmail(email),
+		Day:        dateOf(day),
+		DailyLimit: limit,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrStoryAllowanceSpent
+	}
+	if err != nil {
+		return 0, fmt.Errorf("claim story allowance: %w", err)
+	}
+	return used, nil
+}
+
+// ErrStoryLinkTaken reports that this story has already been claimed at this
+// event, by anybody — the unique index refused the row (FR-062).
+var ErrStoryLinkTaken = errors.New("points: story link already submitted")
+
+// InsertStorySubmission records the claim. `link` and `key` are both nil when
+// no link was given, which the table's paired CHECK requires.
+func (r *Repository) InsertStorySubmission(ctx context.Context, eventID uuid.UUID, email string, link, key *string, award decimal.Decimal, day time.Time) (StorySubmission, error) {
+	row, err := r.queries.InsertStorySubmission(ctx, pointssql.InsertStorySubmissionParams{
+		EventID:       eventID,
+		Email:         CanonicalEmail(email),
+		StoryLink:     link,
+		StoryLinkKey:  key,
+		PointsAwarded: award,
+		JakartaDay:    dateOf(day),
+	})
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && isUniqueViolation(err) &&
+		pgErr.ConstraintName == "story_submissions_one_per_link" {
+		return StorySubmission{}, ErrStoryLinkTaken
+	}
+	if err != nil {
+		return StorySubmission{}, fmt.Errorf("insert story submission: %w", err)
+	}
+	return StorySubmission{ID: row.ID, SubmittedAt: row.SubmittedAt}, nil
+}
+
+// ClaimStoryUpload attaches one minted proof to its submission, and reports
+// whether it matched. False means the id was another visitor's, another
+// event's, another role's, or already claimed — every one of which the caller
+// turns into the same refusal, because none of them may credit a submission.
+func (r *Repository) ClaimStoryUpload(ctx context.Context, submissionID, uploadID, eventID uuid.UUID, uploadType objectstore.Type, email string, sizeBytes *int64) (bool, error) {
+	canonical := CanonicalEmail(email)
+	n, err := r.queries.ClaimStoryUpload(ctx, pointssql.ClaimStoryUploadParams{
+		SubmissionID:    uuid.NullUUID{UUID: submissionID, Valid: true},
+		FileSizeBytes:   sizeBytes,
+		ID:              uploadID,
+		TypeID:          int16(uploadType),
+		UploadedByEmail: &canonical,
+		EventID:         eventID.String(),
+	})
+	if err != nil {
+		return false, fmt.Errorf("claim story upload: %w", err)
+	}
+	return n == 1, nil
+}
+
+// ErrUsernameTaken reports that somebody else at this event already holds the
+// name, compared case-insensitively — the unique index refused the write.
+var ErrUsernameTaken = errors.New("points: username taken at this event")
+
+// ErrUsernameShape reports that the name is not one the table will hold: too
+// short or long, a disallowed character, untrimmed, or shaped like a default
+// name. The CHECK is the refusal (spec 029 FR-035).
+var ErrUsernameShape = errors.New("points: username has an unacceptable shape")
+
+// SetVisitorUsername records the name a visitor chose, replacing any earlier
+// one. Both refusals come from the database rather than from a read.
+func (r *Repository) SetVisitorUsername(ctx context.Context, eventID uuid.UUID, email, username string) (string, error) {
+	saved, err := r.queries.UpsertVisitorUsername(ctx, pointssql.UpsertVisitorUsernameParams{
+		EventID:  eventID,
+		Email:    CanonicalEmail(email),
+		Username: username,
+	})
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			switch {
+			case isUniqueViolation(err) && pgErr.ConstraintName == "visitor_usernames_unique_per_event":
+				return "", ErrUsernameTaken
+			case pgErr.Code == "23514" && pgErr.ConstraintName == "visitor_usernames_shape":
+				return "", ErrUsernameShape
+			}
+		}
+		return "", fmt.Errorf("set visitor username: %w", err)
+	}
+	return saved, nil
+}
+
+// ClearVisitorUsername removes a visitor's chosen name, returning them to their
+// own default handle. It reports whether there was one to remove — the caller
+// treats both as success, because "already reset" is the state asked for.
+func (r *Repository) ClearVisitorUsername(ctx context.Context, eventID uuid.UUID, email string) (bool, error) {
+	n, err := r.queries.DeleteVisitorUsername(ctx, pointssql.DeleteVisitorUsernameParams{
+		EventID: eventID,
+		Email:   CanonicalEmail(email),
+	})
+	if err != nil {
+		return false, fmt.Errorf("clear visitor username: %w", err)
+	}
+	return n == 1, nil
+}
+
+// StorySubmissionRow is one row of Story Management's list.
+type StorySubmissionRow struct {
+	ID            uuid.UUID
+	EventID       uuid.UUID
+	EventName     string
+	SubmittedAt   time.Time
+	Email         string
+	VisitorName   string
+	Username      string
+	StoryLink     *string
+	PointsAwarded decimal.Decimal
+}
+
+// StorySubmissionFilter is what Story Management is looking at: one event or
+// every event, a search, and a page.
+type StorySubmissionFilter struct {
+	// EventID is nil for a Super Admin who has not narrowed to an event.
+	EventID *uuid.UUID
+	Query   string
+	Limit   int
+	Offset  int
+}
+
+// ListStorySubmissions reads one page of active submissions, newest first,
+// with the total the pager needs.
+func (r *Repository) ListStorySubmissions(ctx context.Context, filter StorySubmissionFilter) ([]StorySubmissionRow, int64, error) {
+	rows, err := r.queries.ListStorySubmissions(ctx, pointssql.ListStorySubmissionsParams{
+		EventID:   uuidOrNil(filter.EventID),
+		Query:     textOrNil(filter.Query),
+		RowLimit:  int32(filter.Limit),
+		RowOffset: int32(filter.Offset),
+	})
+	if err != nil {
+		return nil, 0, fmt.Errorf("list story submissions: %w", err)
+	}
+
+	out := make([]StorySubmissionRow, 0, len(rows))
+	var total int64
+	for _, row := range rows {
+		total = row.Total
+		out = append(out, StorySubmissionRow{
+			ID: row.ID, EventID: row.EventID, EventName: row.EventName,
+			SubmittedAt: row.SubmittedAt, Email: row.Email, VisitorName: row.VisitorName,
+			Username: row.Username, StoryLink: row.StoryLink, PointsAwarded: row.PointsAwarded,
+		})
+	}
+	return out, total, nil
+}
+
+// StorySubmissionForReversal locks the submission a member of staff is deleting
+// and returns the ledger entry that credited it. ErrNotFound when it does not
+// exist, belongs to another event, or has already been deleted.
+func (r *Repository) StorySubmissionForReversal(ctx context.Context, eventID *uuid.UUID, id uuid.UUID) (ReversibleSubmission, error) {
+	row, err := r.queries.StorySubmissionForReversal(ctx, pointssql.StorySubmissionForReversalParams{
+		ID: id, EventID: uuidOrNil(eventID),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ReversibleSubmission{}, ErrNotFound
+	}
+	if err != nil {
+		return ReversibleSubmission{}, fmt.Errorf("story submission for reversal: %w", err)
+	}
+	return ReversibleSubmission{
+		ID: row.ID, EventID: row.EventID, Email: row.Email,
+		PointsAwarded: row.PointsAwarded, CreditEntryID: row.CreditEntryID,
+	}, nil
+}
+
+// ReversibleSubmission is an active submission and the credit that will be
+// reversed with it.
+type ReversibleSubmission struct {
+	ID            uuid.UUID
+	EventID       uuid.UUID
+	Email         string
+	PointsAwarded decimal.Decimal
+	CreditEntryID uuid.UUID
+}
+
+// MarkStorySubmissionDeleted stamps who removed it and when, and reports
+// whether it was still active. The row itself stays.
+func (r *Repository) MarkStorySubmissionDeleted(ctx context.Context, id, deletedBy uuid.UUID) (bool, error) {
+	n, err := r.queries.MarkStorySubmissionDeleted(ctx, pointssql.MarkStorySubmissionDeletedParams{
+		ID: id, DeletedBy: uuid.NullUUID{UUID: deletedBy, Valid: true},
+	})
+	if err != nil {
+		return false, fmt.Errorf("mark story submission deleted: %w", err)
+	}
+	return n == 1, nil
+}
+
+// StoryProofKeys are the stored objects behind one submission, by role.
+func (r *Repository) StoryProofKeys(ctx context.Context, eventID *uuid.UUID, id uuid.UUID) ([]StoredProof, error) {
+	rows, err := r.queries.StorySubmissionProofs(ctx, pointssql.StorySubmissionProofsParams{
+		ID: id, EventID: uuidOrNil(eventID),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("story submission proofs: %w", err)
+	}
+	out := make([]StoredProof, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, StoredProof{
+			ID: row.ID, ObjectKey: row.ObjectKey, Type: objectstore.Type(row.TypeID),
+		})
+	}
+	return out, nil
+}
+
+// StoredProof is one stored object and which of the three roles it fills.
+type StoredProof struct {
+	ID        uuid.UUID
+	ObjectKey string
+	Type      objectstore.Type
+}
+
+// uuidOrNil renders an optional id for a `sqlc.narg` uuid parameter.
+func uuidOrNil(id *uuid.UUID) uuid.NullUUID {
+	if id == nil {
+		return uuid.NullUUID{}
+	}
+	return uuid.NullUUID{UUID: *id, Valid: true}
+}
+
+// textOrNil renders an empty search as "no filter" rather than as an empty
+// pattern, which would match nothing.
+func textOrNil(value string) *string {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return nil
+	}
+	return &trimmed
+}
+
+// VisitorWindowTotal is one visitor's total inside the leaderboard window — the
+// ranking's own figure for them, read without ranking anyone (spec 029 R8).
+func (r *Repository) VisitorWindowTotal(ctx context.Context, eventID uuid.UUID, email string, from, to *time.Time) (decimal.Decimal, error) {
+	total, err := r.queries.VisitorWindowTotal(ctx, pointssql.VisitorWindowTotalParams{
+		EventID: eventID,
+		Email:   CanonicalEmail(email),
+		From:    timestamptz(from),
+		To:      timestamptz(to),
+	})
+	if err != nil {
+		return decimal.Zero, fmt.Errorf("visitor window total: %w", err)
+	}
+	return total, nil
+}
+
+// VisitorAllowanceUsed is how many story submissions a visitor has claimed on
+// the Jakarta day `day` labels (a PeriodStart(PeriodDay, …) date). 0 when none.
+func (r *Repository) VisitorAllowanceUsed(ctx context.Context, eventID uuid.UUID, email string, day time.Time) (int32, error) {
+	used, err := r.queries.VisitorAllowanceUsed(ctx, pointssql.VisitorAllowanceUsedParams{
+		EventID: eventID,
+		Email:   CanonicalEmail(email),
+		Day:     dateOf(day),
+	})
+	if err != nil {
+		return 0, fmt.Errorf("visitor allowance used: %w", err)
+	}
+	return used, nil
 }
 
 // LeaderboardQuery is one page of a searched ranking.
@@ -613,9 +956,12 @@ type RankedPage struct {
 type RankedStanding struct {
 	Email    string
 	Username string
-	Points   decimal.Decimal
-	LastAt   time.Time
-	Position int
+	// UsernameChosen reports a name from visitor_usernames rather than the
+	// default handle (spec 029).
+	UsernameChosen bool
+	Points         decimal.Decimal
+	LastAt         time.Time
+	Position       int
 }
 
 // RankLedgerPage answers the leaderboard from the LEDGER, which is the
@@ -643,8 +989,8 @@ func (r *Repository) RankLedgerPage(ctx context.Context, eventID uuid.UUID, q Le
 		// how COUNT(*) OVER () is read back.
 		out.Matched = row.Matched
 		out.Rows = append(out.Rows, RankedStanding{
-			Email: row.Email, Username: row.Username, Points: row.Total,
-			LastAt: row.LastAt.Time, Position: int(row.Position),
+			Email: row.Email, Username: row.Username, UsernameChosen: row.UsernameChosen,
+			Points: row.Total, LastAt: instantOrZero(row.LastAt), Position: int(row.Position),
 		})
 	}
 	return out, nil
@@ -655,9 +1001,9 @@ func (r *Repository) RankLedgerPage(ctx context.Context, eventID uuid.UUID, q Le
 // Returns a map so the caller can fill rows in place. An address with no
 // attendee row at this event is simply absent — which happens for a placeholder
 // key, derived from a ticket id and never anybody's address.
-func (r *Repository) HandlesForEmails(ctx context.Context, eventID uuid.UUID, emails []string) (map[string]string, error) {
+func (r *Repository) HandlesForEmails(ctx context.Context, eventID uuid.UUID, emails []string) (map[string]Handle, error) {
 	if len(emails) == 0 {
-		return map[string]string{}, nil
+		return map[string]Handle{}, nil
 	}
 
 	// Canonicalised here, because the ledger's keys already are and the query
@@ -675,11 +1021,19 @@ func (r *Repository) HandlesForEmails(ctx context.Context, eventID uuid.UUID, em
 		return nil, fmt.Errorf("handles for emails: %w", err)
 	}
 
-	out := make(map[string]string, len(rows))
+	out := make(map[string]Handle, len(rows))
 	for _, row := range rows {
-		out[row.Email] = row.Username
+		out[row.Email] = Handle{Username: row.Username, Chosen: row.UsernameChosen}
 	}
 	return out, nil
+}
+
+// Handle is a visitor's display name at an event and whether they chose it.
+// Not chosen means it is their default handle, which follows the event's prefix
+// (spec 029 FR-031, FR-037).
+type Handle struct {
+	Username string
+	Chosen   bool
 }
 
 // BalancesForEmails reads the stored balance for the addresses on one page

@@ -3,6 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
+import { type Refusal, splitFormErrors } from "@/lib/form-errors";
+
 /**
  * What the four content-block cards each do with a write (frontend-architecture-refactor FR-020).
  *
@@ -13,7 +15,7 @@ import { useState, useTransition } from "react";
  */
 /** Runs an action, reports its failure, and refreshes on success. */
 export function useBlockAction(): {
-  run: (action: () => Promise<{ status: string; message?: string }>) => void;
+  run: (action: () => Promise<Refusal>) => void;
   pending: boolean;
   message: string | null;
 } {
@@ -34,7 +36,12 @@ export function useBlockAction(): {
           router.refresh();
           return;
         }
-        setMessage(result.message ?? "That did not work. Please try again.");
+        // A card renders no field slots, so everything the refusal says goes in
+        // its one line (FR-016b); the fallback is for a refusal that said nothing.
+        setMessage(
+          splitFormErrors(result, []).unplaced.join(" ") ||
+            "That did not work. Please try again.",
+        );
       });
     },
   };

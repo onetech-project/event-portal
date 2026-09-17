@@ -1,13 +1,15 @@
 "use client";
 
-import { LogOut, Store } from "lucide-react";
+import { useRef } from "react";
+
+import { Store } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode } from "react";
 
 import { ContentColumn } from "@/components/layout/content-column";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
-import { Button } from "@/components/ui/button";
+import { SignOutButton } from "@/components/shared/sign-out-button";
 import {
   Sidebar,
   SidebarContent,
@@ -116,6 +118,8 @@ export function SidebarShell({
   signOut,
   children,
 }: SidebarShellProps) {
+  // The dialog submits the sign-out form; see the header below.
+  const signOutForm = useRef<HTMLFormElement>(null);
   const pathname = usePathname();
   const active = activeHref(pathname, links);
   const groups = groupLinks(links, primaryGroup);
@@ -406,21 +410,22 @@ export function SidebarShell({
           {/*
             Sign-out moved here from the sidebar footer (design node 1109-7764).
             Still a form rather than a click handler, so it is a POST the
-            framework's origin check covers. The action clears the session and
+            framework's origin check covers — the DIALOG submits it now
+            (clarified 2026-09-16), so a mis-tap on an icon at thumb height no
+            longer ends a session mid-task. The action clears the session and
             redirects; other tabs follow on their next request.
           */}
           <div className="flex items-center gap-2">
             <ThemeToggle />
-            <form action={signOut}>
-              <Button
-                variant="ghost"
-                type="submit"
-                size="icon"
+            <form ref={signOutForm} action={signOut}>
+              <SignOutButton
+                label="Sign out"
+                title="Sign out?"
+                description="You will be returned to the sign-in screen."
+                confirmLabel="Yes, sign out"
+                onConfirm={() => signOutForm.current?.requestSubmit()}
                 className="size-9 rounded-full bg-foreground/5"
-              >
-                <LogOut aria-hidden className="size-4" />
-                <span className="sr-only">Sign out</span>
-              </Button>
+              />
             </form>
           </div>
         </header>

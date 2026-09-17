@@ -25,6 +25,31 @@ describe("wholeNumberProblem", () => {
       /at least 1/,
     );
   });
+
+  // The default stays decimal: the booth award, points per upload and the
+  // multiply values are decimals on the server, and refusing "2.5" there would
+  // refuse a configuration the API accepts.
+  it("accepts two decimal places unless told the figure is a count", () => {
+    expect(wholeNumberProblem("2.5", { label: "booth award" })).toBeNull();
+    expect(wholeNumberProblem("2.555", { label: "booth award" })).toBe(
+      "Enter the booth award as a number.",
+    );
+  });
+
+  it("refuses a decimal in a count, naming it", () => {
+    expect(
+      wholeNumberProblem("2.5", { label: "daily upload limit", integer: true }),
+    ).toBe("Enter the daily upload limit as a whole number.");
+    expect(
+      wholeNumberProblem("2.0", { label: "award limit", integer: true }),
+    ).toBe("Enter the award limit as a whole number.");
+    expect(
+      wholeNumberProblem("3", { label: "award limit", integer: true, min: 1 }),
+    ).toBeNull();
+    expect(
+      wholeNumberProblem("0", { label: "award limit", integer: true, min: 1 }),
+    ).toMatch(/at least 1/);
+  });
 });
 
 describe("settingsProblems", () => {
@@ -54,6 +79,37 @@ describe("settingsProblems", () => {
 
   it("accepts the shipped defaults", () => {
     expect(settingsProblems(valid)).toEqual({});
+  });
+
+  /*
+    THE TWO COUNTS ARE WHOLE; EVERY OTHER FIGURE KEEPS ITS DECIMALS.
+
+    The daily upload limit and the award limit are integers on the server, so a
+    decimal there failed to DECODE and reached the admin as "The request body
+    could not be parsed." at the top of the form (FR-019b, 2026-09-17).
+  */
+  it("refuses a decimal in the two limits and only there", () => {
+    expect(
+      settingsProblems({
+        ...valid,
+        socialUploadLimit: "2.5",
+        defaultAwardLimit: "1.5",
+      }),
+    ).toEqual({
+      social_upload_limit: "Enter the daily upload limit as a whole number.",
+      default_award_limit: "Enter the award limit as a whole number.",
+    });
+    expect(
+      settingsProblems({
+        ...valid,
+        defaultBoothAward: "2.5",
+        socialPointsPerUpload: "1.25",
+        tenantRule: {
+          ...valid.tenantRule,
+          multiply: { amount: "10000.50", point: "2.5" },
+        },
+      }),
+    ).toEqual({});
   });
 
   // The ONE value that must be positive: the award divides by it.

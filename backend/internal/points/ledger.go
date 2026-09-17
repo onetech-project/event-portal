@@ -55,7 +55,9 @@ type LedgerRow struct {
 	Delta    decimal.Decimal
 	Balance  decimal.Decimal
 	Reason   string
-	Author   string
+	// Author is the staff user's display name, or nil for a VISITOR_SUBMISSION,
+	// whose author is the visitor the row already names (spec 029).
+	Author   *string
 	At       time.Time
 	TicketID *uuid.UUID
 
@@ -180,7 +182,7 @@ func (s *Service) Adjust(ctx context.Context, req AdjustRequest) (Entry, error) 
 	email := CanonicalEmail(req.Email)
 	if email == "" {
 		return Entry{}, apperr.BadRequest(apperr.CodeValidation, "Name the visitor's email address.").
-			WithData(map[string]string{"email": "required"})
+			WithData(map[string]string{"email": "Name the visitor's email address."})
 	}
 
 	// An adjustment of zero changes nothing and would leave an entry claiming a
@@ -192,7 +194,7 @@ func (s *Service) Adjust(ctx context.Context, req AdjustRequest) (Entry, error) 
 	if req.Delta.IsZero() {
 		return Entry{}, apperr.BadRequest(apperr.CodeValidation,
 			"An adjustment of zero changes nothing.").
-			WithData(map[string]string{"delta": "must not be zero"})
+			WithData(map[string]string{"delta": "An adjustment of zero changes nothing."})
 	}
 
 	// FR-111 as amended 2026-09-10 (FR-223): a reason is REQUIRED.
@@ -215,7 +217,7 @@ func (s *Service) Adjust(ctx context.Context, req AdjustRequest) (Entry, error) 
 	if req.Reason == "" {
 		return Entry{}, apperr.BadRequest(apperr.CodeValidation,
 			"Say why this adjustment was made.").
-			WithData(map[string]string{"reason": "required"})
+			WithData(map[string]string{"reason": "Say why this adjustment was made."})
 	}
 
 	// FR-114. A balance exists only for someone who attended, so adjusting an
@@ -228,12 +230,21 @@ func (s *Service) Adjust(ctx context.Context, req AdjustRequest) (Entry, error) 
 	if !holds {
 		return Entry{}, apperr.BadRequest(apperr.CodeValidation,
 			"That address holds no ticket at this event, so it has no balance to adjust.").
-			WithData(map[string]string{"email": "no ticket at this event"})
+			WithData(map[string]string{"email": "That address holds no ticket at this event, so it has no balance to adjust."})
 	}
 
 	var entry Entry
 	err = db.InTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
 		repo := s.repo.WithTx(tx)
+
+		// The duration this entry is RANKED under (FR-132), read first because it
+		// takes no lock. Deliberately not a refusal: an adjustment after the
+		// window closes is permitted (see requireLeaderboardOpen), and the cache
+		// files it by its own timestamp.
+		window, err := repo.LeaderboardWindowState(txCtx, req.EventID)
+		if err != nil {
+			return err
+		}
 
 		// The same Credit the till and the booth use. One path, so an adjustment
 		// cannot move a balance in a way an award could not — and so
@@ -243,7 +254,7 @@ func (s *Service) Adjust(ctx context.Context, req AdjustRequest) (Entry, error) 
 			Email:     email,
 			Source:    SourceAdminAdjustment,
 			Delta:     req.Delta,
-			CreatedBy: req.Admin,
+			CreatedBy: &req.Admin,
 			Reason:    req.Reason,
 			// TicketID, TenantID and BoothID stay unset: an adjustment is made
 			// against a PERSON and through no organisation. AppliedStepAmount
@@ -277,13 +288,13 @@ func (s *Service) Adjust(ctx context.Context, req AdjustRequest) (Entry, error) 
 		if written.BalanceAfter.IsNegative() {
 			return apperr.BadRequest(apperr.CodeValidation,
 				"The number of points deducted must not exceed the current total points.").
-				WithData(map[string]string{"delta": "exceeds the current balance"})
+				WithData(map[string]string{"delta": "The number of points deducted must not exceed the current total points."})
 		}
 
 		entry = written
 
 		db.AfterCommit(txCtx, func(afterCtx context.Context) {
-			if err := s.ranking.Apply(afterCtx, req.EventID, email, req.Delta, written.CreatedAt); err != nil {
+			if err := s.project(afterCtx, req.EventID, LeaderboardWindow{From: window.From, To: window.To}, email, req.Delta, written.CreatedAt); err != nil {
 				s.log.WarnContext(afterCtx, "cached total not updated; the ledger is unaffected",
 					"event_id", req.EventID.String(), "error", err.Error())
 				s.projectionFailed()
@@ -293,7 +304,7 @@ func (s *Service) Adjust(ctx context.Context, req AdjustRequest) (Entry, error) 
 		})
 		// Separately registered, for the same reason the sale and the award do
 		// it: a Redis failure must not stop the stream firing.
-		db.AfterCommit(txCtx, func(context.Context) { s.announce(req.EventID) })
+		db.AfterCommit(txCtx, func(context.Context) { s.announce(req.EventID, email) })
 		return nil
 	})
 	if err != nil {
@@ -345,6 +356,13 @@ func (s *Service) VoidSale(ctx context.Context, req VoidRequest) error {
 	return db.InTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
 		repo := s.repo.WithTx(tx)
 
+		// The duration the reversal is ranked under (FR-132), first because it
+		// takes no lock. Not a refusal: a correction is permitted after close.
+		window, err := repo.LeaderboardWindowState(txCtx, req.EventID)
+		if err != nil {
+			return err
+		}
+
 		sale, err := repo.LockSaleForVoid(txCtx, req.EventID, req.TenantID, req.SaleID)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -385,7 +403,7 @@ func (s *Service) VoidSale(ctx context.Context, req VoidRequest) error {
 			// says admin adjustment, and claiming the tenant made this movement
 			// would misattribute it to the merchant.
 			TicketID:  &sale.TicketID,
-			CreatedBy: req.Admin,
+			CreatedBy: &req.Admin,
 			Reason:    "Sale voided by an event admin.",
 		}, "")
 		if err != nil {
@@ -393,7 +411,7 @@ func (s *Service) VoidSale(ctx context.Context, req VoidRequest) error {
 		}
 
 		db.AfterCommit(txCtx, func(afterCtx context.Context) {
-			if err := s.ranking.Apply(afterCtx, req.EventID, sale.Email, delta, written.CreatedAt); err != nil {
+			if err := s.project(afterCtx, req.EventID, LeaderboardWindow{From: window.From, To: window.To}, sale.Email, delta, written.CreatedAt); err != nil {
 				s.log.WarnContext(afterCtx, "cached total not updated after a void; the ledger is unaffected",
 					"event_id", req.EventID.String(), "error", err.Error())
 				s.projectionFailed()
@@ -401,7 +419,7 @@ func (s *Service) VoidSale(ctx context.Context, req VoidRequest) error {
 			}
 			s.observeProjection(written.CreatedAt)
 		})
-		db.AfterCommit(txCtx, func(context.Context) { s.announce(req.EventID) })
+		db.AfterCommit(txCtx, func(context.Context) { s.announce(req.EventID, sale.Email) })
 		return nil
 	})
 }
@@ -440,6 +458,13 @@ func (s *Service) ReverseBoothAward(ctx context.Context, req ReverseAwardRequest
 	return db.InTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
 		repo := s.repo.WithTx(tx)
 
+		// The duration the reversal is ranked under (FR-132), for VoidSale's
+		// reasons.
+		window, err := repo.LeaderboardWindowState(txCtx, req.EventID)
+		if err != nil {
+			return err
+		}
+
 		award, err := repo.BoothAwardForReversal(txCtx, req.EventID, req.BoothID, req.EntryID)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -461,7 +486,7 @@ func (s *Service) ReverseBoothAward(ctx context.Context, req ReverseAwardRequest
 			// source-scope CHECK requires it to be, not because it would be
 			// unhelpful.
 			TicketID:  award.TicketID,
-			CreatedBy: req.Admin,
+			CreatedBy: &req.Admin,
 			Reverses:  &award.ID,
 			Reason:    "Booth award removed by an event admin.",
 		}, "")
@@ -477,7 +502,7 @@ func (s *Service) ReverseBoothAward(ctx context.Context, req ReverseAwardRequest
 		}
 
 		db.AfterCommit(txCtx, func(afterCtx context.Context) {
-			if err := s.ranking.Apply(afterCtx, req.EventID, award.Email, delta, written.CreatedAt); err != nil {
+			if err := s.project(afterCtx, req.EventID, LeaderboardWindow{From: window.From, To: window.To}, award.Email, delta, written.CreatedAt); err != nil {
 				s.log.WarnContext(afterCtx, "cached total not updated after an award removal; the ledger is unaffected",
 					"event_id", req.EventID.String(), "error", err.Error())
 				s.projectionFailed()
@@ -485,7 +510,7 @@ func (s *Service) ReverseBoothAward(ctx context.Context, req ReverseAwardRequest
 			}
 			s.observeProjection(written.CreatedAt)
 		})
-		db.AfterCommit(txCtx, func(context.Context) { s.announce(req.EventID) })
+		db.AfterCommit(txCtx, func(context.Context) { s.announce(req.EventID, award.Email) })
 		return nil
 	})
 }
@@ -530,7 +555,7 @@ func (s *Service) ProofsFor(ctx context.Context, eventID, entryID uuid.UUID, ttl
 // the store is down, and those call for different actions.
 func proofReadError(err error) error {
 	if err == objectstore.ErrDisabled {
-		return apperr.New(503, apperr.CodeInternal,
+		return apperr.New(503, apperr.CodeObjectStoreUnavailable,
 			"Stored documents cannot be read right now. Please try again shortly.")
 	}
 	return fmt.Errorf("presign proof read: %w", err)

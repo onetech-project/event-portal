@@ -2,6 +2,7 @@
 
 import { useId, useState, useTransition } from "react";
 
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -22,6 +23,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { useFormErrors } from "@/hooks/useFormErrors";
 import { overridesEventPoints } from "@/schema/points/booth";
 // ONE period vocabulary, shared with Point Management (2026-09-10). This dialog
 // kept its own map while the two screens read a period differently; both now put
@@ -89,19 +91,21 @@ function periodLabel(value: string | null): string {
  * design's "Super Admin view" framing goes with them — this is the event
  * Admin's workspace, and the Admin is confined to their own event by the
  * session rather than by a role label on a heading.
+ *
+ * A REFUSAL IS SHOWN INSIDE THIS DIALOG (FR-016b, 2026-09-17), never handed to
+ * the caller: the `onFailed` prop that did so put the sentence on the page
+ * behind the backdrop, where it could not be read.
  */
 export function BoothForm({
   booth,
   open,
   onSaved,
   onCancel,
-  onFailed,
 }: Readonly<{
   booth: BoothRow | null;
   open: boolean;
   onSaved: () => void;
   onCancel: () => void;
-  onFailed: (message: string) => void;
 }>) {
   const [name, setName] = useState(booth?.name ?? "");
 
@@ -147,8 +151,35 @@ export function BoothForm({
     booth?.award_period ?? "LIFETIME",
   );
 
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [pending, startTransition] = useTransition();
+
+  /*
+    THE ERROR SLOTS FOLLOW THE SWITCHES, because the inputs do.
+
+    The award box exists only while "Use Special Points" is on and the limit row
+    only while its own switch is, so a refusal of either while its control is
+    hidden has no input to show it — it goes to the alert at the top of the
+    dialog instead, and moves onto its input if the switch is thrown back on.
+    The limit row is ONE slot over three API names (see below).
+  */
+  const errors = useFormErrors({
+    rendered: [
+      "name",
+      ...(special ? ["award_override"] : []),
+      ...(special && limited
+        ? ["award_limit", "award_limit_mode", "award_period"]
+        : []),
+    ],
+  });
+  const limitError = [
+    ...new Set(
+      [
+        errors.placed.award_limit,
+        errors.placed.award_limit_mode,
+        errors.placed.award_period,
+      ].filter(Boolean),
+    ),
+  ].join(" ");
 
   const switchLabelId = useId();
   const switchHintId = useId();
@@ -156,9 +187,17 @@ export function BoothForm({
 
   const editing = booth !== null;
 
+  // Every way out that is not a save forgets the refusal: the detail header
+  // keeps this dialog mounted and reopens it through `open`, which fires no
+  // open event here.
+  const cancel = () => {
+    errors.clear();
+    onCancel();
+  };
+
   const submit = () => {
     startTransition(async () => {
-      setFieldErrors({});
+      errors.clear();
       /*
         All three travel together, and they travel as `null` rather than as
         `undefined`: the action omits an undefined key and SENDS a null one,
@@ -189,18 +228,12 @@ export function BoothForm({
         onSaved();
         return;
       }
-      if (outcome.fieldErrors) {
-        setFieldErrors(outcome.fieldErrors as Record<string, string>);
-      }
-      if (outcome.message) onFailed(outcome.message);
+      errors.apply(outcome);
     });
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => (next ? undefined : onCancel())}
-    >
+    <Dialog open={open} onOpenChange={(next) => (next ? undefined : cancel())}>
       <DialogContent
         showCloseButton={false}
         className="gap-0 overflow-hidden bg-background p-0 sm:max-w-md"
@@ -226,7 +259,8 @@ export function BoothForm({
           </DialogHeader>
 
           <div className="space-y-5 p-5 bg-card">
-            <Field label="Booth name" required error={fieldErrors.name}>
+            <FormErrorAlert errors={errors.unplaced} />
+            <Field label="Booth name" required error={errors.placed.name}>
               <Input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -279,7 +313,7 @@ export function BoothForm({
                   <Field
                     label="Points per Visitor"
                     required
-                    error={fieldErrors.award_override}
+                    error={errors.placed.award_override}
                   >
                     <div className="relative">
                       <Input
@@ -369,15 +403,12 @@ export function BoothForm({
                         The API's objection to any of the three keys lands here:
                         `award_limit`, `award_limit_mode` and `award_period` are
                         three names over one visible control, and a refusal with
-                        no field to attach to is a refusal nobody reads.
+                        no field to attach to is a refusal nobody reads. All of
+                        them, not the first: two objections are two sentences.
                       */}
-                      {(fieldErrors.award_limit ??
-                      fieldErrors.award_limit_mode ??
-                      fieldErrors.award_period) ? (
+                      {limitError ? (
                         <p role="alert" className="text-xs text-destructive">
-                          {fieldErrors.award_limit ??
-                            fieldErrors.award_limit_mode ??
-                            fieldErrors.award_period}
+                          {limitError}
                         </p>
                       ) : null}
                     </div>
@@ -404,7 +435,7 @@ export function BoothForm({
             <Button
               type="button"
               variant="ghost"
-              onClick={onCancel}
+              onClick={cancel}
               disabled={pending}
             >
               Cancel

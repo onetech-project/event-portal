@@ -124,6 +124,26 @@ extending it would smuggle a second contract into one interface).
 **Risk.** An incremental counter can drift if an `Apply` is lost. This is why FR-125's
 reconciliation is mandatory rather than nice-to-have, and why the TTL backstop is not refreshed.
 
+> **Corrected 2026-09-17 — "no invalidation at all" was true of the key and false of the writes.**
+> A key per window means a board reading a *different* window never sees stale entries. It does not
+> mean every window's ranking stays current: that depends on each `Apply` reaching the window the
+> board reads. The adapter applied every entry to the **all-time** window only, so once an admin
+> saved "Set Event Time", the board served whatever it had last built — every sale, booth award,
+> story claim and adjustment missing until the TTL lapsed (ten minutes), on the console and the open
+> board alike, in breach of FR-132. Two changes, both in `internal/points`:
+>
+> - **An entry is applied to every ranking a board can be reading** — the duration in force when it
+>   committed, read inside the crediting transaction, and the all-time ranking a cleared duration
+>   returns to (once, not twice, when no duration is set). One helper, `Service.project`, makes that
+>   decision for all seven ledger-writing paths; the adapter only files each call under the window it
+>   is handed.
+> - **Saving a duration drops that duration's cached ranking.** Set, changed and set back, a
+>   duration's earlier ranking has missed every entry applied while the other was in force. The
+>   *old* duration's keys are still left to expire, which is the part of the original reasoning that
+>   holds.
+>
+> Acceptance: `visitor-leaderboard.spec.ts`, "A set Event Time sees every movement as it happens".
+
 **Affects**: FR-113 to FR-119, FR-122 to FR-126 · `backend/pkg/cache/` (new `Ranking` interface +
 `NoOp`) · `internal/points/ranking.go`.
 

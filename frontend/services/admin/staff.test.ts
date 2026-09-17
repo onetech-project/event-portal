@@ -119,7 +119,8 @@ describe("creating staff", () => {
   it("passes a taken-username refusal through", async () => {
     adminFetch.mockRejectedValue(
       new ApiError(409, API_CODES.validation, "Refused.", {
-        username: "already taken",
+        username:
+          "That username is already taken. Usernames are unique across every event.",
       }),
     );
 
@@ -129,7 +130,10 @@ describe("creating staff", () => {
     });
 
     expect(result.status).toBe("error");
-    expect(result.fieldErrors).toMatchObject({ username: "already taken" });
+    expect(result.fieldErrors).toMatchObject({
+      username:
+        "That username is already taken. Usernames are unique across every event.",
+    });
   });
 
   it("refuses without a session, before reaching the API", async () => {

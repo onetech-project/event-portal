@@ -127,6 +127,9 @@ function signInFailureMessage(error: unknown): string {
   }
   if (
     error.code === API_CODES.unauthorized ||
+    // A wrong password has its own number since spec 026 FR-019b; its message
+    // is the one this screen exists to show.
+    error.code === API_CODES.invalidCredentials ||
     error.code === API_CODES.network ||
     error.code === API_CODES.rateLimited
   ) {

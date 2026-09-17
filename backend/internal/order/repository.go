@@ -1076,6 +1076,25 @@ func toFeeRow(id uuid.UUID, name, feeType string, value decimal.Decimal, positio
 	}
 }
 
+// ReissueDefaultHandles re-stamps every DEFAULT handle at one event under a new
+// prefix, keeping each one's eight digits, and reports how many moved (spec 029
+// FR-037).
+//
+// It takes the TRANSACTION, not a context alone: the caller is the event
+// domain's prefix change, and FR-038 requires the two writes to be
+// all-or-nothing together. A name a visitor chose lives in another table and is
+// untouched.
+func (r *Repository) ReissueDefaultHandles(ctx context.Context, tx pgx.Tx, eventID uuid.UUID, prefix string) (int64, error) {
+	moved, err := r.queries.WithTx(tx).ReissueDefaultHandles(ctx, ordersql.ReissueDefaultHandlesParams{
+		EventID: eventID,
+		Prefix:  prefix,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("reissue default handles: %w", err)
+	}
+	return moved, nil
+}
+
 // uuidPtr converts a nullable pgtype UUID into the *uuid.UUID the DTO layer
 // speaks. NULL means the fee is GLOBAL, which is a value rather than an
 // absence — see FeeRow.EventID.

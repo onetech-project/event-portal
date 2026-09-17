@@ -272,6 +272,32 @@ describe("BoothActivityTable", () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
+  it("shows a refusal that carries only a field error (FR-016b)", async () => {
+    // No message, and a name nothing here renders. This read the message alone
+    // and showed nothing — a refused removal looked like a bin that did nothing.
+    reverseBoothAward.mockResolvedValue({
+      status: "error",
+      fieldErrors: { award_id: "That award belongs to another booth." },
+    });
+    const user = userEvent.setup();
+    render(
+      <BoothActivityTable boothID="b1" query="" awards={page([award()])} />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: /remove the award for/i }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Yes, remove it" }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "That award belongs to another booth.",
+    );
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
   it("shows NO awarded-point total anywhere on the surface (FR-124)", () => {
     /*
       Revised 2026-09-07: `BoothRow` lost its `points` field and no booth

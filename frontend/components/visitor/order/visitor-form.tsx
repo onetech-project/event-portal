@@ -6,17 +6,20 @@ import { Info } from "lucide-react";
 import { useMemo } from "react";
 import { useForm } from "react-hook-form";
 
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { GroupTitle } from "@/components/visitor/order/group-title";
 import { HolderFields } from "@/components/visitor/order/holder-fields";
 import { RegistrationSummary } from "@/components/visitor/order/registration-summary";
 import { groupOrderSlots } from "@/components/visitor/order/slot-groups";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { StatusAlert } from "@/components/ui/feedback";
 import { useGenders } from "@/hooks/ticket/useGenders";
+import { useFormErrors } from "@/hooks/useFormErrors";
+import { hasFieldErrors } from "@/lib/form-errors";
 import { API_CODES } from "@/lib/api-client";
 import { dobToIso } from "@/lib/order/dob";
 import { queryKeys } from "@/lib/query-key";
+import { THROTTLED } from "@/lib/ticket/availability";
 import { formsSchema, type OrderFormsValues } from "@/schema/order/visitor";
 import { startCheckout } from "@/services/payment/start-checkout";
 import type { TicketOrderDetail } from "@/types/order/order";
@@ -48,6 +51,19 @@ import type { TicketOrderDetail } from "@/types/order/order";
  */
 export type { OrderFormsValues };
 
+/*
+  The error SLOTS a card renders (FR-016b), per PAYLOAD entry and under the API's
+  own paths — `attendees[3].dob` — which `place` then moves onto the card that
+  produced the entry.
+
+  Deliberately NOT `attendees` as a prefix, which would claim everything beneath
+  it. Two refusals name no input at all: `attendees` (the forms do not cover the
+  order's tickets) and `attendees[i].id` (a slot that is not the order's). Until
+  2026-09-17 both vanished — the form marked nothing and said nothing — and they
+  go to the form's alert now.
+*/
+const HOLDER_SLOTS = ["name", "email", "phone", "dob", "gender"] as const;
+
 export function OrderForms({ order }: { order: TicketOrderDetail }) {
   // The action cannot refresh this: the order's live state is a client query,
   // and `revalidatePath` reaches only the server's own cache. Invalidating the
@@ -64,6 +80,26 @@ export function OrderForms({ order }: { order: TicketOrderDetail }) {
   // One card per group (spec 010): a bundle unit's slots share a single form.
   const groups = useMemo(() => groupOrderSlots(order.slots), [order.slots]);
 
+  // Which card produced each payload entry. The wire contract stays one entry
+  // per slot, each card fanning out to all of its slot ids, so a server path
+  // indexes the fanned-out payload and has to be walked back to the card. Taken
+  // from the groups that both the cards and their seeded `slot_ids` come from,
+  // so it cannot disagree with the payload built from those ids.
+  const payloadGroupIndex = useMemo(
+    () =>
+      groups.flatMap((group, groupIndex) =>
+        group.slotIds.map(() => groupIndex),
+      ),
+    [groups],
+  );
+  const rendered = useMemo(
+    () =>
+      payloadGroupIndex.flatMap((_, index) =>
+        HOLDER_SLOTS.map((field) => `attendees[${index}].${field}`),
+      ),
+    [payloadGroupIndex],
+  );
+
   const {
     control,
     handleSubmit,
@@ -72,7 +108,9 @@ export function OrderForms({ order }: { order: TicketOrderDetail }) {
     // mode "onTouched" keeps isValid live for the button gate (FR-009) while
     // only showing a field's error once the guest has actually been in it.
     //
-    // `isSubmitting` and the root error come from the library too (FR-015b).
+    // `isSubmitting` comes from the library too (FR-015b). The server's refusal
+    // does not: it is split by `useFormErrors` below, because a refusal can name
+    // things no input carries, and the library has nowhere to put those.
     // A second hook holding its own copy of "is this submitting" is two things
     // that can disagree while the guest is looking at the button — and the
     // guard it used to add is not needed here: the button is disabled for the
@@ -102,27 +140,31 @@ export function OrderForms({ order }: { order: TicketOrderDetail }) {
     },
   });
 
+  const refusal = useFormErrors({
+    rendered,
+    // Server paths index the fanned-out payload (attendees[3].dob) — remap onto
+    // the visible card, then rewrite to RHF's attendees.0.dob.
+    place: (field, message) =>
+      setError(cardPath(field, payloadGroupIndex), { type: "server", message }),
+  });
+
   const onSubmit = handleSubmit(async (values) => {
     // The wire contract stays one entry per slot: each card fans out to all of
-    // its slot ids with identical values, and payloadGroupIndex remembers which
-    // card produced each entry so server errors can find their way back.
-    const payloadGroupIndex: number[] = [];
-    const attendees = values.attendees.flatMap((entry, groupIndex) =>
-      entry.slot_ids.map((slotId) => {
-        payloadGroupIndex.push(groupIndex);
-        return {
-          id: slotId,
-          name: entry.name,
-          email: entry.email,
-          phone: entry.phone,
-          // The schema has proven the DD/MM/YYYY value converts; the wire
-          // contract stays ISO.
-          dob: dobToIso(entry.dob) ?? entry.dob,
-          // The field holds the id as a string because the Select exchanges
-          // strings; the wire takes the number (spec 011 FR-034).
-          gender_id: Number(entry.gender),
-        };
-      }),
+    // its slot ids with identical values, and `payloadGroupIndex` above says
+    // which card produced each entry so server errors can find their way back.
+    const attendees = values.attendees.flatMap((entry) =>
+      entry.slot_ids.map((slotId) => ({
+        id: slotId,
+        name: entry.name,
+        email: entry.email,
+        phone: entry.phone,
+        // The schema has proven the DD/MM/YYYY value converts; the wire
+        // contract stays ISO.
+        dob: dobToIso(entry.dob) ?? entry.dob,
+        // The field holds the id as a string because the Select exchanges
+        // strings; the wire takes the number (spec 011 FR-034).
+        gender_id: Number(entry.gender),
+      })),
     );
 
     // Spec 011: no buyer_* fields — the server derives the primary contact from
@@ -137,52 +179,40 @@ export function OrderForms({ order }: { order: TicketOrderDetail }) {
       return;
     }
 
-    // 400001 carries a field→message map as data; mark the exact inputs.
-    if (
-      result.code === API_CODES.validation &&
-      typeof result.data === "object" &&
-      result.data !== null
-    ) {
-      for (const [field, message] of Object.entries(
-        result.data as Record<string, string>,
-      )) {
-        // Server paths index the fanned-out payload (attendees[3].dob) —
-        // remap onto the visible card, then rewrite to RHF's attendees.0.dob.
-        const rhfPath = field
-          .replace(/^attendees\[(\d+)\]/, (match, index) => {
-            const groupIndex = payloadGroupIndex[Number(index)];
-            return groupIndex === undefined
-              ? match
-              : `attendees[${groupIndex}]`;
-          })
-          .replace(/\[(\d+)\]/g, ".$1") as keyof OrderFormsValues;
-        setError(rhfPath, { type: "server", message });
-      }
-      return;
-    }
-
-    // Anything that is not a per-field validation failure is shown whole: the
-    // guest cannot fix it by editing a form, so pointing at an input would be
-    // misleading. `root` rather than a field, and rather than component state,
-    // because the library clears root errors on the next submission by itself
-    // — a stale "sold out" left over a corrected form is worse than none.
-    setError("root.serverError", {
-      type: String(result.code ?? "error"),
-      message: checkoutErrorMessage(result),
-    });
+    // 400001 with a field map is split: what a card renders lands on its input,
+    // and the rest — `attendees`, `attendees[i].id`, and the message with them —
+    // goes to the alert (FR-016b).
+    //
+    // Anything else is shown whole: the guest cannot fix it by editing a form,
+    // so pointing at an input would be misleading.
+    const perField =
+      result.code === API_CODES.validation && hasFieldErrors(result);
+    refusal.apply(
+      perField
+        ? result
+        : {
+            ...result,
+            fieldErrors: undefined,
+            message: checkoutErrorMessage(result),
+          },
+    );
   });
 
   return (
     <form
-      onSubmit={onSubmit}
+      // Cleared as the submission STARTS, before the form's own validation
+      // runs: a stale "sold out" left over a corrected form is worse than none,
+      // and a press refused by the client must not keep showing it either.
+      onSubmit={(event) => {
+        refusal.clear();
+        return onSubmit(event);
+      }}
       aria-label="Visitor registration"
       className="space-y-6"
     >
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         <div className="space-y-6">
-          {errors.root?.serverError?.message ? (
-            <StatusAlert>{errors.root.serverError.message}</StatusAlert>
-          ) : null}
+          <FormErrorAlert errors={refusal.unplaced} />
 
           {groups.map((group, index) => (
             <Card key={group.key}>
@@ -234,6 +264,23 @@ export function OrderForms({ order }: { order: TicketOrderDetail }) {
   );
 }
 
+/**
+ * A server path, moved onto the card that produced its payload entry and written
+ * the way the form library addresses it: `attendees[3].dob` → `attendees.0.dob`
+ * when entry 3 came from the first card.
+ */
+function cardPath(
+  field: string,
+  payloadGroupIndex: readonly number[],
+): keyof OrderFormsValues {
+  return field
+    .replace(/^attendees\[(\d+)\]/, (match, index) => {
+      const groupIndex = payloadGroupIndex[Number(index)];
+      return groupIndex === undefined ? match : `attendees[${groupIndex}]`;
+    })
+    .replace(/\[(\d+)\]/g, ".$1") as keyof OrderFormsValues;
+}
+
 /** Words a non-field checkout failure for the guest. */
 function checkoutErrorMessage(error: {
   code?: number;
@@ -248,8 +295,10 @@ function checkoutErrorMessage(error: {
   if (error.code === API_CODES.paymentInitiationFailed) {
     return "We could not start the payment with the provider. Your details are saved — please try again.";
   }
+  // One sentence for a throttled request wherever it appears (spec 013
+  // FR-012a), which is only achievable if it is written once.
   if (error.code === API_CODES.rateLimited) {
-    return "Too many attempts. Please wait a moment and try again.";
+    return THROTTLED.body;
   }
   // The action already worded the rest — `actionFailure` passes the server's own
   // sentence through for the codes a guest can act on.
