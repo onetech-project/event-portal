@@ -15,12 +15,15 @@ import {
   createContentBlock,
   deleteContentBlock,
 } from "@/services/event/save-content-block";
+import type { EventWorkspace } from "@/services/event/save-event";
 
 export function GuidelinesCard({
   eventId,
+  workspace,
   blocks,
 }: {
   eventId: string;
+  workspace: EventWorkspace;
   blocks: GuidelineBlock[];
 }) {
   const [description, setDescription] = useState("");
@@ -69,7 +72,7 @@ export function GuidelinesCard({
           onSubmit={(event) => {
             event.preventDefault();
             run(async () => {
-              const result = await createContentBlock(eventId, {
+              const result = await createContentBlock(eventId, workspace, {
                 kind: "guidelines",
                 description,
                 icon,
@@ -118,7 +121,9 @@ export function GuidelinesCard({
           const target = confirming;
           setConfirming(null);
           if (target)
-            run(() => deleteContentBlock(eventId, "guidelines", target.id));
+            run(() =>
+              deleteContentBlock(eventId, workspace, "guidelines", target.id),
+            );
         }}
         onCancel={() => setConfirming(null)}
       />

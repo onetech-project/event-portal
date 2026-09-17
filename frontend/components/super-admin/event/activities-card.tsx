@@ -17,12 +17,15 @@ import {
   updateContentBlock,
   type ContentBlockInput,
 } from "@/services/event/save-content-block";
+import type { EventWorkspace } from "@/services/event/save-event";
 
 export function ActivitiesCard({
   eventId,
+  workspace,
   blocks,
 }: {
   eventId: string;
+  workspace: EventWorkspace;
   blocks: ActivityBlock[];
 }) {
   const [title, setTitle] = useState("");
@@ -44,7 +47,7 @@ export function ActivitiesCard({
       icon: block.icon ?? "",
       position: block.position - 1,
     };
-    run(() => updateContentBlock(eventId, block.id, input));
+    run(() => updateContentBlock(eventId, workspace, block.id, input));
   }
 
   return (
@@ -95,7 +98,7 @@ export function ActivitiesCard({
           onSubmit={(event) => {
             event.preventDefault();
             run(async () => {
-              const result = await createContentBlock(eventId, {
+              const result = await createContentBlock(eventId, workspace, {
                 kind: "activities",
                 title,
                 description,
@@ -155,7 +158,9 @@ export function ActivitiesCard({
           const target = confirming;
           setConfirming(null);
           if (target)
-            run(() => deleteContentBlock(eventId, "activities", target.id));
+            run(() =>
+              deleteContentBlock(eventId, workspace, "activities", target.id),
+            );
         }}
         onCancel={() => setConfirming(null)}
       />

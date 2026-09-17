@@ -13,12 +13,15 @@ import {
   createContentBlock,
   deleteContentBlock,
 } from "@/services/event/save-content-block";
+import type { EventWorkspace } from "@/services/event/save-event";
 
 export function GuestStarsCard({
   eventId,
+  workspace,
   blocks,
 }: {
   eventId: string;
+  workspace: EventWorkspace;
   blocks: GuestStarBlock[];
 }) {
   const [name, setName] = useState("");
@@ -60,7 +63,7 @@ export function GuestStarsCard({
           onSubmit={(event) => {
             event.preventDefault();
             run(async () => {
-              const result = await createContentBlock(eventId, {
+              const result = await createContentBlock(eventId, workspace, {
                 kind: "guest-stars",
                 name,
                 position: blocks.length + 1,
@@ -104,7 +107,9 @@ export function GuestStarsCard({
           const target = confirming;
           setConfirming(null);
           if (target)
-            run(() => deleteContentBlock(eventId, "guest-stars", target.id));
+            run(() =>
+              deleteContentBlock(eventId, workspace, "guest-stars", target.id),
+            );
         }}
         onCancel={() => setConfirming(null)}
       />

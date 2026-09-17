@@ -61,6 +61,7 @@ function renderManager(activities: ActivityBlock[] = []) {
   return render(
     <EventContentManager
       eventId={EVENT_ID}
+      workspace="super-admin"
       content={{
         terms: "<p>rules</p>",
         activities,
@@ -90,7 +91,7 @@ describe("EventContentManager icon submission", () => {
     fireEvent.submit(form);
 
     await waitFor(() => expect(createContentBlock).toHaveBeenCalled());
-    expect(createContentBlock).toHaveBeenCalledWith(EVENT_ID, {
+    expect(createContentBlock).toHaveBeenCalledWith(EVENT_ID, "super-admin", {
       kind: "activities",
       title: "Harbor Tour",
       description: "By the docks.",
@@ -118,6 +119,7 @@ describe("EventContentManager icon submission", () => {
     await waitFor(() => expect(createContentBlock).toHaveBeenCalled());
     expect(createContentBlock).toHaveBeenCalledWith(
       EVENT_ID,
+      "super-admin",
       expect.objectContaining({ icon: "anchor" }),
     );
   });

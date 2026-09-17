@@ -25,6 +25,7 @@ import {
   deleteContentBlock,
   updateContentBlock,
 } from "@/services/event/save-content-block";
+import type { EventWorkspace } from "@/services/event/save-event";
 import type { EventSocialLink, SocialPlatform } from "@/types/event/event";
 
 const PLATFORM_PLACEHOLDER = "Choose a platform…";
@@ -98,10 +99,12 @@ function hostWarning(platformName: string, url: string): string | null {
  */
 export function SocialLinksCard({
   eventId,
+  workspace,
   links,
   platforms,
 }: {
   eventId: string;
+  workspace: EventWorkspace;
   links: EventSocialLink[];
   /**
    * ACTIVE platforms only. A retired one must not be selectable for a new link
@@ -153,8 +156,8 @@ export function SocialLinksCard({
 
     run(async () => {
       const result = editing
-        ? await updateContentBlock(eventId, editing, input)
-        : await createContentBlock(eventId, input);
+        ? await updateContentBlock(eventId, workspace, editing, input)
+        : await createContentBlock(eventId, workspace, input);
 
       if (result.status === "success") {
         reset();
@@ -377,7 +380,9 @@ export function SocialLinksCard({
           const target = confirming;
           setConfirming(null);
           if (target)
-            run(() => deleteContentBlock(eventId, "social-media", target.id));
+            run(() =>
+              deleteContentBlock(eventId, workspace, "social-media", target.id),
+            );
         }}
         onCancel={() => setConfirming(null)}
       />

@@ -104,10 +104,18 @@ export default async function EventManagementPage({
         <EventDetailsTab event={event} workspace="admin" content={content} />
       ) : null}
       {tab === "content" ? (
-        <EventContentTab eventId={event.id} content={content} />
+        <EventContentTab
+          eventId={event.id}
+          workspace="admin"
+          content={content}
+        />
       ) : null}
       {tab === "social" ? (
-        <EventSocialTab eventId={event.id} content={content} />
+        <EventSocialTab
+          eventId={event.id}
+          workspace="admin"
+          content={content}
+        />
       ) : null}
       {/*
         TWO TABS NOW (FR-256). Both keep the HydrationBoundary: the ticket-type

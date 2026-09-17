@@ -37,7 +37,13 @@ const content = {
  */
 describe("EventContentTab", () => {
   it("carries the terms editor", () => {
-    render(<EventContentTab eventId="e-1" content={content} />);
+    render(
+      <EventContentTab
+        eventId="e-1"
+        workspace="super-admin"
+        content={content}
+      />,
+    );
 
     expect(screen.getByText("terms card")).toBeInTheDocument();
   });
@@ -48,7 +54,13 @@ describe("EventContentTab", () => {
    * two editors over one list is how an operator loses an edit.
    */
   it("no longer carries the three sections that moved to Event details", () => {
-    render(<EventContentTab eventId="e-1" content={content} />);
+    render(
+      <EventContentTab
+        eventId="e-1"
+        workspace="super-admin"
+        content={content}
+      />,
+    );
 
     expect(screen.queryAllByText("activities card").length).toBe(0);
     expect(screen.queryAllByText("guest stars card").length).toBe(0);
@@ -58,7 +70,13 @@ describe("EventContentTab", () => {
   /** Social media is its own tab — links off this site, against a list the
    *  organiser does not own. */
   it("does not carry social media", () => {
-    render(<EventContentTab eventId="e-1" content={content} />);
+    render(
+      <EventContentTab
+        eventId="e-1"
+        workspace="super-admin"
+        content={content}
+      />,
+    );
 
     expect(screen.queryAllByText("social card").length).toBe(0);
   });

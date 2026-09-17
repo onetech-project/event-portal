@@ -41,7 +41,7 @@ beforeEach(() => {
 
 describe("createContentBlock", () => {
   it("posts to the collection named by the kind", async () => {
-    const result = await createContentBlock("evt-1", ACTIVITY);
+    const result = await createContentBlock("evt-1", "super-admin", ACTIVITY);
 
     // The KIND is part of the key, so editing activities leaves the
     // guidelines beside it alone (FR-005b-i).
@@ -70,14 +70,14 @@ describe("createContentBlock", () => {
    * difference between an optional decoration and a rejected submission.
    */
   it("sends a missing icon as null, never as an empty string", async () => {
-    await createContentBlock("evt-1", { ...ACTIVITY, icon: "" });
+    await createContentBlock("evt-1", "super-admin", { ...ACTIVITY, icon: "" });
 
     expect(adminFetch.mock.calls[0][1].body.icon).toBeNull();
   });
 
   // A guest star has a name and nothing else — no icon to omit or send.
   it("sends a guest star's name without an icon field at all", async () => {
-    await createContentBlock("evt-1", {
+    await createContentBlock("evt-1", "super-admin", {
       kind: "guest-stars",
       name: "Tulus",
       position: 2,
@@ -97,7 +97,12 @@ describe("createContentBlock", () => {
  */
 describe("the kind is validated, not trusted", () => {
   it("refuses a kind outside the three collections", async () => {
-    const result = await deleteContentBlock("evt-1", "sponsors", "blk-1");
+    const result = await deleteContentBlock(
+      "evt-1",
+      "super-admin",
+      "sponsors",
+      "blk-1",
+    );
 
     expect(result).toMatchObject({
       status: "error",
@@ -107,14 +112,19 @@ describe("the kind is validated, not trusted", () => {
   });
 
   it("refuses a kind carrying path traversal", async () => {
-    const result = await deleteContentBlock("evt-1", "../../admin", "blk-1");
+    const result = await deleteContentBlock(
+      "evt-1",
+      "super-admin",
+      "../../admin",
+      "blk-1",
+    );
 
     expect(result.status).toBe("error");
     expect(adminFetch).not.toHaveBeenCalled();
   });
 
   it("refuses with no event", async () => {
-    const result = await createContentBlock("", ACTIVITY);
+    const result = await createContentBlock("", "super-admin", ACTIVITY);
 
     expect(result.status).toBe("error");
     expect(adminFetch).not.toHaveBeenCalled();
@@ -123,7 +133,7 @@ describe("the kind is validated, not trusted", () => {
 
 describe("updateContentBlock and deleteContentBlock", () => {
   it("PUTs to the block's own address", async () => {
-    await updateContentBlock("evt-1", "blk-1", ACTIVITY);
+    await updateContentBlock("evt-1", "super-admin", "blk-1", ACTIVITY);
 
     expect(adminFetch).toHaveBeenCalledWith(
       "/super-admin/events/evt-1/activities/blk-1",
@@ -132,7 +142,7 @@ describe("updateContentBlock and deleteContentBlock", () => {
   });
 
   it("DELETEs the block's own address", async () => {
-    await deleteContentBlock("evt-1", "guidelines", "blk-9");
+    await deleteContentBlock("evt-1", "super-admin", "guidelines", "blk-9");
 
     expect(adminFetch).toHaveBeenCalledWith(
       "/super-admin/events/evt-1/guidelines/blk-9",
@@ -141,10 +151,63 @@ describe("updateContentBlock and deleteContentBlock", () => {
   });
 
   it("refuses with no block identifier", async () => {
-    const result = await updateContentBlock("evt-1", "", ACTIVITY);
+    const result = await updateContentBlock(
+      "evt-1",
+      "super-admin",
+      "",
+      ACTIVITY,
+    );
 
     expect(result.status).toBe("error");
     expect(adminFetch).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * These cards are shared with the event Admin's workspace, which holds
+ * `/admin/event/<kind>` and NOT the Super Admin's `/super-admin/events/:id/…`.
+ * `auth.Authorize` fails closed, so a write sent to the wrong one is refused
+ * with 403001 — which is what every Admin save did until 2026-09-17.
+ */
+describe("the Admin workspace writes to its own routes", () => {
+  it("POSTs to the session-scoped collection, with no event id", async () => {
+    await createContentBlock("evt-1", "admin", {
+      kind: "social-media",
+      platform_id: 1,
+      url: "https://instagram.com/board",
+      username: "",
+      leaderboard: false,
+    });
+
+    expect(adminFetch).toHaveBeenCalledWith(
+      "/admin/event/social-media",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(revalidatePath).toHaveBeenCalledWith("/admin/event");
+  });
+
+  it("PUTs and DELETEs the block under the same route", async () => {
+    await updateContentBlock("evt-1", "admin", "blk-1", ACTIVITY);
+    await deleteContentBlock("evt-1", "admin", "guest-stars", "blk-2");
+
+    expect(adminFetch).toHaveBeenCalledWith(
+      "/admin/event/activities/blk-1",
+      expect.objectContaining({ method: "PUT" }),
+    );
+    expect(adminFetch).toHaveBeenCalledWith("/admin/event/guest-stars/blk-2", {
+      method: "DELETE",
+    });
+  });
+
+  // The query key still carries the event id: it is what the hydrated reads
+  // are keyed on, whichever route wrote the block.
+  it("invalidates the same key as the Super Admin's write", async () => {
+    const result = await createContentBlock("evt-1", "admin", ACTIVITY);
+
+    expect(result).toEqual({
+      status: "success",
+      invalidates: [queryKeys.adminEventContent("evt-1", "activities")],
+    });
   });
 });
 
@@ -152,7 +215,7 @@ describe("authorisation and rejection", () => {
   it("refuses without a session, before reaching the API", async () => {
     readSessionToken.mockResolvedValue(undefined);
 
-    const result = await createContentBlock("evt-1", ACTIVITY);
+    const result = await createContentBlock("evt-1", "super-admin", ACTIVITY);
 
     expect(result.status).toBe("error");
     expect(adminFetch).not.toHaveBeenCalled();
@@ -166,7 +229,7 @@ describe("authorisation and rejection", () => {
       new ApiError(400, API_CODES.unknownIcon, 'Unknown icon "sparkle".'),
     );
 
-    const result = await createContentBlock("evt-1", ACTIVITY);
+    const result = await createContentBlock("evt-1", "super-admin", ACTIVITY);
 
     expect(result.message).toBe('Unknown icon "sparkle".');
     expect(result.code).toBe(API_CODES.unknownIcon);
