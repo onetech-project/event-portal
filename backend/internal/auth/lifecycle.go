@@ -413,7 +413,7 @@ func (s *Service) RequireStaffAnywhere(ctx context.Context, target uuid.UUID) (S
 func validateNewUser(u NewStaffUser) error {
 	if strings.TrimSpace(u.DisplayName) == "" {
 		return apperr.BadRequest(apperr.CodeValidation, "A name is required.").
-			WithData(map[string]string{"display_name": "required"})
+			WithData(map[string]string{"display_name": "A name is required."})
 	}
 
 	// ONE identifier, and it is the username — for every role including Super
@@ -428,7 +428,7 @@ func validateNewUser(u NewStaffUser) error {
 	if strings.TrimSpace(u.Username) == "" {
 		return apperr.BadRequest(apperr.CodeValidation,
 			"A username is required.").
-			WithData(map[string]string{"username": "required"})
+			WithData(map[string]string{"username": "A username is required."})
 	}
 
 	// A supplied password is optional, but if it comes it must be at least as
@@ -436,9 +436,9 @@ func validateNewUser(u NewStaffUser) error {
 	// length; anything shorter arrived from something other than the wizard, and
 	// accepting it would let this endpoint be the way around the length rule.
 	if u.Password != "" && len(u.Password) < initialPasswordLength {
-		return apperr.BadRequest(apperr.CodeValidation,
-			fmt.Sprintf("A password must be at least %d characters.", initialPasswordLength)).
-			WithData(map[string]string{"password": "too_short"})
+		tooShort := fmt.Sprintf("A password must be at least %d characters.", initialPasswordLength)
+		return apperr.BadRequest(apperr.CodeValidation, tooShort).
+			WithData(map[string]string{"password": tooShort})
 	}
 	return nil
 }
@@ -461,7 +461,9 @@ func (s *Service) UsernameTaken(ctx context.Context, username string) (bool, err
 func usernameTaken(username string) error {
 	return apperr.Conflict(apperr.CodeValidation,
 		fmt.Sprintf("The username %q is already taken. Usernames are unique across every event.", username)).
-		WithData(map[string]string{"username": "already taken"})
+		// The sentence the console's username field already uses, so an
+		// availability check and a refused create read the same.
+		WithData(map[string]string{"username": "That username is already taken. Usernames are unique across every event."})
 }
 
 // forbidden is the refusal for an action a role may not take, worded so it does

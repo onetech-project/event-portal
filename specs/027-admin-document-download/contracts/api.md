@@ -63,13 +63,15 @@ Standard envelope. `data` is `null` throughout.
 |---|---|---|---|---|
 | No/invalid/expired session | 401 | `UNAUTHORIZED` | `401001` | both |
 | Order does not exist | 404 | `ORDER_NOT_FOUND` | `404001` | both |
-| Order not settled | 400 | `ORDER_NOT_PAID` | `400001`* | both |
+| Order not settled | 400 | `ORDER_NOT_PAID` | `400011`* | both |
 | Order is a free registration | 400 | **`REGISTRATION_HAS_NO_RECEIPT`** | `400007` | receipt only |
 | Settled order holds no tickets | 404 | `TICKET_NOT_FOUND` | `404001` | tickets only |
 | Render failed | 500 | `INTERNAL_ERROR` | `500000` | both |
 
 \* `ORDER_NOT_PAID` reuses the existing code and its existing numeric mapping — the same
-one the resend endpoint returns for the same condition. It is **not** re-registered.
+one the resend endpoint returns for the same condition. **Corrected 2026-09-17 (spec 026
+FR-019a):** this table said `400001`, but the code was never registered and rendered
+`400000`; it is registered at `400011` now.
 
 ```json
 {

@@ -85,6 +85,10 @@ func reportThrottleConfig(log *logger.Logger, cfg *config.Config) {
 	if t.StatusStream.Active(t.Enabled) {
 		stream = fmt.Sprintf("%d concurrent", t.StatusStream.MaxConns)
 	}
+	boardStream := "off"
+	if t.LeaderboardStream.Active(t.Enabled) {
+		boardStream = fmt.Sprintf("%d concurrent", t.LeaderboardStream.MaxConns)
+	}
 	lockout := "off"
 	if t.Lockout.Active(t.Enabled) {
 		lockout = fmt.Sprintf("%d failures per %s", t.Lockout.Threshold, t.Lockout.Window)
@@ -103,6 +107,12 @@ func reportThrottleConfig(log *logger.Logger, cfg *config.Config) {
 		"staff_login", surface(t.StaffLogin),
 		"resend", resend,
 		"status_stream", stream,
+		// Spec 029's visitor surface. The daily story allowance is NOT here: it
+		// keys on a typed email and lives in the database (Principle IX).
+		"visitor_identify", surface(t.VisitorIdentify),
+		"visitor_username", surface(t.VisitorUsername),
+		"visitor_submit", surface(t.VisitorSubmit),
+		"leaderboard_stream", boardStream,
 		"account_lockout", lockout,
 		"client_ip", clientIPSource(cfg))
 }
@@ -669,6 +679,29 @@ func run(log *logger.Logger) error {
 	// permissioned from these variable names, so an inline group is invisible
 	// to it — the routes would work and the seeder guard would not check them.
 	pointsSvc.WithProofs(proofStore)
+	// The visitor leaderboard resolves published events by id (spec 029).
+	pointsSvc.WithEvents(pointsEventAdapter{events: eventSvc})
+	// A prefix change re-stamps every default visitor handle at the event and
+	// then wakes the boards (spec 029 FR-037, FR-038). Both halves live in other
+	// domains, so the event service reaches them through interfaces this root
+	// satisfies.
+	eventSvc.WithHandleReissuer(orderHandleReissuerAdapter{orders: orderRepo}).
+		WithLeaderboardNotifier(leaderboardNotifierAdapter{points: pointsSvc})
+	// An admission puts the visitor on the leaderboard at zero (spec 029 FR-008,
+	// Constitution v9.0.0). The ticket domain only says that it happened; the
+	// signal is optional to it, so without this line admission is unchanged and
+	// the ledger path still lists them — only a cached board would lag.
+	ticketSvc.WithAdmissionNotifier(pointsAdmissionAdapter{tickets: ticketSvc, points: pointsSvc, log: log})
+	// Unset VISITOR_TOKEN_SECRET leaves identification unavailable while the
+	// public board still renders (research R3).
+	pointsSvc.WithVisitorTokens(points.NewVisitorTokens(cfg.VisitorTokenSecret))
+	// Manjo's own account on the visitor mission (spec 029 FR-080). The event's
+	// half of that pair is a row its organiser marks; this half is the same at
+	// every event, so it arrives from the environment with a working default.
+	pointsSvc.WithPlatform(points.Platform{
+		Name:      cfg.PlatformName,
+		Instagram: cfg.PlatformInstagram,
+	})
 	// How far behind the cached ranking runs, and how often it disagrees with
 	// the ledger. Principle VII makes the cache fail-open, which means a
 	// projection that has stopped tracking is invisible from every surface a
@@ -725,6 +758,44 @@ func run(log *logger.Logger) error {
 	pointsHandler.RegisterAdminRoutes(staffAPI)
 	pointsHandler.RegisterLedgerRoutes(staffAPI)
 	pointsHandler.RegisterLeaderboardRoutes(staffAPI)
+	// Story Management (spec 029 US4). The Admin's event comes from their
+	// credential; the Super Admin's set is mounted on `adminAPI` below.
+	pointsHandler.RegisterStoryManagementRoutes(staffAPI)
+	// FR-041's remedy for the rename exposure: staff return a visitor to their
+	// own automatic handle. The event comes from the credential here, and from
+	// the path on the Super Admin's route below.
+	pointsHandler.RegisterUsernameResetRoute(staffAPI)
+
+	// The visitor leaderboard's public board and its live stream (spec 029).
+	// On the public `api` group: reading the board needs no identity. The stream
+	// caps open connections per address itself.
+	pointsHandler.WithBoardStreamCap(
+		cfg.Throttle.LeaderboardStream.Active(cfg.Throttle.Enabled),
+		cfg.Throttle.LeaderboardStream.MaxConns).
+		RegisterPublicBoardRoutes(api)
+	// Identification answers whether an email holds a ticket here, which is
+	// worth enumerating — so it has its own per-address budget (research R17).
+	// The group exists in both modes; `rateLimit` passes through when off.
+	visitorIdentifyGroup := e.Group("/api/v1",
+		rateLimit(cfg.Throttle.VisitorIdentify.Active(cfg.Throttle.Enabled),
+			cfg.Throttle.VisitorIdentify.Rate, cfg.Throttle.VisitorIdentify.Burst, cfg.Throttle.IdleTTL))
+	pointsHandler.RegisterVisitorIdentifyRoute(visitorIdentifyGroup)
+	// The recognised standing reads one visitor's own figures behind their
+	// token, so it rides the unthrottled public group like the board.
+	pointsHandler.RegisterVisitorStandingRoute(api)
+	// The story mission WRITES — it mints object-store credentials and credits
+	// points on an unverified claim — so it carries its own budget (FR-058's
+	// daily cap is the other, and lives in the database).
+	visitorSubmitGroup := e.Group("/api/v1",
+		rateLimit(cfg.Throttle.VisitorSubmit.Active(cfg.Throttle.Enabled),
+			cfg.Throttle.VisitorSubmit.Rate, cfg.Throttle.VisitorSubmit.Burst, cfg.Throttle.IdleTTL))
+	pointsHandler.RegisterVisitorStoryRoutes(visitorSubmitGroup)
+	// Change Username is a write whose result every other visitor sees, so it
+	// carries its own per-address budget (research R17).
+	visitorUsernameGroup := e.Group("/api/v1",
+		rateLimit(cfg.Throttle.VisitorUsername.Active(cfg.Throttle.Enabled),
+			cfg.Throttle.VisitorUsername.Rate, cfg.Throttle.VisitorUsername.Burst, cfg.Throttle.IdleTTL))
+	pointsHandler.RegisterVisitorUsernameRoute(visitorUsernameGroup)
 
 	// The organisation screens show accumulated points, which the ledger owns.
 	// Attached here rather than passed to auth.NewService because the points
@@ -760,6 +831,8 @@ func run(log *logger.Logger) error {
 	// reserved to this role (FR-042), and the unscoped deactivation of FR-043.
 	authHandler.RegisterSuperAdminUserRoutes(adminAPI)
 	pointsHandler.RegisterReconcileRoutes(adminAPI)
+	pointsHandler.RegisterSuperAdminStoryRoutes(adminAPI)
+	pointsHandler.RegisterSuperAdminUsernameResetRoute(adminAPI)
 	eventAdminHandler.RegisterAdminRoutes(adminAPI)
 	// The brand colour is an EVENT write reached from the ADMIN surface: the
 	// event comes from the session, never the URL, which is what makes another

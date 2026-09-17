@@ -164,4 +164,28 @@ describe("SaveCard", () => {
     expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Discard" })).toBeDisabled();
   });
+
+  /*
+    A REFUSED APPLY IS EXPLAINED WHERE APPLY WAS PRESSED (FR-016b, 2026-09-17).
+    The form's alert sits at the top of a long page, off screen from this card.
+  */
+  it("shows a refusal inside the card, and nothing when there is none", () => {
+    const { rerender } = render(
+      <SaveCard visible onDiscard={mock()} pending={false} ready />,
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    rerender(
+      <SaveCard
+        visible
+        onDiscard={mock()}
+        pending={false}
+        ready
+        errors={["The request body could not be parsed."]}
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The request body could not be parsed.",
+    );
+  });
 });

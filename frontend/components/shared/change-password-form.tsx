@@ -6,12 +6,16 @@ import { toast } from "sonner";
 
 import { GeneratedPasswordControl } from "@/components/shared/generated-password-control";
 import { ConfirmDestructiveDialog } from "@/components/shared/confirm-destructive-dialog";
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
-import { StatusAlert } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
+import { useFormErrors } from "@/hooks/useFormErrors";
 import { proposePassword } from "@/lib/admin/propose-password";
 import { changePassword } from "@/services/auth/change-password";
+
+/** The names this form has an error slot for, as `changePassword` files them. */
+const RENDERED = ["currentPassword", "newPassword"] as const;
 
 /**
  * Changing your own password, inside the profile's Password & Security card
@@ -59,14 +63,20 @@ export function ChangePasswordForm({
   const [currentPassword, setCurrent] = useState("");
   const [proposed, setProposed] = useState(() => proposePassword());
   const [confirming, setConfirming] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [message, setMessage] = useState<string | null>(null);
+  /*
+    THE TWO SLOTS BELOW ARE THE ONLY PLACES A REFUSAL CAN LAND (FR-016b).
+
+    `changePassword` files a wrong current password under `currentPassword` and
+    an empty proposal under `newPassword`; anything else it passes through —
+    the API's own `current_password` or `new_password`, say — has no slot here,
+    and used to be kept in state that nothing rendered. It is the alert's now.
+  */
+  const refusal = useFormErrors({ rendered: RENDERED });
   const [pending, startTransition] = useTransition();
 
   const submit = () => {
     startTransition(async () => {
-      setFieldErrors({});
-      setMessage(null);
+      refusal.clear();
 
       const outcome = await changePassword({
         currentPassword,
@@ -108,10 +118,7 @@ export function ChangePasswordForm({
         onDone?.();
         return;
       }
-      if (outcome.fieldErrors) {
-        setFieldErrors(outcome.fieldErrors as Record<string, string>);
-      }
-      if (outcome.message) setMessage(outcome.message);
+      refusal.apply(outcome);
     });
   };
 
@@ -125,8 +132,8 @@ export function ChangePasswordForm({
         aria-label="Change password"
         className="space-y-4"
       >
-        {message ? <StatusAlert>{message}</StatusAlert> : null}
-        <Field label="Current password" error={fieldErrors.currentPassword}>
+        <FormErrorAlert errors={refusal.unplaced} />
+        <Field label="Current password" error={refusal.placed.currentPassword}>
           <Input
             type="password"
             autoComplete="current-password"
@@ -157,9 +164,9 @@ export function ChangePasswordForm({
             // never required.
             onTaken={() => {}}
           />
-          {fieldErrors.newPassword ? (
+          {refusal.placed.newPassword ? (
             <span role="alert" className="text-xs text-destructive">
-              {fieldErrors.newPassword}
+              {refusal.placed.newPassword}
             </span>
           ) : null}
         </div>

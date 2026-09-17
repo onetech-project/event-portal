@@ -133,6 +133,44 @@ describe("ConfirmDestructiveDialog", () => {
     ).toBeDisabled();
   });
 
+  /*
+    A REFUSAL IS SHOWN IN THE DIALOG THAT ASKED (FR-016b, 2026-09-17).
+
+    The dialog is still open when the confirmed action is refused, so that is
+    where the reason goes. Two headers rendered theirs on the page behind it,
+    under the backdrop.
+  */
+  it("shows the refusal of the confirmed action inside itself", async () => {
+    render(
+      <ConfirmDestructiveDialog
+        {...props}
+        open
+        error={["That fee is used by a paid order."]}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      "That fee is used by a paid order.",
+    );
+  });
+
+  it("shows no alert while nothing has been refused", async () => {
+    render(
+      <ConfirmDestructiveDialog
+        {...props}
+        open
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+  });
+
   it("offers no third way out — the two labelled controls are the only exits", async () => {
     render(
       <ConfirmDestructiveDialog

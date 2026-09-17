@@ -67,6 +67,65 @@ func (q *Queries) CreateTicket(ctx context.Context, arg CreateTicketParams) (Cre
 	return i, err
 }
 
+const emailAdmittedAt = `-- name: EmailAdmittedAt :one
+SELECT EXISTS (
+    SELECT 1
+    FROM tickets t
+    JOIN attendees a ON a.id = t.attendee_id
+    JOIN ticket_types tt ON tt.id = a.ticket_type_id
+    WHERE tt.event_id = $1 AND lower(trim(a.email)) = $2::text
+      AND t.status_id = 2
+)::boolean AS admitted
+`
+
+type EmailAdmittedAtParams struct {
+	EventID uuid.UUID
+	Email   string
+}
+
+// Whether ANY ticket this address holds at the event has been admitted (USED).
+//
+// Per address, not per ticket: a story submission belongs to the email, so
+// "any of their tickets was scanned in" is the admission rule it follows
+// (spec 029 FR-047, spec 028 FR-170).
+func (q *Queries) EmailAdmittedAt(ctx context.Context, arg EmailAdmittedAtParams) (bool, error) {
+	row := q.db.QueryRow(ctx, emailAdmittedAt, arg.EventID, arg.Email)
+	var admitted bool
+	err := row.Scan(&admitted)
+	return admitted, err
+}
+
+const emailHoldsLiveTicketAt = `-- name: EmailHoldsLiveTicketAt :one
+SELECT EXISTS (
+    SELECT 1
+    FROM tickets t
+    JOIN attendees a ON a.id = t.attendee_id
+    JOIN ticket_types tt ON tt.id = a.ticket_type_id
+    WHERE tt.event_id = $1 AND lower(trim(a.email)) = $2::text
+      AND t.status_id IN (1, 2)
+)::boolean AS holds_live_ticket
+`
+
+type EmailHoldsLiveTicketAtParams struct {
+	EventID uuid.UUID
+	Email   string
+}
+
+// Whether an address holds a LIVE ticket at an event: ACTIVE (1) or USED (2).
+//
+// Asked by the visitor surface (spec 029 research R5) before it accepts an
+// email as a visitor, and again inside every visitor write. It differs from
+// EmailHoldsTicketAtEvent above in exactly one respect, and deliberately: a
+// REVOKED ticket does not count. An admin adjusting the balance of someone whose
+// ticket was withdrawn is still correcting a real person; a visitor asserting an
+// identity on a withdrawn ticket is not someone the event admits.
+func (q *Queries) EmailHoldsLiveTicketAt(ctx context.Context, arg EmailHoldsLiveTicketAtParams) (bool, error) {
+	row := q.db.QueryRow(ctx, emailHoldsLiveTicketAt, arg.EventID, arg.Email)
+	var holds_live_ticket bool
+	err := row.Scan(&holds_live_ticket)
+	return holds_live_ticket, err
+}
+
 const emailHoldsTicketAtEvent = `-- name: EmailHoldsTicketAtEvent :one
 SELECT EXISTS (
     SELECT 1
@@ -363,7 +422,7 @@ func (q *Queries) ListTicketsByOrderID(ctx context.Context, orderID uuid.UUID) (
 	return items, nil
 }
 
-const markTicketUsed = `-- name: MarkTicketUsed :execrows
+const markTicketUsed = `-- name: MarkTicketUsed :one
 UPDATE tickets
 SET status_id = (SELECT id FROM master_ticket_status WHERE name = 'USED'),
     validated_at = now(),
@@ -371,6 +430,7 @@ SET status_id = (SELECT id FROM master_ticket_status WHERE name = 'USED'),
     updated_at = now()
 WHERE ticket_code = $2
   AND status_id = (SELECT id FROM master_ticket_status WHERE name = 'ACTIVE')
+RETURNING validated_at
 `
 
 type MarkTicketUsedParams struct {
@@ -399,10 +459,14 @@ type MarkTicketUsedParams struct {
 // (This comment previously read "SCHEMA.md is LOCKED and the tickets table has
 // no used_at column." Both halves expired with migration 000051.)
 // ─────────────────────────────────────────────────────────────────────────────
-func (q *Queries) MarkTicketUsed(ctx context.Context, arg MarkTicketUsedParams) (int64, error) {
-	result, err := q.db.Exec(ctx, markTicketUsed, arg.ValidatedBy, arg.TicketCode)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+// The stored moment comes back with the row (spec 029 research R26): the
+// leaderboard orders zero-point participants by it, and a cached ranking told a
+// Go clock reading instead would disagree with one rebuilt from this column. No
+// row means the guard matched nothing, which is the "not applied" answer the
+// row count used to give.
+func (q *Queries) MarkTicketUsed(ctx context.Context, arg MarkTicketUsedParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, markTicketUsed, arg.ValidatedBy, arg.TicketCode)
+	var validated_at pgtype.Timestamptz
+	err := row.Scan(&validated_at)
+	return validated_at, err
 }

@@ -31,7 +31,15 @@ export type ContentBlockInput =
    * is the platform's. What the event supplies is which platform and where it
    * points.
    */
-  | { kind: "social-media"; platform_id: number; url: string }
+  | {
+      kind: "social-media";
+      platform_id: number;
+      url: string;
+      /** The handle, with or without its '@' — the API stores it without. */
+      username: string;
+      /** Points the visitor mission at this account (spec 029 FR-080). */
+      leaderboard: boolean;
+    }
   | {
       kind: "guidelines";
       description: string;
@@ -133,7 +141,12 @@ function toBody(input: ContentBlockInput) {
   }
 
   if (input.kind === "social-media") {
-    return { platform_id: input.platform_id, url: input.url };
+    return {
+      platform_id: input.platform_id,
+      url: input.url,
+      username: input.username,
+      leaderboard: input.leaderboard,
+    };
   }
 
   const icon = input.icon === "" ? null : input.icon;

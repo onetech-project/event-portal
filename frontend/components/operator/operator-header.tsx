@@ -1,9 +1,11 @@
-import { LogOut } from "lucide-react";
+"use client";
+
+import { useRef } from "react";
 
 import { type WorkspacePrefix } from "@/lib/staff/workspace";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
+import { SignOutButton } from "@/components/shared/sign-out-button";
 import { logout } from "@/services/login/logout";
-import { Button } from "@/components/ui/button";
 
 /**
  * The bar every operator workspace wears (spec 027 FR-149).
@@ -51,6 +53,13 @@ export function OperatorHeader({
    */
   workspace: WorkspacePrefix;
 }>) {
+  /*
+    THE FORM STAYS, and the dialog submits it: a server action invoked from a
+    form is the POST the framework's origin check covers, which is what this
+    header has always relied on (see `logout`).
+  */
+  const signOutForm = useRef<HTMLFormElement>(null);
+
   return (
     <header className="flex items-center justify-between border-b border-border bg-card px-4 py-3">
       <div className="flex items-center gap-3">
@@ -78,16 +87,19 @@ export function OperatorHeader({
       <div className="flex items-center gap-1">
         <ThemeToggle />
 
-        <form action={logout.bind(null, workspace)}>
-          <Button
-            type="submit"
-            variant="ghost"
-            size="icon"
-            className="text-muted-foreground hover:text-foreground"
-          >
-            <LogOut aria-hidden className="size-4" />
-            <span className="sr-only">Sign out</span>
-          </Button>
+        {/*
+          THE DIALOG SUBMITS THE FORM (clarified 2026-09-16). This icon sits at
+          thumb height beside the theme toggle, and a cashier mid-transaction
+          who caught it was back at a sign-in screen with the till's state gone.
+        */}
+        <form ref={signOutForm} action={logout.bind(null, workspace)}>
+          <SignOutButton
+            label="Sign out"
+            title="Sign out?"
+            description="You will be returned to the sign-in screen."
+            confirmLabel="Yes, sign out"
+            onConfirm={() => signOutForm.current?.requestSubmit()}
+          />
         </form>
       </div>
     </header>

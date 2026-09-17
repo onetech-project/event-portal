@@ -5,7 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { adminLogin, createSellableEvent } from "../support/api";
-import { resetDatabase, seedAdmin } from "../support/db";
+import { holdEventReads, resetDatabase, seedAdmin } from "../support/db";
 import { clientIdentity } from "../support/env";
 
 // This file's own client identity, so its requests never draw on another
@@ -201,19 +201,28 @@ test.describe("A shell corresponds to the page it stands in for", () => {
     // (FR-024c, SC-005d).
     await page.goto("/events/uat-shell-journey", { timeout: 120_000 });
 
-    await throttle(page);
-    await page.goto("/events/uat-shell-journey", {
-      waitUntil: "commit",
-      timeout: 90_000,
-    });
+    // The layout's event read is HELD, not throttled — see holdEventReads for
+    // the 2026-09-17 failure. Throttling the download could not make this
+    // deterministic: the event read answered in milliseconds, and when it beat
+    // the server's first flush the document carried no shell to catch.
+    let label: string | null;
+    const release = await holdEventReads();
+    try {
+      await page.goto("/events/uat-shell-journey", {
+        waitUntil: "commit",
+        timeout: 90_000,
+      });
 
-    const shell = page.locator("main[aria-busy='true']").last();
-    await shell.waitFor({ state: "visible", timeout: 90_000 });
+      const shell = page.locator("main[aria-busy='true']").last();
+      await shell.waitFor({ state: "visible", timeout: 90_000 });
 
-    // The event chrome's shell is a banner above a narrower sheet; the listing's
-    // is a full-width grid. Telling them apart by the sheet's width is enough —
-    // and it is what a visitor perceives as the frame jumping.
-    const label = await shell.getAttribute("aria-label");
+      // The event chrome's shell is a banner above a narrower sheet; the listing's
+      // is a full-width grid. Telling them apart by the sheet's width is enough —
+      // and it is what a visitor perceives as the frame jumping.
+      label = await shell.getAttribute("aria-label");
+    } finally {
+      await release();
+    }
     expect(
       label,
       "a cold event URL must paint the event shell, not the listing's",

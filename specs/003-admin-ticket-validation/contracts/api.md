@@ -86,7 +86,8 @@ the order's `email_sent` flag is set to `true`, exactly as the initial
 post-payment send does.
 
 **Response 200**: `{ "message": "Email resent", "sent_to": "buyer@example.com" }`
-**Response 400**: `{ "error_code": "ORDER_NOT_PAID", "message": "..." }` for any
+**Response 400**: `{ "error_code": "ORDER_NOT_PAID", "message": "..." }` — numeric
+`400011` since 2026-09-17 (spec 026 FR-019a); it rendered `400000` before — for any
 order whose status is not `PAID` — `PENDING`, `CANCELLED` (Midtrans
 `deny`/`failure`/`cancel`), or `EXPIRED` (Midtrans `expire`) — since none of them
 have generated tickets.

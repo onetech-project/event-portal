@@ -564,7 +564,16 @@ func TestCreateTicketTypeRejectsAWindowOutsideItsEvent(t *testing.T) {
 			appErr := appErrOf(t, err)
 			assert.Equal(t, apperr.CodeInvalidDateRange, appErr.Code)
 			assert.Equal(t, http.StatusBadRequest, appErr.HTTPStatus)
-			assert.NotNil(t, appErr.Data, "the refusal names the event's own bounds so the form can point at them")
+			// Keyed by the request's own field, with a sentence and NO dates (spec 026
+			// FR-016a). The event's dates used to be the data, and a client filed
+			// them under names no input carries — the ticket dialog showed nothing.
+			fields, ok := appErr.Data.(map[string]string)
+			require.True(t, ok, "the refusal must be a field map the form can place")
+			require.NotEmpty(t, fields)
+			for field, sentence := range fields {
+				assert.Contains(t, []string{"event_start", "event_end"}, field)
+				assert.Equal(t, "Must fall within the event's own dates.", sentence)
+			}
 		})
 	}
 }

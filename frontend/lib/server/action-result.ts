@@ -67,10 +67,19 @@ export function actionFailure<TValues>(
 
   if (error.code === API_CODES.validation) {
     const fieldErrors = mapFieldErrors<TValues>(error.data, fieldNames);
-    // A validation failure with no usable field map still has to say something,
-    // or the form re-renders unchanged and looks like the click did nothing.
+    /*
+      THE MESSAGE TRAVELS BESIDE THE FIELD ERRORS, NEVER INSTEAD OF THEM
+      (spec 026 FR-016b, 2026-09-17).
+
+      This used to return one or the other. Found a field map, it dropped the
+      message — so a refusal whose field names no input carried showed NOTHING:
+      a ticket save refused with its errors under `event_start_date` left the
+      dialog unchanged. Whether the message is SHOWN is the form's decision now,
+      made once in `splitFormErrors`: it is left out when every field error
+      landed on an input, and shown when anything did not.
+    */
     return Object.keys(fieldErrors).length > 0
-      ? { status: "error", fieldErrors, ...envelope }
+      ? { status: "error", fieldErrors, message: error.message, ...envelope }
       : { status: "error", message: error.message, ...envelope };
   }
 
@@ -81,7 +90,14 @@ export function actionFailure<TValues>(
   };
 }
 
-const GENERIC_FAILURE = "Something went wrong. Please try again.";
+/**
+ * The line for a failure whose message is not written for the reader.
+ *
+ * Exported so a form with a more specific version of the same sentence can
+ * substitute it for exactly this case — and only this case — without keeping a
+ * second list of which codes are speakable.
+ */
+export const GENERIC_FAILURE = "Something went wrong. Please try again.";
 
 /**
  * The codes whose message is written for the person reading it.
@@ -133,10 +149,63 @@ const SPEAKABLE_CODES = new Set<number>([
   // sentence is true and is what the operator tells the visitor.
   API_CODES.leaderboardNotOpen,
   API_CODES.leaderboardClosed,
+  /*
+    Spec 029. Every refusal on the visitor surface and in Story Management is a
+    sentence the reader acts on — "not registered, contact the committee", "that
+    name is taken", "you can submit again tomorrow", "that story was already
+    claimed" — and the spec fixes their exact words (contracts/frontend.md §7).
+    Generic copy in any of them would turn a visitor's next step into a guess.
+  */
+  API_CODES.visitorNotRegistered,
+  API_CODES.usernameTaken,
+  API_CODES.storySubmissionsOff,
+  API_CODES.storyDailyLimitReached,
+  API_CODES.storyAlreadySubmitted,
+  API_CODES.storyProofMissing,
+  API_CODES.submissionAlreadyReversed,
+  API_CODES.objectStoreUnavailable,
+  API_CODES.visitorSurfaceUnavailable,
   API_CODES.orderExpired,
   API_CODES.rateLimited,
   API_CODES.network,
+  /*
+    Spec 026 FR-019a, 2026-09-17. Each of these is a sentence the reader acts
+    on, and each was reaching them as the generic line — four because the API
+    never registered their numbers, one because it borrowed another's, and
+    FORBIDDEN because nobody had listed it.
+
+    - the slug another event holds, which the organiser changes;
+    - resending a receipt for an order that was never paid;
+    - the package a ticket type belongs to, which must lose it first;
+    - the leaderboard place another account already holds;
+    - a wrong password, now distinct from an ended session (FR-019b);
+    - "You do not have access to this." — the refusal, not a system fault.
+  */
+  API_CODES.slugNotUnique,
+  API_CODES.orderNotPaid,
+  API_CODES.packageCompositionLocked,
+  API_CODES.leaderboardAccountTaken,
+  API_CODES.invalidCredentials,
+  API_CODES.forbidden,
 ]);
+
+/**
+ * Whether a field-map value is something to show a reader (FR-016a).
+ *
+ * DEFENCE, NOT THE FIX. The API sends sentences now; this is what stops a
+ * regression there from going silent again. Until 2026-09-17 a ticket refusal's
+ * map held the parent event's DATES, which were filed as field errors under
+ * names no input has — so the form found "errors", dropped the message, and
+ * showed nothing. A value with no letter in it, or one that is a timestamp, is
+ * context rather than a message; skipping it costs nothing, because the
+ * refusal's message is kept either way.
+ */
+function isSentence(value: string): boolean {
+  const trimmed = value.trim();
+  return (
+    /\p{L}/u.test(trimmed) && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(trimmed)
+  );
+}
 
 /**
  * Turns the API's field map into one keyed by the names the form submitted
@@ -155,7 +224,7 @@ function mapFieldErrors<TValues>(
   if (typeof data !== "object" || data === null) return errors;
 
   for (const [apiField, message] of Object.entries(data)) {
-    if (typeof message !== "string") continue;
+    if (typeof message !== "string" || !isSentence(message)) continue;
     const field = fieldNames[apiField] ?? (apiField as keyof TValues & string);
     errors[field] ??= message;
   }

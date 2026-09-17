@@ -4,6 +4,7 @@ import { useCallback, useRef, useState } from "react";
 
 import { type ActionResult } from "@/lib/action-state";
 import { applyInvalidations } from "@/lib/client/apply-invalidations";
+import { splitFormErrors } from "@/lib/form-errors";
 
 /**
  * The browser's side of calling a server action (frontend-architecture-refactor FR-018, FR-019).
@@ -67,8 +68,12 @@ export function useAction<
     reset,
     isPending: pending,
     isError: result?.status === "error",
-    /** The failure's own message, when there is one worth showing. */
-    error: result?.status === "error" ? (result.message ?? null) : null,
+    /**
+     * Everything the failure says, as one line — its message AND any field
+     * errors, since nothing a non-form write renders can place them
+     * (FR-016b). Reading `message` alone dropped a field map's sentences.
+     */
+    error: splitFormErrors(result, []).unplaced.join(" ") || null,
     result,
   };
 }

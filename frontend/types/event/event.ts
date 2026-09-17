@@ -59,6 +59,17 @@ export type EventSocialLink = {
   /** Catalog-qualified icon value; a bare key means lucide. */
   icon: string;
   url: string;
+  /**
+   * The account's handle WITHOUT its '@', or "" (spec 029 FR-080). A footer
+   * mark needs only a URL, so most links carry none.
+   */
+  username: string;
+  /**
+   * Whether the visitor leaderboard's mission asks people to follow THIS
+   * account. At most one link per event may carry it, and the database is what
+   * enforces that — a second one is refused with a 409.
+   */
+  leaderboard: boolean;
 };
 
 /**

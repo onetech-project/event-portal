@@ -323,3 +323,38 @@ describe("TermsDialog — booking refuses at Agree", () => {
     );
   });
 });
+
+/**
+ * Spec 026 FR-016b. A refusal whose sentences arrive as FIELD errors — which the
+ * action carries without a message — used to leave the dialog offering Retry
+ * and saying nothing, because it read the message alone. Nothing in this dialog
+ * has an input to place them on, so they are its alert.
+ */
+describe("TermsDialog — the agreement refused with field errors", () => {
+  it("shows the field sentence in its own alert", async () => {
+    stubApi({
+      agreement: jsonResponse(
+        {
+          code: API_CODES.validation,
+          message: "Some fields are missing or invalid.",
+          data: { event_terms_updated_at: "The terms version is required." },
+        },
+        400,
+      ),
+    });
+    const user = userEvent.setup();
+    setup();
+
+    await agree(user);
+
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "The terms version is required.",
+      ),
+    );
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: /retry/i }),
+    ).toBeInTheDocument();
+  });
+});

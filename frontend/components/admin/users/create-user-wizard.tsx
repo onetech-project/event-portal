@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { PhoneInput } from "@/components/shared/phone-input";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,8 +14,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { useFormErrors } from "@/hooks/useFormErrors";
 import { proposePassword } from "@/lib/admin/propose-password";
 import { ROLE_LABELS, needsAssignment } from "@/lib/admin/roles";
+import { splitFormErrors } from "@/lib/form-errors";
 import { cn } from "@/lib/utils";
 import { createUser, type UserScope } from "@/services/admin/staff";
 
@@ -24,6 +27,33 @@ import { UsernameField } from "./username-field";
 import { roleVisual } from "./role-visuals";
 import { WizardField } from "./wizard-field";
 import { WizardStepBar } from "./wizard-step-bar";
+
+/*
+  ─────────────────────────────────────────────────────────────────────────────
+  THE ERROR SLOTS EACH STEP RENDERS, and only those (FR-016b, 2026-09-17).
+
+  Create is pressed on Confirm, which renders no input, while the refusals it
+  can draw are about inputs three steps back. A username taken between the
+  availability check and Create came back filed under `username` and the wizard
+  showed "That account could not be created." on Confirm — naming neither the
+  field nor the reason.
+
+  So the current step's names are what is rendered, and a refusal naming an
+  input on an EARLIER step moves the wizard back to that step, where the
+  sentence sits under the input it is about. Whatever no step renders stays in
+  the alert.
+
+  `displayName`, not `display_name`: the action maps the API's name onto the
+  form's, and this list is the form's. The slot used to read `display_name`,
+  which the action had already renamed, so a refused full name showed nowhere.
+  ─────────────────────────────────────────────────────────────────────────────
+*/
+const STEP_FIELDS = {
+  info: ["displayName", "username", "email", "phone"],
+  role: ["role_id"],
+  password: ["password"],
+  confirm: [],
+} as const satisfies Record<string, readonly string[]>;
 
 /**
  * Create one staff account (design nodes 1439-3304, 1432-12785, 1432-14465,
@@ -112,8 +142,6 @@ export function CreateUserWizard({
     holds that reasoning and reports the outcome here.
   */
   const [taken, setTaken] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [pending, startTransition] = useTransition();
 
   const superAdmin = scope === "super-admin";
@@ -130,6 +158,8 @@ export function CreateUserWizard({
   ] as const;
   const current = steps[step];
   const last = steps.length - 1;
+
+  const errors = useFormErrors({ rendered: STEP_FIELDS[current.key] });
 
   // Each step's own completeness. A wizard that lets you walk past an unanswered
   // question only fails at the end, by which point the answer is three screens
@@ -183,14 +213,12 @@ export function CreateUserWizard({
     setAssignment("");
     setPassword("");
     setTaken(false);
-    setMessage(null);
-    setFieldErrors({});
+    errors.clear();
   };
 
   const submit = () => {
     startTransition(async () => {
-      setFieldErrors({});
-      setMessage(null);
+      errors.clear();
       const outcome = await createUser(
         {
           username,
@@ -224,8 +252,22 @@ export function CreateUserWizard({
         });
         return;
       }
-      setFieldErrors(outcome.fieldErrors ?? {});
-      setMessage(outcome.message ?? "That account could not be created.");
+      // A success with no credential cannot be announced, and must not leave
+      // Confirm looking as though nothing happened.
+      const refusal =
+        outcome.status === "error"
+          ? outcome
+          : {
+              status: "error" as const,
+              message: "That account could not be created.",
+            };
+      errors.apply(refusal);
+      const owner = steps.findIndex(
+        ({ key }) =>
+          Object.keys(splitFormErrors(refusal, STEP_FIELDS[key]).placed)
+            .length > 0,
+      );
+      if (owner !== -1 && owner < step) setStep(owner);
     });
   };
 
@@ -252,15 +294,13 @@ export function CreateUserWizard({
         <div className="space-y-4">
           <WizardStepBar steps={steps} at={step} />
 
-          {message ? (
-            <p className="text-sm text-destructive">{message}</p>
-          ) : null}
+          <FormErrorAlert errors={errors.unplaced} />
 
           {current.key === "info" ? (
             <>
               <WizardField
                 label="Full name"
-                error={fieldErrors.display_name}
+                error={errors.placed.displayName}
                 required
               >
                 <Input
@@ -280,9 +320,9 @@ export function CreateUserWizard({
                 value={username}
                 onChange={setUsername}
                 superAdmin={superAdmin}
-                error={fieldErrors.username}
+                error={errors.placed.username}
               />
-              <WizardField label="Email address" error={fieldErrors.email}>
+              <WizardField label="Email address" error={errors.placed.email}>
                 <Input
                   type="email"
                   value={email}
@@ -297,7 +337,7 @@ export function CreateUserWizard({
                 phone and a buyer phone are the same kind of value, and two
                 fields with two rules is how they end up stored two ways.
               */}
-              <WizardField label="Phone number" error={fieldErrors.phone}>
+              <WizardField label="Phone number" error={errors.placed.phone}>
                 <PhoneInput
                   value={phone}
                   onChange={setPhone}
@@ -342,14 +382,14 @@ export function CreateUserWizard({
                 setBoothID(id);
                 setAssignment(name);
               }}
-              error={fieldErrors.role_id}
+              error={errors.placed.role_id}
             />
           ) : null}
 
           {current.key === "password" ? (
             <GeneratedPasswordField
               password={password}
-              error={fieldErrors.password}
+              error={errors.placed.password}
               onReroll={() => {
                 setPassword(proposePassword());
                 setTaken(false);

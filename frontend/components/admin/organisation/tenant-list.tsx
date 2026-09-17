@@ -12,7 +12,6 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { SearchParamInput } from "@/components/super-admin/admin/search-param-input";
 import { SearchParamSelect } from "@/components/super-admin/admin/search-param-select";
 import { ServerDataTable } from "@/components/ui/data-table/server-data-table";
-import { StatusAlert } from "@/components/ui/feedback";
 import { type DataTableFeatures } from "@/lib/data-table/features";
 import type { Page } from "@/types/common/paging";
 import type { TenantRow } from "@/types/points/admin";
@@ -50,11 +49,9 @@ export function TenantList({
 }>) {
   const router = useRouter();
   const [creating, setCreating] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
 
   const done = () => {
     setCreating(false);
-    setMessage(null);
     // The list is a server component read, so re-running it is what shows the
     // new tenant — there is no client query here to invalidate.
     router.refresh();
@@ -78,15 +75,16 @@ export function TenantList({
         </Button>
       </div>
 
-      {message ? <StatusAlert>{message}</StatusAlert> : null}
-
+      {/*
+        NO REFUSAL IS RENDERED HERE. The dialog shows its own, inside itself
+        (FR-016b): an alert on this page sat under the dialog's backdrop.
+      */}
       {creating ? (
         <TenantForm
           open
           tenant={null}
           onSaved={done}
           onCancel={() => setCreating(false)}
-          onFailed={setMessage}
         />
       ) : null}
 

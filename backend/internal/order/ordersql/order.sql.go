@@ -355,10 +355,19 @@ VALUES ($1, $2, $3, $4,
             -- read from ` + "`" + `event_point_settings` + "`" + `, which had the order domain
             -- reaching into a points table to build a display handle; this
             -- reads the row ` + "`" + `ticket_types` + "`" + ` already points at.
+            -- ` + "`" + `FOR SHARE OF e` + "`" + ` closes the race with a PREFIX CHANGE (spec 029
+            -- FR-037, research R11). Without it a booking can read the old
+            -- prefix, sit uncommitted while the re-issue runs — which cannot
+            -- see an uncommitted row — and then commit a handle under a prefix
+            -- that no longer exists. The lock makes the two orders: either this
+            -- booking waits and reads the new prefix, or the re-issue waits and
+            -- then updates this row. Share locks do not conflict with each
+            -- other, so bookings never wait on bookings.
             (SELECT e.username_prefix
                FROM ticket_types tt
                JOIN events e ON e.id = tt.event_id
-              WHERE tt.id = $2),
+              WHERE tt.id = $2
+                FOR SHARE OF e),
             'user'
         ) || '_' || lpad((floor(random() * 100000000))::bigint::text, 8, '0'))
 RETURNING id, order_id, ticket_type_id, package_id, package_unit, name, email, phone, dob, gender_id, username
@@ -2100,6 +2109,49 @@ func (q *Queries) RecordTermsAgreement(ctx context.Context, arg RecordTermsAgree
 	return result.RowsAffected(), nil
 }
 
+const reissueDefaultHandles = `-- name: ReissueDefaultHandles :execrows
+UPDATE attendees a
+   SET username = $1::text || '_' || right(a.username, 8)
+  FROM ticket_types tt
+ WHERE tt.id = a.ticket_type_id
+   AND tt.event_id = $2
+   AND a.username ~ '_[0-9]{8}$'
+   AND a.username <> $1::text || '_' || right(a.username, 8)
+`
+
+type ReissueDefaultHandlesParams struct {
+	Prefix  string
+	EventID uuid.UUID
+}
+
+// Every DEFAULT handle at one event, re-stamped under a new prefix (spec 029
+// FR-037, FR-038).
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// WHAT IT TOUCHES, AND WHAT IT CANNOT.
+//
+// A default handle is `{prefix}_{8 digits}` and the digits are the visitor's —
+// so this rewrites the prefix and KEEPS the digits, which is what makes the
+// change invisible to anything that identifies a person. The `~ '_[0-9]{8}$'`
+// predicate is what confines it to default handles; a name a visitor CHOSE
+// lives in `visitor_usernames` and is not in this table at all, so it cannot be
+// reached from here even by mistake.
+//
+// The last clause skips rows that already read correctly, so a repeated change
+// to the same prefix writes nothing and reports 0 rather than churning every
+// row at the event.
+//
+// It lives in the ORDER domain because `attendees` does: the event domain calls
+// it through an interface, in the same transaction that writes the prefix, so
+// the whole change is all-or-nothing for the event (FR-038).
+func (q *Queries) ReissueDefaultHandles(ctx context.Context, arg ReissueDefaultHandlesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reissueDefaultHandles, arg.Prefix, arg.EventID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setEmailSent = `-- name: SetEmailSent :execrows
 UPDATE orders SET email_sent = TRUE, updated_at = now() WHERE id = $1
 `
@@ -2226,9 +2278,16 @@ SET name = $1, email = $2::text, phone = $3,
           WHERE peer.id <> attendees.id
             AND btrim(COALESCE($2::text, '')) <> ''
             AND lower(peer.email) = lower(btrim($2::text))
-            AND peer_tt.event_id = (SELECT own_tt.event_id
+            -- The event this row belongs to, with ` + "`" + `FOR SHARE OF e` + "`" + ` for the
+            -- prefix change's sake (research R11): this statement can COPY a
+            -- peer's default handle, so it has to be ordered against a re-issue
+            -- exactly as the slot INSERT is — otherwise a checkout adopts a
+            -- handle the re-issue has already rewritten.
+            AND peer_tt.event_id = (SELECT own_e.id
                                       FROM ticket_types own_tt
-                                     WHERE own_tt.id = attendees.ticket_type_id)
+                                      JOIN events own_e ON own_e.id = own_tt.event_id
+                                     WHERE own_tt.id = attendees.ticket_type_id
+                                       FOR SHARE OF own_e)
           -- The same deterministic winner the backfill used: earliest booking,
           -- id breaking the tie. Both places must agree, or a row reconciled at
           -- checkout could disagree with one the migration already collapsed.

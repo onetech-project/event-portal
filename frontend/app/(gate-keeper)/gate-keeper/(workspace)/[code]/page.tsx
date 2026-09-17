@@ -1,6 +1,10 @@
 import { redirect } from "next/navigation";
 
 import { AdmissionPanel } from "@/components/gate-keeper/admission-panel";
+import {
+  refusalFromScanError,
+  type ScanRefusal,
+} from "@/lib/server/scan-refusal";
 import { type RefusalReason, refusalAddress } from "@/lib/ticket/scan-refusal";
 import { readGateTicket } from "@/services/gate/read-ticket";
 import type { GateRefusal, GateTicket } from "@/types/gate/admission";
@@ -53,14 +57,26 @@ export default async function GateKeeperTicketPage({
   // `redirect` throws a control-flow signal the framework catches, so it must
   // not be issued from inside this try — a catch here would swallow it.
   let ticket: GateTicket | null = null;
+  let refusal: ScanRefusal | null = null;
   try {
     ticket = await readGateTicket(code);
-  } catch {
+  } catch (error) {
     ticket = null;
+    // The same mapping the till and the booth use (spec 026 FR-019b). This
+    // caught EVERYTHING before and called it "not recognised" — so a keeper
+    // whose session had been ended was told a good ticket was bad. What is not
+    // a refusal is rethrown to the workspace's error boundary.
+    refusal = refusalFromScanError(error);
+    if (!refusal) throw error;
   }
 
   if (!ticket) {
-    redirect(refusalAddress("/gate-keeper", "not_found", code));
+    const { reason, from, until } = refusal ?? {
+      reason: "not_found" as const,
+      from: null,
+      until: null,
+    };
+    redirect(refusalAddress("/gate-keeper", reason, code, { from, until }));
   }
 
   if (ticket.refusal !== null) {

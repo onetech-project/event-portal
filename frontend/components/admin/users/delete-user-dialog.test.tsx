@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, mock } from "bun:test";
 
@@ -6,7 +6,15 @@ import * as actualStaffService from "@/services/admin/staff";
 
 import type { StaffRow } from "@/types/points/admin";
 
-const deleteUser = mock(async () => ({ status: "success" as const }));
+/*
+  Typed as the service's own result, so a FAILURE implementation type-checks —
+  inferred from the success shape, Bun pins the mock to it.
+*/
+const deleteUser = mock(
+  async (): ReturnType<typeof actualStaffService.deleteUser> => ({
+    status: "success",
+  }),
+);
 /*
   SPREAD THE REAL MODULE, never replace it — `mock.module` is PROCESS-WIDE, so a
   factory returning only this file's symbol deletes every other export for every
@@ -53,7 +61,6 @@ describe("DeleteUserDialog", () => {
         scope="admin"
         onDeleted={() => {}}
         onCancel={() => {}}
-        onFailed={() => {}}
       />,
     );
 
@@ -72,7 +79,6 @@ describe("DeleteUserDialog", () => {
         scope="admin"
         onDeleted={() => {}}
         onCancel={() => {}}
-        onFailed={() => {}}
       />,
     );
 
@@ -87,7 +93,6 @@ describe("DeleteUserDialog", () => {
         scope="admin"
         onDeleted={() => {}}
         onCancel={() => {}}
-        onFailed={() => {}}
       />,
     );
 
@@ -102,7 +107,6 @@ describe("DeleteUserDialog", () => {
         scope="admin"
         onDeleted={onDeleted}
         onCancel={() => {}}
-        onFailed={() => {}}
       />,
     );
 
@@ -110,5 +114,35 @@ describe("DeleteUserDialog", () => {
 
     expect(deleteUser).toHaveBeenCalledWith("u1", "admin");
     expect(onDeleted).toHaveBeenCalled();
+  });
+
+  /*
+    A REFUSED DELETE IS SHOWN IN THE DIALOG THAT ASKED (FR-016b, 2026-09-17).
+    It used to be handed to the roster through `onFailed`, which rendered it
+    behind this dialog's backdrop. A field error arrives with no message beside
+    it, and there is no input here to carry one — so the alert must.
+  */
+  it("shows a refused delete inside the dialog", async () => {
+    deleteUser.mockImplementationOnce(async () => ({
+      status: "error",
+      fieldErrors: { id: "That account authored sales and cannot be deleted." },
+    }));
+    const onDeleted = mock();
+    render(
+      <DeleteUserDialog
+        user={user}
+        scope="admin"
+        onDeleted={onDeleted}
+        onCancel={() => {}}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "That account authored sales and cannot be deleted.",
+    );
+    expect(onDeleted).not.toHaveBeenCalled();
   });
 });

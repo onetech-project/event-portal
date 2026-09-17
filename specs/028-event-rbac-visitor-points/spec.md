@@ -1395,6 +1395,11 @@
   The leaderboard, the attendee list and the ledger all read that column. None of them can see a
   prefix change, because none of them reads the prefix.
 
+  **REVERSED by spec 029 FR-037** *(2026-09-16)*. The mechanism described above is still exactly how
+  the column works — which is why the reversal is an UPDATE of the stored handles inside the same
+  transaction as the prefix save, not a change to how any list reads. Chosen names are excluded by
+  the same statement. See spec 029 FR-037 and its D-02.
+
   **A display name already shown to a visitor MUST NOT change under them.** A competitor who has been
   looking at `jive_04817263` on a leaderboard all afternoon must still find it there. That is the
   whole reason the handle is stamped rather than derived, and it is why "make the old ones match" is
@@ -6308,9 +6313,25 @@ unauthenticated request for a known-good ticket code is refused.
 - **FR-092**: The browser MUST upload the image directly to that store using a time-limited,
   single-purpose credential the application server issues; the image MUST NOT be relayed
   through the ticketing API.
+
+  **COMPRESSED IN THE BROWSER since spec 029 FR-076** *(2026-09-16)*: a payment proof, a till
+  proof, an event banner and a story screenshot are re-encoded to JPEG at 70% quality BEFORE that
+  upload, so the bytes crossing a venue's mobile connection are the compressed ones. The 5 MB
+  ceiling still applies to the file **as picked**, so a refusal happens at the picker rather than
+  after a wait. **Event logos are exempt and keep their original format**: they carry transparency,
+  and a JPEG has none — a re-encoded logo gains a white box on every dark surface it sits on
+  (spec 029 FR-077).
 - **FR-093**: That upload credential MUST be issued only to a signed-in tenant user, MUST be
   bounded in lifetime, and MUST constrain the object key, content type and maximum size it
   can be used to write.
+
+  **EXTENDED by spec 029 FR-052** *(2026-09-16)*: the same credential is now minted for a
+  **visitor** as well, against their own asserted identity rather than a staff session, so a story
+  screenshot travels browser → object store like every other image (Principle X). The constraints
+  are unchanged and are what make that safe: the key, the content type and the size ceiling are all
+  fixed by the server at mint time, so a visitor credential can write exactly one object in one
+  prefix. "Signed-in tenant user" therefore reads as "the actor the credential was minted for";
+  it is not a fourth access regime.
 - **FR-094**: A stored proof MUST be readable only through a time-limited credential issued to
   a signed-in staff user of the event that owns it, and MUST NOT be reachable at a public or
   guessable address. With no `event_id` column on `uploads`, the owning event MUST be **resolved**
@@ -6377,7 +6398,9 @@ unauthenticated request for a known-good ticket code is refused.
   that Principle IV keeps free of extra work.
 - **FR-104**: Every change to a balance MUST be recorded as an append-only ledger entry
   carrying the visitor, the event, the point delta, the resulting balance, the source — one of
-  **tenant sale, booth award, or admin adjustment** — the Tenant or Booth it came from where
+  **tenant sale, booth award, or admin adjustment** *(FOUR since spec 029 FR-051, which adds the
+  visitor's own story submission — the source Constitution Principle XI has admitted since v6.10.0
+  and nothing wrote until now)* — the Tenant or Booth it came from where
   it came from one, **the staff user who created it**, the reference to the originating
   transaction where one exists, the configuration values in force where a rule produced the
   figure, and the time. A ledger entry MUST NOT carry the transaction amount, which lives on
@@ -6617,7 +6640,7 @@ unauthenticated request for a known-good ticket code is refused.
   | MAIN MENU | Leaderboard Management | `/admin/leaderboard` | ships |
   | MAIN MENU | Tenant Management | `/admin/tenants` | ships |
   | MAIN MENU | Booth Management | `/admin/booths` | ships |
-  | MAIN MENU | Story Management | — | **NOT rendered** until a screen exists |
+  | MAIN MENU | Story Management | `/admin/story-management` | ships *(spec 029 FR-064; NOT rendered until 2026-09-16)* |
   | MAIN MENU | Event Management | `/admin/event` | ships (FR-219) |
   | MAIN MENU | Orders | `/admin/orders` | ships *(added 2026-09-11, FR-231)* |
   | MAIN MENU | Attendance Overview | `/admin/attendees` | ships *(added 2026-09-11, FR-231; renamed 2026-09-14, FR-271)* |
@@ -6695,7 +6718,13 @@ unauthenticated request for a known-good ticket code is refused.
   **`ACTIVITY` is `source` relabelled** — `TENANT_SALE` "Shopping", `BOOTH_AWARD` "Game",
   `ADMIN_ADJUSTMENT` "Adjustment" — and `source` stays a closed `CHECK` of three. The design's
   **Story** value MUST NOT be rendered: no source can produce it, and it arrives in a later spec
-  alongside the source itself. Adjustment rows MUST be listed, though the design draws none, or the
+  alongside the source itself.
+
+  **That later spec is 029, and it has arrived** *(2026-09-16)*: `VISITOR_SUBMISSION` is a fourth
+  `CHECK` value and `ACTIVITY` now renders **Story** for it (spec 029 FR-051). The sentence above
+  stands as written — the value was withheld until the source existed, not forbidden. The screen
+  stays read-only: FR-221's "no control that writes and no row action of any kind" is untouched, and
+  a story is removed from Story Management, never from here. Adjustment rows MUST be listed, though the design draws none, or the
   reversals FR-184 and FR-186 write would be invisible and the listing would no longer sum to the
   balance (US6 scenario 2).
 
@@ -8013,6 +8042,12 @@ unauthenticated request for a known-good ticket code is refused.
   current ranking and letting the admin set the duration.
 - **FR-131**: Changing the duration MUST re-derive the ranking and MUST NOT alter any balance,
   any ledger entry, or any award already granted.
+
+  **NARROWED by spec 029 FR-079** *(2026-09-16)*: the duration MUST now fall inside the event's own
+  dates — day-granular, both ends, refused by the API as well as disabled in the calendar. `null`
+  bounds are untouched and still mean the all-time board. The sentence above is unchanged in
+  substance: a refused duration alters nothing either, and a later change to the EVENT's dates
+  leaves a stored duration alone rather than clamping or invalidating it.
 - **FR-132**: A newly credited award MUST be reflected in the ranking within 5 seconds of the
   crediting transaction committing. Incremental update (FR-135) makes this ordinarily
   immediate; the 5 seconds is the outer bound that must hold even on the fallback path.
@@ -8986,6 +9021,13 @@ unauthenticated request for a known-good ticket code is refused.
   the first. Attendees with NO address MUST keep their own handles and MUST NOT be merged.
   The prefix MUST be settable per event by its Admin and MUST default to `user`. Changing
   it MUST NOT rename handles already stamped.
+
+  **SUPERSEDED IN PART by spec 029 FR-037** *(2026-09-16)*: that last sentence no longer holds. A
+  prefix change now RE-ISSUES every **default** handle at the event — same eight digits, new prefix
+  — and leaves every **chosen** name alone. The reason is the visitor surface: the public board puts
+  these handles on a screen the venue watches, and a prefix the organiser corrects mid-event that
+  reaches nothing already issued leaves two shapes on one board with no way to reconcile them. The
+  test pinning the old behaviour changes with it; see spec 029 D-02.
 - **FR-168**: The staff sidebar MUST collapse to a rail of centred icons, hiding its
   header and reducing its identity card to an avatar whose name is recoverable on hover.
 - **FR-167**: Staff surfaces MUST default to the dark theme and MUST NOT follow the
@@ -9117,6 +9159,14 @@ unauthenticated request for a known-good ticket code is refused.
   the tenant transaction (FR-090).
   Never updated, never deleted. It is the only place a point movement exists, and only the
   three sources above can create one.
+
+  **FOUR SOURCES since spec 029 FR-051** *(2026-09-16)*: a visitor's own Instagram Story submission
+  is the fourth, and it is the first entry whose author is a VISITOR rather than a staff user — so
+  `created_by` is null on it, structurally, by a `CHECK` that ties the two together
+  (`(source = 'VISITOR_SUBMISSION') = (created_by IS NULL)`), and the entry names its
+  `story_submission_id` where a sale names a tenant. The source `CHECK` widens to four;
+  everything else above is unchanged, the ledger stays append-only, and a removed submission is a
+  compensating entry like every other correction (FR-105).
 - **Upload**: One stored object's metadata, in the single `uploads` table shared by payment
   proofs and event brand assets. Carries the server-chosen object key, a `type_id` naming what
   it is for, and a `ref_id` naming **what claimed it** — a transaction id or an event id, with no

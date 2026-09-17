@@ -55,6 +55,10 @@ type socialLinkView struct {
 	PlatformName string    `json:"platform_name"`
 	Icon         string    `json:"icon"`
 	URL          string    `json:"url"`
+	// Spec 029 FR-080: the handle the visitor mission names, and the flag
+	// marking which of an event's accounts that is.
+	Username    string `json:"username"`
+	Leaderboard bool   `json:"leaderboard"`
 }
 
 // The nine platforms ship with the migration, so the authoring dropdown is

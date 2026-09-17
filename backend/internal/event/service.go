@@ -46,6 +46,13 @@ type Service struct {
 	// cmd/api, because `event_point_settings` belongs to the points domain and
 	// Principle II forbids importing its repository.
 	points PointsSeeder
+
+	// reissuer re-stamps default visitor handles when the prefix changes (spec
+	// 029 FR-037), and notifier tells open boards afterwards. Both are
+	// interfaces satisfied in cmd/api: `attendees` belongs to the order domain
+	// and the live hub to points, and this one imports neither.
+	reissuer HandleReissuer
+	notifier LeaderboardNotifier
 }
 
 // PointsSeeder gives a new event the point configuration FR-074 promises.
@@ -101,6 +108,13 @@ func (s *Service) ListPublishedEvents(ctx context.Context) ([]EventSummary, erro
 		func(ctx context.Context) ([]EventSummary, error) {
 			return s.repo.ListPublishedEvents(ctx)
 		})
+}
+
+// PublishedEventByID reads a published event by id for another domain, through
+// an adapter (spec 029: the visitor leaderboard). Unpublished is ErrNotFound —
+// translated by the caller, which owns the refusal its own surface speaks.
+func (s *Service) PublishedEventByID(ctx context.Context, id uuid.UUID) (EventDetail, error) {
+	return s.repo.GetPublishedEventByID(ctx, id)
 }
 
 // GetPublishedEventBySlug returns one published event's content-only detail

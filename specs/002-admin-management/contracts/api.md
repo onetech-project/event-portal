@@ -41,7 +41,8 @@ Deletes the event **and all of its ticket types** in one transaction (guard →
 → COMMIT). `ticket_types.event_id` is `ON DELETE RESTRICT`, so deleting the event
 row alone is impossible.
 **Response 204**: event and its ticket types deleted.
-**Response 400**: `{ "error_code": "EVENT_HAS_ORDERS", "message": "..." }` when any
+**Response 400**: `{ "error_code": "EVENT_HAS_ORDERS", "message": "..." }` — numeric
+`400008` since 2026-09-17 (spec 026 FR-019a); it rendered `400000` before — when any
 of its ticket types is referenced by an `order_items` row **or** an `attendees` row.
 Nothing is deleted — the transaction is rolled back.
 **Response 404**: not found.

@@ -1,14 +1,13 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field } from "@/components/ui/field";
-import { StatusAlert } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -18,6 +17,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { FeeAdminView } from "@/types/payment/fee";
+import { useFormErrors } from "@/hooks/useFormErrors";
 import { applyInvalidations } from "@/lib/client/apply-invalidations";
 import {
   saveFee,
@@ -33,6 +33,13 @@ export function trimPercent(value: string): string {
   const n = Number(value);
   return Number.isNaN(n) ? value : String(n);
 }
+
+/*
+  The names this form has an error SLOT for (FR-016b). `is_active` is a checkbox
+  with none, and `position` is not on the form at all, so a refusal under either
+  — or under any name the API spells differently — goes to the form's alert.
+*/
+const RENDERED = ["name", "fee_type", "value"] as const;
 
 /**
  * The create form, or the edit form for the row named in the address.
@@ -64,7 +71,6 @@ export function FeeForm({
   surface?: FeeSurface;
 }) {
   const router = useRouter();
-  const [message, setMessage] = useState<string | null>(null);
 
   const {
     register,
@@ -82,12 +88,18 @@ export function FeeForm({
     },
   });
 
+  const refusal = useFormErrors({
+    rendered: RENDERED,
+    place: (name, sentence) =>
+      setError(name as keyof FeeValues, { type: "server", message: sentence }),
+  });
+
   // `useWatch` rather than the form's `watch`, which cannot be memoized safely
   // and so re-renders this component on every keystroke in any field.
   const feeType = useWatch({ control, name: "fee_type" });
 
   const onSubmit = handleSubmit(async (values) => {
-    setMessage(null);
+    refusal.clear();
     const result = surface
       ? await saveEventFee(surface, values, fee?.id)
       : await saveFee(values, fee?.id);
@@ -103,10 +115,9 @@ export function FeeForm({
       return;
     }
 
-    for (const [field, error] of Object.entries(result.fieldErrors ?? {})) {
-      setError(field as keyof FeeValues, { message: error });
-    }
-    if (result.message) setMessage(result.message);
+    // What lands on an input goes there; the message, and a field error under
+    // a name this form has no slot for, go to the alert below (FR-016b).
+    refusal.apply(result);
   });
 
   return (
@@ -122,7 +133,7 @@ export function FeeForm({
       </CardHeader>
       <CardContent>
         <form onSubmit={onSubmit} className="space-y-4">
-          {message ? <StatusAlert>{message}</StatusAlert> : null}
+          <FormErrorAlert errors={refusal.unplaced} />
 
           <Field label="Name" error={errors.name?.message}>
             <Input placeholder="PPN" {...register("name")} />

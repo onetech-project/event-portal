@@ -8,7 +8,6 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { ServerDataTable } from "@/components/ui/data-table/server-data-table";
-import { StatusAlert } from "@/components/ui/feedback";
 import { SearchParamInput } from "@/components/super-admin/admin/search-param-input";
 import { SearchParamSelect } from "@/components/super-admin/admin/search-param-select";
 import {
@@ -73,7 +72,6 @@ export function UserManagement({
   event?: string | undefined;
 }>) {
   const router = useRouter();
-  const [message, setMessage] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<StaffRow | null>(null);
   const [deleting, setDeleting] = useState<StaffRow | null>(null);
@@ -85,7 +83,6 @@ export function UserManagement({
     setCreating(false);
     setEditing(null);
     setDeleting(null);
-    setMessage(null);
     router.refresh();
   };
 
@@ -105,8 +102,6 @@ export function UserManagement({
           Add user
         </Button>
       </div>
-
-      {message ? <StatusAlert>{message}</StatusAlert> : null}
 
       <CreateUserWizard
         open={creating}
@@ -153,7 +148,6 @@ export function UserManagement({
           }
         }}
         onCancel={() => setEditing(null)}
-        onFailed={setMessage}
       />
 
       <DeleteUserDialog
@@ -161,7 +155,6 @@ export function UserManagement({
         scope={scope}
         onDeleted={done}
         onCancel={() => setDeleting(null)}
-        onFailed={setMessage}
       />
 
       <RoleCards counts={staff.role_counts} superAdmin={superAdmin} />

@@ -145,3 +145,33 @@ describe("useAction", () => {
     expect(result.current.result).toBeNull();
   });
 });
+
+describe("useAction's error line", () => {
+  // FR-016b. A non-form write has nowhere to place a field error, so a field
+  // map's sentences belong in the one line it shows — reading `message` alone
+  // is how they went unseen.
+  it("includes field errors, not only the message", async () => {
+    const action = mock().mockResolvedValue({
+      status: "error",
+      fieldErrors: { order_id: "Choose an order to resend." },
+    });
+    const { result } = renderHook(() => useAction(action));
+
+    await act(async () => {
+      await result.current.run();
+    });
+
+    expect(result.current.error).toBe("Choose an order to resend.");
+  });
+
+  it("is null after a success", async () => {
+    const action = mock().mockResolvedValue({ status: "success" });
+    const { result } = renderHook(() => useAction(action));
+
+    await act(async () => {
+      await result.current.run();
+    });
+
+    expect(result.current.error).toBeNull();
+  });
+});

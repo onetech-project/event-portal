@@ -2,16 +2,25 @@
 
 import { useCallback, useState, useTransition } from "react";
 
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { TicketScanner } from "@/components/shared/ticket-scanner";
 import { ValidationResultCard } from "@/components/super-admin/ticket/validation-result-card";
 import { Card, CardContent } from "@/components/ui/card";
-import { StatusAlert } from "@/components/ui/feedback";
 import type { ValidationResult } from "@/types/ticket/ticket";
 import { applyInvalidations } from "@/lib/client/apply-invalidations";
+import { splitFormErrors } from "@/lib/form-errors";
 import {
   markTicketUsed,
   validateTicket,
 } from "@/services/ticket/validate-ticket";
+
+/*
+  The one name the door has an error SLOT for (FR-016b): the scanner's code
+  field. Everything else a refusal says — its message, and a field error under
+  any other name — is the alert below the scanner. It used to read `code` and
+  the message alone, so a refusal filed under another name said nothing.
+*/
+const RENDERED = ["code"] as const;
 
 /**
  * The door.
@@ -30,7 +39,7 @@ import {
  */
 export function TicketGate() {
   const [result, setResult] = useState<ValidationResult | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [messages, setMessages] = useState<readonly string[]>([]);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
@@ -40,7 +49,7 @@ export function TicketGate() {
     ): Promise<void> =>
       new Promise((resolve) => {
         startTransition(async () => {
-          setMessage(null);
+          setMessages([]);
           setFieldError(null);
 
           const outcome = await run();
@@ -48,9 +57,9 @@ export function TicketGate() {
           // and the lookup path — which names none — costs nothing (FR-005b-i).
           applyInvalidations(outcome);
           if (outcome.result) setResult(outcome.result);
-          if (outcome.message) setMessage(outcome.message);
-          if (outcome.fieldErrors?.code)
-            setFieldError(outcome.fieldErrors.code);
+          const { placed, unplaced } = splitFormErrors(outcome, RENDERED);
+          setMessages(unplaced);
+          setFieldError(placed.code ?? null);
 
           resolve();
         });
@@ -92,9 +101,9 @@ export function TicketGate() {
         </CardContent>
       </Card>
 
-      {message ? (
+      {messages.length > 0 ? (
         <div className="mt-4">
-          <StatusAlert>{message}</StatusAlert>
+          <FormErrorAlert errors={messages} />
         </div>
       ) : null}
 

@@ -1,4 +1,11 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, mock } from "bun:test";
 
 mock.module("next/navigation", () => ({
@@ -12,7 +19,10 @@ mock.module("@/lib/client/apply-invalidations", () => ({
 
 const { TicketFormDialog } = await import("./ticket-form-dialog");
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  saveTicketType.mockClear();
+});
 
 const event = {
   id: "e1",
@@ -199,6 +209,147 @@ describe("TicketFormDialog", () => {
     expect((screen.getByLabelText("Price") as HTMLInputElement).value).toBe(
       "0,00",
     );
+  });
+
+  /**
+   * ═════════════════════════════════════════════════════════════════════════
+   * A REFUSAL THIS DIALOG CANNOT PLACE IS STILL SHOWN, INSIDE IT (FR-016b).
+   *
+   * The defect of 2026-09-17: a save refused with its errors filed under
+   * `event_start_date` showed NOTHING — no input has that name, and the message
+   * had been dropped for arriving beside field errors. The fixture carries NO
+   * message on purpose, which is what `actionFailure` still sends for a field
+   * map; the sentence must reach the alert on its own.
+   * ═════════════════════════════════════════════════════════════════════════
+   */
+  it("shows a field error under a name it does not render in its own alert", async () => {
+    saveTicketType.mockResolvedValueOnce({
+      status: "error",
+      fieldErrors: {
+        event_start_date: "The admission window must fall inside the event.",
+      },
+    } as never);
+    render(
+      <TicketFormDialog
+        event={event}
+        workspace="super-admin"
+        ticketType={ticketType}
+        open
+        onClose={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    const dialog = screen.getByRole("dialog");
+    const sentence = await within(dialog).findByText(
+      "The admission window must fall inside the event.",
+    );
+    expect(sentence.closest('[data-slot="alert"]')).not.toBeNull();
+  });
+
+  /**
+   * And one it CAN place goes on its input, not into the alert: the message
+   * above errors that already name their fields is noise (data-model §18).
+   */
+  it("places a field error it renders on that field, and leaves the alert out", async () => {
+    saveTicketType.mockResolvedValueOnce({
+      status: "error",
+      message: "Some fields are missing or invalid.",
+      fieldErrors: { name: "A ticket type with that name already exists." },
+    } as never);
+    render(
+      <TicketFormDialog
+        event={event}
+        workspace="super-admin"
+        ticketType={ticketType}
+        open
+        onClose={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    const sentence = await screen.findByText(
+      "A ticket type with that name already exists.",
+    );
+    expect(sentence.closest('[data-slot="alert"]')).toBeNull();
+    await waitFor(() => expect(saveTicketType).toHaveBeenCalledTimes(1));
+    expect(
+      screen.queryAllByText("Some fields are missing or invalid.").length,
+    ).toBe(0);
+  });
+
+  /*
+    FR-016d. A window refused as outside the event names the event's DATES, in
+    the range control's own format — the API cannot, not knowing this browser's
+    zone. Expected text is built from the same conversions, so the test holds in
+    any zone the suite runs in.
+  */
+  it("names the event's dates when its own window falls outside the event", async () => {
+    const { toDateTimeLocal } = await import("@/lib/format");
+    const { formatDateTimeLocal, parseDateTimeLocal } =
+      await import("@/lib/format/date-time-local");
+    const shown = (iso: string) => {
+      const local = toDateTimeLocal(iso);
+      return formatDateTimeLocal(
+        parseDateTimeLocal(local)!,
+        local.slice(11, 16),
+      );
+    };
+    saveTicketType.mockResolvedValueOnce({
+      status: "error",
+      message: "Some fields are missing or invalid.",
+      fieldErrors: { eventStart: "Must fall within the event's own dates." },
+    } as never);
+    render(
+      <TicketFormDialog
+        event={event}
+        workspace="super-admin"
+        ticketType={
+          {
+            ...(ticketType as object),
+            event_start: "2026-09-10T00:00:00Z",
+          } as never
+        }
+        open
+        onClose={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(
+      await screen.findByText(
+        `Must fall within the event: ${shown("2026-09-20T00:00:00Z")} — ${shown("2026-09-30T00:00:00Z")}`,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  // The window is INSIDE the event this dialog holds, so that event is stale —
+  // moved in another tab — and printing its dates would be a confident wrong
+  // answer. The API's sentence stands.
+  it("keeps the API's sentence when its own window is inside the event it holds", async () => {
+    saveTicketType.mockResolvedValueOnce({
+      status: "error",
+      message: "Some fields are missing or invalid.",
+      fieldErrors: { eventStart: "Must fall within the event's own dates." },
+    } as never);
+    render(
+      <TicketFormDialog
+        event={event}
+        workspace="super-admin"
+        ticketType={ticketType}
+        open
+        onClose={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(
+      await screen.findByText("Must fall within the event's own dates."),
+    ).toBeInTheDocument();
   });
 
   it("shows an existing price with id-ID grouping", () => {

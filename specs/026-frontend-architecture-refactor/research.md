@@ -1518,3 +1518,305 @@ not.
 **WORKDIR stays `/app`** rather than adopting the image's `/home/bun/app`. Nothing outside
 the Dockerfile references either path — `docker-compose.yml` builds from context with no
 mounts — so this is the smaller diff, and the standalone copy paths are unchanged.
+
+# Phase 0 Research — addendum, 2026-09-17 (refusals that reach the reader)
+
+Five clarifications were recorded on 2026-09-17 after a ticket-type save showed nothing at
+all. R49–R57 are what was verified before planning them. Nothing here was run in a browser;
+every claim below was read from the tree, and the three that could only be inferred say so.
+
+## R49 — The silence is two faults meeting, and neither is visible alone
+
+**Decision**: fix both halves (FR-016a, FR-016b), as clarified.
+
+The API half: `checkEventWindowWithin` and `checkSalesWindowWithin`
+(`backend/internal/event/admin_service.go:596-628`) raise `INVALID_DATE_RANGE`, which
+`Numeric` files under `400001` beside `VALIDATION_ERROR` (`backend/pkg/apperr/apperr.go:208`),
+and attach the **parent event's dates** as `data`. `time.Time` serialises as a string.
+
+The frontend half: `actionFailure` treats every string in a `400001`'s `data` as a field
+message (`frontend/lib/server/action-result.ts:167-190`) and, having found any, returns
+`fieldErrors` **instead of** `message` (`:72-74`). The ticket dialog then calls `setError`
+on `event_start_date`/`event_end_date`, names no input carries
+(`components/shared/event-detail/ticket-form-dialog.tsx:137-140`).
+
+Each half is defensible in isolation — context in `data` is a reasonable API habit, and
+"field errors replace the banner" is a reasonable form habit — which is why neither review
+caught it. The audit found the same meeting on five more surfaces (R55).
+
+**Alternatives considered**: backend-only and frontend-only, both rejected in the
+clarification itself.
+
+## R50 — "Its own number" means registered, not unique
+
+**Decision**: FR-019a's test enforces **no fall-through**: every declared `Code*` constant
+appears in a `case` of `Numeric`. Codes that share a number on purpose keep sharing it.
+
+62 codes are declared. Four have no case and render the status-only default:
+
+| Code | Raised as | Renders today | Registered as |
+|---|---|---|---|
+| `SLUG_NOT_UNIQUE` | 400 (`event/admin_service.go:675`) | 400000 | **400010** |
+| `ORDER_NOT_PAID` | 400 (`notification/service.go:305, 338`) | 400000 | **400011** |
+| `EVENT_HAS_ORDERS` | **400** (`admin_service.go:185, 199`) — its comment at `apperr.go:238` says 409, which is false | 400000 | **400008**, joining `TICKET_TYPE_HAS_ORDERS` and `PACKAGE_HAS_ORDERS` |
+| `PACKAGE_COMPOSITION_LOCKED` | 409 (`event/package_service.go:275`, `admin_service.go:411`) | 409000 | **409022** |
+
+Plus two numbers FR-019b needs: `LEADERBOARD_ACCOUNT_TAKEN` (new) at **409023**, and
+`INVALID_CREDENTIALS` moved out of the `401001` group to **401003** (R54).
+
+`EVENT_HAS_ORDERS` joins `400008` rather than taking a number of its own because the
+comment block above that case is literally about "something already depends on this", and
+excluded this code only on the false belief that it was a 409. It stays a 400:
+`order/admin_handler_test.go:476` and `frontend/__test__/specs/admin-console.spec.ts:579`
+both pin the status. `apperr_test.go:108` pins the wrong number and changes.
+
+**Why not unique numbers.** Read literally, "its own number" splits the `400001`, `401001`,
+`404001` and `400008` groups, and the frontend branches on every one of them:
+`lib/api-error.ts:25` (not found), `components/gate-keeper/admission-panel.tsx:22`
+(`400001` window refusal), `lib/server/action-result.ts:58` (the field map itself),
+`services/auth/sign-in.ts:129`. Splitting `400001` would also take `TICKET_TYPE_NOT_ON_SALE`
+out from under the booking flow's deliberate "someone was a bit faster" copy
+(`lib/ticket/availability.ts:124-138`). The fault the clarification named is the fall-through
+to a number no client knows; uniqueness is a different property with a large blast radius
+and no reported defect. The specification's wording is aligned to this reading.
+
+**Not fixed here, recorded**: codes whose number disagrees with the status they are raised
+with — `CodeValidation` as 409/404 (`order/admin_service.go:460-565`,
+`auth/organisation.go:627`, `auth/lifecycle.go:462`), `INVALID_DATE_RANGE` as 409
+(`ticket/service.go:290, 401`), `FORBIDDEN` as 409 (`points/service.go:619`). None of them
+is silent, `admission-panel.tsx:18-22` relies on one, and a test that failed on them would
+refuse this change on day one. The exception is `CodeInternal` raised as **503** when the
+object store is off (`event/assets.go:86, 115, 150`, and — found by `/speckit-analyze` —
+`points/handler.go:261` and `points/ledger.go:558`, the tenant sale's document upload and the
+proof viewer's read): each reaches the reader as the generic line while
+`OBJECTSTORE_UNAVAILABLE` (503003) exists and is already speakable, so those five sites
+switch codes.
+
+**Alternatives considered**: unique numbers everywhere (rejected above); registering only
+the four found, with no test (rejected in clarification — this is the third drift).
+
+## R51 — The registry test reads the source, not a list
+
+**Decision**: a `go/ast` test in `backend/pkg/apperr` that collects every `Code*` identifier
+from `apperr.go`'s const declarations and every identifier in `Numeric`'s case clauses, and
+fails naming each declared code missing from the cases.
+
+A hand-kept slice is the mechanism that has already failed: `TestBadRequestCodesAreDistinct`
+(`apperr_test.go:146-155`) lists 7 codes and misses `400008`, `400009` and the `400001` group;
+`TestNumericRegistry` misses `409008`–`409010`, `403001` and `503001`. The ast approach is
+the repository's existing idiom — `cmd/api/architecture_test.go:37-80` walks the tree with
+`go/parser` — and it is structural, so `CodeInternal`'s explicit `500000` (equal to the
+default) and `TERMS_MISSING`'s status-dependent case both pass, where a value test
+(`!= status*1000`) would flag the first and cannot know the second's status.
+
+**What it cannot see**: codes passed as string literals. Two exist, `"DATABASE_UNAVAILABLE"`
+and `"CACHE_UNAVAILABLE"` (`cmd/api/ops.go:55, 110`), on operational endpoints no reader
+sees, pinned at 503000 by `ops_test.go:190`. They are left as they are and named in the
+test's doc comment, rather than widening this change into the ops surface.
+
+**Shown red first**: delete one case from `Numeric` and watch the test name it.
+
+## R52 — The field map's keys and values, site by site
+
+**Decision**: every `400001` `data` value becomes a sentence; context leaves `data`. Keys
+already equal the request's JSON names everywhere except one deliberate case, kept.
+
+Already conforming: `event/admin_dto.go:443`, `event/admin_event_scope.go:271`,
+`order/dto.go:619, 631`, `order/service.go:733, 793, 831`,
+`points/visitor_service.go:342, 349, 466`, `points/story.go:138`.
+
+**The kept exception**: `gender` and `attendees[i].gender`, where the request field is
+`gender_id` (`order/dto.go:320-322`, `registration_dto.go:101-104`, `service.go:852`). The
+comment there is right — the guest sees a gender select, and the identifier is a submission
+detail — and the frontend's field is `gender` (`visitor-form.tsx:207`). Five Go tests pin it.
+The specification names it as the documented exception rather than forcing a rename and a
+mapping to arrive back where it started.
+
+**What changes** — the house voice is the one already used where these are good ("Date of
+birth cannot be in the future.", "Use 1–20 letters, digits, hyphens or underscores."):
+
+| Site | Today | Becomes |
+|---|---|---|
+| `event/admin_service.go:600` (sales) | `event_end_date`: a time | `sales_end`: "Sales must end by the time the event ends." |
+| `admin_service.go:622` (admission) | `event_start_date`, `event_end_date`: times | `event_start` and/or `event_end` — only the offending bound: "Must fall within the event's own dates." |
+| `event/brand.go:49` | "must be #RRGGBB or #RRGGBBAA" | "Enter a colour as #RRGGBB or #RRGGBBAA." |
+| `auth/organisation.go:539-577` | "must be zero or more", "not applicable…", "must be at least 1", "must be INHERIT, UNLIMITED or FIXED", "must be LIFETIME, DAY…" | a sentence each, in the reader's terms (not the enum's) |
+| `organisation.go:587-608`, `auth/lifecycle.go:416, 431`, `lifecycle_handler.go:147` | "required" | "A name is required." / "A code is required." / "A username is required." — the message each site already carries |
+| `lifecycle.go:441` | "too_short" | "A password must be at least %d characters." |
+| `lifecycle.go:464` | "already taken" | "That username is already taken. Usernames are unique across every event." — identical to `username-field.tsx:129` |
+| `lifecycle_handler.go:282`, `points/handler.go:1262` | "required" | the site's own message, already a sentence |
+| `points/handler.go:522, 602, 776` | "must be a number" | "Enter a valid {label}." / "Enter an amount of points." |
+| `points/handler.go:550, 555` | "is required" on `tenant_rule` paths | **no data** — a whole-document contract failure no input owns |
+| `points/settings.go:168` | a separate `detail` fragment | the refusal's message, which is already a sentence; the `detail` parameter goes |
+| `points/ledger.go:185, 197, 220` | "required", "must not be zero" | "Name the visitor's email address." / "An adjustment of zero changes nothing." / "Say why this adjustment was made." |
+| `ledger.go:233` | "no ticket at this event" | "That address holds no ticket at this event, so it has no balance to adjust." |
+| `ledger.go:291` | "exceeds the current balance" | `delta`: "Deduct no more than the visitor's current total." — the message names the figure |
+| `points/ranking.go:418, 489, 494` | "must be after the start", "must fall inside the event's dates" | "The leaderboard must end after it starts." / "The leaderboard must start (end) inside the event's own dates." |
+
+**Who breaks**: `points/ledger_test.go:435` asserts `{"reason":"required"}`;
+`event/admin_service_test.go:567` asserts only `NotNil` and is tightened to the new keys. No
+acceptance scenario asserts a raw value: `event-admin.spec.ts:1221` matches "event" in the
+body and survives, `:1686` matches the `delta` key, which does not move. Frontend unit mocks
+carrying old values (`services/admin/brand.test.ts:49, 56`, `brand-form.test.tsx:112, 120`,
+`services/admin/leaderboard.test.ts:65, 74`, `services/admin/staff.test.ts:122`,
+`lib/server/action-result.test.ts:31-44`) do not fail, and are updated so they stop
+documenting a shape that no longer exists.
+
+**Alternatives considered**: moving context into the message as RFC3339 text, as
+`ticket/service.go:292` does. Rejected for these sites — it is exactly the "raw" SC-064
+forbids — and the date sentence is instead the form's to write (R56).
+
+## R53 — `actionFailure` keeps the message, and filters what is not a sentence
+
+**Decision**: the validation branch always returns `message` beside `fieldErrors`; and
+`mapFieldErrors` drops a value that contains no letter or parses as an RFC3339 timestamp.
+
+No test asserts `message` is absent (`action-result.test.ts:59` checks `fieldErrors`
+undefined in the no-field case, unaffected; the service tests `toEqual` on `fieldErrors`
+only). But **shipping the change alone is visible**: the RHF loops' `if (result.message)`
+would add a banner above correct inline errors, and tenant, booth and edit-user would add
+one behind their dialogs. It lands with the shared piece (R55), whose display rule decides
+when the message shows.
+
+The filter is defence, not the fix. FR-016a removes the one known producer, but the failure
+it guards is the one this whole addendum is about — a context value rendered as though it
+were a message — and the message is always kept, so dropping a non-sentence loses nothing.
+
+**Bypasses**: `services/auth/change-password.ts:33-63` and
+`services/points/visitor/change-username.ts:32-35, 57-71` build their own failures, and every
+action's local zod branch returns `fieldErrors` with no message (e.g.
+`save-ticket-type.ts:54-62`). The first two are rewritten under FR-019b; the zod branches need
+nothing, because a client-validated field is by construction one the form renders.
+
+## R54 — The wrong messages, one cause each
+
+**Decision per bullet of FR-019b:**
+
+| Case | Cause | Fix |
+|---|---|---|
+| Expired session reported as a wrong password | `INVALID_CREDENTIALS` (`auth/service.go:190`) and `UNAUTHORIZED` (`auth/middleware.go:79, 97`) are both `401001`; `change-password.ts:54-58` maps every `401001` to the password field, including `requireAdminSession`'s own throw | `INVALID_CREDENTIALS` → **401003**. `sign-in.ts:129` adds it to the codes whose message it shows; `change-password.ts` maps only `401003` to the field and lets `401001` through `actionFailure`. The status stays 401, so the login lockout, which counts 401s on `/auth/login` only (`signin_guard.go:109`), is unchanged; `ARCHITECTURE.md` names the status, not the number, and does not move |
+| Gate read failure reported as "Ticket not recognised" | bare `catch {}` (`app/(gate-keeper)/gate-keeper/(workspace)/[code]/page.tsx:56-60`), and no `error.tsx` in the operator route groups | a shared mapping in `lib/server/scan-refusal.ts`: `404001` → not recognised, `401001` → login with the expiry stated, anything else rethrown to a new `error.tsx`. `scan-refusal.ts:23-32` records the same gap on the till and booth scan pages for the same missing boundary, so all three take the mapping |
+| Expired visitor identity shown a generic line | `change-username.ts:40, 53` returns `identify: true` with no message; the dialog ignores it. The story mission form's redirect (`mission-form.tsx:120-125`) cannot be copied: the dialog is already on that page, and `leaderboard-experience.tsx:85` seeds `openIdentify` once | an `onIdentify` prop; the page closes the rename dialog and opens identification |
+| Rate limiter's own text | `pkg/httpx/rate_limit.go:49-62` sets no deny handler, so echo answers "rate limit exceeded", which `429001` being speakable passes straight through | a deny handler raising `RATE_LIMITED` with the sentence booking already uses, "Too many attempts. Please wait a moment and try again." (`lib/ticket/availability.ts:51-61`). It fixes every limiter mount at once — booking, availability, registration, checkout, staff login, and the three visitor limiters (`cmd/api/main.go:549-791`). The lockout, stream caps and resend keep their own sentences. Nothing asserts the old text (`rate-limit.spec.ts:104, 247` and `rate_limit_test.go:54, 77` check codes) |
+| Fee value `1,5` reported as "Invalid request body." | `pkg/money/money.go:57` returns a plain error, so `encoding/json` cannot attach a field; the four fee handlers discard the bind error (`order/admin_handler.go:176, 194, 246, 272`) | `Money.UnmarshalJSON` returns `*json.UnmarshalTypeError`, whose `Field` the decoder fills; a small `httpx` helper turns that into `400001 {value: "Enter a number, like 1.5."}` at the four sites. **Not a frontend schema**: `save-fee.ts:13-18` records that the fee form deliberately has none, because the API owns fee rules |
+| Leaderboard-link clash names the wrong reason | `leaderboardAccountTakenError` (`event/social.go:521-524`) reuses `SOCIAL_PLATFORM_ALREADY_LINKED`, and `social-links-card.tsx:42-47` overrides by code | new `LEADERBOARD_ACCOUNT_TAKEN` → 409023, its own copy in the card. The genuine 409008 path and its tests (`social_test.go:146`, `event-social.spec.ts:336`) are unchanged |
+
+## R55 — One piece, told what the form renders
+
+**Decision**: a pure `splitFormErrors`, a `useFormErrors` hook over it, and a
+`FormErrorAlert` over `StatusAlert` (`components/ui/feedback.tsx:19-49`). **The form passes
+the names it renders**, matched exactly or as a path prefix (`attendees` covers
+`attendees.0.email`).
+
+The inventory: 58 non-test files import `@/services/`; 51 import values. Classified, they
+fall into six handling styles — the RHF `setError` loop (5), a `useState` map with the
+message routed **outside** the dialog (4), key chains that read chosen keys then the message
+then a fallback (9), message-only (5, including the free registration form), code branching
+(7), and non-form row actions (14). The styles are why the failures are scattered: each one
+loses errors in a different way.
+
+**Why an explicit list.** Deriving it from a zod schema's `.shape` fails on the ground
+floor — only 5 forms have one, none of the `useState` forms do, and the keys are not the
+error slots: `isVisible` is a switch with no slot, and a range renders
+`salesStart ?? salesEnd`, hiding the second. RHF's `control._names.mount` is internal and 13
+forms are not RHF. An explicit list is also the only one that works for the create-user
+wizard, which passes the **current step's** names — and on a refusal naming an earlier step,
+returns to that step rather than printing a field error on Confirm.
+
+**Display rule**: the message shows when anything is unplaced or nothing was placed; when
+every field error landed on an input, the message is left out, so "Some fields are missing
+or invalid." never sits above errors that already say which fields.
+
+**Hosts**: `hooks/useAction.ts` (the FR-015c non-form hook) and `hooks/useBlockAction.ts`
+derive their `error` through `splitFormErrors(result, [])`. The piece is **not** hosted inside
+`useAction`: that would push forms back onto an action-calling hook, which FR-015b forbids.
+
+## R56 — The window sentence is the form's to write
+
+**Decision**: the API keys the refusal to `event_start`/`event_end`/`sales_end` with a
+sentence carrying no dates (R52). The ticket form's placement for those three names renders
+FR-016d's sentence from the event it already holds, **when the values it holds are outside
+that event**; otherwise it shows the API's sentence.
+
+The API cannot write the dates: it does not know the reader's display zone, and the
+frontend formats in the browser's (`lib/format/date-time-local.ts:46-50`, no pinned zone).
+The "otherwise" is not decoration — if the event was moved in another tab after the dialog
+opened, the dates the form holds are stale, the form's own check passes, and the only honest
+sentence is the API's.
+
+**Format**: the range trigger's, `DD/MM/YYYY, HH.mm`, joined with **" — "**
+(`components/ui/date-picker.tsx:326-330`). The specification's example used an en dash; it is
+aligned to the control the sentence sits under.
+
+**No client pre-check before submit.** It would show the sentence earlier, but the
+acceptance scenario would then exercise the client check and never the server path this
+defect actually travelled. The picker bound (R57) is the prevention; the server refusal is the
+thing pinned.
+
+**Alternatives considered**: a new code for this refusal carrying the dates as data
+(rejected — a second channel for a field error the field map already carries, and it
+reintroduces context in `data` under another number); the API formatting dates in
+`APP_TIMEZONE` (rejected — wrong for any reader whose browser is elsewhere).
+
+## R57 — The date picker is day-granular on purpose, and the purpose was already broken
+
+**Decision**: `min`/`max` accept `YYYY-MM-DDTHH:mm` as well as `YYYY-MM-DD`. The day part
+keeps driving the calendar; on the bound's day the merged value is clamped, in both the
+calendar's and the time columns' `onChange`. Day-only strings behave exactly as today. Only
+the ticket form's call sites pass datetimes.
+
+The props documentation says day granularity is deliberate, and gives the condition:
+"any server rule that pairs with this has to be day-granular too, or it refuses what this
+control invited the reader to choose" (`date-picker.tsx:62-70`). `checkEventWindowWithin`
+compares exact times, so the condition was never met — which is how the reported refusal was
+reachable at all: picking the event's first day keeps the previous time through
+`mergeDateAndTime` (`date-time-local.ts:59`), and 00:00 precedes a 09:00 start. The comment
+changes with the behaviour.
+
+Blast radius: `package-form-dialog.tsx:228`, `leaderboard/event-time-dialog.tsx:157, 170`,
+`event-form.tsx:341` and `shared/date-range-filter.tsx:88` keep day-only bounds.
+`ranking.go:478-480` checks the leaderboard in whole days, so its dialog is the case where
+day-granular is correct and stays.
+
+## R58 — Six scenarios arranged through the API, and one arranged through the clock
+
+**Decision**: every SC-064 scenario extends a spec file that already has a client identity;
+no `CLIENT_SUBNETS` entry is added.
+
+| Scenario | File | Arrangement |
+|---|---|---|
+| Ticket window stranded | `admin-event.spec.ts`, beside "one dialog creates and edits a ticket" (:909) | `createSellableEvent` (`support/api.ts:148`), then `updateEvent` (`:230`) moving the event **later** — +40d/+41d — because sales are checked before admission on update (`admin_service.go:385-390`); edit only the name. The comment at `:925-941` saying this rule is Go-only is rewritten |
+| Free registration refused | `free-registration.spec.ts` | **the gender route cannot be arranged**: genders are migration-seeded master data with no admin write (`order/handler.go:45`, `SCHEMA.md:145-148`), and cached. The date of birth can: `page.clock.install` three days ahead, enter a date of birth two days ahead in UTC — the browser accepts it, the API refuses "Date of birth cannot be in the future." `page.clock` has no prior use in the suite; that nothing else on the page misbehaves under an advanced clock is **unverified** |
+| Leaderboard start outside | `event-admin.spec.ts`, "The leaderboard duration" (:1187) | `setLeaderboardWindow` (`support/staff.ts:423`), then `updateEvent` moving the event later by at least two days (the check is whole days). Pressing Save unchanged reaches the refusal: the dialog re-sends both stored values |
+| Deduction over a moved balance | `event-admin.spec.ts`, "An admin adjusts points from the leaderboard" (:1514) | open the dialog at balance N; `adjustPoints(…, -k)` (`support/points.ts:19`); deduct d with N−k < d ≤ N. That the live push leaves the dialog open is **unverified** in a browser, so the scenario asserts it |
+| Duplicate slug | `admin-event.spec.ts`, beside `:1402` | `createEvent` twice; type A's slug into B's form |
+| Delete with orders | `admin-console.spec.ts`, beside `:562` (which asserts only the API) | `bookAsAnotherGuest` (`api.ts:444`). No package — that guard runs first with different words. Deterministic: the has-orders check precedes the `event_point_settings` foreign key that likely breaks every other delete |
+
+FR-019b's covered-flow fixes add four more, in files that already exist: change-password
+under an ended session (`profile.spec.ts`), a gate read refused for a reason other than an
+unknown ticket (`gate-keeper.spec.ts`), a leaderboard-link clash (`event-social.spec.ts`), and
+a fee value of `1,5` (`event-fees.spec.ts`). Their arrangements are named in the plan and are
+**not yet verified**; each is confirmed when authored, and one that cannot be arranged
+through the API is recorded in the specification with its reason, not approximated.
+
+**Added after `/speckit-analyze`** — six more reachable audited paths, because Principle VIII
+requires a failing-first scenario for each fix in a covered flow and the clarification promised
+one per reachable path: a ticket type in a package that stops selling (`admin-event.spec.ts`,
+`createPackage` at `support/api.ts:309`); a blank tenant name and a blank booth
+points-per-visitor (`booth-management.spec.ts`); a username taken between the check and Create
+and a user deleted while being edited (`user-management.spec.ts`, `createTenantUser` at
+`support/staff.ts:234`); a decimal in a whole-number point setting (`point-settings.spec.ts`).
+Two of them are the fee `1,5` defect again: `bindBooth` cannot name the numeric field that
+failed, and `wholeNumberProblem` (`schema/points/settings.ts:145`) accepts `2.5` for a
+whole-number field the server then cannot decode. All three files already have client
+identities.
+
+**Selectors**: never a bare `getByRole("alert")` — Next's route announcer is always present
+(`admin-event.spec.ts:886-888`). A field error is the `role="alert"` span inside the `<label>`
+that wraps the control (`components/ui/field.tsx:34-66`); a form-level one is scoped to its
+dialog or form. Every scenario asserts `toHaveText` on the words.
+
+**Found, and not fixed here**: the date-of-birth check disagrees with the browser about
+"today" — the API compares midnight UTC with `time.Now()` (`registration_dto.go:96-100`), so
+a guest east of UTC entering today's date early in their morning is refused. The scenario
+uses the disagreement; it does not endorse it.

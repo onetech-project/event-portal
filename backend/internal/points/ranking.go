@@ -2,16 +2,19 @@ package points
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
 
 	"github.com/manjo/ticketing/backend/internal/points/pointssql"
 	"github.com/manjo/ticketing/backend/pkg/apperr"
+	"github.com/manjo/ticketing/backend/pkg/timezone"
 )
 
 // The leaderboard (FR-126 to FR-139).
@@ -39,7 +42,10 @@ type Standing struct {
 	// ticket. Empty when it has not been resolved yet — the sorted set holds
 	// none, so a row from the accelerator arrives without one.
 	Username string
-	Points   decimal.Decimal
+	// UsernameChosen reports that Username is a name the visitor chose rather
+	// than their default handle (spec 029), which is what an admin can reset.
+	UsernameChosen bool
+	Points         decimal.Decimal
 	// LastAt is when this email last scored inside the window. It is the
 	// tie-break (FR-129) and is carried so a caller can show why two equal
 	// scores are ordered as they are.
@@ -169,7 +175,8 @@ func (s *Service) LeaderboardView(ctx context.Context, eventID uuid.UUID, q Lead
 	for _, row := range page.Rows {
 		out.Standings = append(out.Standings, Standing{
 			Rank: row.Position, Email: row.Email, Username: row.Username,
-			Points: row.Points, LastAt: row.LastAt,
+			UsernameChosen: row.UsernameChosen,
+			Points:         row.Points, LastAt: row.LastAt,
 		})
 	}
 	// The ledger path already carried the handles; only the podium still needs
@@ -261,7 +268,7 @@ func (s *Service) withHandles(ctx context.Context, eventID uuid.UUID, page Leade
 		return page, nil
 	}
 
-	handles := map[string]string{}
+	handles := map[string]Handle{}
 	if len(missing) > 0 {
 		resolved, err := s.repo.HandlesForEmails(ctx, eventID, missing)
 		if err != nil {
@@ -278,7 +285,9 @@ func (s *Service) withHandles(ctx context.Context, eventID uuid.UUID, page Leade
 	for _, group := range [][]Standing{page.Podium, page.Standings} {
 		for i := range group {
 			if group[i].Username == "" {
-				group[i].Username = handles[group[i].Email]
+				handle := handles[group[i].Email]
+				group[i].Username = handle.Username
+				group[i].UsernameChosen = handle.Chosen
 			}
 			// Absent means zero: a visitor with no balance row has never scored,
 			// and the map holding nothing for them says exactly that.
@@ -366,13 +375,27 @@ func (s *Service) rankFromLedger(ctx context.Context, eventID uuid.UUID, w Leade
 // score first ranks higher. Email last, so the order is total — two competitors
 // who tied on both score and instant would otherwise be ordered by whatever the
 // database happened to return, and two viewers would see different rankings.
+//
+// A ZERO LastAt RANKS LAST among its ties (FR-009, research R26). It is an
+// admission with no recorded moment, and read literally it is before every
+// instant there is — which put it FIRST here while the cache's own sort put it
+// last. No row could carry one until admission became membership; the first
+// flush after that would have re-ordered the board.
 func sortStandings(entries []RankedEmail) {
 	sort.SliceStable(entries, func(i, j int) bool {
 		if !entries[i].Points.Equal(entries[j].Points) {
 			return entries[i].Points.GreaterThan(entries[j].Points)
 		}
-		if !entries[i].LastAt.Equal(entries[j].LastAt) {
-			return entries[i].LastAt.Before(entries[j].LastAt)
+		a, b := entries[i].LastAt, entries[j].LastAt
+		if !a.Equal(b) {
+			switch {
+			case a.IsZero():
+				return false
+			case b.IsZero():
+				return true
+			default:
+				return a.Before(b)
+			}
 		}
 		return entries[i].Email < entries[j].Email
 	})
@@ -384,15 +407,32 @@ func sortStandings(entries []RankedEmail) {
 // decides which entries are COUNTED; the entries are untouched, which is what
 // makes changing it safe to do mid-event.
 //
-// The old window's cached keys are left to expire rather than dropped: a
-// different window is a DIFFERENT KEY, so the new one simply misses and
-// rebuilds from the ledger. Nothing has to be invalidated, which is the whole
-// reason the window is in the key (research.md decision 2).
+// ─────────────────────────────────────────────────────────────────────────────
+// THE SAVED DURATION'S CACHED RANKING IS DROPPED. THE OLD ONE IS LEFT TO EXPIRE.
+//
+// A different window is a different key, so leaving the OLD one alone is safe:
+// no board reads it any more. The duration being saved is another matter. It
+// may have been set before — set, changed, and set back is exactly what an
+// admin trying out "Set Event Time" does — and a ranking built for it then has
+// missed every movement made while something else was set, because each entry
+// is applied to the duration in force when it committed (Service.project).
+// Serving that ranking would hide those points until its TTL lapsed.
+//
+// "Nothing has to be invalidated" was the reasoning here until 2026-09-17, and
+// it holds only if the window never returns to a value it has had before.
+//
+// After the write, and never able to fail it: a Drop that does not land leaves
+// a ranking the TTL still bounds, and refusing the save over a cache fault
+// would break FR-137's rule that the cache degrades reads and nothing else.
+// ─────────────────────────────────────────────────────────────────────────────
 func (s *Service) SetLeaderboardWindow(ctx context.Context, eventID, author uuid.UUID, w LeaderboardWindow) (LeaderboardWindow, error) {
 	if w.From != nil && w.To != nil && !w.From.Before(*w.To) {
 		return LeaderboardWindow{}, apperr.BadRequest(apperr.CodeValidation,
 			"The leaderboard must end after it starts.").
-			WithData(map[string]string{"to": "must be after the start"})
+			WithData(map[string]string{"to": "The leaderboard must end after it starts."})
+	}
+	if err := s.insideTheEvent(ctx, eventID, w); err != nil {
+		return LeaderboardWindow{}, err
 	}
 
 	row, err := s.repo.queries.SetLeaderboardWindow(ctx, pointssql.SetLeaderboardWindowParams{
@@ -404,7 +444,82 @@ func (s *Service) SetLeaderboardWindow(ctx context.Context, eventID, author uuid
 	if err != nil {
 		return LeaderboardWindow{}, fmt.Errorf("set leaderboard window: %w", err)
 	}
-	return LeaderboardWindow{From: row.LeaderboardFrom, To: row.LeaderboardTo}, nil
+
+	saved := LeaderboardWindow{From: row.LeaderboardFrom, To: row.LeaderboardTo}
+	if err := s.ranking.Drop(ctx, eventID, saved.From, saved.To); err != nil {
+		s.log.WarnContext(ctx, "cached ranking for the saved duration not discarded; its TTL still bounds it",
+			"event_id", eventID.String(), "error", err.Error())
+	}
+	return saved, nil
+}
+
+// insideTheEvent refuses a duration that falls outside the event's own dates
+// (clarified 2026-09-16).
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// A WRITE-TIME RULE ON THIS ENDPOINT, NOT AN INVARIANT, and that distinction is
+// the decision rather than an accident of where the check sits.
+//
+// Event dates are editable. Were this an invariant, moving an event a week
+// later would strand a duration set weeks earlier in a state the API now
+// refuses — and the organiser correcting a date on the Event screen would be
+// blocked by a setting on another screen, with nothing on the page they are
+// looking at to explain it. So a moved event leaves its stored duration ALONE,
+// counting exactly what it counted before; the next save of the DURATION is
+// what has to fit.
+//
+// DAY-GRANULAR, so this and the calendar that feeds it agree exactly. The
+// picker disables whole days outside the event, which leaves 00:00 on the first
+// day selectable even when the event itself starts at 09:00. A rule tighter
+// than the control refuses what the admin was invited to choose.
+//
+// A NULL BOUND IS NOT OUTSIDE ANYTHING. Unbounded is the all-time board and the
+// normal state of a new event (FR-131); only a bound that EXISTS is checked.
+// ─────────────────────────────────────────────────────────────────────────────
+func (s *Service) insideTheEvent(ctx context.Context, eventID uuid.UUID, w LeaderboardWindow) error {
+	if w.From == nil && w.To == nil {
+		return nil
+	}
+
+	dates, err := s.repo.queries.EventDates(ctx, eventID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return apperr.NotFound(apperr.CodeEventNotFound, "Event not found.")
+		}
+		return fmt.Errorf("event dates: %w", err)
+	}
+
+	zone := timezone.Current()
+	opens := startOfDayIn(dates.StartDate, zone)
+	closes := endOfDayIn(dates.EndDate, zone)
+
+	// BOTH EDGES FOR BOTH BOUNDS. Checking only "starts too early" and "ends too
+	// late" leaves a duration that opens the week AFTER the event finished
+	// accepted — a board counting a span with no event in it, which is the exact
+	// thing this refuses, arrived at from the other side.
+	if w.From != nil && (w.From.Before(opens) || w.From.After(closes)) {
+		return apperr.BadRequest(apperr.CodeValidation,
+			"The leaderboard must start inside the event's own dates.").
+			WithData(map[string]string{"from": "The leaderboard must start inside the event's own dates."})
+	}
+	if w.To != nil && (w.To.After(closes) || w.To.Before(opens)) {
+		return apperr.BadRequest(apperr.CodeValidation,
+			"The leaderboard must end inside the event's own dates.").
+			WithData(map[string]string{"to": "The leaderboard must end inside the event's own dates."})
+	}
+	return nil
+}
+
+// startOfDayIn and endOfDayIn take a stored instant to the edges of the CALENDAR
+// DAY it falls on, in the deployment's zone — the same day the admin's calendar
+// drew (`APP_TIMEZONE`, never the process zone: see pkg/timezone).
+func startOfDayIn(t time.Time, zone *time.Location) time.Time {
+	local := t.In(zone)
+	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, zone)
+}
+
+func endOfDayIn(t time.Time, zone *time.Location) time.Time {
+	return startOfDayIn(t, zone).AddDate(0, 0, 1).Add(-time.Nanosecond)
 }
 
 // Drift is one email whose cached total disagreed with the ledger.

@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -14,6 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { useFormErrors } from "@/hooks/useFormErrors";
 import { saveTenant } from "@/services/admin/organisation";
 import type { TenantRow } from "@/types/points/admin";
 
@@ -37,29 +39,43 @@ import type { TenantRow } from "@/types/points/admin";
  * EXPORTED and in its own file since FR-180: the list creates from here and the
  * detail page edits from here, and a copy per screen is how the two would drift
  * apart on validation.
+ *
+ * A REFUSAL IS SHOWN HERE, INSIDE THE DIALOG (FR-016b, 2026-09-17). It used to
+ * go to the caller through an `onFailed` prop, and the caller rendered it on the
+ * page BEHIND this dialog — under the backdrop, where the admin saw a Create
+ * button that did nothing. Only success leaves the dialog now.
  */
 export function TenantForm({
   tenant,
   open,
   onSaved,
   onCancel,
-  onFailed,
 }: Readonly<{
   tenant: TenantRow | null;
   open: boolean;
   onSaved: () => void;
   onCancel: () => void;
-  onFailed: (message: string) => void;
 }>) {
   const [name, setName] = useState(tenant?.name ?? "");
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  // The name is the one input, so it is the one error slot.
+  const errors = useFormErrors({ rendered: ["name"] });
   const [pending, startTransition] = useTransition();
 
   const editing = tenant !== null;
 
+  /*
+    Every way out that is not a save FORGETS the refusal. The detail header keeps
+    this dialog mounted and opens it through `open`, which fires no open event
+    here — so clearing on the way out is what makes the next opening start clean.
+  */
+  const cancel = () => {
+    errors.clear();
+    onCancel();
+  };
+
   const submit = () => {
     startTransition(async () => {
-      setFieldErrors({});
+      errors.clear();
       /*
         No `code` and no `isActive`. The action's shape still accepts them for
         other callers; sending them from here would let this dialog change
@@ -72,18 +88,12 @@ export function TenantForm({
         onSaved();
         return;
       }
-      if (outcome.fieldErrors) {
-        setFieldErrors(outcome.fieldErrors as Record<string, string>);
-      }
-      if (outcome.message) onFailed(outcome.message);
+      errors.apply(outcome);
     });
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => (next ? undefined : onCancel())}
-    >
+    <Dialog open={open} onOpenChange={(next) => (next ? undefined : cancel())}>
       <DialogContent
         showCloseButton={false}
         className="gap-0 overflow-hidden bg-background p-0 sm:max-w-md"
@@ -110,8 +120,9 @@ export function TenantForm({
             </DialogClose>
           </DialogHeader>
 
-          <div className="p-5">
-            <Field label="Tenant name" required error={fieldErrors.name}>
+          <div className="space-y-4 p-5">
+            <FormErrorAlert errors={errors.unplaced} />
+            <Field label="Tenant name" required error={errors.placed.name}>
               <Input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -124,7 +135,7 @@ export function TenantForm({
             <Button
               type="button"
               variant="ghost"
-              onClick={onCancel}
+              onClick={cancel}
               disabled={pending}
             >
               Cancel

@@ -1,22 +1,21 @@
 /**
- * How a visitor is NAMED on staff screens.
+ * How a visitor is NAMED on screen: a display name, and the initials drawn in
+ * its avatar.
  *
  * ─────────────────────────────────────────────────────────────────────────────
- * THE ONLY IDENTITY A STANDING CARRIES IS AN EMAIL ADDRESS.
+ * A STANDING CARRIES A USERNAME NOW. THIS MODULE USED TO SAY IT COULD NOT.
  *
- * The leaderboard design (node 1109-7764) shows a username — "Jivester_23" —
- * beside an avatar of initials. No such field exists: `Standing` is
- * `{rank, email, points, last_at}`, and the ledger identifies a visitor by
- * email because that is what a ticket is issued against.
+ * Its first version derived a name from the email's local part, because
+ * `Standing` then had no name field. Since spec 028 every visitor has a DEFAULT
+ * handle stamped on their ticket (`attendees.username`, `{prefix}_{8 digits}`),
+ * and since spec 029 they may CHOOSE one (`visitor_usernames`), which wins. The
+ * API resolves which applies; the staff board and the public board both
+ * receive the result as `username`.
  *
- * So the local part of the address stands in. It is derived, never stored, and
- * this module is the single place that derivation happens — if a real display
- * name is added later, both call sites change here and nowhere else.
- *
- * The cost is stated: `j.doe+jive@example.com` reads as "j.doe", and two people
- * at different domains with the same local part look identical on screen. The
- * EMAIL column beside it is what disambiguates, which is why the table keeps
- * both and the podium — which has room for one — shows the derived name.
+ * `displayNameOf` remains as the fallback for a row that somehow arrives with
+ * no username — the staff screens pass `username || email` — and `initialsOf`
+ * is fed the username directly on the public board, which never receives an
+ * email at all (spec 029 FR-005).
  * ─────────────────────────────────────────────────────────────────────────────
  */
 

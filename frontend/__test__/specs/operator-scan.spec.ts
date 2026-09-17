@@ -1,11 +1,12 @@
 import { expect, test } from "@playwright/test";
 
-import { adminLogin } from "../support/api";
+import { adminLogin, request } from "../support/api";
 import { resetDatabase, seedAdmin } from "../support/db";
 import { clientIdentity } from "../support/env";
 import { chromium } from "@playwright/test";
 
 import { config } from "../support/env";
+import { pngFixture } from "../support/images";
 import { browserSeeing, closeBrowser } from "../support/qr-video";
 import {
   admitHolder,
@@ -433,5 +434,86 @@ test.describe("A refused code is read once, not in a loop (FR-274)", () => {
     } finally {
       await closeBrowser(browser);
     }
+  });
+});
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════
+ * SPEC 029 FR-076. THE PROOF IS RE-ENCODED IN THE BROWSER, AND ONLY A BROWSER
+ * CAN PROVE IT.
+ *
+ * The bytes go straight from the handset to the object store under a credential
+ * minted for one object — they never pass through this application (Principle
+ * X, FR-092) — so there is no server-side moment to assert about. What settles
+ * it is the STORED OBJECT: a PNG is attached at the till, and what the admin's
+ * proof link serves back begins `FF D8 FF`, which is JPEG.
+ *
+ * It rides the camera browser like every other scenario in this file: the sale
+ * is only reachable through a scan.
+ * ═══════════════════════════════════════════════════════════════════════════
+ */
+test.describe("A payment proof is compressed before it reaches the store", () => {
+  test("stores a JPEG although the cashier attached a PNG", async () => {
+    await resetDatabase();
+    await seedAdmin();
+    const token = await adminLogin();
+
+    const { event, ticketCode } = await eventWithIssuedTicket(
+      token,
+      "uat-proof-jpeg",
+    );
+    const admin = await createEventAdmin(token, event.id);
+    const adminToken = await staffLogin(admin.username, admin.password);
+    await setPointSettings(adminToken, {
+      stepAmount: "10000",
+      pointsPerStep: "10",
+      defaultBoothAward: "10",
+    });
+    await admitHolder(adminToken, ticketCode);
+    const tenant = await createTenant(adminToken);
+    const cashier = await createTenantUser(adminToken, tenant.id);
+
+    const { browser, page } = await browserSeeing(ticketCode);
+    try {
+      await signInAs(page, cashier, "/tenant", /\/tenant$/);
+      await page.getByRole("button", { name: /scan ticket now/i }).click();
+      await page.waitForURL(new RegExp(`/tenant/${ticketCode}`), {
+        timeout: 30_000,
+      });
+
+      await page.getByLabel("Amount").fill("50000");
+      await page.getByLabel("Select Document").setInputFiles(pngFixture("receipt.png"));
+      await page.getByRole("button", { name: "SEND & GIVE POINTS" }).click();
+      await page.getByRole("button", { name: "Sure, let's go!" }).click();
+
+      // The sale landed; the proof is in the store.
+      await expect(page.getByText("Success!")).toBeVisible({ timeout: 30_000 });
+    } finally {
+      await closeBrowser(browser);
+    }
+
+    // Ask the admin's own surface what the proof is, then fetch it.
+    const ledger = await request<{ items: { id: string }[] }>("/admin/ledger", {
+      token: adminToken,
+    });
+    expect(ledger.status, JSON.stringify(ledger.data)).toBe(200);
+    const entryId = ledger.data.items[0]?.id;
+    expect(entryId, "the sale left no ledger entry to read a proof from").toBeTruthy();
+
+    const proofs = await request<Array<{ url: string; content_type: string }>>(
+      `/admin/ledger/${entryId}/proofs`,
+      { token: adminToken },
+    );
+    expect(proofs.status, JSON.stringify(proofs.data)).toBe(200);
+    expect(proofs.data).toHaveLength(1);
+    expect(proofs.data[0].content_type).toBe("image/jpeg");
+
+    const stored = Buffer.from(
+      await (await fetch(proofs.data[0].url)).arrayBuffer(),
+    );
+    expect(
+      [...stored.subarray(0, 3)],
+      "the proof reached the store un-re-encoded",
+    ).toEqual([0xff, 0xd8, 0xff]);
   });
 });

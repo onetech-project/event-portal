@@ -153,6 +153,53 @@ test.describe("The profile page", () => {
     expect(token).toBeTruthy();
   });
 
+  /**
+   * Spec 026 FR-019b, SC-064. AN ENDED SESSION IS NOT A WRONG PASSWORD.
+   *
+   * `INVALID_CREDENTIALS` and `UNAUTHORIZED` were both 401001, and the action
+   * filed every 401001 under the current-password field — so an admin whose
+   * session had been ended elsewhere was told the password they typed correctly
+   * was wrong, and would reasonably try again, and again.
+   *
+   * The session is ended the way FR-050 ends one: a password change made from
+   * another session. The browser keeps its cookie, so the page and the action's
+   * own session check both pass; only the API knows the session is gone.
+   */
+  test("a change sent after the session ended says so, not that the password is wrong", async ({
+    page,
+  }) => {
+    const superToken = await adminLogin();
+    const { event } = await eventWithIssuedTicket(superToken, "uat-profile-end");
+    const admin = await createEventAdmin(superToken, event.id);
+
+    await signInAs(page, admin, "/admin", /\/admin\/leaderboard/);
+    await page.goto("/admin/profile");
+    await openChangePassword(page);
+
+    // Ended from outside the browser, while its form is open.
+    const elsewhere = await staffLogin(admin.username, admin.password);
+    const changed = await request("/auth/password", {
+      method: "POST",
+      token: elsewhere,
+      body: JSON.stringify({
+        current_password: admin.password,
+        new_password: "changed-from-elsewhere",
+      }),
+    });
+    expect(changed.status).toBe(200);
+
+    await page.getByLabel(/current password/i).fill(admin.password);
+    await page.getByRole("button", { name: /^save$/i }).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: /change password/i })
+      .click();
+
+    await expect(
+      page.getByRole("form", { name: "Change password" }).getByRole("alert"),
+    ).toHaveText("Sign in to continue.");
+  });
+
   test("ends other sessions at the endpoint, with no browser involved", async () => {
     // The same guarantee as the browser scenario below, made where it is made.
     // Two sessions for one account; the change is sent on the FIRST.

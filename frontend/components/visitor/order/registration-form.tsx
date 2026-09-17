@@ -7,6 +7,7 @@ import { useState, type ReactNode } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { HolderFields } from "@/components/visitor/order/holder-fields";
 import { TermsDialogShell } from "@/components/terms/terms-dialog-shell";
 import { useEventTerms } from "@/hooks/event/useEventTerms";
@@ -20,11 +21,12 @@ import {
   DialogContent,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { StatusAlert } from "@/components/ui/feedback";
 import { type ActionResult } from "@/lib/action-state";
 import { API_CODES } from "@/lib/api-client";
 import { THROTTLED } from "@/lib/ticket/availability";
 import { useAction } from "@/hooks/useAction";
+import { useFormErrors } from "@/hooks/useFormErrors";
+import { hasFieldErrors } from "@/lib/form-errors";
 import {
   dobSchema,
   dobToIso,
@@ -64,6 +66,17 @@ const registrationSchema = z.object({
 });
 
 type RegistrationValues = z.infer<typeof registrationSchema>;
+
+/*
+  The names this form has an error SLOT for (FR-016b): the five holder fields,
+  under the same flat names the API files them by. Anything else a refusal
+  carries goes to the form's own alert.
+
+  Until 2026-09-17 a refusal was read for its message alone, and a date of birth
+  the API refused arrived as a field map with no message — so the guest was told
+  "Something went wrong" and nothing marked the field they had to fix.
+*/
+const RENDERED = ["name", "email", "phone", "dob", "gender"] as const;
 
 export function RegistrationForm({
   slug,
@@ -108,6 +121,15 @@ export function RegistrationForm({
   });
 
   const data = prereqs;
+
+  const refusal = useFormErrors({
+    rendered: RENDERED,
+    place: (name, sentence) =>
+      form.setError(name as keyof RegistrationValues, {
+        type: "server",
+        message: sentence,
+      }),
+  });
 
   /**
    * The review dialog's values are read REACTIVELY, and that is load-bearing.
@@ -171,6 +193,7 @@ export function RegistrationForm({
 
   async function handleConfirm() {
     if (acceptedVersion === null) return;
+    refusal.clear();
 
     // The authoritative synchronous read, at the moment of submission.
     const entered = form.getValues();
@@ -218,7 +241,10 @@ export function RegistrationForm({
       void terms.refetch();
       setTermsOpen(true);
     }
-    // Everything else stays visible through the action's error state.
+    // What lands on a holder field goes there; everything else — the message,
+    // and a field error under a name this form has no slot for — goes to the
+    // alert at the top of the form (FR-016b).
+    refusal.apply(worded(outcome));
   }
 
   const canReview = form.formState.isValid && agreed && !submit.isPending;
@@ -238,10 +264,6 @@ export function RegistrationForm({
             </p>
           </header>
 
-          {submit.isError ? (
-            <StatusAlert>{submissionMessage(submit.result)}</StatusAlert>
-          ) : null}
-
           <form
             aria-label="Invitation registration"
             className="space-y-4"
@@ -250,6 +272,10 @@ export function RegistrationForm({
               if (canReview) setReviewOpen(true);
             }}
           >
+            {/* INSIDE the form (FR-016b). The review dialog closes on a refusal,
+                so this is where the guest is looking when it lands. */}
+            <FormErrorAlert errors={refusal.unplaced} />
+
             {/*
               The SAME holder fields the booking flow renders (spec 022,
               clarified 2026-08-20). Sharing the markup — not just the validators
@@ -433,24 +459,31 @@ function Row({ label, value }: { label: string; value: string }) {
 }
 
 /**
- * Words a submission failure.
+ * Words a submission failure before it is split.
  *
- * The duplicate-email refusal is worded here rather than shown as a field error:
- * the address is well-formed, so marking the input invalid would tell the guest
- * to fix a typo that does not exist.
+ * Two codes are worded here because the client knows something the server's
+ * sentence does not: that the document must be read again, and that the thing
+ * to do about a throttle is wait. Everything else keeps the action's own words
+ * and field errors, which the split places or shows.
+ *
+ * A failure carrying neither a message nor a field error still says something,
+ * or the form re-renders unchanged and looks like the click did nothing.
  */
-function submissionMessage(result: ActionResult | null): string {
-  if (result?.status === "error") {
-    if (result.code === API_CODES.termsChanged) {
-      return "The Terms & Conditions were updated. Please review the new version and agree again.";
-    }
-    // One sentence for a throttled request wherever it appears (spec 013
-    // FR-012a), which is only achievable if it is written once.
-    if (result.code === API_CODES.rateLimited) {
-      return THROTTLED.body;
-    }
-    const message = result.message?.trim();
-    if (message) return message;
+function worded(result: ActionResult): ActionResult {
+  if (result.code === API_CODES.termsChanged) {
+    return {
+      ...result,
+      message:
+        "The Terms & Conditions were updated. Please review the new version and agree again.",
+    };
   }
-  return "Something went wrong. Please try again.";
+  // One sentence for a throttled request wherever it appears (spec 013
+  // FR-012a), which is only achievable if it is written once.
+  if (result.code === API_CODES.rateLimited) {
+    return { ...result, message: THROTTLED.body };
+  }
+  if (result.message?.trim() || hasFieldErrors(result)) {
+    return result;
+  }
+  return { ...result, message: "Something went wrong. Please try again." };
 }

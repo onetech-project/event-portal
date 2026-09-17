@@ -159,6 +159,24 @@ describe("when it does not work", () => {
     });
   });
 
+  // Spec 026 FR-019b: a wrong password has its own number, 401003. Without
+  // this branch the one refusal this screen exists to explain would read as
+  // "Something went wrong signing you in".
+  it("passes the API's own message through for a wrong password", async () => {
+    apiFetch.mockRejectedValue(
+      new ApiError(
+        401,
+        API_CODES.invalidCredentials,
+        "Those sign-in details are incorrect.",
+      ),
+    );
+
+    await expect(signIn(CREDENTIALS)).resolves.toMatchObject({
+      status: "error",
+      message: "Those sign-in details are incorrect.",
+    });
+  });
+
   it("passes a lockout or throttle message through", async () => {
     apiFetch.mockRejectedValue(
       new ApiError(

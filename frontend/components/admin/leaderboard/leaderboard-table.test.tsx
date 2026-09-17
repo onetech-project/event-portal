@@ -1,6 +1,6 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
 
 import type { Leaderboard, Standing } from "@/types/points/admin";
 
@@ -8,20 +8,37 @@ mock.module("@/services/points/adjust-visitor-points", () => ({
   adjustVisitorPoints: mock(async () => ({ status: "success" })),
 }));
 
+const resetVisitorUsername = mock();
+const refresh = mock();
+
+mock.module("@/services/points/reset-username", () => ({
+  resetVisitorUsername: (...args: unknown[]) => resetVisitorUsername(...args),
+}));
+
 mock.module("next/navigation", () => ({
   usePathname: () => "/admin/leaderboard",
   useSearchParams: () => new URLSearchParams(),
-  useRouter: () => ({ push: mock(), replace: mock() }),
+  useRouter: () => ({ push: mock(), replace: mock(), refresh }),
 }));
 
 const { LeaderboardTable } = await import("./leaderboard-table");
 
 afterEach(cleanup);
+beforeEach(() => {
+  resetVisitorUsername.mockReset().mockResolvedValue({ status: "success" });
+  refresh.mockReset();
+});
 
-function standing(rank: number, handle: string, points: string): Standing {
+function standing(
+  rank: number,
+  handle: string,
+  points: string,
+  chosen = false,
+): Standing {
   return {
     rank,
     username: handle,
+    username_is_default: !chosen,
     email: `${handle}@example.com`,
     points,
     // The ALL-TIME total, which the adjust dialog caps deductions against
@@ -58,6 +75,9 @@ const ROWS = [
   standing(6, "jive_31005522", "7400"),
 ];
 
+/** One row whose visitor CHOSE their name — the only kind US7 can reset. */
+const CHOSEN = [standing(4, "Arjuna", "12050", true)];
+
 describe("LeaderboardTable", () => {
   it("shows each competitor's rank, handle, address and points", async () => {
     render(
@@ -71,6 +91,23 @@ describe("LeaderboardTable", () => {
       within(table).getByText("jive_04812345@example.com"),
     ).toBeInTheDocument();
     expect(within(table).getByText("12,050")).toBeInTheDocument();
+  });
+
+  // Spec 029 FR-008, clarified 2026-09-17: an admitted visitor who has earned
+  // nothing is a row staff can find and credit, not a gap in the table.
+  it("lists a participant on zero points as 0", async () => {
+    render(
+      <LeaderboardTable
+        leaderboard={board([standing(4, "jive_00000001", "0")])}
+        searching={false}
+        query=""
+      />,
+    );
+
+    const table = await screen.findByRole("table");
+    const row = within(table).getByText("jive_00000001").closest("tr");
+    expect(row).not.toBeNull();
+    expect(within(row as HTMLElement).getByText("0")).toBeInTheDocument();
   });
 
   it("starts at #4 — the podium's three never appear here", async () => {
@@ -183,5 +220,143 @@ describe("LeaderboardTable", () => {
     expect(await screen.findByText(/edit visitor points/i)).toBeTruthy();
     // And it is about the visitor whose row was used.
     expect(screen.getAllByText("jive_04812345").length).toBeGreaterThan(0);
+  });
+
+  it("offers no reset for a name the visitor never chose (FR-041)", async () => {
+    /*
+      THE ASSERTION THIS PAIR EXISTS FOR.
+
+      A reset RESTORES the automatic `{prefix}_########` handle. Offered on a
+      row that already carries one, it is a control that appears to do something
+      and does nothing — and the admin who presses it on a genuinely offensive
+      DEFAULT name learns nothing about why the name is still there.
+    */
+    const user = userEvent.setup();
+    render(
+      <LeaderboardTable leaderboard={board(ROWS)} searching={false} query="" />,
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: /actions for jive_04812345/i }),
+    );
+
+    expect(
+      screen.getByRole("menuitem", { name: /adjust points/i }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("menuitem", { name: /reset username/i }),
+    ).toBeNull();
+  });
+
+  it("asks before it takes a chosen name away", async () => {
+    const user = userEvent.setup();
+    render(
+      <LeaderboardTable
+        leaderboard={board(CHOSEN)}
+        searching={false}
+        query=""
+      />,
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: /actions for Arjuna/i }),
+    );
+    await user.click(screen.getByRole("menuitem", { name: /reset username/i }));
+
+    const dialog = await screen.findByRole("dialog");
+    // The name being taken away is IN the question: this is the one screen on
+    // which an admin can tell the reported name from the row above it.
+    expect(dialog.textContent).toContain("Arjuna");
+    expect(dialog.textContent).toContain("automatic handle");
+    expect(resetVisitorUsername).not.toHaveBeenCalled();
+  });
+
+  it("resets on the admin's own event and refetches the board", async () => {
+    const user = userEvent.setup();
+    render(
+      <LeaderboardTable
+        leaderboard={board(CHOSEN)}
+        searching={false}
+        query=""
+      />,
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: /actions for Arjuna/i }),
+    );
+    await user.click(screen.getByRole("menuitem", { name: /reset username/i }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(
+      within(dialog).getByRole("button", { name: /yes, reset it/i }),
+    );
+
+    // The Admin's event comes from their credential, never from the page.
+    expect(resetVisitorUsername).toHaveBeenCalledWith(
+      { workspace: "admin" },
+      "Arjuna@example.com",
+    );
+    // The handle moves on the podium, in this table and on the visitor's own
+    // screen; all three are server reads.
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it("reports a refusal in place and refetches nothing", async () => {
+    resetVisitorUsername.mockResolvedValue({
+      status: "error",
+      message: "Email address not registered.",
+    });
+    const user = userEvent.setup();
+    render(
+      <LeaderboardTable
+        leaderboard={board(CHOSEN)}
+        searching={false}
+        query=""
+      />,
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: /actions for Arjuna/i }),
+    );
+    await user.click(screen.getByRole("menuitem", { name: /reset username/i }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(
+      within(dialog).getByRole("button", { name: /yes, reset it/i }),
+    );
+
+    expect(
+      await screen.findByText("Email address not registered."),
+    ).toBeInTheDocument();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("reports a refusal that carries only a field error (FR-016b)", async () => {
+    // No message, and a name nothing here renders. This read the message alone
+    // and showed nothing beside a board that had not changed.
+    resetVisitorUsername.mockResolvedValue({
+      status: "error",
+      fieldErrors: { event_id: "That visitor is not at this event." },
+    });
+    const user = userEvent.setup();
+    render(
+      <LeaderboardTable
+        leaderboard={board(CHOSEN)}
+        searching={false}
+        query=""
+      />,
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: /actions for Arjuna/i }),
+    );
+    await user.click(screen.getByRole("menuitem", { name: /reset username/i }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(
+      within(dialog).getByRole("button", { name: /yes, reset it/i }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "That visitor is not at this event.",
+    );
+    expect(refresh).not.toHaveBeenCalled();
   });
 });

@@ -55,7 +55,7 @@ describe("changePassword", () => {
    */
   it("puts a rejected current password against its own field", async () => {
     adminFetch.mockRejectedValue(
-      new ApiError(401, API_CODES.unauthorized, "Incorrect."),
+      new ApiError(401, API_CODES.invalidCredentials, "Incorrect."),
     );
 
     const result = await changePassword({
@@ -66,6 +66,27 @@ describe("changePassword", () => {
     expect(result.fieldErrors?.currentPassword).toBe(
       "That password is not correct.",
     );
+  });
+
+  /**
+   * An ENDED session is not a wrong password (spec 026 FR-019b).
+   *
+   * Both answered 401001 until 2026-09-17, and this action filed both under the
+   * current-password field — so an admin whose session had been ended elsewhere
+   * was told the password they typed correctly was wrong.
+   */
+  it("says the session ended, and blames no field, when the API refuses the session", async () => {
+    adminFetch.mockRejectedValue(
+      new ApiError(401, API_CODES.unauthorized, "Sign in to continue."),
+    );
+
+    const result = await changePassword({
+      currentPassword: "right",
+      newPassword: "a-new-one",
+    });
+
+    expect(result.fieldErrors).toBeUndefined();
+    expect(result.message).toBe("Sign in to continue.");
   });
 
   // Anything else gets the generic line: a user reading a database error learns
@@ -81,6 +102,9 @@ describe("changePassword", () => {
     });
 
     expect(result.message).not.toContain("sql");
+    expect(result.message).toBe(
+      "The password was not changed. Please try again.",
+    );
   });
 
   it("refuses without a session, before reaching the API", async () => {

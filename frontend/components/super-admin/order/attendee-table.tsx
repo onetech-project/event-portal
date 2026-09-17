@@ -2,6 +2,7 @@
 
 import { createColumnHelper } from "@tanstack/react-table";
 
+import { AttendeeRowActions } from "@/components/super-admin/order/attendee-row-actions";
 import { EventFilter } from "@/components/shared/event-filter";
 import { ListFilterCombobox } from "@/components/shared/list-filter-combobox";
 import { ScannerFilter } from "@/components/shared/scanner-filter";
@@ -108,7 +109,7 @@ export function AttendeeTable({
     <Card className="bg-background">
       <CardContent>
         <ServerDataTable
-          columns={columns}
+          columns={columns({ scope, eventId })}
           page={data}
           header={
             <div className="flex flex-wrap items-center gap-3">
@@ -200,11 +201,18 @@ const column = createColumnHelper<DataTableFeatures, AttendeeSummary>();
  * REMOVED with the redesign: Order, Origin, Ticket type (as a NAME), Purchase
  * date and Phone. The first two went with FR-261; the rest with FR-267.
  */
-const columns = column.columns([
-  column.accessor("name", {
-    header: "Attendee",
-    enableSorting: false,
-    /*
+const columns = ({
+  scope,
+  eventId,
+}: {
+  scope: "super-admin" | "admin";
+  eventId?: string;
+}) =>
+  column.columns([
+    column.accessor("name", {
+      header: "Attendee",
+      enableSorting: false,
+      /*
       The ticket CODE beneath the name, not the visitor handle.
 
       FR-261 put `attendees.username` here and FR-267 replaced it: the handle is
@@ -212,19 +220,19 @@ const columns = column.columns([
       ticket list the operator needs the code they can scan, type or read back
       off a screenshot. It is also what search matches (FR-270).
     */
-    cell: ({ row }) => (
-      <div className="flex flex-col">
-        <span>{row.original.name}</span>
-        <span className="text-xs text-muted-foreground">
-          {row.original.ticket_code}
-        </span>
-      </div>
-    ),
-  }),
-  column.accessor("is_package", {
-    header: "Ticket",
-    enableSorting: false,
-    /*
+      cell: ({ row }) => (
+        <div className="flex flex-col">
+          <span>{row.original.name}</span>
+          <span className="text-xs text-muted-foreground">
+            {row.original.ticket_code}
+          </span>
+        </div>
+      ),
+    }),
+    column.accessor("is_package", {
+      header: "Ticket",
+      enableSorting: false,
+      /*
       THE KIND, NOT THE PRODUCT — and the label now looks like a product, which
       is exactly why this comment has to say so (FR-272).
 
@@ -239,19 +247,19 @@ const columns = column.columns([
       status pills beside them — `badge.tsx` keeps its pill default and is not
       given a shape prop (FR-273).
     */
-    cell: ({ row }) => (
-      <Badge
-        variant={row.original.is_package ? "success" : "outline"}
-        className="rounded"
-      >
-        {row.original.is_package ? "Bundle" : "Day Pass"}
-      </Badge>
-    ),
-  }),
-  column.accessor("validated_at", {
-    header: "Scan Time",
-    enableSorting: false,
-    /*
+      cell: ({ row }) => (
+        <Badge
+          variant={row.original.is_package ? "success" : "outline"}
+          className="rounded"
+        >
+          {row.original.is_package ? "Bundle" : "Day Pass"}
+        </Badge>
+      ),
+    }),
+    column.accessor("validated_at", {
+      header: "Scan Time",
+      enableSorting: false,
+      /*
       Date over time, and a hyphen when the holder has not been admitted.
 
       NULL IS ORDINARY IN TWO WAYS: not yet admitted, and admitted before the
@@ -259,43 +267,69 @@ const columns = column.columns([
       data, so the hyphen carries an accessible label rather than leaving an
       empty cell (FR-205).
     */
-    cell: ({ row }) => <ScanTime at={row.original.validated_at} />,
-  }),
-  column.accessor("email", {
-    header: "Email",
-    enableSorting: false,
-    cell: ({ row }) => (
-      <span className="text-muted-foreground">
-        {row.original.email || <Absent what="No email recorded" />}
-      </span>
-    ),
-  }),
-  column.accessor("scanner", {
-    header: "Scanner",
-    enableSorting: false,
-    /*
+      cell: ({ row }) => <ScanTime at={row.original.validated_at} />,
+    }),
+    column.accessor("email", {
+      header: "Email",
+      enableSorting: false,
+      cell: ({ row }) => (
+        <span className="text-muted-foreground">
+          {row.original.email || <Absent what="No email recorded" />}
+        </span>
+      ),
+    }),
+    column.accessor("scanner", {
+      header: "Scanner",
+      enableSorting: false,
+      /*
       Who admitted the holder (FR-268). A NAME, never an id, and a hyphen before
       admission.
 
       The design shows a "System (Auto)" scanner here. It is NOT built: every
       admission is a person's action, and no automated path marks a ticket used.
     */
-    cell: ({ row }) =>
-      row.original.scanner || <Absent what="Not yet scanned" />,
-  }),
-  column.accessor("ticket_status", {
-    header: "Status",
-    enableSorting: false,
-    /*
+      cell: ({ row }) =>
+        row.original.scanner || <Absent what="Not yet scanned" />,
+    }),
+    column.accessor("ticket_status", {
+      header: "Status",
+      enableSorting: false,
+      /*
       Through the shared module, which owns the words as well as the colour since
       FR-260 — so this badge and the card above it cannot disagree.
 
       No `emptyLabel`: every row is an issued ticket now (FR-266), so the "No
       ticket yet" case this column used to carry no longer exists.
     */
-    cell: ({ row }) => <StatusBadge status={row.original.ticket_status} />,
-  }),
-]);
+      cell: ({ row }) => <StatusBadge status={row.original.ticket_status} />,
+    }),
+    column.display({
+      id: "actions",
+      header: "",
+      // FROZEN against the horizontal scroll, as the leaderboard's is (FR-257):
+      // seven columns outrun a narrow window, and the control is the first thing
+      // to leave the screen.
+      meta: { frozen: true },
+      /*
+      NO ACTION FOR A ROW WITH NO ADDRESS, rather than a disabled one.
+
+      A free registrant may hold a ticket with no email (FR-077), and a username
+      reset names the visitor by address — there is no visitor to name here, and
+      nothing the reader could do to change that. The menu is omitted entirely,
+      which is the same judgement `order-row-actions` makes about a receipt for
+      a registration.
+    */
+      cell: ({ row }) =>
+        row.original.email ? (
+          <AttendeeRowActions
+            name={row.original.name}
+            email={row.original.email}
+            scope={scope}
+            eventId={eventId}
+          />
+        ) : null,
+    }),
+  ]);
 
 /** A value nobody recorded: a plain hyphen, named for assistive technology. */
 function Absent({ what }: { what: string }) {

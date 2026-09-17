@@ -2,10 +2,13 @@ import { expect, test } from "@playwright/test";
 
 import {
   adminLogin,
+  createEvent,
   createRegistrationEvent,
   currentTermsUpdatedAt,
   flushCache,
+  isoHoursFromNow,
   request,
+  updateEvent,
 } from "../support/api";
 import {
   resetDatabase,
@@ -15,6 +18,7 @@ import {
   waitFor,
 } from "../support/db";
 import { clientIdentity } from "../support/env";
+import { adjustPoints } from "../support/points";
 import {
   admitHolder,
   awardAtBooth,
@@ -28,6 +32,7 @@ import {
   leaderboard,
   ledger,
   recordSale,
+  setLeaderboardWindow,
   setPointSettings,
   signInAs,
   staffLogin,
@@ -568,19 +573,21 @@ test.describe("An admin runs the leaderboard", () => {
     expect(boardRows(before).length).toBe(1);
 
     // A window that opens after everything already earned.
+    //
+    // Through the helper rather than a raw PUT since 2026-09-16: a duration has
+    // to fall inside the event's own dates, and the helper widens the event
+    // first — through the real API, exactly as an organiser would.
     const from = new Date(Date.now() + 60 * 60 * 1000).toISOString();
-    const windowed = await request("/admin/leaderboard", {
-      method: "PUT",
-      token: at.adminToken,
-      body: JSON.stringify({ from, to: null }),
-    });
-    expect(windowed.status).toBe(200);
+    await setLeaderboardWindow(at.adminToken, from, null);
 
     const after = await leaderboard(at.adminToken);
-    expect(
-      boardRows(after).length,
-      "a movement before the window opened is still being counted",
-    ).toBe(0);
+    // The MOVEMENT is excluded; the holder is not. They were admitted at the
+    // gate, which makes them a participant on zero whatever the window says
+    // (spec 029 FR-008, clarified 2026-09-17) — until then this asserted an
+    // empty board.
+    expect(boardRows(after).map((row) => [row.email, Number(row.points)])).toEqual(
+      [[at.holderEmail, 0]],
+    );
 
     // The BALANCE is untouched — the window changes the ranking, not the
     // ledger, and confusing the two would let a reporting choice destroy data.
@@ -632,10 +639,11 @@ test.describe("The leaderboard is searched and paged by the API", () => {
    * Adjusted rather than sold: an adjustment names the ADDRESS, so this needs
    * no tenants, cashiers or gate keepers to produce a ranking.
    */
-  async function sixScorers(slug: string) {
+  async function sixScorers(slug: string, options: { admittingNow?: boolean } = {}) {
     const { event, registration } = await createRegistrationEvent(token, {
       slug,
       registrationQuota: 20,
+      admittingNow: options.admittingNow,
     });
     const admin = await createEventAdmin(token, event.id);
     const adminToken = await staffLogin(admin.username, admin.password);
@@ -683,7 +691,7 @@ test.describe("The leaderboard is searched and paged by the API", () => {
       emails.push(email);
     }
 
-    return { adminToken, emails };
+    return { adminToken, emails, event, registrationId: registration.id };
   }
 
   test("puts the top three on the podium and starts the table at #4", async () => {
@@ -697,6 +705,57 @@ test.describe("The leaderboard is searched and paged by the API", () => {
     expect(table[0].rank, "the table does not begin at #4").toBe(4);
     // The total the pager divides is what is BELOW the podium, not everyone.
     expect(board.data.total).toBe(3);
+  });
+
+  test("lists holders the gate admitted on no points, in the order they came in", async () => {
+    /*
+      Spec 029 FR-008, FR-009 — clarified 2026-09-17, Constitution v9.0.0. The
+      console reads the ranking the venue screen reads: an admitted holder who
+      has earned nothing is a row, counted by the pager and found by a search,
+      which is how staff find someone to credit.
+    */
+    const board6 = await sixScorers("uat-board-admitted", { admittingNow: true });
+    const admitted: string[] = [];
+    for (const who of ["first", "second"]) {
+      const email = `${who}-in-uat-board-admitted@example.com`;
+      const registered = await request(`/ticket/register/${board6.registrationId}`, {
+        method: "POST",
+        body: JSON.stringify({
+          slug: board6.event.slug,
+          name: `Admitted ${who}`,
+          email,
+          phone: "081234567890",
+          dob: "1996-04-12",
+          gender_id: 1,
+          agreed: true,
+          event_terms_updated_at: await currentTermsUpdatedAt(board6.event.slug),
+        }),
+      });
+      expect(registered.status, JSON.stringify(registered.data)).toBe(201);
+      const [code] = await waitFor(
+        () => ticketCodesForEmail(email),
+        (codes) => codes.length >= 1,
+        { what: `a ticket to be issued to ${email}` },
+      );
+      // Through the real gate, one after the other: the ORDER is the assertion.
+      await admitHolder(board6.adminToken, code);
+      admitted.push(email);
+    }
+
+    const board = await leaderboard(board6.adminToken);
+    const table = board.data.standings as Array<Record<string, unknown>>;
+    expect(table.map((row) => row.email)).toEqual([...board6.emails.slice(3), ...admitted]);
+    expect(table.slice(-2).map((row) => row.rank)).toEqual([7, 8]);
+    expect(table.slice(-2).map((row) => row.points)).toEqual(["0", "0"]);
+    expect(board.data.total, "the pager does not count the admitted").toBe(5);
+
+    const found = await leaderboard(
+      board6.adminToken,
+      `?query=${encodeURIComponent(admitted[1])}`,
+    );
+    const hit = found.data.standings as Array<Record<string, unknown>>;
+    expect(hit).toHaveLength(1);
+    expect(hit[0].rank).toBe(8);
   });
 
   test("keeps ranks global across pages", async () => {
@@ -1103,14 +1162,20 @@ test.describe("The leaderboard is live", () => {
   test("pushes the new podium to an open stream when a sale commits", async ({
     page,
   }) => {
-    const at = await eventAdmin("uat-live-push");
-    const tenant = await createTenant(at.adminToken);
-    const cashier = await createTenantUser(at.adminToken, tenant.id);
+    // NOT through `eventAdmin`, which admits the holder at once. An admitted
+    // holder is on the board at zero since spec 029 FR-008 (clarified
+    // 2026-09-17), and this scenario needs the board EMPTY first — so the gate
+    // is walked below, with the page already open, and becomes a push of its own.
+    const seeded = await eventWithIssuedTicket(token, "uat-live-push");
+    const admin = await createEventAdmin(token, seeded.event.id);
+    const adminToken = await staffLogin(admin.username, admin.password);
+    const tenant = await createTenant(adminToken);
+    const cashier = await createTenantUser(adminToken, tenant.id);
     const cashierToken = await staffLogin(cashier.username, cashier.password);
 
-    await signInAs(page, at.admin, "/admin", /\/admin\/leaderboard/);
+    await signInAs(page, admin, "/admin", /\/admin\/leaderboard/);
     await page.goto("/admin/leaderboard");
-    // Nobody has scored, so the screen shows its empty state.
+    // Nobody has scored or been admitted, so the screen shows its empty state.
     await expect(page.getByText(/nobody has scored yet/i)).toBeVisible();
     // And it is SUBSCRIBED even while empty — the regression that made this
     // scenario fail the first time it ran.
@@ -1120,15 +1185,21 @@ test.describe("The leaderboard is live", () => {
       timeout: 20_000,
     });
 
-    // A sale lands from somewhere else entirely — a till, not this browser.
-    const sale = await recordSale(cashierToken, at.ticketCode, "50000");
-    expect(sale.status).toBe(200);
-
-    // The page updates WITHOUT being reloaded. `toBeVisible` polls, so this
-    // passes as soon as the stream delivers rather than after a fixed wait.
+    // The gate admits the holder from somewhere else entirely: they arrive on
+    // the podium on zero, pushed rather than reloaded (spec 029 FR-011).
+    await admitHolder(adminToken, seeded.ticketCode);
     await expect(
       page.getByRole("list", { name: /top three/i }),
     ).toBeVisible({ timeout: 20_000 });
+    await expect(
+      page.getByRole("list", { name: /top three/i }).getByText("0", { exact: true }),
+    ).toBeVisible();
+
+    // A sale lands from a till, not this browser. The page updates WITHOUT being
+    // reloaded; `toBeVisible` polls, so this passes as soon as the stream
+    // delivers rather than after a fixed wait.
+    const sale = await recordSale(cashierToken, seeded.ticketCode, "50000");
+    expect(sale.status).toBe(200);
     // EXACT: the podium also renders the visitor's generated username, and a
     // substring match collides with it whenever that random name happens to
     // contain "50" (seen as `user_50088516`). The assertion is about the score.
@@ -1179,6 +1250,126 @@ test.describe("The leaderboard is live", () => {
     const response = await page.request.get("/api/admin/leaderboard/stream");
 
     expect(response.status()).toBe(401);
+  });
+});
+
+test.describe("The leaderboard duration", () => {
+  test("keeps the leaderboard duration inside the event's own dates", async ({
+    page,
+  }) => {
+    /*
+      Clarified 2026-09-16, after an organiser set "1–30 September" on an event
+      running elsewhere and asked why the board disagreed with the dates they
+      had chosen. The duration decides which ledger entries are COUNTED, so one
+      set outside the event counts a span during which the event was not
+      running.
+
+      BOTH HALVES, because either alone is a half-rule: the calendar stops it
+      being typed, and the API refuses it when it is sent anyway.
+    */
+    /*
+      ITS OWN EVENT, 30 DAYS OUT — not `eventAdmin`'s, which spans NOW so its
+      holder can be admitted. A fixture running today makes "today is outside
+      the event" false, and the whole scenario passes by accident: that is
+      exactly how the first version of this test failed, reporting 200 where it
+      expected a refusal.
+    */
+    const event = await createEvent(token, {
+      slug: "uat-duration-bounds",
+      name: "UAT duration bounds",
+    });
+    const admin = await createEventAdmin(token, event.id);
+    const adminToken = await staffLogin(admin.username, admin.password);
+
+    const outside = await request("/admin/leaderboard", {
+      method: "PUT",
+      token: adminToken,
+      body: JSON.stringify({ from: new Date().toISOString(), to: null }),
+    });
+    expect(outside.status, JSON.stringify(outside.data)).toBe(400);
+    expect(JSON.stringify(outside.data)).toContain("event");
+
+    // And the stored duration is untouched by the refusal.
+    const board = await leaderboard(adminToken);
+    expect(board.data.from).toBeNull();
+
+    // The calendar, where an admin meets the same rule first.
+    await signInAs(page, admin, "/admin", /\/admin\/leaderboard/);
+    await page.goto("/admin/leaderboard");
+    await page.getByRole("button", { name: /set event time/i }).click();
+    await expect(
+      page.getByRole("form", { name: /leaderboard duration/i }),
+    ).toBeVisible();
+
+    // The Start calendar opens on today's month; the event is 30 days out, so
+    // today is a day this control must refuse.
+    await page.locator("form button:has(svg.lucide-calendar)").first().click();
+
+    /*
+      MATCHED BY MONTH AS WELL AS NUMBER. A month grid carries its neighbours'
+      leading and trailing days, so the number alone can find the SAME date in
+      the previous month — which is also disabled here, and would pass this
+      assertion while proving nothing about today.
+    */
+    const now = new Date();
+    const month = now.toLocaleString("en-US", { month: "long" });
+    const today = page
+      .getByRole("gridcell")
+      .filter({ hasText: new RegExp(`^${now.getDate()}$`) })
+      .filter({ has: page.locator(`button[aria-label*="${month}"]`) })
+      .first();
+    await expect(today.locator("button")).toBeDisabled();
+  });
+
+  /*
+    Spec 026 FR-016b, SC-064. A STORED DURATION THE EVENT HAS MOVED AWAY FROM IS
+    REFUSED IN WORDS, WHERE THE ADMIN IS LOOKING.
+
+    The event is moved after the duration was set, which is allowed: the rule is
+    checked when the DURATION is saved, not when the event is. The dialog re-sends
+    both stored values, so pressing Save unchanged reaches the refusal. It named
+    its field `from`, the dialog read only `to`, the message had been dropped for
+    having a field map at all — and the admin read "The duration was not saved.
+    Please try again.", which says nothing about why and invites the same click.
+
+    Moved LATER by two days: the rule is day-granular.
+  */
+  test("a duration its event moved away from is refused, saying which end", async ({
+    page,
+  }) => {
+    const hours = (h: number) => {
+      const at = new Date(Date.now() + h * 60 * 60 * 1000);
+      at.setUTCSeconds(0, 0);
+      return at.toISOString();
+    };
+    const event = await createEvent(token, {
+      slug: "uat-duration-moved",
+      name: "UAT duration moved",
+      startDate: hours(30 * 24),
+      endDate: hours(31 * 24),
+    });
+    const admin = await createEventAdmin(token, event.id);
+    const adminToken = await staffLogin(admin.username, admin.password);
+    await setLeaderboardWindow(adminToken, hours(30 * 24 + 2), hours(30 * 24 + 10));
+
+    const moved = await updateEvent(token, event.id, {
+      name: event.name,
+      slug: event.slug,
+      status: "PUBLISHED",
+      start_date: hours(40 * 24),
+      end_date: hours(41 * 24),
+    });
+    expect(moved.status).toBe(200);
+
+    await signInAs(page, admin, "/admin", /\/admin\/leaderboard/);
+    await page.goto("/admin/leaderboard");
+    await page.getByRole("button", { name: /set event time/i }).click();
+    const form = page.getByRole("form", { name: /leaderboard duration/i });
+    await form.getByRole("button", { name: /save changes/i }).click();
+
+    await expect(
+      form.locator("label").filter({ hasText: "Start Time" }).getByRole("alert"),
+    ).toHaveText("The leaderboard must start inside the event's own dates.");
   });
 });
 
@@ -1513,6 +1704,48 @@ test.describe("An admin adjusts points from the leaderboard", () => {
     expect(entries.some((e) => e.source === "TENANT_SALE")).toBe(true);
   });
 
+  /*
+    Spec 026 FR-016b, SC-064. A DEDUCTION REFUSED BECAUSE THE BALANCE MOVED IS
+    REFUSED UNDER THE AMOUNT, IN WORDS.
+
+    The dialog copies the balance when it opens and gates Save on it, so the
+    refusal is reachable only when the balance moves while it is open — here, a
+    correction made through the API. The API named its field `delta`; the dialog
+    read `reason`, `amount` and `email`, and showed "The adjustment was not saved.
+    Please try again."
+  */
+  test("a deduction larger than a balance that moved is refused under the amount", async ({
+    page,
+  }) => {
+    const at = await scored("uat-lb-adjust-moved");
+    const before = await boardPoints(at.adminToken, at.holderEmail);
+    expect(before).toBeGreaterThan(0);
+
+    await signInAs(page, at.admin, "/admin", /\/admin\/leaderboard/);
+    await page.getByRole("button", { name: /adjust points for/i }).first().click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText(/edit visitor points/i)).toBeVisible();
+
+    // The balance falls to zero while the dialog still holds the old figure.
+    await adjustPoints(at.adminToken, at.holderEmail, `-${before}`);
+
+    await dialog.getByRole("combobox", { name: "Direction" }).click();
+    await page.getByRole("option", { name: /minus/i }).click();
+    await dialog.getByRole("textbox", { name: "Points" }).fill("1");
+    await dialog
+      .getByRole("textbox", { name: "Reason" })
+      .fill("Correcting a mis-keyed sale");
+    await dialog.getByRole("button", { name: "Save" }).click();
+
+    // A live push re-renders the podium beneath it; the dialog must survive.
+    await expect(dialog).toBeVisible();
+    await expect(
+      dialog.locator("label").filter({ hasText: "Amount" }).getByRole("alert"),
+    ).toHaveText(
+      "The number of points deducted must not exceed the current total points.",
+    );
+  });
+
   test("shows the figure from the row, even when the window is NARROWED", async ({
     page,
   }) => {
@@ -1732,15 +1965,15 @@ test.describe("An admin adjusts points from the leaderboard", () => {
     const before = await boardPoints(at.adminToken, at.holderEmail);
 
     // A window that closed before the sale was recorded.
-    const windowed = await request("/admin/leaderboard", {
-      method: "PUT",
-      token: at.adminToken,
-      body: JSON.stringify({
-        from: "2020-01-01T00:00:00Z",
-        to: "2020-01-02T00:00:00Z",
-      }),
-    });
-    expect(windowed.status).toBe(200);
+    //
+    // HOURS AGO, not 2020: since 2026-09-16 a duration must fall inside the
+    // event's own dates, and a window six years before the event is refused.
+    // What this scenario needs is a CLOSED one, which an hour ago is.
+    await setLeaderboardWindow(
+      at.adminToken,
+      isoHoursFromNow(-3),
+      isoHoursFromNow(-1),
+    );
 
     const adjusted = await request("/admin/points/adjust", {
       method: "POST",
@@ -1846,8 +2079,14 @@ test.describe("Visitor History is a read-only table", () => {
       page.getByRole("cell", { name: /Adjustment/ }),
     ).toBeVisible();
 
-    // NOT drawn: no source can produce it (FR-221).
-    await expect(page.getByText("Story", { exact: true })).toHaveCount(0);
+    /*
+      "Story" is the FOURTH source's label, and this list carries none here
+      because this scenario's event has no story submission — not because the
+      source cannot exist. It could until spec 029 (FR-221); now a visitor's own
+      Instagram claim reads as "Story" in this very column, and the scenario
+      that proves it lives in `story-mission.spec.ts`.
+    */
+    await expect(page.getByRole("cell", { name: "Story" })).toHaveCount(0);
 
     /*
       NO MONETARY FIGURE, on any row. The sale was Rp50.000 and the amount

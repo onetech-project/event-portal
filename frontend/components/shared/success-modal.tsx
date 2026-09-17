@@ -10,7 +10,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-/** How long the confirmation stays up before the till returns to the scanner. */
+/**
+ * How long the confirmation stays up before the caller is taken onwards.
+ *
+ * Three seconds is long enough to read and short enough that nobody waits for
+ * it — which is why there is no control to dismiss it.
+ */
 const DISMISS_AFTER_MS = 3000;
 
 /**
@@ -25,7 +30,14 @@ const DISMISS_AFTER_MS = 3000;
  * of any control, and the green that is deliberately not the brand colour are
  * fixed here so one workspace cannot drift from the other.
  *
- * It lives in `operator/` for the reason `VisitorCard` and `BackHeading` do:
+ * IN `shared/` SINCE SPEC 029, AND RENAMED WITH THE MOVE. It was
+ * `operator/success-modal.tsx` while the till, the booth and the gate were its
+ * only callers. The visitor's story mission ends the same way — a confirmation
+ * with nothing to press, then back to where the person came from (FR-048,
+ * research R20) — and a visitor is not an operator, so the shape all four share
+ * belongs where two audiences may reach it.
+ *
+ * It lived in `operator/` for the reason `VisitorCard` and `BackHeading` do:
  * more than one workspace shows it, and the part that must not drift is the
  * part they share.
  * ─────────────────────────────────────────────────────────────────────────────
@@ -51,7 +63,7 @@ const DISMISS_AFTER_MS = 3000;
  * allowed to state, and the design does not state it.
  * ─────────────────────────────────────────────────────────────────────────────
  */
-export function OperatorSuccessModal({
+export function SuccessModal({
   open,
   title,
   description,

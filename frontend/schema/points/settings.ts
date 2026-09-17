@@ -135,13 +135,33 @@ export function ungroupRupiah(entry: string): string {
   return entry.replace(/\./g, "");
 }
 
-/** A whole-number field's problem, or null. */
+/**
+ * A non-negative figure's problem, or null.
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * TWO DECIMALS BY DEFAULT; `integer` FOR A COUNT (2026-09-17).
+ *
+ * Most figures here are decimals ON THE SERVER — the booth award, points per
+ * upload and both multiply values are `decimal.Decimal` — so two places are
+ * accepted and must stay accepted. The daily upload limit and the award limit
+ * are COUNTS, integers on the server: "2.5" passed this check, failed to
+ * decode, and the admin read "The request body could not be parsed." at the top
+ * of a long form, nowhere near the box (FR-019b). Those two callers pass
+ * `integer`, and nobody else may without the server's type changing first.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
 export function wholeNumberProblem(
   raw: string,
-  { min = 0, label }: { min?: number; label: string },
+  {
+    min = 0,
+    label,
+    integer = false,
+  }: { min?: number; label: string; integer?: boolean },
 ): string | null {
   const trimmed = raw.trim();
   if (trimmed === "") return `Enter the ${label}.`;
+  if (integer && !/^\d+$/.test(trimmed))
+    return `Enter the ${label} as a whole number.`;
   if (!/^\d+(\.\d{1,2})?$/.test(trimmed))
     return `Enter the ${label} as a number.`;
   if (Number(trimmed) < min) {
@@ -233,6 +253,7 @@ export function settingsProblems(values: {
   // this cap is the only control on an unverified point source.
   const socialLimit = wholeNumberProblem(values.socialUploadLimit, {
     label: "daily upload limit",
+    integer: true,
   });
   if (socialLimit) problems.social_upload_limit = socialLimit;
 
@@ -241,6 +262,7 @@ export function settingsProblems(values: {
     const limit = wholeNumberProblem(values.defaultAwardLimit, {
       min: 1,
       label: "award limit",
+      integer: true,
     });
     if (limit) problems.default_award_limit = limit;
   }

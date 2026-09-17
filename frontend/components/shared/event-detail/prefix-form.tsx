@@ -3,11 +3,13 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
 import { StatusAlert } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
+import { useFormErrors } from "@/hooks/useFormErrors";
 import { type PrefixSurface, savePrefix } from "@/services/event/save-prefix";
 
 /**
@@ -18,15 +20,27 @@ import { type PrefixSurface, savePrefix } from "@/services/event/save-prefix";
  * accepted at the time rather than papered over.
  *
  * ─────────────────────────────────────────────────────────────────────────────
- * THE SCREEN MUST SAY THAT OLD HANDLES DO NOT CHANGE.
+ * THE SCREEN MUST SAY WHAT A RENAME ACTUALLY DOES — AND THAT REVERSED.
  *
- * They do not, and cannot: a handle is stamped when the ticket's slot is
- * created, and every list reads that stored value. An organiser who renames
- * mid-event will see two shapes side by side, and without this sentence they
- * will read that as a bug and go looking for a way to "fix" it — which is
- * exactly the backfill the product must not have.
+ * It used to say old handles keep their prefix, because they did: a handle was
+ * stamped at slot creation and never revisited. That produced a leaderboard
+ * showing two shapes at once, which reads as a fault rather than as a rename,
+ * so spec 029 FR-037 re-issues every DEFAULT handle with the change.
+ *
+ * What the sentence has to carry now is the other half: a name the visitor
+ * CHOSE is theirs and does not move (FR-039). An organiser who did not know
+ * that would expect one uniform list and go looking for the names that "failed"
+ * to follow.
  * ─────────────────────────────────────────────────────────────────────────────
  */
+
+/*
+  The one name this card has an error slot for (FR-016b). The API's message, and
+  a refusal under any other name, go to the card's alert instead of being
+  dropped — reading one key and falling back to the message lost the rest.
+*/
+const RENDERED = ["username_prefix"] as const;
+
 export function PrefixForm({
   surface,
   prefix,
@@ -36,12 +50,12 @@ export function PrefixForm({
 }) {
   const router = useRouter();
   const [value, setValue] = useState(prefix);
-  const [error, setError] = useState<string | null>(null);
+  const refusal = useFormErrors({ rendered: RENDERED });
   const [saved, setSaved] = useState(false);
   const [pending, startTransition] = useTransition();
 
   function submit() {
-    setError(null);
+    refusal.clear();
     setSaved(false);
     startTransition(async () => {
       const result = await savePrefix(surface, value);
@@ -50,11 +64,12 @@ export function PrefixForm({
         router.refresh();
         return;
       }
-      setError(
-        result.fieldErrors?.username_prefix ??
-          result.message ??
-          "The prefix could not be saved.",
-      );
+      // The fallback is for a refusal that said nothing at all; beside a placed
+      // error the split leaves it out.
+      refusal.apply({
+        ...result,
+        message: result.message ?? "The prefix could not be saved.",
+      });
     });
   }
 
@@ -63,7 +78,10 @@ export function PrefixForm({
   return (
     <Card>
       <CardContent className="space-y-4 pt-6">
-        <Field label="Visitor handle prefix" error={error ?? undefined}>
+        <Field
+          label="Visitor handle prefix"
+          error={refusal.placed.username_prefix}
+        >
           <Input
             id="username-prefix"
             value={value}
@@ -82,13 +100,12 @@ export function PrefixForm({
 
         <p className="text-sm text-muted-foreground">
           <strong className="font-medium text-foreground">
-            Changing this affects new tickets only.
+            Changing the prefix renames every visitor still on a default name.
           </strong>{" "}
-          Handles already issued keep the prefix they were created with, so this
-          event may show two forms side by side. That is deliberate — a name a
-          visitor has already seen should not change under them.
+          Names visitors chose themselves are not changed.
         </p>
 
+        <FormErrorAlert errors={refusal.unplaced} />
         {saved ? <StatusAlert tone="success">Prefix saved.</StatusAlert> : null}
 
         <Button onClick={submit} disabled={pending || value.trim() === prefix}>

@@ -3,6 +3,7 @@
 import {
   BadgeCheck,
   CalendarDays,
+  Camera,
   Receipt,
   Share2,
   ShieldCheck,
@@ -105,6 +106,15 @@ const LINKS = [
     href: "/super-admin/user-management",
     label: "User Management",
     icon: <ShieldCheck />,
+    group: "System",
+  },
+  // Story Management across every event (spec 029 US4). A Super Admin's view is
+  // the one that makes a pattern of abuse VISIBLE — the same visitor claiming
+  // at three events is invisible from inside any one of them.
+  {
+    href: "/super-admin/story-management",
+    label: "Story Management",
+    icon: <Camera />,
     group: "System",
   },
   // "Your password" was HERE until 2026-09-11 and is deliberately gone

@@ -186,8 +186,8 @@ export function TermsDialog({
   }
 
   const errorMessage =
-    agreementErrorMessage(book.result) ??
-    agreementErrorMessage(agreement.result);
+    agreementErrorMessage(book.result, book.error) ??
+    agreementErrorMessage(agreement.result, agreement.error);
 
   return (
     <TermsDialogShell
@@ -234,7 +234,9 @@ export function TermsDialog({
  * at both points (FR-012a).
  */
 function agreementErrorMessage(
-  result: { status: string; message?: string; code?: number } | null,
+  result: { status: string; code?: number } | null,
+  /** The action host's own wording: the message AND any field errors (FR-016b). */
+  error: string | null,
 ): string | null {
   if (result === null || result.status !== "error") return null;
 
@@ -248,6 +250,8 @@ function agreementErrorMessage(
   }
 
   // The action already worded everything else — `actionFailure` passes the
-  // server's own sentence through for the codes a guest can act on.
-  return result.message ?? null;
+  // server's own sentence through for the codes a guest can act on. Read from
+  // the host rather than `result.message`, which a refusal carrying field
+  // errors could leave empty: the dialog then offered Retry and said nothing.
+  return error;
 }

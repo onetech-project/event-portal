@@ -282,6 +282,51 @@ describe("ChangePasswordForm", () => {
     expect(
       await screen.findByText("That password is not correct."),
     ).toBeInTheDocument();
+    // On its field, and only there: the form's own alert has nothing to repeat.
+    expect(screen.getAllByText("That password is not correct.")).toHaveLength(
+      1,
+    );
+  });
+
+  /*
+    FR-016b. No message, and a name this form has no slot for — the API's own
+    `current_password`, which `changePassword` does not rename. It used to be
+    held in state that nothing rendered, so a refused change looked like a Save
+    that did nothing.
+  */
+  it("shows a field error it has no slot for in the form's alert", async () => {
+    const user = userEvent.setup();
+    changePassword.mockResolvedValue({
+      status: "error",
+      fieldErrors: { current_password: "Enter your current password." },
+    });
+    render(<ChangePasswordForm />);
+
+    await fillAndSave(user);
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+
+    const form = screen.getByRole("form", { name: "Change password" });
+    expect(await within(form).findByRole("alert")).toHaveTextContent(
+      "Enter your current password.",
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("says why a change was refused when the refusal names no field", async () => {
+    const user = userEvent.setup();
+    changePassword.mockResolvedValue({
+      status: "error",
+      message: "Your session has expired. Please sign in again.",
+    });
+    render(<ChangePasswordForm />);
+
+    await fillAndSave(user);
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+
+    const form = screen.getByRole("form", { name: "Change password" });
+    expect(await within(form).findByRole("alert")).toHaveTextContent(
+      "Your session has expired. Please sign in again.",
+    );
   });
 
   // A shoulder-surfer behind a counter is the exact threat model for a staff

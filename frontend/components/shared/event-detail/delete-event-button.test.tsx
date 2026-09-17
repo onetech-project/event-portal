@@ -11,7 +11,12 @@ import { afterEach, describe, expect, it, mock } from "bun:test";
 // inferred as `{status:"success"}` cannot then return a refusal, and the
 // refusal is the case worth testing.
 type DeleteResult =
-  { status: "success" } | { status: "error"; message?: string };
+  | { status: "success" }
+  | {
+      status: "error";
+      message?: string;
+      fieldErrors?: Record<string, string>;
+    };
 const deleteEvent = mock<() => Promise<DeleteResult>>(async () => ({
   status: "success",
 }));
@@ -86,6 +91,27 @@ describe("DeleteEventButton", () => {
         ),
       ).toBeInTheDocument(),
     );
+  });
+
+  /**
+   * FR-016b: a refusal that arrives as field errors is still shown. A delete
+   * renders no field, so every sentence belongs in the alert — reading
+   * `message` alone showed the generic line and dropped the reason.
+   */
+  it("shows a refusal's field errors, which it has no field to put on", async () => {
+    deleteEvent.mockImplementationOnce(async () => ({
+      status: "error" as const,
+      fieldErrors: { event_id: "That event has already been deleted." },
+    }));
+    render(button());
+
+    fireEvent.click(screen.getByRole("button", { name: /delete event/i }));
+    fireEvent.click(screen.getByRole("button", { name: /yes, delete it/i }));
+
+    const sentence = await screen.findByText(
+      "That event has already been deleted.",
+    );
+    expect(sentence.closest('[data-slot="alert"]')).not.toBeNull();
   });
 
   it("returns to the event list on success", async () => {

@@ -3,11 +3,13 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
 import { StatusAlert } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
+import { useFormErrors } from "@/hooks/useFormErrors";
 import { type BrandSurface, saveBrandColor } from "@/services/admin/brand";
 
 /**
@@ -27,6 +29,14 @@ import { type BrandSurface, saveBrandColor } from "@/services/admin/brand";
  * screen says it out loud — an admin who saves a colour and sees nothing change
  * will otherwise save it again.
  */
+
+/*
+  The one name this form has an error slot for (FR-016b). The API's message, and
+  a refusal under any other name, go to the form's alert instead of being
+  dropped — reading one key and falling back to the message lost the rest.
+*/
+const RENDERED = ["brandPrimaryColor"] as const;
+
 export function BrandForm({
   color,
   surface = { workspace: "admin" },
@@ -47,7 +57,7 @@ export function BrandForm({
 }>) {
   const router = useRouter();
   const [value, setValue] = useState(color ?? "");
-  const [error, setError] = useState<string | null>(null);
+  const refusal = useFormErrors({ rendered: RENDERED });
   const [saved, setSaved] = useState(false);
   const [pending, startTransition] = useTransition();
 
@@ -61,7 +71,7 @@ export function BrandForm({
 
   const submit = () => {
     startTransition(async () => {
-      setError(null);
+      refusal.clear();
       setSaved(false);
 
       const outcome = await saveBrandColor(
@@ -73,11 +83,13 @@ export function BrandForm({
         router.refresh();
         return;
       }
-      setError(
-        outcome.fieldErrors?.brandPrimaryColor ??
-          outcome.message ??
-          "The colour was not saved. Please try again.",
-      );
+      // The fallback is for a refusal that said nothing at all; beside a placed
+      // error the split leaves it out.
+      refusal.apply({
+        ...outcome,
+        message:
+          outcome.message ?? "The colour was not saved. Please try again.",
+      });
     });
   };
 
@@ -98,11 +110,12 @@ export function BrandForm({
               you sign in; guest pages show it immediately.
             </StatusAlert>
           ) : null}
+          <FormErrorAlert errors={refusal.unplaced} />
 
           <Field
             label="Primary colour"
             error={
-              error ??
+              refusal.placed.brandPrimaryColor ??
               (malformed
                 ? "Enter a colour as #RRGGBB or #RRGGBBAA."
                 : undefined)

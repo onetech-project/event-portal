@@ -2,7 +2,11 @@
 
 import { type ActionResult } from "@/lib/action-state";
 import { API_CODES, ApiError, adminFetch } from "@/lib/server/api";
-import { requireAdminSession } from "@/lib/server/action-result";
+import {
+  actionFailure,
+  GENERIC_FAILURE,
+  requireAdminSession,
+} from "@/lib/server/action-result";
 
 /**
  * Changing your own password (FR-050).
@@ -48,18 +52,31 @@ export async function changePassword(
     });
     return { status: "success" };
   } catch (error) {
-    // A wrong current password is a 401, and its message is written for the
-    // person reading it. Anything else gets the generic line — an operator
-    // reading a database error learns nothing they can act on.
-    if (error instanceof ApiError && error.code === API_CODES.unauthorized) {
+    // ONLY a wrong current password lands on that field (spec 026 FR-019b).
+    //
+    // This used to file every 401001 there, and 401001 was also what an ENDED
+    // session answers — ended by a password change elsewhere, a reset or a
+    // deactivation — as well as `requireAdminSession`'s own refusal. An admin in
+    // that position was told the password they typed correctly was wrong, and
+    // would try it again. A wrong password is 401003 now, and everything else is
+    // said in its own words by the shared translation.
+    if (
+      error instanceof ApiError &&
+      error.code === API_CODES.invalidCredentials
+    ) {
       return {
         status: "error",
         fieldErrors: { currentPassword: "That password is not correct." },
       };
     }
-    return {
-      status: "error",
-      message: "The password was not changed. Please try again.",
-    };
+    const failure = actionFailure<ChangePasswordValues>(error);
+    // Where the translation has no sentence of its own, this form has a better
+    // one than the generic line: it says what did not happen.
+    return failure.message === GENERIC_FAILURE
+      ? {
+          ...failure,
+          message: "The password was not changed. Please try again.",
+        }
+      : failure;
   }
 }

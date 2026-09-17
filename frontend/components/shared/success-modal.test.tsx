@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, jest, mock } from "bun:test";
 
-import { OperatorSuccessModal } from "./success-modal";
+import { SuccessModal } from "./success-modal";
 
 afterEach(() => {
   cleanup();
@@ -14,9 +14,9 @@ const COPY = {
     "The transaction has been saved and the points have been credited to the visitor's account.",
 };
 
-describe("OperatorSuccessModal", () => {
+describe("SuccessModal", () => {
   it("stays out of the way until a sale has been recorded", () => {
-    render(<OperatorSuccessModal open={false} {...COPY} onDone={mock()} />);
+    render(<SuccessModal open={false} {...COPY} onDone={mock()} />);
 
     expect(screen.queryByText(/has been saved/)).toBeNull();
   });
@@ -24,7 +24,7 @@ describe("OperatorSuccessModal", () => {
   // The words are the CALLER's: the till confirms a sale, the booth an award.
   it("says what the workspace gave it, verbatim", async () => {
     render(
-      <OperatorSuccessModal
+      <SuccessModal
         open
         title="Points awarded!"
         description="The points have been credited to the visitor's account."
@@ -53,7 +53,7 @@ describe("OperatorSuccessModal", () => {
    * stopped being true and only the surfaces refuse it.
    */
   it("renders nothing beyond the words it was given", async () => {
-    render(<OperatorSuccessModal open {...COPY} onDone={mock()} />);
+    render(<SuccessModal open {...COPY} onDone={mock()} />);
     await screen.findByText(/has been saved/);
 
     // No figure of its own — the amount was discarded before the response was
@@ -72,7 +72,7 @@ describe("OperatorSuccessModal", () => {
   it("returns to the workspace on its own, with nothing to press", async () => {
     jest.useFakeTimers();
     const onDone = mock();
-    render(<OperatorSuccessModal open {...COPY} onDone={onDone} />);
+    render(<SuccessModal open {...COPY} onDone={onDone} />);
 
     expect(screen.queryAllByRole("button")).toHaveLength(0);
     expect(onDone).not.toHaveBeenCalled();
@@ -98,10 +98,10 @@ describe("OperatorSuccessModal", () => {
     jest.useFakeTimers();
     const onDone = mock();
     const { rerender } = render(
-      <OperatorSuccessModal open {...COPY} onDone={onDone} />,
+      <SuccessModal open {...COPY} onDone={onDone} />,
     );
 
-    rerender(<OperatorSuccessModal open={false} {...COPY} onDone={onDone} />);
+    rerender(<SuccessModal open={false} {...COPY} onDone={onDone} />);
     act(() => {
       jest.advanceTimersByTime(5000);
     });

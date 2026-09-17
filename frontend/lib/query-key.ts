@@ -143,6 +143,20 @@ export const queryKeys = {
     ["admin", "events", eventId, "terms"] as const,
   adminEventContent: (eventId: string, kind: ContentBlockKind) =>
     ["admin", "events", eventId, "content", kind] as const,
+
+  // --- Visitor leaderboard (spec 029) --------------------------------------
+  /**
+   * The recognised visitor's own standing, per event.
+   *
+   * Keyed by EVENT ID rather than slug, like the visitor cookie it is read
+   * with: two events' identities are independent, and a custom slug edited
+   * mid-event must not orphan a cache entry.
+   *
+   * Re-read only when a stream frame says this visitor's own entry changed
+   * (research R9) — rank and gaps are derived from the board's entries, which
+   * arrive with every frame.
+   */
+  visitorStanding: (eventId: string) => ["visitor-standing", eventId] as const,
 };
 
 /**

@@ -170,6 +170,52 @@ services:
       REDIS_RANKING_URL: ${REDIS_RANKING_URL:-redis://redis:6379/1}
       CACHE_ENABLED: ${CACHE_ENABLED:-true}
       CACHE_TTL: ${CACHE_TTL:-10m}
+      # --- Visitor leaderboard surface (spec 029) ---------------------------
+      #
+      # EMPTY IS A WORKING DEPLOYMENT WITH IDENTIFICATION OFF, not a broken one,
+      # and that is the only reason it may default to empty here. The public
+      # board still renders and still streams; "COME JOIN US!" answers
+      # "unavailable", so no visitor can be recognised, choose a username or
+      # claim the story mission. A value SHORTER than 32 bytes refuses startup —
+      # a weak signing key on a surface whose identity is already an assertion
+      # (Principle XII) is worse than no surface at all.
+      #
+      # Generate one with: openssl rand -base64 48
+      VISITOR_TOKEN_SECRET: ${VISITOR_TOKEN_SECRET:-}
+      #
+      # Manjo's own accounts on the visitor mission (spec 029 FR-080). The
+      # EVENT's account is a row its organiser marks; these two are the same at
+      # every event, so they are configuration. Defaulted, because an unnamed
+      # account on a live mission is worse than a default that is right here.
+      PLATFORM_NAME: ${PLATFORM_NAME:-Manjo}
+      PLATFORM_INSTAGRAM_USERNAME: ${PLATFORM_INSTAGRAM_USERNAME:-manjoindonesia}
+      #
+      # The four visitor throttles, at their shipped values (Principle IX: every
+      # threshold is configuration, every surface has its own switch). Each line
+      # below is what turning that switch off costs.
+      #
+      # Identification confirms whether an address holds a ticket, so it is the
+      # enumeration-sensitive one: off, a single address can probe the whole
+      # ticket-holder list as fast as the API answers.
+      RATE_LIMIT_VISITOR_IDENTIFY_ENABLED: ${RATE_LIMIT_VISITOR_IDENTIFY_ENABLED:-true}
+      RATE_LIMIT_VISITOR_IDENTIFY_RATE: ${RATE_LIMIT_VISITOR_IDENTIFY_RATE:-0.2}
+      RATE_LIMIT_VISITOR_IDENTIFY_BURST: ${RATE_LIMIT_VISITOR_IDENTIFY_BURST:-5}
+      # Username changes: off, one address can rename attendees on the public
+      # board as fast as it can type their emails.
+      RATE_LIMIT_VISITOR_USERNAME_ENABLED: ${RATE_LIMIT_VISITOR_USERNAME_ENABLED:-true}
+      RATE_LIMIT_VISITOR_USERNAME_RATE: ${RATE_LIMIT_VISITOR_USERNAME_RATE:-0.2}
+      RATE_LIMIT_VISITOR_USERNAME_BURST: ${RATE_LIMIT_VISITOR_USERNAME_BURST:-5}
+      # Story upload credentials and submissions: off, the daily allowance is the
+      # only bound left — and it keys on a TYPED EMAIL, not on an address, so one
+      # client could mint uploads for many emails without pause.
+      RATE_LIMIT_VISITOR_SUBMIT_ENABLED: ${RATE_LIMIT_VISITOR_SUBMIT_ENABLED:-true}
+      RATE_LIMIT_VISITOR_SUBMIT_RATE: ${RATE_LIMIT_VISITOR_SUBMIT_RATE:-0.5}
+      RATE_LIMIT_VISITOR_SUBMIT_BURST: ${RATE_LIMIT_VISITOR_SUBMIT_BURST:-10}
+      # Concurrent public board streams per client: off, one address can hold the
+      # in-process fan-out open with as many connections as it likes. This is a
+      # CONNECTION CAP, not a token bucket — there is no rate or burst.
+      RATE_LIMIT_LEADERBOARD_STREAM_ENABLED: ${RATE_LIMIT_LEADERBOARD_STREAM_ENABLED:-true}
+      RATE_LIMIT_LEADERBOARD_STREAM_MAX_CONNS: ${RATE_LIMIT_LEADERBOARD_STREAM_MAX_CONNS:-4}
       # Object store.
       #
       # THIS ADDRESS IS ALSO THE ONE THE BROWSER MUST USE, AND THAT IS NOT A
@@ -337,7 +383,7 @@ services:
         }
         POLICY
         mc anonymous set-json /tmp/brand-policy.json local/ticketing
-        echo "bucket ready: brand/* public-read (GetObject only, no ListBucket); proofs/* private"
+        echo "bucket ready: brand/* public-read (GetObject only, no ListBucket); proofs/* and stories/* private"
 
         # Upload verification (spec 027 FR-156/FR-157).
         #
@@ -356,12 +402,14 @@ services:
           # against a server that has not reloaded its configuration.
           mc admin service restart local
           mc ready local
-          # Scoped to proofs/ and to creation. Brand assets are uploaded by an
-          # admin through a path that already knows what it sent, and a delete
-          # event would re-notify the API about the very object it just removed
-          # when rejecting an upload.
+          # Scoped to the evidence prefixes and to creation: proofs/ (tenant
+          # payment proofs) and stories/ (visitor story proofs, spec 029). Brand
+          # assets are uploaded by an admin through a path that already knows what
+          # it sent, and a delete event would re-notify the API about the very
+          # object it just removed when rejecting an upload.
           mc event add local/ticketing arn:minio:sqs::uploads:webhook             --event put --prefix proofs/ --ignore-existing
-          echo "upload notifications: proofs/* -> $${OBJECTSTORE_EVENT_ENDPOINT}"
+          mc event add local/ticketing arn:minio:sqs::uploads:webhook             --event put --prefix stories/ --ignore-existing
+          echo "upload notifications: proofs/* and stories/* -> $${OBJECTSTORE_EVENT_ENDPOINT}"
         else
           echo "upload notifications DISABLED: set OBJECTSTORE_EVENT_TOKEN to verify uploads"
         fi

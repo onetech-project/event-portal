@@ -150,7 +150,7 @@ graceful drain, exactly as [payment/service.go:831-861](../../../backend/interna
 |---|---|
 | `GET /api/v1/ticket/:event_id` (guest ticket list) | Registration-only types **excluded** (FR-006). No response-shape change. |
 | `GET /api/v1/admin/events/:id` and admin ticket-type reads | `is_visible` **added** to `TicketTypeAdminView` (FR-004). Defaults `true` on the wire; the admin projection is unfiltered, so `false` rows appear here and nowhere guest-facing. |
-| `POST` / `PUT` admin ticket type | `is_visible` accepted on `TicketTypeRequest`, as an OPTIONAL boolean: absent means visible (see §3). Setting it `false` on a type that is a package member is refused `409 PACKAGE_COMPOSITION_LOCKED` (FR-005) — reusing the existing code, whose meaning already is "this package membership blocks what you asked". |
+| `POST` / `PUT` admin ticket type | `is_visible` accepted on `TicketTypeRequest`, as an OPTIONAL boolean: absent means visible (see §3). Setting it `false` on a type that is a package member is refused `409 PACKAGE_COMPOSITION_LOCKED` (FR-005; numeric `409022` since 2026-09-17, spec 026 FR-019a — it rendered `409000` before) — reusing the existing code, whose meaning already is "this package membership blocks what you asked". |
 | `POST` / `PUT` admin package | A registration-only component is refused `400 VALIDATION_ERROR` naming the offending type (FR-007). |
 | `POST /api/v1/ticket/book`, `POST /api/v1/ticket/checkout/:order_id`, `POST /api/v1/ticket/availability` | A registration-only ticket type is refused; no quota moves (FR-008). **All three at one seam** — see below. |
 

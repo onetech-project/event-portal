@@ -42,6 +42,8 @@ const EXISTING: EventSocialLink[] = [
     platform_name: "Instagram",
     icon: "brand:instagram",
     url: "https://instagram.com/existing",
+    username: "",
+    leaderboard: false,
   },
 ];
 
@@ -132,7 +134,89 @@ describe("SocialLinksCard", () => {
       kind: "social-media",
       platform_id: 2,
       url: "https://instagram.com/new",
+      username: "",
+      leaderboard: false,
     });
+  });
+
+  /*
+    ───────────────────────────────────────────────────────────────────────────
+    THE ACCOUNT THE VISITOR MISSION NAMES (spec 029 FR-080).
+
+    Both accounts on that mission were LITERALS in a component until 2026-09-16
+    — "@jive.expo" written into a page on a product sold to more than one event.
+    The event's half is chosen HERE, from the accounts an organiser already
+    lists; Manjo's comes from the environment and is not editable at all.
+    ───────────────────────────────────────────────────────────────────────────
+  */
+  it("sends the handle and the leaderboard choice", async () => {
+    renderCard();
+
+    await choosePlatform("Instagram");
+    await userEvent.type(
+      screen.getByLabelText("URL"),
+      "https://instagram.com/jive",
+    );
+    await userEvent.type(screen.getByLabelText("Username"), "  jive.expo  ");
+    await userEvent.click(
+      screen.getByRole("switch", { name: /use for the leaderboard/i }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: /add link/i }));
+
+    expect(createContentBlock).toHaveBeenCalledWith(EVENT_ID, {
+      kind: "social-media",
+      platform_id: 2,
+      url: "https://instagram.com/jive",
+      username: "jive.expo",
+      leaderboard: true,
+    });
+  });
+
+  it("cannot choose an account it has no username for", async () => {
+    // The flag exists to NAME an account. Ticked without one, the mission would
+    // print "our Instagram" while this screen showed the choice as made — so
+    // the API refuses it and the control never offers it.
+    renderCard();
+
+    await choosePlatform("Instagram");
+    await userEvent.type(
+      screen.getByLabelText("URL"),
+      "https://instagram.com/jive",
+    );
+
+    /*
+      ASSERTED AS BEHAVIOUR, not as an attribute. Base UI's switch stays
+      focusable while disabled — deliberately, so a reader can reach it and be
+      told why — so it carries `data-disabled` and not the native `disabled`.
+      What matters is that pressing it cannot turn it on.
+    */
+    const choice = screen.getByRole("switch", {
+      name: /use for the leaderboard/i,
+    });
+    expect(screen.getByText(/username first/i)).toBeInTheDocument();
+    await userEvent.click(choice);
+    expect(choice).toHaveAttribute("aria-checked", "false");
+
+    await userEvent.type(screen.getByLabelText("Username"), "jive.expo");
+    await userEvent.click(choice);
+    expect(choice).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("marks the chosen account in the list, and shows a handle over a URL", async () => {
+    renderCard([
+      {
+        id: "bbbb",
+        platform_id: 2,
+        platform_name: "Instagram",
+        icon: "brand:instagram",
+        url: "https://instagram.com/jive",
+        username: "jive.expo",
+        leaderboard: true,
+      },
+    ]);
+
+    expect(screen.getByText("Leaderboard")).toBeInTheDocument();
+    expect(screen.getByText("@jive.expo")).toBeInTheDocument();
   });
 
   // FR-014's refusal has to reach the admin as something they can act on. The
@@ -156,6 +240,33 @@ describe("SocialLinksCard", () => {
     expect(
       await screen.findByText(/already has a link for that platform/i),
     ).toBeInTheDocument();
+  });
+
+  // Spec 026 FR-019b. The leaderboard-place refusal has its own number now; it
+  // borrowed 409008 before, which this card words as a duplicate platform — the
+  // wrong reason, on exactly the screen that ticked the leaderboard switch.
+  it("repeats the leaderboard-place refusal rather than calling it a duplicate platform", async () => {
+    createContentBlock.mockResolvedValue({
+      status: "error",
+      code: 409023,
+      message:
+        "Another account is already the one the leaderboard uses. Turn that one off first.",
+    });
+    renderCard();
+
+    await choosePlatform("Instagram");
+    await userEvent.type(
+      screen.getByLabelText("URL"),
+      "https://instagram.com/second",
+    );
+    await userEvent.click(screen.getByRole("button", { name: /add link/i }));
+
+    expect(
+      await screen.findByText(/already the one the leaderboard uses/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/already has a link for that platform/i),
+    ).not.toBeInTheDocument();
   });
 
   it("surfaces a malformed-URL refusal", async () => {

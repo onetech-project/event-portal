@@ -9,7 +9,7 @@ import { BoothForm } from "@/components/admin/organisation/booth-form";
 import { ConfirmDestructiveDialog } from "@/components/shared/confirm-destructive-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { StatusAlert } from "@/components/ui/feedback";
+import { useFormErrors } from "@/hooks/useFormErrors";
 import { overridesEventPoints } from "@/schema/points/booth";
 import { saveBooth } from "@/services/admin/organisation";
 import type { BoothRow } from "@/types/points/admin";
@@ -31,8 +31,18 @@ export function BoothDetailHeader({ booth }: Readonly<{ booth: BoothRow }>) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
   const [pending, start] = useTransition();
+
+  /*
+    THE STATUS CHANGE'S REFUSAL, SHOWN IN THE CONFIRMATION THAT ASKED FOR IT.
+
+    It was rendered at the top of this page, behind the still-open dialog and
+    under its backdrop, so a refused "Yes, deactivate" looked like a button that
+    did nothing (FR-016b, 2026-09-17). Nothing here is an input, so no name is
+    rendered and everything the refusal carries is the dialog's alert. The edit
+    dialog shows its own refusals, inside itself.
+  */
+  const refusal = useFormErrors({ rendered: [] });
 
   /*
     Whether this booth sets its own points, as a FACT and never as a figure.
@@ -48,6 +58,7 @@ export function BoothDetailHeader({ booth }: Readonly<{ booth: BoothRow }>) {
 
   const toggleActive = () =>
     start(async () => {
+      refusal.clear();
       /*
         Only the STATUS.
 
@@ -66,10 +77,9 @@ export function BoothDetailHeader({ booth }: Readonly<{ booth: BoothRow }>) {
         isActive: !booth.is_active,
       });
       if (result.status === "error") {
-        setMessage(result.message ?? "Something went wrong. Please try again.");
+        refusal.apply(result);
         return;
       }
-      setMessage(null);
       setConfirming(false);
       router.refresh();
     });
@@ -83,8 +93,6 @@ export function BoothDetailHeader({ booth }: Readonly<{ booth: BoothRow }>) {
         <ArrowLeft aria-hidden className="size-4" />
         Back to booth management
       </Link>
-
-      {message ? <StatusAlert>{message}</StatusAlert> : null}
 
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex items-start gap-4">
@@ -183,7 +191,6 @@ export function BoothDetailHeader({ booth }: Readonly<{ booth: BoothRow }>) {
           router.refresh();
         }}
         onCancel={() => setEditing(false)}
-        onFailed={setMessage}
       />
 
       {/*
@@ -225,8 +232,13 @@ export function BoothDetailHeader({ booth }: Readonly<{ booth: BoothRow }>) {
         confirmLabel={booth.is_active ? "Yes, deactivate" : "Yes, reactivate"}
         pendingLabel={booth.is_active ? "Deactivating…" : "Reactivating…"}
         pending={pending}
+        error={refusal.unplaced}
         onConfirm={toggleActive}
-        onCancel={() => setConfirming(false)}
+        onCancel={() => {
+          // Forgotten on the way out, so the next confirmation starts clean.
+          refusal.clear();
+          setConfirming(false);
+        }}
       />
     </div>
   );

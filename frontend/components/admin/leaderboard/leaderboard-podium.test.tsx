@@ -29,6 +29,7 @@ function standing(rank: number, handle: string, points: string): Standing {
   return {
     rank,
     username: handle,
+    username_is_default: true,
     email: `${handle}@example.com`,
     points,
     // The ALL-TIME total, which the adjust dialog caps deductions against

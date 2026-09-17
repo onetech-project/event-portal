@@ -30,6 +30,7 @@ export const REFUSAL_REASONS = [
   "expired",
   "leaderboard_not_open",
   "leaderboard_closed",
+  "signed_out",
 ] as const;
 
 export type RefusalReason = (typeof REFUSAL_REASONS)[number];
@@ -182,6 +183,19 @@ const COPY: Record<
         : "Points can no longer be earned at this event.",
     };
   },
+  /*
+   * Spec 026 FR-019b. The OPERATOR's session has ended — deactivated, reset, or
+   * signed out elsewhere — and the ticket was never looked at. Every failed read
+   * used to become "not recognised", which told a gate keeper a good ticket was
+   * bad. The browser still holds the cookie, so the gatekeeper lets the page
+   * render and a sign-in screen would bounce straight back here; saying so on
+   * the home, where the sign-out control is, is the one honest place.
+   */
+  signed_out: () => ({
+    title: "You have been signed out",
+    description:
+      "Your session has ended, so nothing was checked. Sign out and sign in again to keep scanning.",
+  }),
 };
 
 export function refusalCopy(

@@ -66,10 +66,10 @@ Two consequences worth knowing before you touch that path:
   anything this app asserts. A client-chosen key would let a proof be written to the
   public prefix, so the server chooses every key and the browser is handed one.
 
-## Seven lint rules refuse a commit
+## Lint rules refuse a commit
 
 Run `bun run lint --max-warnings=0` before you believe anything is finished; the commit
-hook runs it anyway. The four custom rules live in `eslint-rules/` and each explains
+hook runs it anyway. The custom rules live in `eslint-rules/` and each explains
 itself at the top of its file.
 
 **Exemptions are configuration, not code.** `eslint-rules/untested-baseline.json` holds
@@ -170,6 +170,28 @@ not.
   did catch the raw value and it was written off as a happy-dom limitation, so: the value
   renders in a real browser too.
 
+## A refusal is read through one piece, and shown inside the form
+
+On 2026-09-17 a ticket save showed **nothing** when the API refused it: the field errors were
+filed under names no input carried, the form set them on inputs it did not render, and the
+message had been dropped for having field errors at all. Two dozen more forms lost a
+refusal in a different way each. So (spec 026 FR-016b, FR-016c):
+
+- **A form declares the names it has an error slot for** and calls
+  `useFormErrors({ rendered, place })` (`hooks/useFormErrors.ts`). What it renders is PLACED
+  — handed to `place`, e.g. RHF's `setError`. Everything else, message included, comes back as
+  `unplaced`.
+- **`<FormErrorAlert errors={unplaced} />` renders INSIDE the form or dialog.** Never pass a
+  refusal to the page behind a dialog: it renders under the backdrop and the dialog looks
+  like it did nothing.
+- **Nothing reads `fieldErrors` itself.** Need to know whether a refusal carries any? Use
+  `hasFieldErrors` from `lib/form-errors.ts`. A non-form write uses `useAction` or
+  `useBlockAction`, whose error line already comes through the split.
+- **`contract/form-errors-shared` refuses the commit otherwise**, with no baseline.
+- **The API's field map is sentences keyed by the request's own field names**
+  (`contracts/refusals.md` §1a). Map a name the form spells differently in the action
+  (`actionFailure(error, { delta: "amount" })`); never make the form guess.
+
 ## Every write authorises itself
 
 Being rendered onto an authenticated page authorises nothing. Every admin action calls
@@ -198,9 +220,21 @@ boundary should sit as low in the tree as it can.
 > the directive. The check verifies the FILES, not the reasons — a note can still be wrong
 > about why, and only a reader can catch that.
 
+**`app/(game-master)/game-master/(workspace)/`**
+
+- `error.tsx` — an effect. Added by spec 026 FR-019b so a failed ticket read can be rethrown rather than called "Ticket not recognised": without a boundary a rethrow put the framework's default error page in front of an operator mid-queue, which is why every failure used to become an unknown ticket
+
+**`app/(gate-keeper)/gate-keeper/(workspace)/`**
+
+- `error.tsx` — an effect. Added by spec 026 FR-019b so a failed ticket read can be rethrown rather than called "Ticket not recognised": without a boundary a rethrow put the framework's default error page in front of an operator mid-queue, which is why every failure used to become an unknown ticket
+
 **`app/(super-admin)/`**
 
 - `error.tsx` — an effect
+
+**`app/(tenant)/tenant/(workspace)/`**
+
+- `error.tsx` — an effect. Added by spec 026 FR-019b so a failed ticket read can be rethrown rather than called "Ticket not recognised": without a boundary a rethrow put the framework's default error page in front of an operator mid-queue, which is why every failure used to become an unknown ticket
 
 **`app/(visitor)/`**
 
@@ -226,6 +260,7 @@ boundary should sit as low in the tree as it can.
 
 - `adjust-points-dialog.tsx` — state, a transition, the router, an event handler. The adjustment control FR-223 moved here from Visitor History
 - `event-time-dialog.tsx` — state, a transition, the router, an event handler, a callback passed to a client child
+- `leaderboard-podium.tsx` — state (which visitor's points are being adjusted). It DRAWS nothing since 2026-09-16: the plinths are `components/shared/leaderboard-podium.tsx`, and what is left here is the console's pencil and the dialog it opens, which needs a client component that survives the podium re-rendering
 - `leaderboard-table.tsx` — state (the adjust dialog's target), a callback passed to a client child, and the render functions in its column definitions, which cannot cross the server boundary. The search and the page live in the address, not in state (spec 027 FR-171)
 - `live-leaderboard.tsx` — an event handler, a callback passed to a client child
 
@@ -253,12 +288,17 @@ boundary should sit as low in the tree as it can.
 
 - `issued-credential.tsx` — state, an event handler
 
+**`components/admin/story/`**
+
+- `proof-viewer-dialog.tsx` — state (the loaded proofs, keyed by WHICH submission they belong to, so nothing is cleared synchronously inside the effect) and an effect that fetches them when it opens. Never before it opens: each link is a presigned read that expires in five minutes, and minting them with the list would hand out thirty dead addresses to look at one (FR-094)
+- `story-submissions-table.tsx` — state (which submission is being viewed, which is being removed, and the API's refusal), a transition, the clipboard through `useCopyToClipboard`, and column definitions whose render functions cannot cross the server boundary. ONE component for both consoles, the user-management precedent: an Admin's list and a Super Admin's differ by the event filter and the event column alone. Delete is a REVERSAL — the confirmation says "Delete Point?" because that is the design's word, and what happens is a compensating ledger entry
+
 **`components/admin/tenant/`**
 
-- `receipt-dialog.tsx` — state (which proof is on screen), an effect (an Embla subscription), a callback passed to a client child. The effect SUBSCRIBES and never seeds: a synchronous setState in an effect body cascades a render and `react-hooks/set-state-in-effect` refuses it, and the seed was unnecessary because a freshly mounted carousel is already on its first slide
+- `receipt-dialog.tsx` — a callback passed to a client child. The carousel it used to own moved to `components/shared/proof-dialog.tsx` on 2026-09-16, when Story Management needed the same viewer; what stays here is this screen's vocabulary — a receipt, attached to a sale
 - `tenant-detail-header.tsx` — state, a transition, the router, an event handler, a callback passed to a client child
 - `tenant-detail-tabs.tsx` — a client-only primitive: which tab is open is selected state, held by Base UI's `Tabs`. It uses no browser API of its own, and both tables inside it are SERVER components passed through as children, so the rows never enter the bundle
-- `tenant-sales-table.tsx` — state (the void's error message), a transition, an event handler. It replaced `tenant-visitors-table.tsx`, which listed one aggregated row per visitor: the Overview lists SALES now (FR-180), and a row has to be pressable to be voided
+- `tenant-sales-table.tsx` — state (the void's refusal, held through `useFormErrors` and shown in the confirm dialog — spec 026 FR-016b), a transition, an event handler. It replaced `tenant-visitors-table.tsx`, which listed one aggregated row per visitor: the Overview lists SALES now (FR-180), and a row has to be pressable to be voided
 - `tenant-staff-table.tsx` — a callback passed to a client child. It renders no state of its own; what earns the directive is the column definitions' render functions, which cannot cross the server boundary
 
 **`components/admin/users/`**
@@ -270,7 +310,7 @@ boundary should sit as low in the tree as it can.
 - `organisation-filter.tsx` — state (the typed term, and whether the picker has been opened), a transition, the router, the URL, a callback passed to a client child. The TENANT and BOOTH filters (FR-202), lazy through the same `AsyncCombobox` and hook the assignment pickers use (FR-198) — three filters each loading a list on mount would be the bounded prefetch that hook exists to replace, three times over. Never disabled: FR-203 makes both searchable across every event, and an event NARROWS them rather than unlocking them. The trigger names the chosen organisation even when the loaded page does not contain it, because a placeholder reading "All tenants" over a narrowed table explains an empty result as an unfiltered one
 - `role-assignment-fields.tsx` — a callback passed to a client child, and Base UI's `Select`, which is a client-only primitive. Both selects pass a render function to `Select.Value` because it renders the raw VALUE by default — without it the trigger shows a role id and a UUID
 - `roster-columns.tsx` — an event handler, a callback passed to a client child, and column definitions whose render functions cannot cross the server boundary. Split out of `user-management.tsx` when that file crossed the 500-line rule; the seam is the SURFACE (cards, filter row, dialogs, wiring) against what a ROW looks like, which change for different reasons
-- `user-management.tsx` — state (the action's error message), an event handler, and a callback passed to a client child. It no longer renders a committed password: a save that changed one toasts "Password changed" naming the account (spec 028 research Decision 36), because the edit dialog will not save a password the admin has not taken. The rows themselves earn it too: its column definitions carry render functions, which cannot cross the server boundary. ONE component serves both renderings of this surface (FR-191) — an event Admin's and a Super Admin's — because they differ only by the event column, the event filter leading the row, and the card set, and two copies would drift on exactly those. The filter row is a LIST rather than markup (FR-202): the order is the requirement, and a JSX block with a conditional in the middle states it twice in a form no test can read back
+- `user-management.tsx` — an event handler, and a callback passed to a client child. It holds NO refusal of its own any more: the edit and delete dialogs show theirs inside themselves (spec 026 FR-016b), where a message rendered on this page sat under their backdrops. It no longer renders a committed password: a save that changed one toasts "Password changed" naming the account (spec 028 research Decision 36), because the edit dialog will not save a password the admin has not taken. The rows themselves earn it too: its column definitions carry render functions, which cannot cross the server boundary. ONE component serves both renderings of this surface (FR-191) — an event Admin's and a Super Admin's — because they differ only by the event column, the event filter leading the row, and the card set, and two copies would drift on exactly those. The filter row is a LIST rather than markup (FR-202): the order is the requirement, and a JSX block with a conditional in the middle states it twice in a form no test can read back
 - `username-field.tsx` — state (the availability answer), an event handler, and a fetch on blur. The username is TYPED (FR-194) and globally unique (FR-009), so this masks WHITESPACE out as it is typed — a space in a username is invisible on the roster, survives a copy-paste, and fails a sign-in for a reason nobody can see — and asks the server on blur whether the name is free (FR-204). The answer is ADVISORY: nothing is gated on it, because a check one round trip old can be wrong by the time the account is created, and the API's 409 is still the enforcement. A check that could not answer SAYS so rather than claiming the name is free
 
 **`components/auth/`**
@@ -305,9 +345,9 @@ boundary should sit as low in the tree as it can.
 **`components/operator/`**
 
 - `confirm-dialog.tsx` — a client-only primitive (Base UI's `Dialog`) and callbacks passed to its buttons. `OperatorConfirmDialog`, extracted from the till's confirmation on 2026-09-14 (spec 028 research Decision 33) because the gate now asks its question in the same dialog. CONTROLLED and stateless: the caller owns open and what a confirmation does; the title and sentence are props; "Not anymore" and "Sure, let's go!" are fixed, being the design's vocabulary (FR-083). Deliberately not `shared/confirm-destructive-dialog.tsx`, which warns, says "Cancel" and stacks its buttons on a phone
+- `operator-header.tsx` — a ref (the sign-out form the confirmation submits). It became a client file on 2026-09-16 for exactly that: the dialog presses the form, so the sign-out stays the POST the framework's origin check covers while a mis-tap no longer ends a shift
 - `proof-drop-zone.tsx` — an event handler, a callback passed to a client child
 - `scan-workspace.tsx` — a ref, an effect, the router, the URL, the CAMERA, an event handler, a callback passed to a client child. It REPLACED `qr-scanner-screen.tsx` and absorbed the three `/scan` routes on 2026-09-11: an operator workspace's home and its viewfinder are one screen now, because the press has to be what asks the browser for the camera. Chrome persists a camera refusal per origin permanently, so a prompt raised by an arriving page — which is what a link to `/tenant/scan` produced — is dismissed once and scanning is dead on that handset for good, with no prompt ever shown again. `ScanPrompt` below it carries no directive on purpose: it takes a callback and renders markup, so the boundary stops here. Since spec 028 (2026-09-14) every refusal arrives as ONE address, `?refused=<reason>&code=&t=`, worded by `lib/ticket/scan-refusal.ts`; a refused code is ignored for three seconds through the hook's `accept` option, re-armed on each new `t`, and its toast carries an `id` so a repeat replaces it (FR-274 — a held-up QR had stacked 49). No workspace reopens the camera on a clean arrival any more; the `resumeOnArrival` prop is gone
-- `success-modal.tsx` — an effect, a callback passed to a client child
 - `visitor-card.tsx` — state, an event handler, a callback passed to a client child
 
 **`components/shared/`**
@@ -318,8 +358,12 @@ boundary should sit as low in the tree as it can.
 - `event-combobox.tsx` — state (the typed term, and whether it has been opened), and a paged TanStack read. THE ONE event picker, and since 2026-09-14 it serves four callers rather than two: the roster's filter, the create wizard's placement picker, and the ORDERS and ATTENDEE list filters, which were a `SearchParamSelect` fed the whole catalogue by their page until FR-269. Nothing is fetched until it is opened, and then a page of ten; scrolling asks for the next (FR-208). Moved here from `admin/users/` in that change: a component reaching from `super-admin/order/` into `admin/users/` would have been the wrong direction, which is what `shared/` exists to prevent
 - `event-filter.tsx` — state via the URL, a transition, the router, and a callback passed to a client child. The ADDRESS half of the event filter: which parameter the choice writes to, and what else that choice invalidates. `alsoClears` is a PROP rather than a constant since 2026-09-14 (FR-269) — the roster passes `tenant_id` and `booth_id`, because those name organisations belonging to the old event; the orders and attendee lists pass nothing, because their status, type, scanner and date filters are event-independent and silently dropping one would be a filter resetting another for no visible reason. `page` always goes, for all of them
 - `generated-password-control.tsx` — a callback passed to a client child, and the CLIPBOARD by way of `useCopyToClipboard`. FR-196's mechanism with no label wrapper: the readonly value, the reroll, the copy and FR-210's warning. Lifted out of `admin/users/generated-password-field.tsx` on 2026-09-11 so the profile's change-password collapsible could reuse it rather than fork it (FR-225) — the wizard keeps its own `WizardField` label treatment, which is what did not fit. It is in `shared/` because two surfaces need it and the import direction is the other half: a `shared/` component reaching back into `admin/` would have been backwards
+- `leaderboard-podium.tsx` — state, an effect, both by way of `useChangedKeys`. THE top three, for the venue screen and the console: it was drawn twice until 2026-09-16 and the copies had diverged. It takes a `key` it never renders — the board's opaque entry id, the console's email — so there is no "leave the email out" prop for anyone to forget, and the console's pencil arrives as an `action` the board simply does not pass
 - `list-filter-combobox.tsx` — a transition, the router and the URL: the choice lives in the ADDRESS so a filtered view survives a reload and can be shared (FR-240). A filter whose options are a CLOSED SET, rendered through the same `AsyncCombobox` as the fetching ones (FR-269) — `SearchParamSelect` would do the job, and putting all four filters through one control is what makes the row read as one row rather than as four mechanisms. Nothing is fetched behind it, so `onSearch` is a no-op and the list never pages. It writes the VALUE, not the label: the type filter sends `package` while the screen reads "Bundle" (FR-272)
+- `proof-dialog.tsx` — state (which image is on screen), an effect (an Embla subscription), a callback passed to a client child. THE proof viewer, shared by the till's receipts and Story Management's screenshots since 2026-09-16: every image rather than the first, with a counter saying how many, because an admin settling a dispute must not be reading partial evidence. The effect SUBSCRIBES and never seeds — a synchronous setState in an effect body cascades a render, and a freshly mounted carousel is already on its first slide
 - `scanner-filter.tsx` — state (the typed term, and whether it has been opened), a transition, the router and the URL. WHO could have admitted a ticket here (FR-268): this event's gate keepers and admins, plus every super admin — offered whether or not they have ever scanned, because an operator asking "has Budi admitted anyone yet?" needs to find Budi and see an empty list rather than have Budi missing. The event NARROWS and does not gate: an earlier draft refused to load until a Super Admin chose one and showed "Choose an event first" over an empty list, which reads as broken. Lazy through the same hook and control as the other pickers (FR-198, FR-208)
+- `sign-out-button.tsx` — state (whether it is asking). THE way out, for every surface that has one: the icon used to submit on the FIRST press, at thumb height beside a theme toggle, and a cashier mid-transaction who caught it was back at a sign-in screen with the till's state gone. The icon is shared and the WORDS are the caller's — staff genuinely sign in; the visitor board's identity is an assertion Principle XII forbids calling a session, so its copy is about the device forgetting
+- `success-modal.tsx` — an effect (the timer that closes it) and a callback passed to a client child. `SuccessModal`, moved here from `operator/` by spec 029: the till, the booth, the gate and now the visitor's story mission all end the same way — a confirmation with nothing to press, then back to where the person came from (FR-048) — and a visitor is not an operator, so the shared shape belongs where two audiences may reach it. The WORDS stay the caller's
 - `ticket-scanner.tsx` — state, an effect, the camera
 
 **`components/shared/event-detail/`**
@@ -368,6 +412,7 @@ boundary should sit as low in the tree as it can.
 
 **`components/super-admin/order/`**
 
+- `attendee-row-actions.tsx` — state, a transition, the router
 - `attendee-table.tsx` — REVIEW: no browser API used directly — check whether a client-only primitive earns it
 - `order-row-actions.tsx` — state, a transition
 - `order-table.tsx` — REVIEW: no browser API used directly — check whether a client-only primitive earns it
@@ -451,6 +496,18 @@ boundary should sit as low in the tree as it can.
 - `checkout-view.tsx` — state, an effect
 - `expiry-countdown.tsx` — state, an effect
 
+**`components/visitor/points/`**
+
+- `change-username-dialog.tsx` — state (the typed name and the refusal), a transition, the router and the query cache. The box starts EMPTY with the current name as its PLACEHOLDER: a visitor opening it is typing something new, and a pre-filled box makes them clear it first. A refusal — empty, malformed, reserved or taken — appears under the box with what was typed intact, because every one of them is fixed by editing it; anything else it says is the dialog's own alert (spec 026 FR-016b). A result of `identify: true` — the visitor cookie lapsed or was refused — carries no sentence and no edit fixes it, so the dialog calls `onIdentify` and the page closes it and opens identification (FR-019b)
+- `earn-points-onboarding.tsx` — an event handler ("View the Leaderboard"). Stateless: `LeaderboardExperience` owns which stage is showing and hands down `onContinue`. The directive is explicit so importing it from a server component fails with a clear message rather than at runtime
+- `event-end-countdown.tsx` — state and an effect (a 1 s interval). NULL until mounted, `sales-countdown.tsx`'s pattern: a countdown computed during render is computed twice — server, then hydration — and a second of drift makes React discard the tree along with whatever the visitor was doing. It counts to the board's `ends_at`, the moment earning stops (spec 029 FR-029), and shows zeros at the end rather than vanishing
+- `identify-dialog.tsx` — state (the typed address and the refusal), a transition, and a client-only primitive (Base UI's `Dialog`). ONE field: no password and no code, because the visitor identity is an assertion rather than an account (Constitution Principle XII). A refusal keeps it open with the address intact — the commonest one is a typo in an address that does hold a ticket. Success calls `onIdentified` rather than `router.refresh()`: a refresh re-enters the route, and the remount throws the visitor who just identified themselves back to the onboarding
+- `leaderboard-experience.tsx` — state (the arrival stage: intro → onboarding → board), an effect (the intro's 2.4 s hold, skipped at once when `matchMedia` reports reduced motion — spec 029 FR-003), the ADDRESS (`?view=board` and `?identify=1` are stripped with a shallow `history.replaceState` once applied — `router.replace` is a navigation, and the remount it causes replays the intro a beat after the visitor reaches the board), and the live board through `useVisitorLeaderboard`. One address for all three stages: separate routes would make the back button replay the intro. A rename that finds no visitor opens identification IN PLACE (closes the rename, drops the standing as forgetting does, opens the dialog) — `identifying` is seeded from `?identify=1` once, so a same-route `router.replace` would open nothing
+- `mission-form.tsx` — state (three chosen files, the link, the refusal and the award just granted), a transition, the router, event handlers. The three photographs are uploaded on SUBMIT, never on pick: uploading at pick time leaves three objects and three unclaimed `uploads` rows behind every visitor who opened the page and wandered off. A visitor who cannot claim is told which of research R25's reasons applies and cannot press
+- `proof-slot.tsx` — state (the pick-time refusal), a ref (the hidden file input it clicks) and the File API. NO `capture` attribute, deliberately: two of the three proofs are screenshots that live in the gallery, and `capture` opens the camera and nothing else. The type and 5 MB checks run here on the ORIGINAL file, through the till's own `proofRejection` — a visitor must be told at the gallery, not after three uploads
+- `public-standings-list.tsx` — state and an effect, by way of `useRankTransition`: places 4–20 animate a climb or a fall between live frames, keyed on the opaque `entry_id` rather than the username, which two visitors may share. It also filters to ranks ≤ 20 itself, a second line behind the API's FR-007. The PODIUM beside it carries no directive and must not gain one — it only renders props
+- `visitor-chip.tsx` — an event handler (the pencil that opens Change Username, from US5). Stateless: the experience owns the dialog. "Rank N" renders ONLY when the standing carries a rank — outside the Top 20 there is none in the response, and neither "Rank —" nor "Unranked" may stand in for the number FR-026 withholds
+
 **`components/visitor/ticket/`**
 
 - `sales-countdown.tsx` — state, an effect
@@ -465,11 +522,14 @@ boundary should sit as low in the tree as it can.
 - `useBlockAction.ts` — state, a transition, the router
 - `useCopyToClipboard.ts` — state, and the CLIPBOARD. Resolves to a boolean instead of throwing: `navigator.clipboard` is absent in an insecure context and refusable by permission, and `?.writeText(v).then(…)` on an absent clipboard throws a TypeError in exactly the browsers the optional chain was meant to protect. `copied` gates a control — the create wizard will not advance until the issued password has been taken — and `reset()` re-locks it when the password is rerolled. It owns no wording: a toast belongs to the surface, whose words depend on what was copied
 - `useDebounce.ts` — state, an effect (a timer)
+- `useFormErrors.ts` — state (the last refusal). A form's refusal, split against the names the form says it renders: what lands on an input is handed to the form's own error mechanism, and everything else is returned for a `FormErrorAlert` inside the form (spec 026 FR-016b, FR-016c). It calls no action — forms take their submission from the form library (FR-015b) — and it re-splits on every render, so a wizard passing the current step's names sees an earlier step's error move into its alert and back
 - `useIconsData.ts` — state, an effect
 - `useIsTruncated.ts` — state, an effect, the DOM
 - `useListParams.ts` — the router, the URL
 - `useLiveLeaderboard.ts` — state, a ref, an effect, the router
 - `useRankTransition.ts` — state, an effect (a timer). The diff itself is computed during RENDER, not in an effect: a synchronous setState in an effect cascades a second render, which this project refuses
+- `useRowFlip.ts` — refs and a LAYOUT effect, the one place this project uses one: FLIP measures where each row was, lets React place it, translates it back and animates that away, and an effect running after paint would show the row in its new place for a frame first. Thirty lines rather than a motion library, for research R19's reason — the venue's phones pay for every kilobyte. Shared by the visitor board and the staff table so an overtake looks the same on both
+- `useChangedKeys.ts` — state and an effect (a timer). Which values just changed, for the length of a flash: the podium deliberately does NOT animate rank, and a competitor renaming themselves mid-event is the one thing on it worth noticing. Compared during render, `useRankTransition`'s pattern
 - `useTermsAgreement.ts` — state
 
 **`hooks/admin/`**
@@ -501,6 +561,10 @@ boundary should sit as low in the tree as it can.
 - `useCheckoutStatus.ts` — state, a ref, an effect, the DOM
 - `useOrderHolds.ts` — REVIEW: no browser API used directly — check whether a client-only primitive earns it
 - `useOrderNotifications.ts` — REVIEW: no browser API used directly — check whether a client-only primitive earns it
+
+**`hooks/points/`**
+
+- `useVisitorLeaderboard.ts` — state, an effect, and `EventSource` to the same-origin `/api/leaderboard/{eventId}/stream`. Every frame replaces the top twenty; the only per-viewer part is `changed`, which carries the viewer's OWN entry id and nothing else (spec 029 FR-007), so the hook counts those notices and never learns who else moved. `identified` is a DEPENDENCY: the visitor token is read from the cookie when the connection is made, so identifying re-opens the stream — otherwise the subscriber stays anonymous for its whole life and the standing card sits at a stale total under a board that is updating. A browser without `EventSource` keeps the server-rendered board
 
 **`hooks/scan/`**
 

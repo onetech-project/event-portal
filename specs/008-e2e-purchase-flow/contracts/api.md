@@ -34,7 +34,7 @@
 | code | HTTP | Meaning | `data` |
 |------|------|---------|--------|
 | 200000 | 2xx | Success | payload |
-| 400001 | 400 | Validation failed | `{ "fields": { "<field>": "<problem>" } }` |
+| 400001 | 400 | Validation failed | `{ "<field>": "<sentence>" }` — a FLAT map, or null † |
 | 400002 | 400 | Insufficient quota | null |
 | 400003 | 400 | Terms not accepted (`agreed != true`) | null |
 | 400004 | 400 | Unknown icon key (admin) | null |
@@ -50,6 +50,19 @@
 | 429001 | 429 | Rate limited | null |
 | 500000 | 500 | Internal error | null |
 | 502001 | 502 | Payment initiation failed | null |
+
+> † **Corrected 2026-09-17 (spec 026 FR-016a).** This row documented the map under a `fields`
+> key, which the implementation never sent. The map is flat, its keys are the request's own JSON
+> field names (one documented exception: `gender` for `gender_id`), and every value is a sentence
+> written for the person filling the form — never a timestamp, id or fragment. A refusal no single
+> field owns carries no map.
+>
+> **Amended 2026-09-17 (spec 026 FR-019a).** Every code `apperr.go` declares now has a
+> registered number, enforced by `pkg/apperr/registry_test.go` reading the source. Numbers
+> added or moved outside this feature's surface: `SLUG_NOT_UNIQUE` 400010, `ORDER_NOT_PAID`
+> 400011, `EVENT_HAS_ORDERS` 400008 (it rendered 400000), `PACKAGE_COMPOSITION_LOCKED` 409022,
+> `LEADERBOARD_ACCOUNT_TAKEN` 409023 (new), `INVALID_CREDENTIALS` 401003 (it shared 401001).
+> The full registry is `specs/026-frontend-architecture-refactor/contracts/refusals.md` §1b.
 
 ## Guest surface (unauthenticated)
 

@@ -31,6 +31,8 @@ const INSTAGRAM: EventSocialLink = {
   platform_name: "Instagram",
   icon: "brand:instagram",
   url: "https://instagram.com/jive-expo",
+  username: "",
+  leaderboard: false,
 };
 
 const WHATSAPP: EventSocialLink = {
@@ -39,6 +41,8 @@ const WHATSAPP: EventSocialLink = {
   platform_name: "WhatsApp",
   icon: "brand:whatsapp",
   url: "https://wa.me/628111222333",
+  username: "",
+  leaderboard: false,
 };
 
 /**

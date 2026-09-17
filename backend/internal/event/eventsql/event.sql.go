@@ -269,25 +269,29 @@ func (q *Queries) CreateEventGuideline(ctx context.Context, arg CreateEventGuide
 }
 
 const createEventSocialLink = `-- name: CreateEventSocialLink :one
-INSERT INTO event_social_media (event_id, platform_id, url, created_by)
-VALUES ($1, $2, $3, $4)
-RETURNING id, event_id, platform_id, url, created_at, updated_at
+INSERT INTO event_social_media (event_id, platform_id, url, username, leaderboard, created_by)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id, event_id, platform_id, url, username, leaderboard, created_at, updated_at
 `
 
 type CreateEventSocialLinkParams struct {
-	EventID    uuid.UUID
-	PlatformID int16
-	Url        string
-	CreatedBy  *string
+	EventID     uuid.UUID
+	PlatformID  int16
+	Url         string
+	Username    *string
+	Leaderboard bool
+	CreatedBy   *string
 }
 
 type CreateEventSocialLinkRow struct {
-	ID         uuid.UUID
-	EventID    uuid.UUID
-	PlatformID int16
-	Url        string
-	CreatedAt  *time.Time
-	UpdatedAt  *time.Time
+	ID          uuid.UUID
+	EventID     uuid.UUID
+	PlatformID  int16
+	Url         string
+	Username    *string
+	Leaderboard bool
+	CreatedAt   *time.Time
+	UpdatedAt   *time.Time
 }
 
 func (q *Queries) CreateEventSocialLink(ctx context.Context, arg CreateEventSocialLinkParams) (CreateEventSocialLinkRow, error) {
@@ -295,6 +299,8 @@ func (q *Queries) CreateEventSocialLink(ctx context.Context, arg CreateEventSoci
 		arg.EventID,
 		arg.PlatformID,
 		arg.Url,
+		arg.Username,
+		arg.Leaderboard,
 		arg.CreatedBy,
 	)
 	var i CreateEventSocialLinkRow
@@ -303,6 +309,8 @@ func (q *Queries) CreateEventSocialLink(ctx context.Context, arg CreateEventSoci
 		&i.EventID,
 		&i.PlatformID,
 		&i.Url,
+		&i.Username,
+		&i.Leaderboard,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -803,6 +811,48 @@ func (q *Queries) GetPackageByID(ctx context.Context, id uuid.UUID) (GetPackageB
 	return i, err
 }
 
+const getPublishedEventByID = `-- name: GetPublishedEventByID :one
+SELECT id, name, slug, description, venue, address, start_date, end_date, banner_url, status, scale
+FROM events
+WHERE id = $1 AND status = 'PUBLISHED'
+`
+
+type GetPublishedEventByIDRow struct {
+	ID          uuid.UUID
+	Name        string
+	Slug        string
+	Description *string
+	Venue       string
+	Address     string
+	StartDate   time.Time
+	EndDate     time.Time
+	BannerUrl   *string
+	Status      string
+	Scale       *int64
+}
+
+// The same published-only rule, keyed by id: the visitor leaderboard addresses
+// events by id so a custom-slug edit mid-event cannot orphan an open board
+// (spec 029 research R6). A draft answers no row, exactly as by slug.
+func (q *Queries) GetPublishedEventByID(ctx context.Context, id uuid.UUID) (GetPublishedEventByIDRow, error) {
+	row := q.db.QueryRow(ctx, getPublishedEventByID, id)
+	var i GetPublishedEventByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.Description,
+		&i.Venue,
+		&i.Address,
+		&i.StartDate,
+		&i.EndDate,
+		&i.BannerUrl,
+		&i.Status,
+		&i.Scale,
+	)
+	return i, err
+}
+
 const getPublishedEventBySlug = `-- name: GetPublishedEventBySlug :one
 SELECT id, name, slug, description, venue, address, start_date, end_date, banner_url, status, scale
 FROM events
@@ -1124,19 +1174,21 @@ func (q *Queries) ListEventOptions(ctx context.Context, arg ListEventOptionsPara
 }
 
 const listEventSocialLinks = `-- name: ListEventSocialLinks :many
-SELECT id, event_id, platform_id, url, created_at, updated_at
+SELECT id, event_id, platform_id, url, username, leaderboard, created_at, updated_at
 FROM event_social_media
 WHERE event_id = $1
 ORDER BY platform_id ASC
 `
 
 type ListEventSocialLinksRow struct {
-	ID         uuid.UUID
-	EventID    uuid.UUID
-	PlatformID int16
-	Url        string
-	CreatedAt  *time.Time
-	UpdatedAt  *time.Time
+	ID          uuid.UUID
+	EventID     uuid.UUID
+	PlatformID  int16
+	Url         string
+	Username    *string
+	Leaderboard bool
+	CreatedAt   *time.Time
+	UpdatedAt   *time.Time
 }
 
 // Guest-facing. NO JOIN to master_social_media on purpose: the platform's name
@@ -1159,6 +1211,8 @@ func (q *Queries) ListEventSocialLinks(ctx context.Context, eventID uuid.UUID) (
 			&i.EventID,
 			&i.PlatformID,
 			&i.Url,
+			&i.Username,
+			&i.Leaderboard,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
@@ -2300,16 +2354,19 @@ func (q *Queries) UpdateEventGuideline(ctx context.Context, arg UpdateEventGuide
 
 const updateEventSocialLink = `-- name: UpdateEventSocialLink :execrows
 UPDATE event_social_media
-SET platform_id = $3, url = $4, updated_by = $5, updated_at = now()
+SET platform_id = $3, url = $4, username = $5, leaderboard = $6,
+    updated_by = $7, updated_at = now()
 WHERE id = $1 AND event_id = $2
 `
 
 type UpdateEventSocialLinkParams struct {
-	ID         uuid.UUID
-	EventID    uuid.UUID
-	PlatformID int16
-	Url        string
-	UpdatedBy  *string
+	ID          uuid.UUID
+	EventID     uuid.UUID
+	PlatformID  int16
+	Url         string
+	Username    *string
+	Leaderboard bool
+	UpdatedBy   *string
 }
 
 // The `AND event_id = $2` is what turns a link id belonging to ANOTHER event into
@@ -2320,6 +2377,8 @@ func (q *Queries) UpdateEventSocialLink(ctx context.Context, arg UpdateEventSoci
 		arg.EventID,
 		arg.PlatformID,
 		arg.Url,
+		arg.Username,
+		arg.Leaderboard,
 		arg.UpdatedBy,
 	)
 	if err != nil {
@@ -2353,10 +2412,17 @@ type UpdateEventUsernamePrefixRow struct {
 // into that form would let a careless save of unrelated fields change every
 // future visitor's display name at this event.
 //
-// EXISTING HANDLES ARE NOT RESTAMPED, and must never be. `attendees.username` is
-// stamped at slot CREATION, so an event that changes its prefix holds handles of
-// two shapes from that moment. That is correct — a handle already shown to a
-// visitor must not change under them — and no backfill may "tidy" it.
+// EVERY DEFAULT HANDLE IS RE-STAMPED WITH IT, in the SAME transaction (spec 029
+// FR-037, FR-038). This statement writes only the column; the caller runs the
+// order domain's `ReissueDefaultHandles` beside it, because `attendees` belongs
+// there.
+//
+// That reverses spec 028's rule, which held existing handles fixed on the
+// grounds that "a handle already shown to a visitor must not change under
+// them". What it produced instead was a leaderboard showing two shapes at once,
+// `JAVER_04817263` beside `JIVER_00918822`, which reads as a fault rather than
+// as a rename. A name the visitor CHOSE is still never touched: it lives in
+// `visitor_usernames`.
 //
 // The CHECK on the column is what refuses a prefix containing a space or a
 // quote; it is not decoration, and this statement relies on it rather than

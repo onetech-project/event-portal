@@ -58,7 +58,9 @@ func emailsOf(standings []points.Standing) []string {
 func TestTheTableStartsAtPositionFourAndThePodiumHoldsTheRest(t *testing.T) {
 	// FR-172. The top three are on the podium and appear in the table under no
 	// circumstances — so the first table row is #4, not #1.
-	f := newFixture(t, &noRanking{})
+	// Not admitted: the fixture's holder would otherwise be a participant on zero
+	// (spec 029 FR-008) and stand in a ranking this test is not about.
+	f := newFixture(t, &noRanking{}).notAdmitted(t)
 	players := f.competitors(t, 6)
 
 	page := f.board(t, "", 20, 0)
@@ -142,7 +144,9 @@ func TestAWildcardIsSearchedForLiterally(t *testing.T) {
 }
 
 func TestAPageIsBoundedByItsLimit(t *testing.T) {
-	f := newFixture(t, &noRanking{})
+	// Not admitted: the fixture's holder would otherwise be a participant on zero
+	// (spec 029 FR-008) and stand in a ranking this test is not about.
+	f := newFixture(t, &noRanking{}).notAdmitted(t)
 	f.competitors(t, 12)
 
 	page := f.board(t, "", 4, 0)
@@ -156,7 +160,9 @@ func TestAPageIsBoundedByItsLimit(t *testing.T) {
 func TestFewerCompetitorsThanThePodiumLeaveTheTableEmpty(t *testing.T) {
 	// Early in an event there are one or two scorers. The podium takes whatever
 	// it has and the table is legitimately empty — not broken.
-	f := newFixture(t, &noRanking{})
+	// Not admitted: the fixture's holder would otherwise be a participant on zero
+	// (spec 029 FR-008) and stand in a ranking this test is not about.
+	f := newFixture(t, &noRanking{}).notAdmitted(t)
 	f.competitors(t, 2)
 
 	page := f.board(t, "", 20, 0)
@@ -233,4 +239,27 @@ func TestAStandingCarriesTheVisitorsBalance(t *testing.T) {
 		"the standing arrived with no balance")
 	assert.True(t, page.Podium[0].Balance.Equal(page.Podium[0].Points),
 		"with no window configured the balance and the in-window total must agree")
+}
+
+func TestTheTableListsAdmittedParticipantsAndFindsThem(t *testing.T) {
+	// Clarified 2026-09-17: the staff table reads the same ranking as the venue
+	// screen, so a visitor admitted on nothing is a row here too — in the
+	// pager's count, and reachable by a search, which is how staff find someone
+	// to credit.
+	f := newFixture(t, &noRanking{})
+	players := f.competitors(t, 4)
+	f.seedAdmitted(t, "zed@example.com", ptrTime(at(1)))
+
+	page := f.board(t, "", 20, 0)
+
+	require.Equal(t, []string{players[3], "zed@example.com", f.email}, emailsOf(page.Standings),
+		"a dated admission ranks before ada's undated one, both below every scorer")
+	assert.Equal(t, int64(3), page.Matched)
+	assert.True(t, page.Standings[1].Points.IsZero())
+
+	found := f.board(t, "zed@", 20, 0)
+
+	require.Len(t, found.Standings, 1)
+	assert.Equal(t, "zed@example.com", found.Standings[0].Email)
+	assert.Equal(t, 5, found.Standings[0].Rank, "a search reports the global position")
 }

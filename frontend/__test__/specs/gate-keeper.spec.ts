@@ -219,6 +219,52 @@ test.describe("A gate keeper admits a ticket holder", () => {
     expect(await ticketStatusOf(theirs.ticketCode)).toBe("ACTIVE");
   });
 
+  /*
+    Spec 026 FR-019b, SC-064. A READ REFUSED FOR ANY REASON BUT AN UNKNOWN TICKET
+    IS NOT CALLED AN UNKNOWN TICKET.
+
+    The ticket page caught every failed read and redirected home with "Ticket not
+    recognised" — so a gate keeper whose session had been ended was told a
+    perfectly good ticket was not one, and would turn its holder away. Their
+    browser still holds the cookie, which is all the gatekeeper checks; only the
+    API knows the session is gone.
+  */
+  test("a keeper whose session ended is told so, not that the ticket is unknown", async ({
+    page,
+  }) => {
+    const { event, ticketCode } = await eventWithIssuedTicket(
+      token,
+      "uat-gate-session-ended",
+    );
+    const admin = await createEventAdmin(token, event.id);
+    const adminToken = await staffLogin(admin.username, admin.password);
+    const keeper = await createGateKeeper(adminToken);
+    await signInAs(page, keeper, "/gate-keeper", /\/gate-keeper/);
+
+    const deactivated = await request(`/admin/users/${keeper.id}/deactivate`, {
+      method: "PATCH",
+      token: adminToken,
+      body: JSON.stringify({ is_active: false }),
+    });
+    expect(deactivated.status).toBe(200);
+
+    await page.goto(`/gate-keeper/${ticketCode}`);
+
+    /*
+      HOME, WITH THE REASON — not the sign-in screen. The browser still holds
+      the cookie, and the gatekeeper sends anyone holding one away from a
+      sign-in screen, so a redirect there would bounce straight back. The home
+      is where refusals are already worded and where the sign-out control is.
+    */
+    await expect(page).toHaveURL(/\/gate-keeper\?refused=signed_out/);
+    await expect(
+      page.getByText(
+        "Your session has ended, so nothing was checked. Sign out and sign in again to keep scanning.",
+      ),
+    ).toBeVisible();
+    await expect(page.getByText("Ticket not recognised")).toHaveCount(0);
+  });
+
   test("refuses a deactivated gate keeper on their next request", async () => {
     const { event, ticketCode } = await eventWithIssuedTicket(
       token,

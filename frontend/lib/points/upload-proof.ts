@@ -1,4 +1,5 @@
 import { mintProofUpload } from "@/services/points/mint-upload";
+import { compressForUpload } from "@/lib/upload/compress-image";
 
 /** What the sale needs once an object has actually landed in the store. */
 export type LandedProof = { uploadId: string; sizeBytes: number };
@@ -47,12 +48,25 @@ export const UPLOAD_FAILED =
  * The visible cost: the wait moved from picking to pressing. The operator now
  * waits at the moment they are already waiting for the sale, which is also when
  * they are still looking at the screen.
+ *
+ * ## COMPRESS, THEN MINT, THEN POST (spec 029 FR-076)
+ *
+ * In that order, and it is not interchangeable: the credential PINS the content
+ * type and the claimed size, so minting before the re-encode would pin the
+ * original's type — and the store would then refuse the JPEG this sends, or
+ * accept it under a lie. The proof's claimed `file_size_bytes` is the
+ * compressed size for the same reason.
+ *
+ * The 5 MB and type checks stay at PICK time, on the original
+ * (`schema/points/transaction.ts`): an operator must be told at the camera, not
+ * after a re-encode they never asked about.
  */
 export async function uploadProof(
   file: File,
 ): Promise<{ proof: LandedProof } | { error: string }> {
   try {
-    const minted = await mintProofUpload(file.type);
+    const compressed = await compressForUpload(file);
+    const minted = await mintProofUpload(compressed.type);
     if (minted.status !== "success" || !minted.credential) {
       return {
         error:
@@ -66,7 +80,7 @@ export async function uploadProof(
     for (const [field, value] of Object.entries(minted.credential.fields)) {
       body.append(field, value);
     }
-    body.append("file", file);
+    body.append("file", compressed);
 
     // No headers at all: `fetch` supplies the multipart boundary.
     const response = await fetch(minted.credential.url, {
@@ -78,10 +92,15 @@ export async function uploadProof(
     return {
       proof: {
         uploadId: minted.credential.upload_id,
-        sizeBytes: file.size,
+        // The COMPRESSED size: it is what the store now holds, and what the
+        // sale claims for the row.
+        sizeBytes: compressed.size,
       },
     };
   } catch {
+    // Every failure here — a refused upload, a dead connection, an
+    // `ImageEncodeError` from the re-encode — is the same event to the
+    // operator: the document did not land, attach it again.
     return { error: UPLOAD_FAILED };
   }
 }

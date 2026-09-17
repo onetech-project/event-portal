@@ -89,13 +89,15 @@ assertions are built against it.
 | Malformed / unsupported URL | 400 | `CodeInvalidSocialURL` | FR-015 |
 | Unknown `platform_id`, or a retired one | 400 | `CodeUnknownSocialPlatform` | FR-005 |
 | Platform already linked on this event | 409 | `CodeSocialPlatformLinked` | FR-014 |
+| A second account claiming the leaderboard place *(added 2026-09-17, spec 026 FR-019b — it borrowed `CodeSocialPlatformLinked` before)* | 409 | `CodeLeaderboardAccountTaken` (`409023`) | spec 029 FR-080 |
 | Unknown event (Create/List only) | 404 | `CodeEventNotFound` | — |
 | Unknown link, or one belonging to another event | 404 | `CodeNotFound` | — |
 
 **Every new code MUST be added to the `apperr.Numeric` switch** (`apperr.go:103-164`), not only to
 the const block. That switch is explicit, and an unregistered code silently falls through to
-`status * 1000` — `CodeSlugNotUnique` is in the const block but missing from the switch and renders
-`400000` today. A conflict returned with an unregistered code renders `409000`, not the sub-code
+`status * 1000` — `CodeSlugNotUnique` was in the const block but missing from the switch and rendered
+`400000`. *(2026-09-17: registered at `400010`, and `pkg/apperr/registry_test.go` now refuses any
+declared code with no case — spec 026 FR-019a.)* A conflict returned with an unregistered code renders `409000`, not the sub-code
 this contract promises.
 
 ### Two invariants that are security-relevant, not stylistic

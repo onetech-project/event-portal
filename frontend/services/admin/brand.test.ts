@@ -46,14 +46,14 @@ describe("saveBrandColor", () => {
   it("names the field when the API refuses the value", async () => {
     adminFetch.mockRejectedValue(
       new ApiError(400, API_CODES.validation, "Refused.", {
-        brand_primary_color: "must be #RRGGBB or #RRGGBBAA",
+        brand_primary_color: "Enter a colour as #RRGGBB or #RRGGBBAA.",
       }),
     );
 
     const result = await saveBrandColor("red");
 
     expect(result.fieldErrors).toMatchObject({
-      brandPrimaryColor: "must be #RRGGBB or #RRGGBBAA",
+      brandPrimaryColor: "Enter a colour as #RRGGBB or #RRGGBBAA.",
     });
   });
 

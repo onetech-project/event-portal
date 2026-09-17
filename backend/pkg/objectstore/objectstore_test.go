@@ -251,3 +251,24 @@ func TestTheNoOpRefusesToMintRatherThanReturningNothing(t *testing.T) {
 	assert.NoError(t, store.Remove(context.Background(), "any/key"),
 		"removing from a disabled store should be a no-op, so the sweeper can run regardless")
 }
+
+// Spec 029: a visitor's story proof lands under the private stories/ prefix,
+// scoped to its event, with no tenant segment — the visitor belongs to no tenant.
+func TestAStoryProofKeyIsPrivateAndScopedToItsEvent(t *testing.T) {
+	eventID := uuid.New()
+	for _, ty := range []objectstore.Type{
+		objectstore.TypeStoryFollowEvent, objectstore.TypeStoryFollowPlatform, objectstore.TypeStoryProof,
+	} {
+		key, err := objectstore.ObjectKey(objectstore.UploadSpec{
+			Type: ty, EventID: eventID, ContentType: "image/jpeg",
+		}, time.Date(2026, 9, 18, 10, 0, 0, 0, time.UTC))
+		require.NoError(t, err)
+
+		assert.True(t, strings.HasPrefix(key, "stories/"+eventID.String()+"/2026/09/18/"),
+			"type %d key is not under stories/<event>/<date>/: %s", ty, key)
+		assert.True(t, strings.HasSuffix(key, ".jpg"))
+		visibility, err := objectstore.VisibilityOfKey(key)
+		require.NoError(t, err)
+		assert.Equal(t, objectstore.Private, visibility)
+	}
+}

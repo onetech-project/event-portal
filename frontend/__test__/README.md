@@ -26,7 +26,7 @@ Bring them up first:
 ```bash
 # From the repository root.
 # REDIS_PORT is offset because 6379 is often already taken locally.
-REDIS_PORT=6380 docker compose up -d postgres redis mailpit
+REDIS_PORT=6380 docker compose up -d postgres redis mailpit objectstore objectstore-init
 docker compose run --rm migrate up
 ```
 

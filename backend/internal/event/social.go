@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/manjo/ticketing/backend/pkg/apperr"
 	"github.com/manjo/ticketing/backend/pkg/cache"
 	"github.com/manjo/ticketing/backend/pkg/httpx"
+	"github.com/manjo/ticketing/backend/pkg/weblink"
 )
 
 // Spec 024: an event's own social channels.
@@ -50,6 +52,17 @@ import (
 // ErrSocialPlatformLinked reports a unique violation on
 // (event_id, platform_id) — the one-link-per-platform rule.
 var ErrSocialPlatformLinked = errors.New("event: platform already linked to this event")
+
+// ErrLeaderboardAccountTaken reports a violation of the PARTIAL unique index
+// `event_social_media_one_leaderboard_account` — an event may point the
+// leaderboard's mission at one account, and another already holds that place
+// (spec 029 FR-080).
+//
+// A SEPARATE sentinel from the one above, because both arrive as 23505 and the
+// two mean opposite things to an admin: "this platform is already listed" is
+// about the row they are adding, and this is about a DIFFERENT row they cannot
+// see from the field they just ticked.
+var ErrLeaderboardAccountTaken = errors.New("event: another account is already used by the leaderboard")
 
 // ErrSocialPlatformNameTaken reports a unique violation on the platform name.
 var ErrSocialPlatformNameTaken = errors.New("event: social platform name already taken")
@@ -136,12 +149,32 @@ type SocialLinkDTO struct {
 	PlatformName string    `json:"platform_name"`
 	Icon         string    `json:"icon"`
 	URL          string    `json:"url"`
+	// Username is the account's handle WITHOUT its '@', or empty (spec 029
+	// FR-080). It is as public as the URL beside it — both name an account
+	// anybody may visit — which is what makes it safe on this unauthenticated
+	// shape.
+	Username string `json:"username"`
+	// Leaderboard marks the one account per event whose handle the visitor
+	// mission asks people to follow.
+	Leaderboard bool `json:"leaderboard"`
 }
 
 // SocialLinkRequest is the admin create/update body.
 type SocialLinkRequest struct {
 	PlatformID int16  `json:"platform_id"`
 	URL        string `json:"url"`
+	// Username is optional and stored without its '@' — a leading one is
+	// stripped rather than refused, because typing it is what anybody naming an
+	// account does.
+	Username string `json:"username"`
+	// Leaderboard points the visitor mission at this account. At most one
+	// row per event may carry it, and the DATABASE decides that (FR-080).
+	Leaderboard bool `json:"leaderboard"`
+}
+
+// handle is the username as it is stored: trimmed, with any leading '@' gone.
+func (r SocialLinkRequest) handle() string {
+	return strings.TrimPrefix(strings.TrimSpace(r.Username), "@")
 }
 
 // validate checks the URL STRUCTURALLY. It deliberately never fetches it: a
@@ -161,21 +194,54 @@ func (r SocialLinkRequest) validate() error {
 	if raw == "" {
 		return apperr.BadRequest(apperr.CodeValidation, "url is required.")
 	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return apperr.BadRequest(apperr.CodeInvalidSocialURL,
-			"The URL could not be parsed. Use a full address such as https://instagram.com/your-event.")
+	// The RULE is pkg/weblink's; the three sentences are this form's, because
+	// only this caller knows an admin is reading them (consolidated
+	// 2026-09-16).
+	if _, err := weblink.Parse(raw); err != nil {
+		switch {
+		case errors.Is(err, weblink.ErrScheme):
+			return apperr.BadRequest(apperr.CodeInvalidSocialURL,
+				fmt.Sprintf("The URL must start with http:// or https:// — got %q.", schemeOf(raw)))
+		case errors.Is(err, weblink.ErrNoHost):
+			return apperr.BadRequest(apperr.CodeInvalidSocialURL,
+				"The URL is missing a host. Use a full address such as https://instagram.com/your-event.")
+		default:
+			return apperr.BadRequest(apperr.CodeInvalidSocialURL,
+				"The URL could not be parsed. Use a full address such as https://instagram.com/your-event.")
+		}
 	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return apperr.BadRequest(apperr.CodeInvalidSocialURL,
-			fmt.Sprintf("The URL must start with http:// or https:// — got %q.", u.Scheme))
+
+	// The handle's shape, mirroring the column's CHECK (FR-080). Both exist: the
+	// database is what makes the rule true of every write, and this is what
+	// turns it into a sentence an admin can act on instead of a 500.
+	handle := r.handle()
+	if handle != "" && !instagramHandle.MatchString(handle) {
+		return apperr.BadRequest(apperr.CodeValidation,
+			"A username may use up to 30 letters, digits, periods or underscores — no spaces.")
 	}
-	if u.Host == "" {
-		return apperr.BadRequest(apperr.CodeInvalidSocialURL,
-			"The URL is missing a host. Use a full address such as https://instagram.com/your-event.")
+	// A CHOICE THAT NAMES NOTHING IS NOT A CHOICE. The mission prints this
+	// handle; ticking the box without one would leave it printing "our
+	// Instagram" while the console showed the account as chosen.
+	if r.Leaderboard && handle == "" {
+		return apperr.BadRequest(apperr.CodeValidation,
+			"Give the account's username before using it for the leaderboard.")
 	}
 	return nil
 }
+
+// schemeOf is what the admin typed before the "://", for the refusal to quote
+// back. Parsing again is cheap and keeps the message as specific as it was.
+func schemeOf(raw string) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return ""
+	}
+	return parsed.Scheme
+}
+
+// instagramHandle is the account-name shape, the same one the column's CHECK
+// holds: 1-30 of letters, digits, periods and underscores.
+var instagramHandle = regexp.MustCompile(`^[A-Za-z0-9._]{1,30}$`)
 
 // --- Repository ---------------------------------------------------------------
 
@@ -245,7 +311,10 @@ func (r *Repository) ListEventSocialLinks(ctx context.Context, eventID uuid.UUID
 	}
 	out := make([]SocialLinkDTO, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, SocialLinkDTO{ID: row.ID, PlatformID: row.PlatformID, URL: row.Url})
+		out = append(out, SocialLinkDTO{
+			ID: row.ID, PlatformID: row.PlatformID, URL: row.Url,
+			Username: strv(row.Username), Leaderboard: row.Leaderboard,
+		})
 	}
 	return out, nil
 }
@@ -255,9 +324,13 @@ func (r *Repository) ListEventSocialLinks(ctx context.Context, eventID uuid.UUID
 // as a 500 on what is an ordinary, expected authoring conflict.
 func (r *Repository) CreateEventSocialLink(ctx context.Context, eventID uuid.UUID, req SocialLinkRequest, actor *string) (uuid.UUID, error) {
 	row, err := r.queries.CreateEventSocialLink(ctx, eventsql.CreateEventSocialLinkParams{
-		EventID: eventID, PlatformID: req.PlatformID, Url: strings.TrimSpace(req.URL), CreatedBy: actor,
+		EventID: eventID, PlatformID: req.PlatformID, Url: strings.TrimSpace(req.URL),
+		Username: nilIfEmpty(req.handle()), Leaderboard: req.Leaderboard, CreatedBy: actor,
 	})
 	if err != nil {
+		if violates(err, leaderboardAccountIndex) {
+			return uuid.Nil, ErrLeaderboardAccountTaken
+		}
 		if isUniqueViolation(err) {
 			return uuid.Nil, ErrSocialPlatformLinked
 		}
@@ -271,9 +344,13 @@ func (r *Repository) CreateEventSocialLink(ctx context.Context, eventID uuid.UUI
 
 func (r *Repository) UpdateEventSocialLink(ctx context.Context, id, eventID uuid.UUID, req SocialLinkRequest, actor *string) (bool, error) {
 	rows, err := r.queries.UpdateEventSocialLink(ctx, eventsql.UpdateEventSocialLinkParams{
-		ID: id, EventID: eventID, PlatformID: req.PlatformID, Url: strings.TrimSpace(req.URL), UpdatedBy: actor,
+		ID: id, EventID: eventID, PlatformID: req.PlatformID, Url: strings.TrimSpace(req.URL),
+		Username: nilIfEmpty(req.handle()), Leaderboard: req.Leaderboard, UpdatedBy: actor,
 	})
 	if err != nil {
+		if violates(err, leaderboardAccountIndex) {
+			return false, ErrLeaderboardAccountTaken
+		}
 		if isUniqueViolation(err) {
 			return false, ErrSocialPlatformLinked
 		}
@@ -283,6 +360,27 @@ func (r *Repository) UpdateEventSocialLink(ctx context.Context, id, eventID uuid
 		return false, fmt.Errorf("update event social link: %w", err)
 	}
 	return rows > 0, nil
+}
+
+// leaderboardAccountIndex is the partial unique index's name, as the migration
+// and SCHEMA.md spell it. Matched by NAME because both it and the
+// one-link-per-platform constraint arrive as 23505, and an admin told the wrong
+// one of the two would go looking at the wrong field.
+const leaderboardAccountIndex = "event_social_media_one_leaderboard_account"
+
+func violates(err error, constraint string) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.ConstraintName == constraint
+}
+
+// nilIfEmpty keeps "no username" as NULL rather than as an empty string: the
+// column's CHECK admits NULL and refuses "", and two spellings of absent is how
+// a query for "has a handle" starts returning rows that have none.
+func nilIfEmpty(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return &value
 }
 
 func (r *Repository) DeleteEventSocialLink(ctx context.Context, id, eventID uuid.UUID) (bool, error) {
@@ -418,6 +516,17 @@ func socialPlatformLinkedError() error {
 		"This event already has a link for that platform. Edit the existing one instead.")
 }
 
+// leaderboardAccountTakenError names the OTHER row, because the admin is
+// looking at the one they just ticked and nothing on it explains the refusal.
+//
+// Its own code since spec 026 FR-019b. It borrowed CodeSocialPlatformLinked,
+// and the console maps that number to "already has a link for that platform",
+// which named the wrong reason for exactly the case this sentence exists for.
+func leaderboardAccountTakenError() error {
+	return apperr.Conflict(apperr.CodeLeaderboardAccountTaken,
+		"Another account is already the one the leaderboard uses. Turn that one off first.")
+}
+
 func unknownSocialPlatformError() error {
 	return apperr.BadRequest(apperr.CodeUnknownSocialPlatform,
 		"That social platform does not exist or is no longer offered.")
@@ -491,6 +600,8 @@ func (s *Service) CreateEventSocialLink(ctx context.Context, eventID uuid.UUID, 
 
 	id, err := s.repo.CreateEventSocialLink(ctx, eventID, req, actor)
 	switch {
+	case errors.Is(err, ErrLeaderboardAccountTaken):
+		return SocialLinkDTO{}, leaderboardAccountTakenError()
 	case errors.Is(err, ErrSocialPlatformLinked):
 		return SocialLinkDTO{}, socialPlatformLinkedError()
 	case errors.Is(err, ErrUnknownSocialPlatform):
@@ -516,6 +627,8 @@ func (s *Service) UpdateEventSocialLink(ctx context.Context, id, eventID uuid.UU
 
 	updated, err := s.repo.UpdateEventSocialLink(ctx, id, eventID, req, actor)
 	switch {
+	case errors.Is(err, ErrLeaderboardAccountTaken):
+		return leaderboardAccountTakenError()
 	case errors.Is(err, ErrSocialPlatformLinked):
 		return socialPlatformLinkedError()
 	case errors.Is(err, ErrUnknownSocialPlatform):

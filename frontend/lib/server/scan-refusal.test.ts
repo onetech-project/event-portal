@@ -21,7 +21,7 @@ describe("refusalFromScanError", () => {
     expect(
       refusalFromScanError(
         new ApiError(409, API_CODES.ticketNotAdmitted, "…entrance…"),
-      ).reason,
+      )?.reason,
     ).toBe("not_admitted");
   });
 
@@ -63,13 +63,24 @@ describe("refusalFromScanError", () => {
     });
   });
 
-  // The known gap, pinned so that closing it is a visible change: see the note
-  // on the function.
-  it("still reads any other failure as not recognised", () => {
+  // Spec 026 FR-019b. The operator is signed out; the ticket was never read.
+  it("reads a refused session as signed out, not as an unknown ticket", () => {
     expect(
-      refusalFromScanError(new ApiError(500, API_CODES.internal, "boom"))
-        .reason,
-    ).toBe("not_found");
-    expect(refusalFromScanError(new Error("network")).reason).toBe("not_found");
+      refusalFromScanError(
+        new ApiError(401, API_CODES.unauthorized, "Sign in to continue."),
+      ),
+    ).toEqual({ reason: "signed_out", from: null, until: null });
+  });
+
+  // The gap this closed (2026-09-17): every other failure used to read as "not
+  // recognised". It is not a refusal, so the page rethrows it to the
+  // workspace's error boundary.
+  it.each([
+    ["a server fault", new ApiError(500, API_CODES.internal, "boom")],
+    ["a permission refusal", new ApiError(403, API_CODES.forbidden, "no")],
+    ["a transport failure", new ApiError(0, API_CODES.network, "offline")],
+    ["something that is not an ApiError", new Error("network")],
+  ])("does not call %s a refusal", (_label, error) => {
+    expect(refusalFromScanError(error)).toBeNull();
   });
 });

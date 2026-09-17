@@ -8,6 +8,7 @@ import {
   MailIcon,
 } from "lucide-react";
 
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { OrderPaymentPanel } from "@/components/super-admin/payment/order-payment-panel";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,6 +19,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { StatusAlert } from "@/components/ui/feedback";
+import { useFormErrors } from "@/hooks/useFormErrors";
 import {
   type DocumentKind,
   downloadFilename,
@@ -50,10 +52,17 @@ export function OrderRowActions({
   isRegistration,
 }: Props) {
   const [inspecting, setInspecting] = useState(false);
-  const [notice, setNotice] = useState<{
-    tone: "success" | "error";
-    text: string;
-  } | null>(null);
+  // Who the tickets went to, once a resend lands.
+  const [sent, setSent] = useState<string | null>(null);
+  /*
+    WHY A RESEND OR A DOWNLOAD WAS REFUSED, IN FULL (FR-016b).
+
+    The resend showed the message, else "The tickets were sent again.", for
+    BOTH outcomes, so a refusal carrying only field errors was announced in the
+    refusal colour as a confirmation that the tickets had gone. A menu item is
+    not an input: no name is rendered, and every sentence is the row's alert.
+  */
+  const refusal = useFormErrors({ rendered: [] });
   const [pending, startTransition] = useTransition();
   // Which document this row is currently fetching, if any. Scoped to the row
   // because the island is per-row: a receipt download never blocks an e-ticket,
@@ -62,19 +71,24 @@ export function OrderRowActions({
   const [downloading, setDownloading] = useState<DocumentKind | null>(null);
 
   function resend() {
-    setNotice(null);
+    setSent(null);
+    refusal.clear();
     startTransition(async () => {
       const result = await resendTicketEmail(orderId);
-      setNotice({
-        tone: result.status === "success" ? "success" : "error",
-        text: result.message ?? "The tickets were sent again.",
-      });
+      if (result.status === "error") {
+        refusal.apply(result);
+        return;
+      }
+      // The action names the recipient; the fallback covers only a success
+      // that somehow arrived without words.
+      setSent(result.message || "The tickets were sent again.");
     });
   }
 
   function download(kind: DocumentKind) {
     if (downloading) return;
-    setNotice(null);
+    setSent(null);
+    refusal.clear();
     setDownloading(kind);
     startTransition(async () => {
       try {
@@ -82,7 +96,12 @@ export function OrderRowActions({
         if (!result.ok) {
           // FR-019. A download that fails says so and leaves no file behind — a
           // half-written PDF an operator carries to the door is worse than none.
-          setNotice({ tone: "error", text: result.message });
+          // Through the same alert as the resend, so one row never shows two.
+          refusal.apply({
+            status: "error",
+            code: result.code,
+            message: result.message,
+          });
           return;
         }
         // The server names the file; the fallback only covers a proxy that
@@ -171,13 +190,12 @@ export function OrderRowActions({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      {notice ? (
+      {sent ? (
         <div className="mt-2">
-          <StatusAlert tone={notice.tone === "success" ? "success" : undefined}>
-            {notice.text}
-          </StatusAlert>
+          <StatusAlert tone="success">{sent}</StatusAlert>
         </div>
       ) : null}
+      <FormErrorAlert errors={refusal.unplaced} className="mt-2" />
 
       {inspecting ? (
         <OrderPaymentPanel

@@ -144,6 +144,27 @@ describe("TicketsPanel", () => {
     ).toBeInTheDocument();
   });
 
+  /**
+   * FR-016b: a refusal that arrives as field errors is still shown. A delete
+   * renders no field, so every sentence belongs in the alert.
+   */
+  it("shows a refusal's field errors, which it has no field to put on", async () => {
+    ticketTypes = [ticketType()];
+    deleteTicketType.mockResolvedValueOnce({
+      status: "error",
+      fieldErrors: { id: "That ticket type has already been deleted." },
+    } as never);
+
+    render(<TicketsPanel event={event()} workspace="super-admin" />);
+    await openDelete();
+    fireEvent.click(screen.getByRole("button", { name: /yes, delete it/i }));
+
+    const sentence = await screen.findByText(
+      "That ticket type has already been deleted.",
+    );
+    expect(sentence.closest('[data-slot="alert"]')).not.toBeNull();
+  });
+
   it("passes its workspace to the delete", async () => {
     ticketTypes = [ticketType()];
     render(<TicketsPanel event={event()} workspace="admin" />);

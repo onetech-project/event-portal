@@ -117,6 +117,30 @@ func (r *Repository) GetPublishedEventBySlug(ctx context.Context, slug string) (
 	}, nil
 }
 
+// GetPublishedEventByID reads one published event by id. A draft, or an id
+// that names nothing, is ErrNotFound — the same rule the slug read applies.
+func (r *Repository) GetPublishedEventByID(ctx context.Context, id uuid.UUID) (EventDetail, error) {
+	row, err := r.queries.GetPublishedEventByID(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return EventDetail{}, ErrNotFound
+	}
+	if err != nil {
+		return EventDetail{}, fmt.Errorf("get published event by id: %w", err)
+	}
+	return EventDetail{
+		ID:          row.ID,
+		Name:        row.Name,
+		Slug:        row.Slug,
+		Description: row.Description,
+		Venue:       row.Venue,
+		Address:     row.Address,
+		StartDate:   row.StartDate,
+		EndDate:     row.EndDate,
+		BannerURL:   row.BannerUrl,
+		Scale:       row.Scale,
+	}, nil
+}
+
 // ListTicketTypesByEventID returns an event's purchasable options.
 func (r *Repository) ListTicketTypesByEventID(ctx context.Context, eventID uuid.UUID) ([]TicketTypeRow, error) {
 	rows, err := r.queries.ListTicketTypesByEventID(ctx, eventID)

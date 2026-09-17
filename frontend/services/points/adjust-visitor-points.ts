@@ -88,8 +88,10 @@ export async function adjustVisitorPoints(
     revalidatePath("/admin/leaderboard");
     return { status: "success" };
   } catch (error) {
-    // FR-114's refusal names the `email` field and FR-111's names `reason`, so
-    // each lands on the input that caused it rather than in a banner.
-    return actionFailure<AdjustInput>(error);
+    // FR-114's refusal names the `email` field and FR-111's names `reason`.
+    // The balance refusal names `delta`, which is what the API was SENT — the
+    // dialog's box is `amount`, so the name is mapped here or the sentence has
+    // no input to land on (FR-016b, 2026-09-17).
+    return actionFailure<AdjustInput>(error, { delta: "amount" });
   }
 }

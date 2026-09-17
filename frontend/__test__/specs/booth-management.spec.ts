@@ -329,6 +329,66 @@ test.describe("Removing an award", () => {
 });
 
 test.describe("Booth management in a browser", () => {
+  /**
+   * Spec 026 FR-016a, SC-064. A BLANK TENANT NAME IS REFUSED IN A SENTENCE.
+   *
+   * The dialog has no client check for the name, so the API decides — and it
+   * answered with the sentence in its message and the bare word "required" in
+   * the field map. The field map is what lands under the input, so an organiser
+   * read "required" where "A name is required." was meant.
+   */
+  test("a tenant with no name is refused under the name, in a sentence", async ({
+    page,
+  }) => {
+    const seeded = await eventWithIssuedTicket(token, "uat-tenant-blank");
+    const admin = await createEventAdmin(token, seeded.event.id);
+
+    await signInAs(page, admin, "/admin", /\/admin\/leaderboard/);
+    await page.goto("/admin/tenants");
+    await page.getByRole("button", { name: /add tenant/i }).click();
+
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Create", exact: true }).click();
+
+    await expect(
+      dialog.locator("label").filter({ hasText: "Tenant name" }).getByRole("alert"),
+    ).toHaveText("A name is required.");
+  });
+
+  /**
+   * Spec 026 FR-019b, SC-064. A BLANK POINTS FIELD NAMES ITSELF, INSIDE THE
+   * DIALOG.
+   *
+   * Switching on "Use Special Points" and leaving the number empty sends
+   * `award_override: ""`, which cannot be read as a decimal. The API refused the
+   * whole body as "The request body could not be parsed." — naming no field —
+   * and the dialog routed that message to the PAGE, under its own backdrop, so
+   * the dialog stayed open with nothing in it explaining why.
+   */
+  test("a booth with special points switched on and no number says which field", async ({
+    page,
+  }) => {
+    const seeded = await eventWithIssuedTicket(token, "uat-booth-blank-pts");
+    const admin = await createEventAdmin(token, seeded.event.id);
+
+    await signInAs(page, admin, "/admin", /\/admin\/leaderboard/);
+    await page.goto("/admin/booths");
+    await page.getByRole("button", { name: /add booth/i }).click();
+
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel(/booth name/i).fill("Blank Points Zone");
+    await dialog.getByRole("switch", { name: "Use Special Points" }).click();
+    await dialog.getByRole("button", { name: "Create", exact: true }).click();
+
+    await expect(dialog).toBeVisible();
+    await expect(
+      dialog
+        .locator("label")
+        .filter({ hasText: "Points per Visitor" })
+        .getByRole("alert"),
+    ).toHaveText("Enter a number, like 1.5.");
+  });
+
   test("an admin reaches a booth's detail page and removes an award", async ({
     page,
   }) => {

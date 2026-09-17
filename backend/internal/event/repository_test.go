@@ -343,3 +343,18 @@ func TestPackageComponentFromAnotherEventFailsAtTheDatabase(t *testing.T) {
 	assert.Equal(t, "23503", pgErr.Code,
 		"a foreign key violation is expected, not a silent success or an unrelated error")
 }
+
+func TestGetPublishedEventByIDHidesDrafts(t *testing.T) {
+	pool := testsupport.RequirePool(t)
+	repo := event.NewRepository(pool)
+
+	published := testsupport.SeedEvent(t, pool, "by-id-published", "PUBLISHED")
+	draft := testsupport.SeedEvent(t, pool, "by-id-draft", "DRAFT")
+
+	got, err := repo.GetPublishedEventByID(context.Background(), published.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "by-id-published", got.Slug)
+
+	_, err = repo.GetPublishedEventByID(context.Background(), draft.ID)
+	assert.ErrorIs(t, err, event.ErrNotFound)
+}

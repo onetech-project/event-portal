@@ -62,7 +62,7 @@ describe("setLeaderboardWindow", () => {
   it("passes a backwards-window refusal through", async () => {
     adminFetch.mockRejectedValue(
       new ApiError(400, API_CODES.validation, "Refused.", {
-        to: "must be after the start",
+        to: "The leaderboard must end after it starts.",
       }),
     );
 
@@ -71,7 +71,9 @@ describe("setLeaderboardWindow", () => {
       to: "2026-09-01T00:00:00.000Z",
     });
 
-    expect(result.fieldErrors).toMatchObject({ to: "must be after the start" });
+    expect(result.fieldErrors).toMatchObject({
+      to: "The leaderboard must end after it starts.",
+    });
   });
 
   it("refuses without a session, before reaching the API", async () => {

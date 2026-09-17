@@ -4,8 +4,9 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { ConfirmDestructiveDialog } from "@/components/shared/confirm-destructive-dialog";
+import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
-import { StatusAlert } from "@/components/ui/feedback";
+import { useFormErrors } from "@/hooks/useFormErrors";
 import { applyInvalidations } from "@/lib/client/apply-invalidations";
 import { deleteEvent } from "@/services/event/delete-event";
 
@@ -40,13 +41,15 @@ export function DeleteEventButton({
   ticketTypeCount: number;
 }) {
   const router = useRouter();
-  const [message, setMessage] = useState<string | null>(null);
+  // A delete renders no field, so every sentence a refusal carries — its
+  // message AND any field errors — is unplaced, and shown (FR-016b).
+  const refusal = useFormErrors({ rendered: [] });
   const [pending, startTransition] = useTransition();
   const [confirming, setConfirming] = useState(false);
 
   function remove() {
     setConfirming(false);
-    setMessage(null);
+    refusal.clear();
     startTransition(async () => {
       const result = await deleteEvent(eventId);
       // The keys the action named (FR-005b-i). A no-op on failure.
@@ -59,8 +62,12 @@ export function DeleteEventButton({
       // ON DELETE RESTRICT, so an event with ticket types is refused by the
       // database and the API explains why. That message is shown unchanged
       // (FR-019): it is the difference between an admin understanding they are
-      // being protected and concluding the button is broken.
-      setMessage(result.message ?? "The event could not be deleted.");
+      // being protected and concluding the button is broken. The fallback is
+      // for a refusal that said nothing at all.
+      refusal.apply({
+        ...result,
+        message: result.message ?? "The event could not be deleted.",
+      });
     });
   }
 
@@ -75,9 +82,9 @@ export function DeleteEventButton({
         Delete event
       </Button>
 
-      {message ? (
+      {refusal.unplaced.length > 0 ? (
         <div className="mt-3 w-full">
-          <StatusAlert>{message}</StatusAlert>
+          <FormErrorAlert errors={refusal.unplaced} />
         </div>
       ) : null}
 

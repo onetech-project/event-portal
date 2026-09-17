@@ -83,7 +83,7 @@ func brandKind(word string) (objectstore.Type, bool) {
 func (s *Service) MintBrandUpload(ctx context.Context, eventID, actorID uuid.UUID, kind objectstore.Type, contentType string) (objectstore.UploadCredential, uuid.UUID, error) {
 	if s.brandStore == nil || !s.brandStore.Enabled() || s.brandAssets == nil {
 		return objectstore.UploadCredential{}, uuid.Nil, apperr.New(
-			http.StatusServiceUnavailable, apperr.CodeInternal,
+			http.StatusServiceUnavailable, apperr.CodeObjectStoreUnavailable,
 			"Image uploads are not configured. Ask an operator to enable the object store.")
 	}
 
@@ -112,7 +112,7 @@ func (s *Service) MintBrandUpload(ctx context.Context, eventID, actorID uuid.UUI
 // cacheable surface under Principle VII and this is a write path to it.
 func (s *Service) SaveBrandAsset(ctx context.Context, eventID, uploadID uuid.UUID, kind objectstore.Type, sizeBytes *int64) error {
 	if s.brandAssets == nil {
-		return apperr.New(http.StatusServiceUnavailable, apperr.CodeInternal,
+		return apperr.New(http.StatusServiceUnavailable, apperr.CodeObjectStoreUnavailable,
 			"Image uploads are not configured.")
 	}
 	if err := s.brandAssets.Replace(ctx, kind, eventID, uploadID, sizeBytes); err != nil {
@@ -147,7 +147,7 @@ func brandUploadError(err error) error {
 		return apperr.BadRequest(apperr.CodeValidation,
 			"Upload a JPEG or PNG image.")
 	case errors.Is(err, objectstore.ErrDisabled):
-		return apperr.New(http.StatusServiceUnavailable, apperr.CodeInternal,
+		return apperr.New(http.StatusServiceUnavailable, apperr.CodeObjectStoreUnavailable,
 			"Image uploads are not configured.")
 	default:
 		return fmt.Errorf("mint brand upload: %w", err)
@@ -230,7 +230,6 @@ func (h *Handler) RegisterAssetRoutes(g *echo.Group, actor BrandActor) {
 		return httpx.Respond(c, http.StatusOK, BrandAssetResponse{URL: url})
 	})
 }
-
 
 // RegisterSuperAdminAssetRoutes mounts the same two writes for a Super Admin,
 // taking the event from the PATH (spec 027 FR-252, FR-253).

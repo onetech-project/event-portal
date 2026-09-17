@@ -1,6 +1,7 @@
 import { LeaderboardView } from "@/components/admin/leaderboard/leaderboard-view";
 import { adminFetch } from "@/lib/server/api";
 import { readListParams } from "@/lib/admin/list-params";
+import type { EventAdminView } from "@/types/event/event";
 import type { Leaderboard } from "@/types/points/admin";
 
 /**
@@ -45,9 +46,13 @@ export default async function LeaderboardPage({
   });
   if (query.trim() !== "") search.set("query", query);
 
-  const leaderboard = await adminFetch<Leaderboard>(
-    `/admin/leaderboard?${search.toString()}`,
-  );
+  // TOGETHER: the ranking renders the page and the event only bounds one
+  // dialog's calendars, so awaiting them in sequence would make the screen as
+  // slow as their sum for a control most visits never open.
+  const [leaderboard, event] = await Promise.all([
+    adminFetch<Leaderboard>(`/admin/leaderboard?${search.toString()}`),
+    eventDates(),
+  ]);
 
   return (
     /*
@@ -57,7 +62,34 @@ export default async function LeaderboardPage({
       version a stack of cards.
     */
     <div className="w-full p-4">
-      <LeaderboardView leaderboard={leaderboard} query={query} />
+      <LeaderboardView
+        leaderboard={leaderboard}
+        query={query}
+        eventStart={event?.start_date}
+        eventEnd={event?.end_date}
+      />
     </div>
   );
+}
+
+/**
+ * The Admin's own event, for the duration dialog's bounds (clarified
+ * 2026-09-16) — or null when it cannot be read.
+ *
+ * CAUGHT, NEVER THROWN. The ranking is what this page is for; a failed second
+ * read must not replace it with an error boundary. The calendars simply arrive
+ * unbounded, and the API still refuses a duration outside the event's dates —
+ * the rule survives, it just costs a round trip to hear.
+ *
+ * The instants travel down UNTOUCHED. Turning one into a calendar day is a
+ * zone-dependent question, and the only zone that agrees with the calendar the
+ * admin is looking at is the admin's own — so the dialog does it, in the
+ * browser. See its `eventStart` prop.
+ */
+async function eventDates(): Promise<EventAdminView | null> {
+  try {
+    return await adminFetch<EventAdminView>("/admin/event");
+  } catch {
+    return null;
+  }
 }

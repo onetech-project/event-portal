@@ -31,6 +31,21 @@ type Service struct {
 	// "there is no proof" and "the store is down" call for different actions.
 	proofs objectstore.Proofs
 
+	// events resolves a published event for the visitor surface (spec 029),
+	// through an adapter so this domain never imports the event domain.
+	events EventProvider
+
+	// visitorTokens signs and checks the visitor token, and derives the opaque
+	// leaderboard entry id (spec 029). Never nil: without a secret it refuses to
+	// mint or verify but still derives ids, so the public board keeps working.
+	visitorTokens *VisitorTokens
+	// platform is Manjo's own account and name, from the environment (FR-080).
+	platform Platform
+
+	// boards fans one public-board read per change out to every public stream
+	// on an event (spec 029 research R9).
+	boards *boardBroadcaster
+
 	// live fans the "ranking moved" signal out to open SSE streams (FR-176).
 	// In-process by constitutional constraint — see LiveHub's own comment for
 	// what that costs and when it stops being true.
@@ -61,6 +76,10 @@ type Telemetry interface {
 	// ObserveReconciliation records what a reconciliation pass compared and how
 	// much of it disagreed.
 	ObserveReconciliation(checked, drifted int)
+	// ObserveStorySubmission counts one mission claim by outcome — `credited`,
+	// or the code of the refusal (spec 029 research R23). Bounded labels only:
+	// no event, no email, no link.
+	ObserveStorySubmission(outcome string)
 }
 
 // WithTelemetry attaches the metrics reporter. Optional, like the cache itself.
@@ -84,9 +103,28 @@ func (s *Service) WithProofs(p objectstore.Proofs) *Service {
 // An interface so the domain never sees a Redis client, and so the disabled
 // case is a substitution rather than a branch.
 type Ranking interface {
-	// Apply moves one email's total at the ledger entry's OWN time. It may fail
-	// freely: the ledger has already committed, and the cache is rebuildable.
-	Apply(ctx context.Context, eventID uuid.UUID, email string, delta decimal.Decimal, occurredAt timeLike) error
+	// Apply moves one email's total in ONE window's ranking, at the ledger
+	// entry's OWN time. Nil bounds are the all-time ranking. It may fail freely:
+	// the ledger has already committed, and the cache is rebuildable.
+	//
+	// Callers go through Service.project, which decides WHICH rankings an entry
+	// belongs to. Calling this directly is how a path ends up moving one ranking
+	// while the board reads another.
+	Apply(ctx context.Context, eventID uuid.UUID, from, to *time.Time, email string, delta decimal.Decimal, occurredAt timeLike) error
+
+	// Admit adds a visitor the gate admitted to ONE window's ranking, on zero,
+	// at the moment of admission — whatever that window's dates, because the
+	// window decides which points count and never who is on the board
+	// (Constitution v9.0.0, spec 029 FR-008). It never moves a member already
+	// there, and does nothing to a window nobody has built.
+	//
+	// Callers go through Service.RecordAdmission, for the reason Apply's callers
+	// go through project.
+	Admit(ctx context.Context, eventID uuid.UUID, from, to *time.Time, email string, admittedAt time.Time) error
+
+	// Drop discards one window's ranking, so its next read rebuilds from the
+	// ledger.
+	Drop(ctx context.Context, eventID uuid.UUID, from, to *time.Time) error
 
 	// Materialised reports whether a window has been BUILT, which is not the
 	// same question as whether it is empty: a sorted set cannot be empty, so a
@@ -130,13 +168,16 @@ type timeLike = interface{ UnixMicro() int64 }
 
 // NewService builds the points service.
 func NewService(pool db.Beginner, repo *Repository, tickets Tickets, ranking Ranking, log *logger.Logger) *Service {
-	return &Service{
+	s := &Service{
 		pool: pool, repo: repo, tickets: tickets, ranking: ranking, log: log,
+		visitorTokens: NewVisitorTokens(""),
 		// One hub per service, constructed here rather than injected: it holds
 		// no configuration, and nothing outside this domain publishes to it. A
 		// caller that wants to LISTEN asks through Live().
 		live: NewLiveHub(),
 	}
+	s.boards = newBoardBroadcaster(s)
+	return s
 }
 
 // ResolveTicket answers the one question a till needs: is this a real ticket at
@@ -217,11 +258,15 @@ func (s *Service) Live() *LiveHub { return s.live }
 // rolled back would re-read and find nothing, and the leaderboard would appear
 // to flicker for no reason. It is also a fan-out to arbitrarily many readers,
 // which is exactly the shape Principle IV keeps out of a transaction.
-func (s *Service) announce(eventID uuid.UUID) {
+//
+// Pass the email whose standing moved (spec 029): a visitor watching the public
+// board learns their own total changed from it. No email means everyone's may
+// have, which every identified viewer then re-reads.
+func (s *Service) announce(eventID uuid.UUID, emails ...string) {
 	if s.live == nil {
 		return
 	}
-	s.live.Publish(eventID)
+	s.live.Publish(eventID, emails...)
 }
 
 // requireAdmitted refuses a ticket that has not been through the gate.
@@ -407,7 +452,7 @@ func (s *Service) RecordSale(ctx context.Context, req SaleRequest) (SaleResult, 
 			Source:               SourceTenantSale,
 			TenantID:             &req.TenantID,
 			Delta:                awarded,
-			CreatedBy:            req.Cashier,
+			CreatedBy:            &req.Cashier,
 			TransactionID:        &transactionID,
 			AppliedStepAmount:    appliedStep,
 			AppliedPointsPerStep: appliedPerStep,
@@ -429,7 +474,7 @@ func (s *Service) RecordSale(ctx context.Context, req SaleRequest) (SaleResult, 
 		// durable, the cached total is rebuildable from the ledger, and
 		// Principle XI requires awarding to succeed with the cache unreachable.
 		db.AfterCommit(txCtx, func(afterCtx context.Context) {
-			if err := s.ranking.Apply(afterCtx, req.EventID, holder.Email, awarded, entry.CreatedAt); err != nil {
+			if err := s.project(afterCtx, req.EventID, LeaderboardWindow{From: window.From, To: window.To}, holder.Email, awarded, entry.CreatedAt); err != nil {
 				s.log.WarnContext(afterCtx, "cached total not updated; the ledger is unaffected",
 					"event_id", req.EventID.String(), "error", err.Error())
 				s.projectionFailed()
@@ -444,7 +489,7 @@ func (s *Service) RecordSale(ctx context.Context, req SaleRequest) (SaleResult, 
 		// cannot stop the stream firing: a leaderboard read is authoritative
 		// from the ledger either way (FR-136), and a browser that re-reads after
 		// a cache miss still gets the right answer, only slower.
-		db.AfterCommit(txCtx, func(context.Context) { s.announce(req.EventID) })
+		db.AfterCommit(txCtx, func(context.Context) { s.announce(req.EventID, holder.Email) })
 		return nil
 	})
 	if err != nil {
@@ -623,7 +668,7 @@ func (s *Service) AwardPoints(ctx context.Context, req AwardRequest) (AwardResul
 			Source:    SourceBoothAward,
 			BoothID:   &req.BoothID,
 			Delta:     booth.Points,
-			CreatedBy: req.Operator,
+			CreatedBy: &req.Operator,
 			// AppliedStepAmount and AppliedPointsPerStep stay unset on purpose: a
 			// booth award applies no per-amount rule, and recording one would
 			// claim an arithmetic that never happened.
@@ -648,7 +693,7 @@ func (s *Service) AwardPoints(ctx context.Context, req AwardRequest) (AwardResul
 		}
 
 		db.AfterCommit(txCtx, func(afterCtx context.Context) {
-			if err := s.ranking.Apply(afterCtx, req.EventID, holder.Email, booth.Points, entry.CreatedAt); err != nil {
+			if err := s.project(afterCtx, req.EventID, LeaderboardWindow{From: window.From, To: window.To}, holder.Email, booth.Points, entry.CreatedAt); err != nil {
 				s.log.WarnContext(afterCtx, "cached total not updated; the ledger is unaffected",
 					"event_id", req.EventID.String(), "error", err.Error())
 				s.projectionFailed()
@@ -658,7 +703,7 @@ func (s *Service) AwardPoints(ctx context.Context, req AwardRequest) (AwardResul
 		})
 		// The award path needs its own, for the same reason: a Redis failure
 		// must not stop the stream firing.
-		db.AfterCommit(txCtx, func(context.Context) { s.announce(req.EventID) })
+		db.AfterCommit(txCtx, func(context.Context) { s.announce(req.EventID, holder.Email) })
 		return nil
 	})
 	if errors.Is(err, ErrAwardLimitReached) {
@@ -715,4 +760,36 @@ func (s *Service) projectionFailed() {
 		return
 	}
 	s.telemetry.ProjectionFailed()
+}
+
+// project moves one committed ledger entry into every cached ranking a board
+// can be reading (FR-132).
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// TWO RANKINGS WHEN A DURATION IS SET, AND MISSING EITHER ONE IS THE BUG.
+//
+// A board reads the ranking of the duration the event is set to, so that is
+// the one an entry must reach. Until 2026-09-17 every path applied to the
+// ALL-TIME ranking only, and an event with "Set Event Time" saved served a
+// ranking that stopped moving the moment it was built — ten minutes of every
+// sale, award, claim and adjustment missing from the console and the open
+// board, while the ledger had all of them.
+//
+// The all-time ranking still receives every entry, because clearing the
+// duration returns the board to it and it must not have missed anything in
+// the meantime. With no duration set the two are the same key, so it is
+// applied once — twice would count every point double.
+//
+// `window` is the one the crediting transaction read, so it describes the
+// event as the entry committed. The cache itself drops an entry dated outside
+// the window, and ignores a window nobody has built yet.
+// ─────────────────────────────────────────────────────────────────────────────
+func (s *Service) project(ctx context.Context, eventID uuid.UUID, window LeaderboardWindow, email string, delta decimal.Decimal, at time.Time) error {
+	err := s.ranking.Apply(ctx, eventID, nil, nil, email, delta, at)
+	if window.From == nil && window.To == nil {
+		return err
+	}
+	// Attempted even when the all-time apply failed: the two are independent
+	// keys, and the one the board is reading is this one.
+	return errors.Join(err, s.ranking.Apply(ctx, eventID, window.From, window.To, email, delta, at))
 }

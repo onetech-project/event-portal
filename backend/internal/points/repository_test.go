@@ -46,18 +46,40 @@ func (s stubTickets) HolderByID(context.Context, uuid.UUID) (points.TicketHolder
 	return s.holder, nil
 }
 
-// HoldsTicketAt answers for the seeded holder's address and nobody else, which
-// is what lets FR-114's refusal be exercised: an unknown address must be turned
-// away rather than given a balance it never earned.
-func (s stubTickets) HoldsTicketAt(_ context.Context, _ uuid.UUID, email string) (bool, error) {
-	return email == points.CanonicalEmail(s.holder.Email), nil
+// HoldsTicketAt answers for the seeded holder's address AT THE SEEDED EVENT and
+// for nobody else, which is what lets two refusals be exercised: an unknown
+// address must be turned away rather than given a balance it never earned
+// (FR-114), and an address that holds a ticket ELSEWHERE must be turned away
+// here (spec 029 FR-041). The real query is scoped by event; a stub that
+// ignored the event would hide a surface that forgot to pass it.
+func (s stubTickets) HoldsTicketAt(_ context.Context, eventID uuid.UUID, email string) (bool, error) {
+	return s.answersFor(eventID, email), nil
+}
+
+// HoldsLiveTicketAt and AdmittedAt answer from the same seeded holder: live for
+// that address at that event, admitted when the holder is.
+func (s stubTickets) HoldsLiveTicketAt(_ context.Context, eventID uuid.UUID, email string) (bool, error) {
+	return s.answersFor(eventID, email), nil
+}
+
+func (s stubTickets) AdmittedAt(_ context.Context, eventID uuid.UUID, email string) (bool, error) {
+	return s.answersFor(eventID, email) && s.holder.Admitted, nil
+}
+
+func (s stubTickets) answersFor(eventID uuid.UUID, email string) bool {
+	return email == points.CanonicalEmail(s.holder.Email) && eventID == s.holder.EventID
 }
 
 // noRanking is the disabled cache. Awarding MUST work without it (Principle XI).
 type noRanking struct{ calls int }
 
-func (n *noRanking) Apply(context.Context, uuid.UUID, string, decimal.Decimal, interface{ UnixMicro() int64 }) error {
+func (n *noRanking) Apply(context.Context, uuid.UUID, *time.Time, *time.Time, string, decimal.Decimal, interface{ UnixMicro() int64 }) error {
 	n.calls++
+	return nil
+}
+
+func (n *noRanking) Drop(context.Context, uuid.UUID, *time.Time, *time.Time) error { return nil }
+func (n *noRanking) Admit(context.Context, uuid.UUID, *time.Time, *time.Time, string, time.Time) error {
 	return nil
 }
 
@@ -359,7 +381,15 @@ func TestAwardingSucceedsWhileTheRankingCacheIsBroken(t *testing.T) {
 
 type brokenRanking struct{}
 
-func (brokenRanking) Apply(context.Context, uuid.UUID, string, decimal.Decimal, interface{ UnixMicro() int64 }) error {
+func (brokenRanking) Apply(context.Context, uuid.UUID, *time.Time, *time.Time, string, decimal.Decimal, interface{ UnixMicro() int64 }) error {
+	return fmt.Errorf("redis is down")
+}
+
+func (brokenRanking) Drop(context.Context, uuid.UUID, *time.Time, *time.Time) error {
+	return fmt.Errorf("redis is down")
+}
+
+func (brokenRanking) Admit(context.Context, uuid.UUID, *time.Time, *time.Time, string, time.Time) error {
 	return fmt.Errorf("redis is down")
 }
 

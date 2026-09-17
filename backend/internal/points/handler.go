@@ -46,6 +46,9 @@ type Handler struct {
 	// that is the only safe default.
 	eventToken string
 	log        *logger.Logger
+	// boardStreams caps open public board streams per address (spec 029).
+	// Nil until WithBoardStreamCap, which means uncapped.
+	boardStreams *boardStreamLimiter
 }
 
 // NewHandler builds the points HTTP handler.
@@ -255,7 +258,7 @@ func uploadError(err error) error {
 		return apperr.BadRequest(apperr.CodeValidation,
 			"Attach a JPG or PNG image.")
 	case errors.Is(err, objectstore.ErrDisabled):
-		return apperr.New(http.StatusServiceUnavailable, apperr.CodeInternal,
+		return apperr.New(http.StatusServiceUnavailable, apperr.CodeObjectStoreUnavailable,
 			"Documents cannot be attached right now, so the sale cannot be recorded. Please try again shortly.")
 	default:
 		return err
@@ -490,9 +493,10 @@ func (h *Handler) saveSettings(c echo.Context) error {
 	}
 
 	var req SettingsRequest
-	if err := c.Bind(&req); err != nil {
-		return apperr.Wrap(err, http.StatusBadRequest, apperr.CodeValidation,
-			"The request body could not be parsed.")
+	// A value of the wrong kind — 2.5 in a whole-number limit — is refused under
+	// its own field rather than as an unparseable body (spec 026 FR-019b).
+	if err := httpx.BindBody(c, &req, "The request body could not be parsed."); err != nil {
+		return err
 	}
 
 	write := SettingsWrite{
@@ -514,9 +518,9 @@ func (h *Handler) saveSettings(c echo.Context) error {
 			// Named, like every other refusal in FR-073: an unreadable figure is
 			// as actionable as an out-of-range one, and only if the screen is
 			// told which box it came from.
-			return apperr.BadRequest(apperr.CodeValidation,
-				fmt.Sprintf("Enter a valid %s.", field.label)).
-				WithData(map[string]string{field.name: "must be a number"})
+			sentence := fmt.Sprintf("Enter a valid %s.", field.label)
+			return apperr.BadRequest(apperr.CodeValidation, sentence).
+				WithData(map[string]string{field.name: sentence})
 		}
 		*field.into = value
 	}
@@ -542,14 +546,15 @@ func (h *Handler) saveSettings(c echo.Context) error {
 // request that cannot be honoured.
 func (r *TenantRuleRequest) decode() (TenantRule, error) {
 	if r == nil {
+		// No field map: no input owns the whole document, and a field error
+		// under a name nothing renders is how a refusal goes unseen (spec 026
+		// FR-016a).
 		return TenantRule{}, apperr.BadRequest(apperr.CodeValidation,
-			"Send the whole tenant rule, including the mode it is not using.").
-			WithData(map[string]string{"tenant_rule": "is required"})
+			"Send the whole tenant rule, including the mode it is not using.")
 	}
 	if r.Multiply == nil {
 		return TenantRule{}, apperr.BadRequest(apperr.CodeValidation,
-			"Send the multiply rule as well, so switching back to it keeps its values.").
-			WithData(map[string]string{"tenant_rule.multiply": "is required"})
+			"Send the multiply rule as well, so switching back to it keeps its values.")
 	}
 
 	rule := TenantRule{
@@ -594,9 +599,9 @@ func (r *TenantRuleRequest) decode() (TenantRule, error) {
 func ruleDecimal(raw, field, label string) (decimal.Decimal, error) {
 	value, err := decimal.NewFromString(strings.TrimSpace(raw))
 	if err != nil {
-		return decimal.Decimal{}, apperr.BadRequest(apperr.CodeValidation,
-			fmt.Sprintf("Enter a valid %s.", label)).
-			WithData(map[string]string{field: "must be a number"})
+		sentence := fmt.Sprintf("Enter a valid %s.", label)
+		return decimal.Decimal{}, apperr.BadRequest(apperr.CodeValidation, sentence).
+			WithData(map[string]string{field: sentence})
 	}
 	return value, nil
 }
@@ -646,8 +651,10 @@ type LedgerEntryResponse struct {
 	Delta    decimal.Decimal `json:"delta"`
 	Balance  decimal.Decimal `json:"balance_after"`
 	Reason   string          `json:"reason"`
-	Author   string          `json:"created_by"`
-	At       time.Time       `json:"created_at"`
+	// Null for a VISITOR_SUBMISSION (spec 029): that entry's author is the
+	// visitor it credits, not a member of staff.
+	Author *string   `json:"created_by"`
+	At     time.Time `json:"created_at"`
 
 	TenantName string `json:"tenant_name"`
 	BoothName  string `json:"booth_name"`
@@ -768,7 +775,7 @@ func (h *Handler) adjust(c echo.Context) error {
 	delta, err := decimal.NewFromString(req.Delta)
 	if err != nil {
 		return apperr.BadRequest(apperr.CodeValidation, "Enter an amount of points.").
-			WithData(map[string]string{"delta": "must be a number"})
+			WithData(map[string]string{"delta": "Enter an amount of points."})
 	}
 	// Note what is NOT checked HERE: magnitude, sign, or a cap. FR-110 is
 	// explicit that there is none, and the control is accountability — the entry
@@ -873,8 +880,11 @@ type StandingResponse struct {
 	Email string `json:"email"`
 	// Username is the display handle (FR-169). One address at one event has
 	// one, so two tickets held by the same person show the same name.
-	Username string          `json:"username"`
-	Points   decimal.Decimal `json:"points"`
+	Username string `json:"username"`
+	// UsernameIsDefault is false when the visitor chose their name, which is
+	// when an admin's "Reset username" has something to reset (spec 029 FR-041).
+	UsernameIsDefault bool            `json:"username_is_default"`
+	Points            decimal.Decimal `json:"points"`
 	// LastAt is the tie-break made visible: two equal scores are ordered by who
 	// reached it first, and a screen that hid this could not explain the order.
 	LastAt time.Time `json:"last_at"`
@@ -1175,7 +1185,8 @@ func standingResponses(standings []Standing) []StandingResponse {
 	for _, standing := range standings {
 		rows = append(rows, StandingResponse{
 			Rank: standing.Rank, Email: standing.Email, Username: standing.Username,
-			Points: standing.Points, LastAt: standing.LastAt,
+			UsernameIsDefault: !standing.UsernameChosen,
+			Points:            standing.Points, LastAt: standing.LastAt,
 			Balance: standing.Balance,
 		})
 	}
@@ -1250,7 +1261,7 @@ func (h *Handler) reconcile(c echo.Context) error {
 	}
 	if req.EventID == uuid.Nil {
 		return apperr.BadRequest(apperr.CodeValidation, "Name the event to reconcile.").
-			WithData(map[string]string{"event_id": "required"})
+			WithData(map[string]string{"event_id": "Name the event to reconcile."})
 	}
 
 	result, err := h.svc.Reconcile(c.Request().Context(), req.EventID)

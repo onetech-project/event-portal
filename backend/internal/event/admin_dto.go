@@ -452,6 +452,10 @@ var usernamePrefixPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,20}$`)
 // PrefixView is what the Prefix tab renders and what a save answers with.
 type PrefixView struct {
 	UsernamePrefix string `json:"username_prefix"`
+	// How many DEFAULT handles the change re-stamped (spec 029 FR-037). Zero
+	// when the prefix did not actually move, or when the event has no visitor
+	// still on an automatic name.
+	Reissued int64 `json:"reissued"`
 }
 
 // EventTableStats is the uncached read behind the Super Admin's event table

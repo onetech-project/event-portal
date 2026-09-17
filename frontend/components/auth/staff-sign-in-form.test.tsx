@@ -1,4 +1,10 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
 
@@ -232,6 +238,59 @@ describe("submitting", () => {
 
     await waitFor(() =>
       expect(screen.getByText("No such account.")).toBeInTheDocument(),
+    );
+  });
+
+  /*
+    FR-016b. No message, and a name neither box renders. The form used to hand
+    every name to `setError`, which filed this one where nothing shows it — so
+    the press re-rendered an unchanged form.
+  */
+  it("shows a field error neither box renders in the form's alert", async () => {
+    signIn.mockResolvedValue({
+      status: "error",
+      fieldErrors: { email: "Sign in with your username, not an address." },
+    });
+    const user = userEvent.setup();
+    render(
+      <StaffSignInForm subtitle="Please log in to access your game master" />,
+    );
+
+    await user.type(screen.getByLabelText("Username"), "tenant-01");
+    await user.type(screen.getByLabelText("Password"), "123456");
+    await user.click(screen.getByRole("button", { name: /get started/i }));
+
+    const form = screen.getByRole("form", { name: "Sign in" });
+    expect(await within(form).findByRole("alert")).toHaveTextContent(
+      "Sign in with your username, not an address.",
+    );
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("clears the last refusal when the form is submitted again", async () => {
+    signIn
+      .mockResolvedValueOnce({
+        status: "error",
+        message: "Those sign-in details are incorrect.",
+      })
+      .mockReturnValueOnce(new Promise(() => {}));
+    const user = userEvent.setup();
+    render(
+      <StaffSignInForm subtitle="Please log in to access your game master" />,
+    );
+
+    await user.type(screen.getByLabelText("Username"), "tenant-01");
+    await user.type(screen.getByLabelText("Password"), "123456");
+    await user.click(screen.getByRole("button", { name: /get started/i }));
+    await screen.findByText("Those sign-in details are incorrect.");
+
+    // The second attempt never answers, so what is asserted is the moment it
+    // STARTS: the first attempt's refusal no longer describes anything.
+    await user.click(screen.getByRole("button", { name: /get started/i }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Those sign-in details are incorrect."),
+      ).toBeNull(),
     );
   });
 

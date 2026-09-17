@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { type Page, expect, test } from "@playwright/test";
 
 import { adminLogin, request } from "../support/api";
 import { resetDatabase, seedAdmin } from "../support/db";
@@ -58,6 +58,21 @@ async function twoEvents() {
     tokenA: await staffLogin(adminA.username, adminA.password),
     tokenB: await staffLogin(adminB.username, adminB.password),
   };
+}
+
+/**
+ * Signs a member of staff out, THROUGH the confirmation (clarified 2026-09-16).
+ *
+ * The icon used to submit on the first press. It sits at thumb height beside
+ * the theme toggle, and a cashier mid-transaction who caught it was back at a
+ * sign-in screen with the till's state gone — so it asks first now, on every
+ * surface that has one.
+ */
+async function signOut(page: Page): Promise<void> {
+  await page.getByRole("button", { name: /sign out/i }).click();
+  const asking = page.getByRole("dialog");
+  await expect(asking.getByText("Sign out?")).toBeVisible();
+  await asking.getByRole("button", { name: /yes, sign out/i }).click();
 }
 
 test.describe("Signing in", () => {
@@ -358,7 +373,7 @@ test.describe("Signing out returns a role to its own door", () => {
 
     await signInAs(page, cashier, "/tenant", /\/tenant$/);
 
-    await page.getByRole("button", { name: /sign out/i }).click();
+    await signOut(page);
 
     await expect(page).toHaveURL(/\/tenant\/login$/);
     // The screen names the role it admits, which is the whole reason there are
@@ -377,7 +392,7 @@ test.describe("Signing out returns a role to its own door", () => {
 
     await signInAs(page, master, "/game-master", /\/game-master$/);
 
-    await page.getByRole("button", { name: /sign out/i }).click();
+    await signOut(page);
 
     await expect(page).toHaveURL(/\/game-master\/login$/);
   });
@@ -422,7 +437,7 @@ test.describe("Signing out returns a role to its own door", () => {
     const before = await request(`/tenant/scan/${ticketCode}`, { token: stolen });
     expect(before.status, "the copied token should work before sign-out").toBe(200);
 
-    await page.getByRole("button", { name: /sign out/i }).click();
+    await signOut(page);
     await expect(page).toHaveURL(/\/tenant\/login$/);
 
     const after = await request(`/tenant/scan/${ticketCode}`, { token: stolen });

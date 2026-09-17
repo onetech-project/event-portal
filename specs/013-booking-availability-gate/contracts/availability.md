@@ -247,10 +247,12 @@ data only through `EventProvider`, and `internal/event` is still never imported.
   not check". FR-012a requires it to have its own message, and FR-002 requires the terms
   dialog to stay shut (a failed check is not a passing one).
 - A throttled check (HTTP 429 / `429001`) is likewise **not** an availability refusal and
-  MUST be worded by the client. Echo's default deny handler answers with the raw
+  MUST be worded by the client. Echo's default deny handler answered with the raw
   middleware string `"rate limit exceeded"`, which must never reach the alert. Use the
   same sentence `TermsDialog` already shows for a throttled booking, so one condition
-  reads one way at both points. See [research.md](../research.md) D10.
+  reads one way at both points. See [research.md](../research.md) D10. *(Amended
+  2026-09-17, spec 026 FR-019b: the API's limiters now answer with that same sentence,
+  so a surface that shows the message verbatim reads the same as one that words it.)*
 
 `TermsDialog` becomes controlled — `open` / `onOpenChange` props, `DialogTrigger` removed.
 

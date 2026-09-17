@@ -42,6 +42,14 @@ CREATE TABLE events (
     -- The string every visitor display name at this event begins with --
     -- `jive` gives `jive_04817263` (spec 028 FR-037).
     --
+    -- Spec 029, migration 000053 era: CHANGING IT RE-ISSUES EVERY DEFAULT HANDLE
+    -- at the event, before and after the change alike, keeping each handle's 8
+    -- digits (FR-037). It no longer "applies forward". The prefix write and the
+    -- attendees rewrite commit in one transaction, and slot creation reads this
+    -- column FOR SHARE so a booking in flight cannot commit a straggler under the
+    -- old prefix. Names a visitor CHOSE live in visitor_usernames and are never
+    -- touched by it.
+    --
     -- It lived with the point settings until 2026-09-09, and did not belong
     -- there: it is an event's own setting rather than a point rule, and
     -- `internal/points` stored, validated and served it WITHOUT EVER READING
@@ -339,8 +347,12 @@ CREATE TABLE attendees (
     -- Spec 027, migration 000025. The visitor's HANDLE, shown on the
     -- leaderboard instead of their address.
     --
-    -- `{prefix}_{8 digits}`, stamped when the slot is created and never
-    -- changed. The prefix is the event's (event_point_settings.username_prefix).
+    -- `{prefix}_{8 digits}`, stamped when the slot is created. The prefix is the
+    -- event's (events.username_prefix). Spec 029 FR-037: when that prefix
+    -- changes, every handle at the event is RE-ISSUED under the new prefix with
+    -- the same 8 digits, in the prefix change's own transaction. Every value in
+    -- this column is a DEFAULT handle by construction -- a name the visitor chose
+    -- lives in visitor_usernames (section 31) and wins wherever a name is shown.
     --
     -- NOT unique, and deliberately so: it is a display handle, not an
     -- identifier. The ledger keys on email and always did; a UNIQUE constraint
@@ -400,6 +412,10 @@ CREATE TABLE tickets (
     -- NOT backfilled from `updated_at`, ever: on a revoked ticket that column
     -- holds the revocation, so copying it would date the admission to the
     -- moment the ticket was withdrawn.
+    --
+    -- ALSO A LEADERBOARD TIE INSTANT (Constitution v9.0.0, spec 029 FR-009): a
+    -- participant who has never scored reached their zero at their earliest
+    -- admission, and a NULL here ranks after every dated one.
     validated_at TIMESTAMPTZ,
     -- Spec 027 FR-268, migration 000051. WHO admitted the holder. NULL until
     -- admitted, and NULL for admissions predating the column -- nobody recorded
@@ -542,6 +558,15 @@ CREATE TABLE event_social_media (
     -- deleted, so a delete that would orphan live links must fail loudly.
     platform_id SMALLINT NOT NULL REFERENCES master_social_media(id) ON DELETE RESTRICT,
     url TEXT NOT NULL, -- validated structurally on write (absolute, http/https, has a host); never fetched
+    -- Spec 029 FR-080, migration 000056. The handle, WITHOUT its '@': the sigil is
+    -- punctuation a screen adds, and storing it would make "@jive.expo" and
+    -- "jive.expo" two spellings of one account. Nullable -- a mark in the footer
+    -- needs only a URL, and most rows will never carry one.
+    username VARCHAR(30),
+    -- Which of an event's accounts the leaderboard's mission asks visitors to
+    -- follow (spec 029 FR-043). Manjo's own account is NOT here: it is the same
+    -- at every event, so it comes from PLATFORM_INSTAGRAM_USERNAME.
+    leaderboard BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     created_by VARCHAR(50), -- carried at the request's explicit direction; DIVERGES from the other event-child tables, which have no audit-user columns
@@ -550,8 +575,23 @@ CREATE TABLE event_social_media (
     -- platform would render two identical marks a guest cannot tell apart. It
     -- surfaces as pgconn 23505 and the repository MUST map it to a domain sentinel,
     -- or a raw constraint violation reaches the API instead of a 409.
-    CONSTRAINT event_social_media_unique_platform UNIQUE (event_id, platform_id)
+    CONSTRAINT event_social_media_unique_platform UNIQUE (event_id, platform_id),
+    -- Instagram's own shape. Here rather than in a service because a malformed
+    -- handle is printed to every visitor at the event, with no second reader.
+    CONSTRAINT event_social_media_username_shape
+        CHECK (username IS NULL OR username ~ '^[A-Za-z0-9._]{1,30}$'),
+    -- The flag exists to NAME an account: marked with no username would put the
+    -- mission back to having nothing to print while the console showed the
+    -- choice as made.
+    CONSTRAINT event_social_media_leaderboard_needs_username
+        CHECK (NOT leaderboard OR username IS NOT NULL)
 );
+-- ONE ACCOUNT PER EVENT MAY CARRY THE FLAG, enforced by the database (FR-080).
+-- A partial unique index rather than a check-then-write: two admins saving two
+-- accounts in the same second would both read "none chosen" and both write, and
+-- the mission would name whichever row a later query returned first.
+CREATE UNIQUE INDEX event_social_media_one_leaderboard_account
+    ON event_social_media (event_id) WHERE leaderboard;
 
 -- ===========================================================================
 -- SPEC 027 -- EVENT-SCOPED RBAC, TENANT & BOOTH POINT CAPTURE
@@ -1134,19 +1174,22 @@ CREATE TABLE visitor_point_ledger (
     -- The ticket the interaction came through. NULL for an admin adjustment,
     -- which is made against a person's balance and not through any ticket.
     ticket_id UUID REFERENCES tickets(id) ON DELETE RESTRICT,
-    -- A CLOSED set. Spec 028 adds a fourth, VISITOR_SUBMISSION, which
-    -- constitution amendment 6.10.0 admitted; a fifth requires amending
-    -- Principle XI.
-    source VARCHAR(20) NOT NULL CHECK (source IN ('TENANT_SALE', 'BOOTH_AWARD', 'ADMIN_ADJUSTMENT')),
+    -- A CLOSED set of the four constitution amendment 6.10.0 admitted. The
+    -- fourth, VISITOR_SUBMISSION, arrived with spec 029 (migration 000053); a
+    -- fifth requires amending Principle XI.
+    source VARCHAR(20) NOT NULL CONSTRAINT visitor_point_ledger_source_check
+        CHECK (source IN ('TENANT_SALE', 'BOOTH_AWARD', 'ADMIN_ADJUSTMENT', 'VISITOR_SUBMISSION')),
     tenant_id UUID REFERENCES tenants(id) ON DELETE RESTRICT, -- whichever the source implies;
     booth_id UUID REFERENCES booths(id) ON DELETE RESTRICT,   -- both NULL for an adjustment
     delta NUMERIC(20, 2) NOT NULL, -- signed; may be negative or zero
     balance_after NUMERIC(20, 2) NOT NULL,
-    -- Every entry names its author. NOT NULL is the whole point: an entry that
-    -- cannot be attributed to someone is not an audit trail. Spec 028's visitor
-    -- submissions have no staff user and will need this relaxed WITH a
-    -- compensating attribution column -- not simply dropped.
-    created_by UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    -- Every entry names its author. For the three STAFF sources that is the
+    -- staff user, and visitor_point_ledger_author below makes it mandatory. A
+    -- VISITOR_SUBMISSION has no staff user and inventing one would lie in the
+    -- audit trail (Principle XI), so it MUST be NULL there: the visitor it names
+    -- is the entry's own (event_id, email) plus story_submission_id. Relaxed
+    -- WITH that compensating attribution in migration 000053, not simply dropped.
+    created_by UUID REFERENCES users(id) ON DELETE RESTRICT,
     transaction_id UUID REFERENCES tenant_transactions(id) ON DELETE RESTRICT, -- present for a sale
     -- The configuration IN FORCE when a rule produced this figure. Without it,
     -- the points arithmetic becomes unverifiable the moment an admin edits the
@@ -1173,17 +1216,26 @@ CREATE TABLE visitor_point_ledger (
     -- why the Activity list hides a reversed award with a NOT EXISTS on this
     -- column and not by looking for an adjustment at the booth.
     reverses_ledger_entry_id UUID REFERENCES visitor_point_ledger(id) ON DELETE RESTRICT,
+    -- Spec 029, migration 000053. The story submission a VISITOR_SUBMISSION
+    -- credits for (section 32). Present exactly for that source.
+    story_submission_id UUID REFERENCES story_submissions(id) ON DELETE RESTRICT,
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
-    -- The source decides which organisation column may be populated. A sale
-    -- names a tenant, an award names a booth, an adjustment names neither.
+    -- The source decides which reference column may be populated. A sale names
+    -- a tenant, an award names a booth, a visitor submission names its
+    -- submission, an adjustment names none of them.
     CONSTRAINT visitor_point_ledger_source_scope CHECK (
         CASE source
-            WHEN 'TENANT_SALE'      THEN tenant_id IS NOT NULL AND booth_id IS NULL
-            WHEN 'BOOTH_AWARD'      THEN booth_id  IS NOT NULL AND tenant_id IS NULL
-            WHEN 'ADMIN_ADJUSTMENT' THEN tenant_id IS NULL     AND booth_id IS NULL
+            WHEN 'TENANT_SALE'        THEN tenant_id IS NOT NULL AND booth_id IS NULL AND story_submission_id IS NULL
+            WHEN 'BOOTH_AWARD'        THEN booth_id  IS NOT NULL AND tenant_id IS NULL AND story_submission_id IS NULL
+            WHEN 'ADMIN_ADJUSTMENT'   THEN tenant_id IS NULL     AND booth_id IS NULL  AND story_submission_id IS NULL
+            WHEN 'VISITOR_SUBMISSION' THEN tenant_id IS NULL     AND booth_id IS NULL  AND story_submission_id IS NOT NULL
             ELSE FALSE
         END
     ),
+    -- Principle XI's attribution rule, structural (migration 000053): a staff
+    -- source MUST name its user, a visitor source MUST NOT.
+    CONSTRAINT visitor_point_ledger_author
+        CHECK ((source = 'VISITOR_SUBMISSION') = (created_by IS NULL)),
     -- Both halves of the applied rule travel together or not at all: one alone
     -- could not reproduce the arithmetic it exists to explain.
     CONSTRAINT visitor_point_ledger_applied_rule_paired
@@ -1199,6 +1251,11 @@ CREATE TABLE visitor_point_ledger (
 CREATE UNIQUE INDEX visitor_point_ledger_one_reversal_per_entry
     ON visitor_point_ledger (reverses_ledger_entry_id)
  WHERE reverses_ledger_entry_id IS NOT NULL;
+
+-- A submission's credit, found from the submission (spec 029, migration 000053).
+CREATE INDEX idx_visitor_point_ledger_story
+    ON visitor_point_ledger (story_submission_id)
+ WHERE story_submission_id IS NOT NULL;
 
 -- The append-only rule, ENFORCED. Principle XI: "Entries are never updated and
 -- never deleted... No administrative action, MIGRATION, or cleanup may edit
@@ -1276,8 +1333,14 @@ CREATE TABLE booth_ticket_awards (
 -- truth whose disagreement with the first is silent until a payment proof is
 -- served publicly.
 CREATE TABLE master_upload_type (
-    id SMALLINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, -- seeded 1..3; the ids are a schema contract
-    code VARCHAR(30) NOT NULL UNIQUE, -- TENANT_PROOF, EVENT_BANNER, EVENT_LOGO
+    id SMALLINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, -- seeded 1..6; the ids are a schema contract
+    -- TENANT_PROOF, EVENT_BANNER, EVENT_LOGO (000021); STORY_FOLLOW_EVENT,
+    -- STORY_FOLLOW_PLATFORM, STORY_PROOF (000053, and RENAMED by 000057 from
+    -- STORY_FOLLOW_JIVE/_MANJO -- the ids did not move, only the code and the
+    -- label, because the accounts became configuration in 000056 and those
+    -- names were the last brand literals. Spec 029 -- the three proofs of
+    -- one story submission, all under the private stories/ prefix)
+    code VARCHAR(30) NOT NULL UNIQUE,
     name VARCHAR(100) NOT NULL, -- display ONLY; nothing resolves a type by it
     is_active BOOLEAN NOT NULL DEFAULT TRUE, -- retire a type here, never by deleting the row
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
@@ -1313,7 +1376,12 @@ CREATE TABLE uploads (
     object_key TEXT NOT NULL UNIQUE, -- SERVER-chosen; never client-supplied
     type_id SMALLINT NOT NULL REFERENCES master_upload_type(id) ON DELETE RESTRICT,
     ref_id UUID, -- NO foreign key: a transaction id or an event id, per type_id. NULL until saved
-    created_by UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT, -- who minted the credential
+    -- WHO MINTED THE CREDENTIAL, exactly one of these two (migration 000053,
+    -- uploads_one_uploader): a staff user for proofs and brand assets, or the
+    -- canonical email of the visitor who minted a story proof (spec 029). The
+    -- same attribution shape as the ledger's, for the same reason.
+    created_by UUID REFERENCES users(id) ON DELETE RESTRICT,
+    uploaded_by_email VARCHAR(255),
     content_type VARCHAR(50) NOT NULL CHECK (content_type IN ('image/jpeg', 'image/png')), -- pinned into the upload policy itself
     -- As reported by the store AFTER upload; NULL until then. Recorded because
     -- the STORE enforces the 5 MB ceiling and this API does not, so keeping the
@@ -1338,7 +1406,8 @@ CREATE TABLE uploads (
     scan_state SMALLINT NOT NULL DEFAULT 0 CHECK (scan_state BETWEEN 0 AND 3),
     scanned_at TIMESTAMP WITH TIME ZONE,
     scan_failure TEXT, -- kept after the object is deleted: then it is the only evidence
-    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+    CONSTRAINT uploads_one_uploader CHECK ((created_by IS NULL) <> (uploaded_by_email IS NULL))
 );
 
 -- 30. MASTER_TICKET_STATUS (migration 000026) -- where a ticket is in its life
@@ -1360,8 +1429,90 @@ CREATE TABLE master_ticket_status (
 );
 -- Seeded (migration 000026):
 --   1 ACTIVE  -- issued and not yet admitted. Cannot earn points.
---   2 USED    -- admitted at the gate. The ONLY status that may earn points.
+--   2 USED    -- admitted at the gate. The ONLY status that may earn points, and
+--               (Constitution v9.0.0) what makes the holder's email a leaderboard
+--               participant on zero points. Admission itself moves no points.
 --   3 REVOKED -- withdrawn. Cannot be admitted and cannot earn points.
+
+-- ============================================================================
+-- SPEC 029 -- VISITOR LEADERBOARD, STORY MISSION & CHOSEN USERNAMES
+-- Migration 000053. All three tables are owned by internal/points. The visitor
+-- identity they key on is an ASSERTION -- an email holding a ticket -- and not an
+-- account (Constitution Principle XII).
+-- ============================================================================
+
+-- 31. VISITOR_USERNAMES -- a visitor's CHOSEN public name (FR-032-FR-036)
+-- Presence of a row IS "this visitor chose a name"; absence means they show their
+-- default handle (attendees.username). A separate table so the prefix re-issue
+-- never has to ask which handles are chosen, and so uniqueness can be enforced on
+-- chosen names without making random default handles collide into a refused
+-- booking. Presentation state, not a points record: updated and deleted freely.
+-- A DELETE is the staff reset (FR-041).
+CREATE TABLE visitor_usernames (
+    event_id UUID NOT NULL REFERENCES events(id) ON DELETE RESTRICT,
+    email VARCHAR(255) NOT NULL, -- canonical: trimmed and lower-cased
+    username VARCHAR(24) NOT NULL,
+    set_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+    PRIMARY KEY (event_id, email),
+    -- FR-035. The last clause keeps a chosen name from ever taking a default
+    -- handle's shape under ANY prefix.
+    CONSTRAINT visitor_usernames_shape CHECK (
+        username ~ '^[A-Za-z0-9 ._-]{3,24}$'
+        AND username = btrim(username)
+        AND username !~ '_[0-9]{8}$'
+    )
+);
+-- FR-036. THIS INDEX IS THE REFUSAL: case-insensitive uniqueness per event,
+-- enforced by the database so two concurrent saves leave exactly one holder.
+CREATE UNIQUE INDEX visitor_usernames_unique_per_event
+    ON visitor_usernames (event_id, lower(username));
+
+-- 32. STORY_SUBMISSIONS -- one claim of the Instagram Story mission (FR-056)
+-- Granted on trust (FR-050): nothing here records a verification because none
+-- happens. Its three proofs are uploads rows (types 4-6) whose ref_id is this id;
+-- its credit is the ledger entry naming it; a staff deletion stamps
+-- deleted_at/deleted_by and appends a compensating ADMIN_ADJUSTMENT. Deleted is
+-- terminal -- there is no restore.
+CREATE TABLE story_submissions (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    event_id UUID NOT NULL REFERENCES events(id) ON DELETE RESTRICT,
+    email VARCHAR(255) NOT NULL, -- canonical
+    story_link TEXT, -- as typed; NULL when not given (FR-045)
+    story_link_key TEXT, -- normalised: https instagram.com + /stories/ path, host case, www., query, fragment and trailing slash ignored
+    points_awarded NUMERIC(20, 2) NOT NULL CHECK (points_awarded >= 0), -- Points per Upload AT submission (FR-049)
+    jakarta_day DATE NOT NULL, -- the Asia/Jakarta calendar day it counted against (FR-057)
+    submitted_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    deleted_by UUID REFERENCES users(id) ON DELETE RESTRICT,
+    CONSTRAINT story_submissions_link_paired CHECK ((story_link IS NULL) = (story_link_key IS NULL)),
+    CONSTRAINT story_submissions_deletion_paired CHECK ((deleted_at IS NULL) = (deleted_by IS NULL))
+);
+-- FR-062. THE REFUSAL: one story may be claimed once per event. Ignores
+-- deleted_at on purpose -- a deleted claim's story stays claimed.
+CREATE UNIQUE INDEX story_submissions_one_per_link
+    ON story_submissions (event_id, story_link_key)
+ WHERE story_link_key IS NOT NULL;
+-- Story Management's list: active submissions, newest first.
+CREATE INDEX idx_story_submissions_event_active
+    ON story_submissions (event_id, submitted_at DESC)
+ WHERE deleted_at IS NULL;
+CREATE INDEX idx_story_submissions_event_email ON story_submissions (event_id, email);
+
+-- 33. VISITOR_STORY_ALLOWANCE -- the daily story cap counter (FR-057-FR-060)
+-- Submissions are unverified, so this is the ONLY bound on the source
+-- (Principle XII). Claimed by one guarded INSERT ... ON CONFLICT ... DO UPDATE
+-- ... WHERE used < limit whose empty result means the limit is reached -- the
+-- booth_ticket_awards shape (section 28), atomic under concurrency. A new day is
+-- a new row, so nothing resets anything. Never decremented: a staff deletion
+-- does not give an allowance back (FR-060).
+CREATE TABLE visitor_story_allowance (
+    event_id UUID NOT NULL REFERENCES events(id) ON DELETE RESTRICT,
+    email VARCHAR(255) NOT NULL, -- canonical
+    day DATE NOT NULL, -- Asia/Jakarta calendar day, computed by the caller; never the server's UTC day
+    used INTEGER NOT NULL CHECK (used >= 1),
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+    PRIMARY KEY (event_id, email, day)
+);
 
 -- INDEXES FOR PERFORMANCE
 -- Spec 027, migration 000025. The leaderboard reads a handle per competitor.

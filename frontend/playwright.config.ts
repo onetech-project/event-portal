@@ -177,6 +177,7 @@ export default defineConfig({
             FRONTEND_URL: env.frontendURL,
             DATABASE_URL: env.databaseURL,
             JWT_SECRET: env.jwtSecret,
+            VISITOR_TOKEN_SECRET: env.visitorTokenSecret,
             LOG_LEVEL: "warn",
 
             // Payment goes through the stub, never a real gateway.
@@ -273,6 +274,7 @@ export default defineConfig({
             FRONTEND_URL: env.frontendURL,
             DATABASE_URL: env.databaseURL,
             JWT_SECRET: env.jwtSecret,
+            VISITOR_TOKEN_SECRET: env.visitorTokenSecret,
             LOG_LEVEL: "warn",
             PG_BASE_URL: env.gatewayStubURL,
             PG_SERVER_KEY: env.pgServerKey,

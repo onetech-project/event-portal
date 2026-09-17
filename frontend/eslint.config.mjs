@@ -2,6 +2,7 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 
+import formErrorsShared from "./eslint-rules/form-errors-shared.cjs";
 import hookPlacement from "./eslint-rules/hook-placement.cjs";
 import noRequestTimeApiInRootLayout from "./eslint-rules/no-request-time-api-in-root-layout.cjs";
 import noServerImportsInClient from "./eslint-rules/no-server-imports-in-client.cjs";
@@ -12,10 +13,11 @@ import testRequired from "./eslint-rules/test-required.cjs";
 /**
  * The directory contract, enforced (frontend-architecture-refactor FR-029 to FR-034b).
  *
- * Six rules, listed in `specs/023-frontend-architecture-refactor/contracts/
- * directory-contract.md` §3. Three come from plugins that arrive with the
- * framework's own config; three are local, because no installed rule expresses
- * what they check — each local file says why at the top.
+ * The rules listed in `specs/026-frontend-architecture-refactor/contracts/
+ * directory-contract.md` §3. Some come from plugins that arrive with the
+ * framework's own config; the rest are local, because no installed rule
+ * expresses what they check — each local file says why at the top. (This said
+ * "six" long after it stopped being true; the list below is the count.)
  *
  * These run in the commit hook, so a violation refuses the commit rather than
  * waiting for someone to notice it in review.
@@ -24,6 +26,7 @@ const contract = {
   plugins: {
     contract: {
       rules: {
+        "form-errors-shared": formErrorsShared,
         "hook-placement": hookPlacement,
         "no-request-time-api-in-root-layout": noRequestTimeApiInRootLayout,
         "no-server-imports-in-client": noServerImportsInClient,
@@ -59,6 +62,16 @@ const contract = {
     // Unlike the seven above, this one is not about where code lives — it is
     // about a single file whose one mistake costs every route in the product.
     "contract/no-request-time-api-in-root-layout": "error",
+
+    // 9. A form reads a server action's refusal through the shared form-error
+    // piece (spec 026 FR-016c). Landed with NO baseline: every form was migrated
+    // in the change that turned it on, and a list of exceptions would be a list
+    // of forms known to lose a refusal. The hosts are the hooks that already
+    // derive their error line through the split.
+    "contract/form-errors-shared": [
+      "error",
+      { hosts: ["@/hooks/useAction", "@/hooks/useBlockAction"] },
+    ],
 
     // 4. No file exceeds 500 lines (FR-033b). Blank lines and comments count:
     // the ceiling is about how much a reader has to hold at once, and a

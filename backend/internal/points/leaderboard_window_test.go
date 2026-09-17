@@ -70,6 +70,14 @@ func (missingTickets) HoldsTicketAt(context.Context, uuid.UUID, string) (bool, e
 	return false, nil
 }
 
+func (missingTickets) HoldsLiveTicketAt(context.Context, uuid.UUID, string) (bool, error) {
+	return false, nil
+}
+
+func (missingTickets) AdmittedAt(context.Context, uuid.UUID, string) (bool, error) {
+	return false, nil
+}
+
 func TestAClosedLeaderboardRefusesTheScanAndNamesTheWindow(t *testing.T) {
 	f := newFixture(t, &noRanking{})
 	f.closeWindow(t)
@@ -252,4 +260,135 @@ func TestAnAdjustmentStillSucceedsAfterTheWindowCloses(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, f.count(t, "visitor_point_ledger"))
+}
+
+// --- The window must fall inside the event's own dates ----------------------
+//
+// Clarified 2026-09-16, after an organiser set "1–30 September" and asked why
+// the board disagreed with them. The duration decides which ledger entries are
+// COUNTED, and one set outside the event counts a span during which the event
+// was not running — an all-time board wearing a duration's clothes.
+//
+// A WRITE-TIME RULE ON THIS ENDPOINT, and deliberately not an invariant: event
+// dates are editable, and refusing an event's date change because of a duration
+// set weeks earlier on another screen would block a routine correction. Moving
+// the event leaves the stored window alone; the next save of the DURATION is
+// what has to fit.
+//
+// DAY-GRANULAR, so the API and the calendar agree exactly: the picker disables
+// whole days outside the event, which means 00:00 on the event's first day is
+// selectable even when the event itself starts at 09:00.
+
+// eventRuns re-dates the fixture's event, which SeedEvent puts 30 days out.
+func (f fixture) eventRuns(t *testing.T, from, to time.Time) {
+	t.Helper()
+	_, err := f.pool.Exec(context.Background(),
+		`UPDATE events SET start_date = $2, end_date = $3 WHERE id = $1`, f.eventID, from, to)
+	require.NoError(t, err)
+}
+
+func TestADurationOutsideTheEventsDatesIsRefused(t *testing.T) {
+	f := newFixture(t, &noRanking{})
+	f.eventRuns(t, time.Now().Add(-24*time.Hour), time.Now().Add(24*time.Hour))
+
+	// A week before the event opened.
+	_, err := f.svc.SetLeaderboardWindow(context.Background(), f.eventID, f.cashier,
+		points.LeaderboardWindow{From: hoursFromNow(-24 * 7), To: hoursFromNow(1)})
+
+	var appErr *apperr.Error
+	require.True(t, errors.As(err, &appErr), "got %T: %v", err, err)
+	assert.Equal(t, apperr.CodeValidation, appErr.Code)
+	assert.Equal(t, http.StatusBadRequest, appErr.HTTPStatus)
+	assert.Contains(t, appErr.Message, "event")
+
+	// And it stored NOTHING: a refusal that half-applied would leave the board
+	// counting a span the admin was told was rejected.
+	settings, err := f.repo.Settings(context.Background(), f.eventID)
+	require.NoError(t, err)
+	assert.Nil(t, settings.LeaderboardFrom)
+	assert.Nil(t, settings.LeaderboardTo)
+}
+
+func TestADurationEndingAfterTheEventIsRefused(t *testing.T) {
+	f := newFixture(t, &noRanking{})
+	f.eventRuns(t, time.Now().Add(-24*time.Hour), time.Now().Add(24*time.Hour))
+
+	_, err := f.svc.SetLeaderboardWindow(context.Background(), f.eventID, f.cashier,
+		points.LeaderboardWindow{From: hoursFromNow(-1), To: hoursFromNow(24 * 7)})
+
+	requireValidationNaming(t, err, "event")
+}
+
+func TestADurationInsideTheEventIsStored(t *testing.T) {
+	f := newFixture(t, &noRanking{})
+	f.eventRuns(t, time.Now().Add(-24*time.Hour), time.Now().Add(24*time.Hour))
+
+	stored, err := f.svc.SetLeaderboardWindow(context.Background(), f.eventID, f.cashier,
+		points.LeaderboardWindow{From: hoursFromNow(-2), To: hoursFromNow(2)})
+
+	require.NoError(t, err)
+	require.NotNil(t, stored.From)
+	require.NotNil(t, stored.To)
+}
+
+func TestTheRuleIsDayGranularSoItAgreesWithTheCalendar(t *testing.T) {
+	// The event starts at 09:00 today and the duration opens at 00:00 today.
+	// The picker offers that day, so the API must accept that day — a rule
+	// tighter than the control that feeds it refuses what the admin was invited
+	// to choose, with no way to tell why.
+	now := time.Now()
+	start := time.Date(now.Year(), now.Month(), now.Day(), 9, 0, 0, 0, now.Location())
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	endOfDay := time.Date(now.Year(), now.Month(), now.Day(), 23, 59, 0, 0, now.Location())
+
+	f := newFixture(t, &noRanking{})
+	f.eventRuns(t, start, start.Add(6*time.Hour))
+
+	_, err := f.svc.SetLeaderboardWindow(context.Background(), f.eventID, f.cashier,
+		points.LeaderboardWindow{From: &midnight, To: &endOfDay})
+
+	require.NoError(t, err, "a time inside the event's own DAYS was refused")
+}
+
+func TestAnUnboundedDurationIsStillAccepted(t *testing.T) {
+	// NULL is not "outside the event", it is "no bound" — the all-time board,
+	// and the normal state of an event nobody has configured (FR-131).
+	f := newFixture(t, &noRanking{})
+	f.eventRuns(t, time.Now().Add(-24*time.Hour), time.Now().Add(24*time.Hour))
+
+	_, err := f.svc.SetLeaderboardWindow(context.Background(), f.eventID, f.cashier,
+		points.LeaderboardWindow{From: nil, To: nil})
+
+	require.NoError(t, err)
+}
+
+func requireValidationNaming(t *testing.T, err error, word string) {
+	t.Helper()
+	var appErr *apperr.Error
+	require.True(t, errors.As(err, &appErr), "got %T: %v", err, err)
+	assert.Equal(t, apperr.CodeValidation, appErr.Code)
+	assert.Contains(t, appErr.Message, word)
+}
+
+func TestADurationBeginningAfterTheEventEndedIsRefused(t *testing.T) {
+	// The other side of the same rule, and the one a single "starts too early"
+	// check leaves open: a duration set for next week on an event that finished
+	// yesterday counts a span with no event in it.
+	f := newFixture(t, &noRanking{})
+	f.eventRuns(t, time.Now().Add(-48*time.Hour), time.Now().Add(-24*time.Hour))
+
+	_, err := f.svc.SetLeaderboardWindow(context.Background(), f.eventID, f.cashier,
+		points.LeaderboardWindow{From: hoursFromNow(24), To: nil})
+
+	requireValidationNaming(t, err, "event")
+}
+
+func TestADurationEndingBeforeTheEventBeganIsRefused(t *testing.T) {
+	f := newFixture(t, &noRanking{})
+	f.eventRuns(t, time.Now().Add(24*time.Hour), time.Now().Add(48*time.Hour))
+
+	_, err := f.svc.SetLeaderboardWindow(context.Background(), f.eventID, f.cashier,
+		points.LeaderboardWindow{From: nil, To: hoursFromNow(-24)})
+
+	requireValidationNaming(t, err, "event")
 }

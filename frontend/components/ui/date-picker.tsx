@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/popover";
 import { TimeColumns } from "@/components/ui/time-columns";
 import {
+  clampToBounds,
   formatDateTimeLocal,
   mergeDateAndTime,
   parseDateTimeLocal,
@@ -59,6 +60,24 @@ export type DatePickerProps = Readonly<
       /** `YYYY-MM-DDTHH:mm`, or "" for unset. */
       value: string;
       onChange: (next: string) => void;
+      /**
+       * Earliest selectable moment, as `YYYY-MM-DD` or `YYYY-MM-DDTHH:mm`.
+       * Absent means no lower bound.
+       *
+       * A DAY bound is day-granular: the calendar disables whole days, so
+       * `2026-09-01` leaves 00:00 on the 1st selectable even when whatever set
+       * the bound happens at 09:00. That is right when the server rule pairing
+       * with it is day-granular too — the leaderboard duration's is.
+       *
+       * A DATETIME bound is for a server rule that is not (spec 026 FR-016d).
+       * The calendar still works in days, and a value moved onto the bound's own
+       * day — by a day pick or a time column — is held at the bound's time. The
+       * ticket type's windows use it: `checkEventWindowWithin` compares exact
+       * times, and a day bound invited a choice it then refused.
+       */
+      min?: string;
+      /** Latest selectable moment; the same two forms as `min`. */
+      max?: string;
       /** Hour/minute columns beside the calendar. Default true. */
       time?: boolean;
       placeholder?: string;
@@ -72,9 +91,9 @@ export type DatePickerProps = Readonly<
       start: string;
       end: string;
       onChange: (next: { start: string; end: string }) => void;
-      /** Earliest selectable day, as `YYYY-MM-DD`. Absent means no lower bound. */
+      /** Earliest selectable moment, `YYYY-MM-DD` or `YYYY-MM-DDTHH:mm`; see the single variant. */
       min?: string;
-      /** Latest selectable day, as `YYYY-MM-DD`. Absent means no upper bound. */
+      /** Latest selectable moment; the same two forms as `min`. */
       max?: string;
       /**
        * The preset column, LEFT of the calendar (FR-265).
@@ -186,13 +205,24 @@ export function DatePicker(props: DatePickerProps) {
             mode="single"
             selected={parseDateTimeLocal(props.value) ?? undefined}
             captionLayout="dropdown"
+            // Same matcher as the range variant below. A value ALREADY outside
+            // the bounds still renders as selected — bounds constrain what can
+            // be PICKED, and hiding a stored value would leave a reader unable
+            // to see what they are about to change.
+            disabled={boundsMatcher(props.min, props.max)}
             onSelect={(date) => {
               if (!date) return;
               // The TIME is preserved across a date change. Picking a new day
               // must not silently reset an end time back to midnight, which is
               // what taking the calendar's own `Date` wholesale would do — it
               // arrives at 00:00.
-              props.onChange(mergeDateAndTime(date, props.value));
+              props.onChange(
+                clampToBounds(
+                  mergeDateAndTime(date, props.value),
+                  props.min,
+                  props.max,
+                ),
+              );
             }}
           />
         ) : (
@@ -218,9 +248,20 @@ export function DatePicker(props: DatePickerProps) {
             onSelect={(range) => {
               if (!range?.from) return;
               props.onChange({
-                // The TIME survives the date change on both ends.
-                start: mergeDateAndTime(range.from, props.start),
-                end: range.to ? mergeDateAndTime(range.to, props.end) : "",
+                // The TIME survives the date change on both ends — held inside a
+                // datetime bound when the day moved onto the bound's own day.
+                start: clampToBounds(
+                  mergeDateAndTime(range.from, props.start),
+                  props.min,
+                  props.max,
+                ),
+                end: range.to
+                  ? clampToBounds(
+                      mergeDateAndTime(range.to, props.end),
+                      props.min,
+                      props.max,
+                    )
+                  : "",
               });
             }}
           />
@@ -236,7 +277,15 @@ export function DatePicker(props: DatePickerProps) {
             {props.type === "single" ? (
               <TimeColumns
                 value={props.value.slice(11, 16) || "00:00"}
-                onChange={(next) => props.onChange(withTime(props.value, next))}
+                onChange={(next) =>
+                  props.onChange(
+                    clampToBounds(
+                      withTime(props.value, next),
+                      props.min,
+                      props.max,
+                    ),
+                  )
+                }
               />
             ) : (
               <>
@@ -245,7 +294,11 @@ export function DatePicker(props: DatePickerProps) {
                   value={props.start.slice(11, 16) || "00:00"}
                   onChange={(next) =>
                     props.onChange({
-                      start: withTime(props.start, next),
+                      start: clampToBounds(
+                        withTime(props.start, next),
+                        props.min,
+                        props.max,
+                      ),
                       end: props.end,
                     })
                   }
@@ -256,7 +309,11 @@ export function DatePicker(props: DatePickerProps) {
                   onChange={(next) =>
                     props.onChange({
                       start: props.start,
-                      end: withTime(props.end, next),
+                      end: clampToBounds(
+                        withTime(props.end, next),
+                        props.min,
+                        props.max,
+                      ),
                     })
                   }
                 />
@@ -391,15 +448,20 @@ function withTime(value: string, time: string): string {
   return `${base.slice(0, 11)}${time}`;
 }
 
-/** LOCAL midnight. Never via `toISOString()`, which shifts by the offset. */
-function startOfDay(day: string): Date {
-  const [y, m, d] = day.split("-").map(Number);
+/**
+ * LOCAL midnight. Never via `toISOString()`, which shifts by the offset.
+ *
+ * Reads only the DATE of a bound, so a `YYYY-MM-DDTHH:mm` bound disables the
+ * same whole days a `YYYY-MM-DD` one does; its time is `clampToBounds`' job.
+ */
+function startOfDay(bound: string): Date {
+  const [y, m, d] = bound.slice(0, 10).split("-").map(Number);
   return new Date(y, (m ?? 1) - 1, d ?? 1, 0, 0, 0, 0);
 }
 
 /** LOCAL end of day, so the bound's own day stays selectable. */
-function endOfDay(day: string): Date {
-  const [y, m, d] = day.split("-").map(Number);
+function endOfDay(bound: string): Date {
+  const [y, m, d] = bound.slice(0, 10).split("-").map(Number);
   return new Date(y, (m ?? 1) - 1, d ?? 1, 23, 59, 59, 999);
 }
 

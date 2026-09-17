@@ -536,7 +536,7 @@ func validateAward(award *decimal.Decimal, mode *string, limit *int32, period *s
 	if award != nil && award.IsNegative() {
 		return "", apperr.BadRequest(apperr.CodeValidation,
 			"The award must be zero or more.").
-			WithData(map[string]string{"award_override": "must be zero or more"})
+			WithData(map[string]string{"award_override": "The award must be zero or more."})
 	}
 
 	resolved := LimitInherit
@@ -551,7 +551,7 @@ func validateAward(award *decimal.Decimal, mode *string, limit *int32, period *s
 		if limit != nil {
 			return "", apperr.BadRequest(apperr.CodeValidation,
 				"A limit number only applies when the limit is set on this booth.").
-				WithData(map[string]string{"award_limit": "not applicable for this mode"})
+				WithData(map[string]string{"award_limit": "A limit number only applies when the limit is set on this booth."})
 		}
 	case LimitFixed:
 		// Zero would be a booth that can never award, which deactivating it
@@ -559,12 +559,12 @@ func validateAward(award *decimal.Decimal, mode *string, limit *int32, period *s
 		if limit == nil || *limit < 1 {
 			return "", apperr.BadRequest(apperr.CodeValidation,
 				"Set a limit of at least 1, or choose unlimited.").
-				WithData(map[string]string{"award_limit": "must be at least 1"})
+				WithData(map[string]string{"award_limit": "Set a limit of at least 1, or choose unlimited."})
 		}
 	default:
 		return "", apperr.BadRequest(apperr.CodeValidation,
 			"Choose whether the limit is inherited, unlimited, or set on this booth.").
-			WithData(map[string]string{"award_limit_mode": "must be INHERIT, UNLIMITED or FIXED"})
+			WithData(map[string]string{"award_limit_mode": "Choose whether the limit is inherited, unlimited, or set on this booth."})
 	}
 
 	// nil is INHERIT and is valid.
@@ -574,7 +574,7 @@ func validateAward(award *decimal.Decimal, mode *string, limit *int32, period *s
 		default:
 			return "", apperr.BadRequest(apperr.CodeValidation,
 				"Choose a reset period of lifetime, day, week or month.").
-				WithData(map[string]string{"award_period": "must be LIFETIME, DAY, WEEK or MONTH"})
+				WithData(map[string]string{"award_period": "Choose a reset period of lifetime, day, week or month."})
 		}
 	}
 	return resolved, nil
@@ -584,7 +584,7 @@ func validateAward(award *decimal.Decimal, mode *string, limit *int32, period *s
 func requireName(name *string) (string, error) {
 	if name == nil || strings.TrimSpace(*name) == "" {
 		return "", apperr.BadRequest(apperr.CodeValidation,
-			"A name is required.").WithData(map[string]string{"name": "required"})
+			"A name is required.").WithData(map[string]string{"name": "A name is required."})
 	}
 	return strings.TrimSpace(*name), nil
 }
@@ -593,7 +593,7 @@ func requireName(name *string) (string, error) {
 func validateOptionalName(name *string) error {
 	if name != nil && strings.TrimSpace(*name) == "" {
 		return apperr.BadRequest(apperr.CodeValidation,
-			"A name is required.").WithData(map[string]string{"name": "required"})
+			"A name is required.").WithData(map[string]string{"name": "A name is required."})
 	}
 	return nil
 }
@@ -601,11 +601,11 @@ func validateOptionalName(name *string) error {
 func validateOptionalNameAndCode(name, code *string) error {
 	if name != nil && strings.TrimSpace(*name) == "" {
 		return apperr.BadRequest(apperr.CodeValidation,
-			"A name is required.").WithData(map[string]string{"name": "required"})
+			"A name is required.").WithData(map[string]string{"name": "A name is required."})
 	}
 	if code != nil && strings.TrimSpace(*code) == "" {
 		return apperr.BadRequest(apperr.CodeValidation,
-			"A code is required.").WithData(map[string]string{"code": "required"})
+			"A code is required.").WithData(map[string]string{"code": "A code is required."})
 	}
 	return nil
 }

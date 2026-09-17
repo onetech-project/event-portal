@@ -39,7 +39,12 @@ callers, or the same change that makes the limits necessary makes them spoofable
 
 Preserve the existing registry and **add the two missing entries** — `400004` (unknown
 icon) and `409006` (duplicate payment session). Both are reachable from frontend flows and
-absent from today's client. Source of truth: `pkg/apperr/apperr.go:97-158`.
+absent from today's client. Source of truth: `pkg/apperr/apperr.go` — the constants and
+`Numeric`.
+
+**Amended 2026-09-17.** The registry is now enforced rather than preserved: every declared
+code has a registered number, six numbers were added or moved, and the validation field map's
+shape is fixed. See [refusals.md](refusals.md) §1.
 
 ### Three responses that do not carry the envelope
 
@@ -59,8 +64,11 @@ typed values → schema validation (the same Zod schema the form's resolver uses
              → authorize (independently — FR-006e)
              → call the server API wrapper
              → revalidate affected paths / query keys
-output       → { status, fieldErrors?, message? }
+output       → { status, fieldErrors?, message?, code?, data?, invalidates? }
 ```
+
+On a refusal, `message` is carried **beside** `fieldErrors`, never instead of them
+(FR-016b, amended 2026-09-17). What a form does with the pair is [refusals.md](refusals.md) §3.
 
 ### Rules
 

@@ -75,7 +75,9 @@ func TestTheRateLimitErrorUsesTheStandardEnvelope(t *testing.T) {
 
 	body := decodeBody(t, rec)
 	assert.Equal(t, 429001, body.Code)
-	assert.NotEmpty(t, body.Message)
+	// WORDS, not the middleware's "rate limit exceeded" (spec 026 FR-019b): every
+	// surface that shows a 429001's message passes this sentence to a visitor.
+	assert.Equal(t, "Too many attempts. Please wait a moment and try again.", body.Message)
 }
 
 // --- Client identity (spec 018 FR-002a, Constitution Principle IX) -----------

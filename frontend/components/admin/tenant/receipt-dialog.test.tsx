@@ -79,9 +79,12 @@ describe("ReceiptDialog", () => {
       <ReceiptDialog proofs={[proof("p1"), proof("p2")]} onClose={() => {}} />,
     );
 
+    // "Proof N of M" since the viewer moved to `shared/proof-dialog.tsx`
+    // (2026-09-16): one component now labels the till's receipts and Story
+    // Management's screenshots, and it cannot call both a receipt.
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByAltText("Receipt 1 of 2")).toBeInTheDocument();
-    expect(within(dialog).getByAltText("Receipt 2 of 2")).toBeInTheDocument();
+    expect(within(dialog).getByAltText("Proof 1 of 2")).toBeInTheDocument();
+    expect(within(dialog).getByAltText("Proof 2 of 2")).toBeInTheDocument();
   });
 
   it("offers a Close button in the footer as well as the header control", async () => {

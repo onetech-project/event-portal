@@ -173,6 +173,55 @@ test.describe("An invited guest registers and receives a free e-ticket", () => {
   // FR-023, reversed from the original spec: an address may register as many
   // times as remaining quota allows. Asserted through the UI rather than the API
   // because the refusal that used to exist was a guest-visible one.
+  /*
+    Spec 026 FR-016b, SC-064. A FIELD THE API REFUSES IS REFUSED UNDER THAT FIELD.
+
+    The form read only the refusal's MESSAGE, and a validation refusal carrying a
+    field map had no message — so a guest whose date of birth the API refused was
+    told "Something went wrong. Please try again." and could retry forever.
+
+    ARRANGED THROUGH THE CLOCK, because it is the one reachable field refusal:
+    the browser and the API disagree about "today". The browser compares a date
+    of birth with its own local date; the API compares midnight UTC of that date
+    with its current time. Advancing the BROWSER's clock three days makes a date
+    two days ahead read as past to the form and as future to the API. That
+    disagreement is a real defect of its own, which this change deliberately does
+    not fix — the scenario uses it, it does not endorse it. (A retired gender
+    would be the other route; genders have no admin API.)
+  */
+  test("a date of birth the API refuses is refused under the date of birth", async ({
+    page,
+  }) => {
+    const { event, registration } = await createRegistrationEvent(token, {
+      slug: "invitation-dob-refused",
+    });
+    const day = 24 * 60 * 60 * 1000;
+    await page.clock.install({ time: new Date(Date.now() + 3 * day) });
+
+    await page.goto(`${config.frontendURL}/events/${event.slug}/register/${registration.id}`);
+    await fillRegistrationForm(page, HOLDER.email);
+
+    const ahead = new Date(Date.now() + 2 * day);
+    const dob = [
+      String(ahead.getUTCDate()).padStart(2, "0"),
+      String(ahead.getUTCMonth() + 1).padStart(2, "0"),
+      String(ahead.getUTCFullYear()),
+    ].join("/");
+    const form = page.getByRole("form", { name: /invitation registration/i });
+    await form.getByLabel(/date of birth/i).fill(dob);
+
+    await acceptTerms(page);
+    await page.getByRole("button", { name: /confirm registration/i }).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: /confirm & submit/i })
+      .click();
+
+    await expect(
+      form.locator("label").filter({ hasText: /date of birth/i }).getByRole("alert"),
+    ).toHaveText("Date of birth cannot be in the future.");
+  });
+
   test("the same email may register again and receives a second ticket", async ({ page }) => {
     const { event, registration } = await createRegistrationEvent(token, {
       slug: "invitation-repeat",

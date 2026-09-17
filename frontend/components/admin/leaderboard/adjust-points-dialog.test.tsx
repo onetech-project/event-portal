@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
@@ -173,7 +174,42 @@ describe("AdjustPointsDialog", () => {
     );
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(await screen.findByText(/holds no ticket/i)).toBeTruthy();
+    // No input here carries `email`, so the sentence is in the alert inside
+    // the form — not dropped, and not on the page behind the dialog.
+    const form = screen.getByRole("form", { name: "Adjust visitor points" });
+    expect(await within(form).findByText(/holds no ticket/i)).toBeTruthy();
+  });
+
+  it("puts a refused amount under the Amount box and keeps the dialog open", async () => {
+    /*
+      The balance moved while the dialog was open, so the local cap passed and
+      the API refused. It arrives as a field error with no message beside it —
+      `actionFailure` drops the message for a field map — which is the shape
+      that used to read "The adjustment was not saved. Please try again."
+    */
+    const sentence =
+      "The number of points deducted must not exceed the current total points.";
+    adjustVisitorPoints.mockResolvedValue({
+      status: "error",
+      fieldErrors: { amount: sentence },
+    });
+    const onClose = mock();
+    const user = userEvent.setup();
+    render(<AdjustPointsDialog target={target} onClose={onClose} />);
+
+    await screen.findByRole("textbox", { name: "Points" });
+    setAmount("1");
+    await user.type(
+      screen.getByRole("textbox", { name: "Reason" }),
+      "Mis-scan",
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    const amount = screen.getByText("Amount").closest("label");
+    expect(await within(amount!).findByRole("alert")).toHaveTextContent(
+      sentence,
+    );
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("renders nothing with no target", () => {

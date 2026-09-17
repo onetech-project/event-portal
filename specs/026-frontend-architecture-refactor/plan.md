@@ -176,7 +176,8 @@ specs/025-frontend-architecture-refactor/   # → 026 at landing 19 (FR-054)
 ├── contracts/                       # Phase 1
 │   ├── directory-contract.md        #   the tree, import rules, lint enforceability
 │   ├── server-boundary.md           #   API wrapper, server actions, 11 route handlers
-│   └── session-and-gatekeeper.md    #   cookie, proxy.ts scope, CSRF, login contract
+│   ├── session-and-gatekeeper.md    #   cookie, proxy.ts scope, CSRF, login contract
+│   └── refusals.md                  #   added 2026-09-17: field map, registry, form errors, lint gate
 ├── checklists/
 │   └── requirements.md              # Spec quality checklist (21/21)
 └── tasks.md                         # Phase 2 (/speckit-tasks — NOT created here)
@@ -873,6 +874,134 @@ four would be discovered at the first threshold failure.
 **It does not resolve the intermittent admin navigation failure.** Carried forward from the
 previous addendum, unchanged, and still not to be papered over with a retry.
 
+## Addendum — Session 2026-09-17, refusals that reach the reader
+
+Landings 33–41 are complete. This addendum comes from a single report — *a ticket-type save
+showed nothing* — and a request to check every form. The audit read all 58 modules that call
+a server action and traced each to the refusals its endpoint can raise. It found the reported
+silence on six surfaces, the generic line in place of the API's reason on four more, the
+right message behind a dialog's backdrop on four, and a wrong or raw message on eight.
+
+**What changed**
+
+| Clarification | Requirement | Effect |
+|---|---|---|
+| Fix both the API's shape and the forms | FR-016a, FR-016b | Validation `data` carries only field → sentence; the action keeps the message; every form shows what it could not place |
+| Register every code; show the reader's messages | FR-019a | Four fall-throughs registered, two numbers moved or added, an ast test instead of a list |
+| Wrong messages here; three other defects elsewhere | FR-019b, Out of Scope | Six causes, each fixed at its source (research R54) |
+| One shared piece, a lint rule, scenarios for reachable paths | FR-016c, SC-064 | `useFormErrors` + `FormErrorAlert`; rule `contract/form-errors-shared` with no baseline; eighteen scenarios |
+| The window refusal under its range, and the picker bounds time | FR-016d | The form writes the dates the API cannot; `min`/`max` accept a datetime |
+
+**The shape of the work is mostly migration.** The shared piece is small and the registry test
+is one file. What costs is ~40 modules that each lose errors in their own way (research R55),
+migrated in three surface-grouped landings so a red scenario has one surface as a suspect.
+
+**Three decisions made at planning, and written back into the specification**: "its own
+number" means *registered*, not *unique* (R50); `gender` stays the documented exception to
+request field names (R52); the window sentence's separator is the range control's " — " (R56).
+
+### Technical Context — delta
+
+**Backend**: Go 1.24+ / Echo v4, unchanged in version — and **changed in behaviour**, which
+the refactor's Out of Scope previously excluded and now excepts for the error envelope alone.
+Touched: `pkg/apperr` (registry, ast test), `pkg/httpx` (throttle deny handler, bind-error
+helper), `pkg/money` (unmarshal error type), and the refusal sites in `internal/event`,
+`internal/auth`, `internal/points`, `internal/order`, `internal/notification`. No migration, no
+schema change, no new endpoint.
+
+**Frontend**: no new dependency. New modules: `lib/form-errors.ts`,
+`hooks/useFormErrors.ts`, `components/shared/form-error-alert.tsx`, an `error.tsx` in each of
+the three operator route groups, and one lint rule with its test. `components/ui/date-picker.tsx`
+widens `min`/`max`.
+
+**Testing**: all three tiers move. Go — the ast registry test, tightened window-refusal keys,
+and a message assertion on the throttle. Unit — the shared piece, `actionFailure`, the date
+picker's clamp, the rule. Acceptance — **eighteen scenarios across thirteen existing spec files, no new
+file and no `CLIENT_SUBNETS` entry** (research R58), every one seen failing first.
+
+**The one arrangement with no precedent**: the free-registration scenario advances the browser
+clock with `page.clock.install`. No spec uses it yet, and that the registration page behaves
+under an advanced clock is unverified. It is not a back door — nothing is written around the
+API — but if the page misbehaves the scenario is recorded as unreachable rather than bent.
+
+**Unverified and load-bearing**: whether ESLint's `RuleTester` runs under `bun test`. The rule's
+test is written against the `Linter` API, which needs no test framework, so the question does
+not block landing 49.
+
+### Constitution Check — re-evaluation for this addendum
+
+Against **8.1.0**. **No amendment is required**: the Constitution, `ARCHITECTURE.md` and
+`PRD.md` say nothing about the error envelope's numbers or shape. `ARCHITECTURE.md:418, 466-468`
+name `INVALID_CREDENTIALS` by status, 401, which does not change.
+
+| Principle | Assessment |
+|---|---|
+| II. Domain Isolation | **Unaffected.** Every new code lives in `pkg/apperr`, which domains already import; no domain gains an import of another. The bind-error helper is in `pkg/httpx` |
+| III. DTO Isolation | **Unaffected.** The field map's keys are the request DTOs' own JSON names — this addendum makes that a rule rather than a habit |
+| IV. Transactional Integrity | **Unaffected.** No refusal moves in or out of a transaction; only its words and number change. The has-orders guard still precedes the delete it guards |
+| VII. Cache | **Unaffected.** No cache path changes. The both-modes obligation is inherited and is the maintainer's |
+| VIII. Acceptance Coverage | **Engaged, and followed to the letter.** Every fix in a covered flow arrives with a scenario seen failing first (SC-064, research R58). The agent runs only the spec files each landing touches and names them; the whole suite in both cache and both throttling modes is the maintainer's. The Go and acceptance suites share `ticketing_test` and are never run at once. `admin-event.spec.ts:925-941`, which says the window rule is covered in Go alone, is rewritten because it stops being true |
+| IX. Throttling | **Touched once, and only in words.** The deny handler changes what a refusal *says*; thresholds, switches, the disabled pass-through and client identity are untouched. The throttle-message scenario skips itself with throttling off, as the principle expects |
+| X. Frontend Boundary | **Strengthened.** "Mutations … return field-level errors" now has a guarantee for when the field is not one the form renders. No data path, directive or boundary moves. The new `error.tsx` files are client boundaries by the framework's own rule and render no data |
+| XII. Visitor Identity | **Consistent.** A missing or expired visitor token sends the visitor to identify again, which is what an assertion — not an account — calls for |
+| XIII. The Session Is the Authority | **Engaged, and served.** A password change against an ended session is now reported as an ended session. Telling the reader their password was wrong when the server refused the *session* misdescribes the one mechanism this principle says ends access |
+
+**Gate result: PASS.** Two complexity rows are added below.
+
+### Implementation Sequence — landings 42 to 49
+
+Three orderings are forced:
+
+- **The registry lands first (42).** It is the only change several later scenarios cannot
+  observe around — the slug and has-orders refusals are message-only, so they become right the
+  moment their numbers are speakable, and nothing else is needed.
+- **The API's shape (43) precedes the forms (45–47).** A form migrated against today's `data`
+  would place context values; migrated against the new shape, it places sentences.
+- **The message-always change rides the last migration landing (47), not the first.** Shipped
+  earlier, every not-yet-migrated form grows a banner above its inline errors and the tenant,
+  booth and user dialogs grow a second copy behind their backdrops (research R53). Migrated
+  forms are correct with or without it, so it waits until nothing unmigrated remains.
+
+| # | Landing | Verification gate |
+|---|---|---|
+| **42** | **Registry** (FR-019a, R50–R51): the four fall-throughs registered; `EVENT_HAS_ORDERS` into `400008` and its false comment corrected; `INVALID_CREDENTIALS` → 401003; new `LEADERBOARD_ACCOUNT_TAKEN` → 409023; object-store refusals → 503003; the ast test. Frontend: `api-codes.ts`, `SPEAKABLE_CODES` (+`403001`), `sign-in.ts` shows 401003, `change-password.ts` maps only 401003 to its field, `social-links-card.tsx` maps 409023. Registry and contract documents moved (refusals.md §1b) | **The ast test shown red** with one `case` deleted. `apperr_test.go:108` updated. Scenarios, each **seen failing first**: duplicate slug (`admin-event.spec.ts`), delete with orders (`admin-console.spec.ts`), password change after the session was ended (`profile.spec.ts`), leaderboard-link clash (`event-social.spec.ts`), a ticket type in a package that stops selling (`admin-event.spec.ts`). Go: `./pkg/apperr/... ./internal/event/... ./internal/auth/...` — never while an acceptance spec runs |
+| **43** | **The API's shape** (FR-016a, R52, R54): every `400001` value a sentence; window refusals keyed `event_start`/`event_end`/`sales_end` with no dates; `tenant_rule` data dropped; `settings.go`'s `detail` removed; throttle deny handler; `Money` unmarshal error type and the bind helper at the four fee sites and the point settings bind; `bindBooth` names its failing numeric field. The object-store-off refusals in `points/handler.go:261` and `points/ledger.go:558` join landing 42's switch to 503003. Contract documents for 400001 and the throttle text moved | Go: `ledger_test.go:435` rewritten; `admin_service_test.go:567` asserts keys. Scenarios **seen failing first**: `1,5` refused under Value (`event-fees.spec.ts`); a stranded ticket window shows a field error under "Event Start - End" (`admin-event.spec.ts`) — today it shows nothing, and after this landing the ticket form's existing field mapping already places the API's sentence; the throttle rig's refusal carries the sentence (`rate-limit.spec.ts`); a blank tenant name and a blank booth points-per-visitor (`booth-management.spec.ts`) |
+| **44** | **The shared piece** (FR-016b, FR-016c, R55): `splitFormErrors`, `useFormErrors`, `FormErrorAlert`; the non-sentence filter in `mapFieldErrors`; `useAction` and `useBlockAction` derive `error` through the split. No form changes | Unit only, and **no visible change** — a hosted form's error is identical while `actionFailure` still omits the message beside field errors. Tests cover: unmatched name → unplaced; prefix match; display rule both ways; RFC3339 value dropped with message kept |
+| **45** | **Event and ticket surfaces migrated**: ticket, package, event, fee (both), prefix, brand, content cards, social links, social platforms, terms, delete event, tickets and packages panels, fee tab and manager | Component tests updated to assert placement. Scenarios: `admin-event.spec.ts`, `event-fees.spec.ts`, `event-social.spec.ts` stay green |
+| **46** | **Admin workspace surfaces migrated**: tenant and booth forms (alert moves inside; `onFailed` for failures removed), tenant and booth headers, users (wizard returns to the owning step), point settings (alert beside Apply), both leaderboard dialogs, the tenant sales, booth activity, story and leaderboard tables, transaction form, award panel, sign-in, change password | Scenarios **seen failing first**: leaderboard start outside the event, deduction over a moved balance (`event-admin.spec.ts`); a username taken before Create and a user deleted while being edited (`user-management.spec.ts`); a decimal in a whole-number setting (`point-settings.spec.ts`), whose client check `wholeNumberProblem` accepted two decimals. `booth-management.spec.ts`, `profile.spec.ts` stay green |
+| **47** | **Visitor and operator surfaces migrated, and the message always carried** (FR-016b, FR-019b): registration, holder forms, terms dialog, resend row, identify, change-username (`onIdentify`), mission form, ticket gate; the scan-refusal mapping and an `error.tsx` in the gate-keeper, till and booth route groups; `actionFailure` returns the message beside field errors | Scenarios **seen failing first**: free registration refused on date of birth (`free-registration.spec.ts`); a gate read refused for a reason other than an unknown ticket (`gate-keeper.spec.ts`); a rename after the visitor cookie is cleared opens identification (`visitor-leaderboard.spec.ts`). `guest-purchase.spec.ts` stays green — the holder forms are on the purchase journey |
+| **48** | **The window sentence and the datetime bound** (FR-016d, R56–R57): the ticket form renders *"Must fall within the event: {start} — {end}"*; `date-picker.tsx` accepts `YYYY-MM-DDTHH:mm` and clamps on the bound's day, its "deliberately day-granular" note rewritten; only the ticket form's call sites change | The stranded-window scenario **tightened** to the full sentence, seen failing on landing 47's tree (which shows the API's sentence). Picker unit tests: day bound unchanged; datetime bound clamps both from the calendar and from the time columns. By hand: the first day's hours stop at the event's start |
+| **49** | **The gate** (FR-016c): `contract/form-errors-shared` at `error`, **no baseline**, with a `Linter`-API test beside it | **Shown red first**: the rule's test fails with its check removed; a staged client module reading `result.message` from an action without the hook is refused by the commit hook. Whole-tree `bun run lint` passes — and that it passes with no baseline is the evidence landings 45–47 were complete |
+
+**Why the scenario for the reported case changes twice.** It is authored at 43, where the tree
+before shows nothing and the tree after shows the API's sentence under the range — that pair
+pins the defect the user hit. It is tightened at 48 to the sentence FR-016d asks for. Writing it
+once at 48 would never have been red against the bug; writing it once at 43 would never pin
+the words.
+
+**Why the lint rule is last and has no baseline.** Landing 38 needed 138 entries because
+backfilling tests is a separate project. Migrating a form to the shared piece is not: it is the
+work this addendum already does, file by file. A baseline here would be a list of forms known to
+lose errors, committed.
+
+### What this addendum does not do
+
+**It does not fix the three defects the audit found that are not about display** — Admin
+content cards calling Super Admin routes, event delete blocked by a foreign key, package sales
+end unchecked. They are in the specification's Out of Scope, each for its own change.
+
+**It does not make error numbers unique.** Shared groups stay (R50). Nor does it correct codes
+raised with a status their number disagrees with; none of them is silent.
+
+**It does not fix the date-of-birth "today" disagreement** between the browser and the API. A
+scenario depends on it; a separate change should fix it and move that scenario's arrangement.
+
+**It does not give gender an admin API**, which is why that half of the registration refusal
+has no scenario.
+
+**It does not re-word refusals that already reach the reader correctly.** The audit's "fine"
+lists stand as they are.
+
 ## Complexity Tracking
 
 > Filled only where the Constitution Check needs justification.
@@ -888,3 +1017,5 @@ previous addendum, unchanged, and still not to be papered over with a retry.
 | Dropping Vitest, which the Constitution names in binding text twice | FR-063 adopts `bun test`; the Constitution's Principle VIII and Technology Stack bullets both name Vitest by product | Keeping Vitest purely to avoid an amendment was considered and rejected: it leaves two test frameworks in a repository whose stated direction is one toolchain. Requires an amendment (6.6.0 → 6.7.0), scheduled with FR-042's — not waived. The bullets become **tool-independent** rather than renamed, which is Principle VIII's own precedent and means the next runner change needs no amendment |
 | A lint rule carrying a committed 138-file exemption list (FR-058) | The adopted runner cannot report a file no test imports, so coverage structurally cannot see the 61% of modules with no test. The breadth guarantee has to live somewhere else | Landing the rule with no baseline was considered and rejected: `bun run lint` would report 138 errors on its first run, which is FR-059's own stated failure mode — a gate that refuses everything on day one is one contributors bypass. Backfilling 138 tests first was rejected as a different project, and one that would produce tests written to satisfy a counter |
 | A container smoke check, a fourth verification mechanism alongside three test tiers (FR-066) | The acceptance suite builds and serves a production build but never reaches the **container**. `bun server.js` against Next's standalone output is therefore exercised only in deployment, on the payment path | Extending the acceptance suite to cover it was considered and is not possible: the suite drives a browser against a locally-started server, and the container's entrypoint is precisely what that bypasses. Accepting the gap was rejected because the deployment is self-hosted and the first observation of a failure would be a live outage |
+| Changing the Go API's error envelope inside a frontend refactor (FR-016a, FR-019a, FR-019b), which this specification's Out of Scope excluded until 2026-09-17 | The reported silence has a cause on each side: the API put context values where a client reads messages, and the client dropped the message when it found any. A frontend-only fix would still render those values as if they were messages | Frontend-only was offered and declined in clarification. A separate backend specification was considered: the two halves cannot be verified apart — every acceptance scenario for this defect crosses both — so splitting them buys two reviews of half a fix. The exception is scoped to the error envelope and written into Out of Scope; endpoints, DTOs and the schema stay excluded. Precedent: FR-005d, the forwarded-address change, above |
+| A lint rule landing with no baseline, requiring ~40 modules to migrate first (FR-016c) | A form that handles a server action's result without the shared piece is exactly the defect being fixed. A baseline would commit the list of forms known to lose errors | A baseline like landing 38's was considered and rejected: that one excused missing tests, which is a separate project; this one would excuse the migration this addendum already performs. Landing the rule at `warn` was rejected for FR-059's reason — a warning nobody is refused for is one nobody reads |

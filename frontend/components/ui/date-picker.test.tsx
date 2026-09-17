@@ -27,6 +27,21 @@ async function open(user: ReturnType<typeof userEvent.setup>, name: RegExp) {
   await user.click(screen.getByRole("button", { name }));
 }
 
+/** Renders a single picker on September 2026 and opens it. */
+function openSingle(props: Record<string, unknown> = {}) {
+  const onChange = mock(() => {});
+  render(
+    <DatePicker
+      type="single"
+      value="2026-09-15T09:00"
+      onChange={onChange}
+      {...props}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button"));
+  return onChange;
+}
+
 /** Renders a range and opens it, returning the spy. */
 function openRange(props: Record<string, unknown> = {}) {
   const onChange = mock(() => {});
@@ -200,6 +215,57 @@ describe("DatePicker, as a single date and time", () => {
     expect(onChange).toHaveBeenCalledWith("2026-08-30T18:00");
   });
 
+  /*
+    Spec 026 FR-016d. A DATETIME bound holds the time on the bound's own day —
+    what a day bound cannot do, and why a ticket's admission window could be set
+    to 00:00 on an event that began at 09:23.
+  */
+  it("holds a time change on the bound's day at the bound's time", async () => {
+    const onChange = mock();
+    const user = userEvent.setup();
+    render(
+      <DatePicker
+        type="single"
+        value="2026-08-27T08:00"
+        min="2026-08-27T09:23"
+        onChange={onChange}
+      />,
+    );
+    await open(user, /27\/08\/2026/);
+
+    await user.click(screen.getByRole("button", { name: /next hour/i }));
+
+    // 09:00 is still before 09:23, so the bound's own time is what is reported.
+    expect(onChange).toHaveBeenCalledWith("2026-08-27T09:23");
+  });
+
+  it("holds a day picked onto the bound's day at the bound's time", async () => {
+    /*
+      THIS MONTH, computed. The calendar opens on TODAY's month rather than the
+      value's, so fixed dates would pick a day in whatever month the suite
+      happens to run in — the first draft of this test clicked the 27th of the
+      wrong month and passed nothing through the bound at all.
+    */
+    const now = new Date();
+    const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    const monthName = now.toLocaleString("en-US", { month: "long" });
+    const onChange = mock();
+    const user = userEvent.setup();
+    render(
+      <DatePicker
+        type="single"
+        value={`${month}-20T00:00`}
+        min={`${month}-15T09:23`}
+        onChange={onChange}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /\/\d{4}, 00\.00/ }));
+
+    await user.click(day("15", monthName).querySelector("button")!);
+
+    expect(onChange).toHaveBeenCalledWith(`${month}-15T09:23`);
+  });
+
   it("can be disabled entirely", () => {
     render(
       <DatePicker
@@ -297,6 +363,40 @@ describe("DatePicker, as a range", () => {
   });
 
   /**
+   * The SINGLE variant's bounds (clarified 2026-09-16).
+   *
+   * It had none until the leaderboard's duration needed them — which is why an
+   * organiser could set a duration outside their own event and see a board that
+   * disagreed with the dates they had chosen. Same matcher as the range below,
+   * asserted separately because it is a separate `Calendar` in the same file and
+   * the two have drifted before.
+   */
+  it("disables days outside the bounds and keeps the bound days themselves", () => {
+    openSingle({ min: "2026-09-10", max: "2026-09-20" });
+
+    expect(isBlocked(day("5"))).toBe(true);
+    expect(isBlocked(day("25"))).toBe(true);
+    // The first and last day of the span are IN it, at both ends.
+    expect(isBlocked(day("10"))).toBe(false);
+    expect(isBlocked(day("20"))).toBe(false);
+    expect(isBlocked(day("15"))).toBe(false);
+  });
+
+  it("bounds one side alone, leaving the other open", () => {
+    openSingle({ min: "2026-09-10" });
+
+    expect(isBlocked(day("5"))).toBe(true);
+    expect(isBlocked(day("25"))).toBe(false);
+  });
+
+  it("leaves every day selectable when the single picker is given no bounds", () => {
+    openSingle();
+
+    expect(isBlocked(day("5"))).toBe(false);
+    expect(isBlocked(day("25"))).toBe(false);
+  });
+
+  /**
    * ═══════════════════════════════════════════════════════════════════════════
    * THE BOUNDS DISABLE WHAT IS OUTSIDE THEM, NOT WHAT IS INSIDE.
    *
@@ -335,6 +435,15 @@ describe("DatePicker, as a range", () => {
 
     expect(isBlocked(day("20"))).toBe(false);
     expect(isBlocked(day("30"))).toBe(false);
+  });
+
+  // A datetime bound disables the same whole days a day bound does.
+  it("reads only the date of a datetime bound for the calendar", () => {
+    openRange({ min: "2026-09-20T09:23", max: "2026-09-30T17:00" });
+
+    expect(isBlocked(day("20"))).toBe(false);
+    expect(isBlocked(day("30"))).toBe(false);
+    expect(isBlocked(day("15"))).toBe(true);
   });
 
   it("leaves every day selectable when no bounds are given", () => {
