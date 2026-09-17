@@ -65,9 +65,21 @@ export function EventDetailsTab({
           remove it — there is no Save button for this group.
         </p>
         <div className="space-y-6">
-          <ActivitiesCard eventId={event.id} blocks={content.activities} />
-          <GuestStarsCard eventId={event.id} blocks={content.guestStars} />
-          <GuidelinesCard eventId={event.id} blocks={content.guidelines} />
+          <ActivitiesCard
+            eventId={event.id}
+            workspace={workspace}
+            blocks={content.activities}
+          />
+          <GuestStarsCard
+            eventId={event.id}
+            workspace={workspace}
+            blocks={content.guestStars}
+          />
+          <GuidelinesCard
+            eventId={event.id}
+            workspace={workspace}
+            blocks={content.guidelines}
+          />
         </div>
       </div>
     </div>

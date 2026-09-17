@@ -6,13 +6,16 @@ import { RichTextEditor } from "@/components/super-admin/event/rich-text-editor"
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { StatusAlert } from "@/components/ui/feedback";
+import type { EventWorkspace } from "@/services/event/save-event";
 import { saveEventTerms } from "@/services/event/save-terms";
 
 export function TermsEditorCard({
   eventId,
+  workspace,
   terms,
 }: {
   eventId: string;
+  workspace: EventWorkspace;
   terms: string | null;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -50,7 +53,7 @@ export function TermsEditorCard({
         <Button
           onClick={() => {
             setSaved(true);
-            run(() => saveEventTerms(eventId, value));
+            run(() => saveEventTerms(eventId, workspace, value));
           }}
           disabled={pending || value === ""}
         >

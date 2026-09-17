@@ -47,9 +47,17 @@ const EXISTING: EventSocialLink[] = [
   },
 ];
 
-function renderCard(links: EventSocialLink[] = []) {
+function renderCard(
+  links: EventSocialLink[] = [],
+  workspace: "admin" | "super-admin" = "super-admin",
+) {
   return render(
-    <SocialLinksCard eventId={EVENT_ID} links={links} platforms={PLATFORMS} />,
+    <SocialLinksCard
+      eventId={EVENT_ID}
+      workspace={workspace}
+      links={links}
+      platforms={PLATFORMS}
+    />,
   );
 }
 
@@ -130,13 +138,33 @@ describe("SocialLinksCard", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: /add link/i }));
 
-    expect(createContentBlock).toHaveBeenCalledWith(EVENT_ID, {
+    expect(createContentBlock).toHaveBeenCalledWith(EVENT_ID, "super-admin", {
       kind: "social-media",
       platform_id: 2,
       url: "https://instagram.com/new",
       username: "",
       leaderboard: false,
     });
+  });
+
+  // The card is mounted by BOTH workspaces, and the workspace picks the route.
+  // Dropping it here sent every event Admin's link to the Super Admin's route,
+  // which refused it with 403001.
+  it("tells the action which workspace is saving", async () => {
+    renderCard([], "admin");
+
+    await choosePlatform("Instagram");
+    await userEvent.type(
+      screen.getByLabelText("URL"),
+      "https://instagram.com/own",
+    );
+    await userEvent.click(screen.getByRole("button", { name: /add link/i }));
+
+    expect(createContentBlock).toHaveBeenCalledWith(
+      EVENT_ID,
+      "admin",
+      expect.objectContaining({ url: "https://instagram.com/own" }),
+    );
   });
 
   /*
@@ -163,7 +191,7 @@ describe("SocialLinksCard", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: /add link/i }));
 
-    expect(createContentBlock).toHaveBeenCalledWith(EVENT_ID, {
+    expect(createContentBlock).toHaveBeenCalledWith(EVENT_ID, "super-admin", {
       kind: "social-media",
       platform_id: 2,
       url: "https://instagram.com/jive",

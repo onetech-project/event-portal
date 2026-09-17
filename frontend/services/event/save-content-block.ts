@@ -6,6 +6,7 @@ import { type ActionResult } from "@/lib/action-state";
 import { queryKeys, type ContentBlockKind } from "@/lib/query-key";
 import { actionFailure, requireAdminSession } from "@/lib/server/action-result";
 import { adminFetch } from "@/lib/server/api";
+import type { EventWorkspace } from "@/services/event/save-event";
 
 /**
  * The three content-block collections shown on the guest detail page.
@@ -57,9 +58,15 @@ const KINDS: ContentBlockKind[] = [
 /** Adds a block to one of the three collections. */
 export async function createContentBlock(
   eventId: string,
+  /**
+   * Which workspace is saving — it picks the route. SECOND, not
+   * last-and-optional, for `updateEvent`'s reason: a default would let a caller
+   * forget it and send an event Admin's write to the Super Admin's route again.
+   */
+  workspace: EventWorkspace,
   input: ContentBlockInput,
 ): Promise<ActionResult> {
-  return write(eventId, input.kind, (path) =>
+  return write(eventId, workspace, input.kind, (path) =>
     adminFetch<unknown>(path, { method: "POST", body: toBody(input) }),
   );
 }
@@ -67,12 +74,13 @@ export async function createContentBlock(
 /** Edits one in place — used by the reorder controls as well as the forms. */
 export async function updateContentBlock(
   eventId: string,
+  workspace: EventWorkspace,
   id: string,
   input: ContentBlockInput,
 ): Promise<ActionResult> {
   if (!id) return { status: "error", message: "Unknown block." };
 
-  return write(eventId, input.kind, (path) =>
+  return write(eventId, workspace, input.kind, (path) =>
     adminFetch<void>(`${path}/${id}`, { method: "PUT", body: toBody(input) }),
   );
 }
@@ -80,12 +88,13 @@ export async function updateContentBlock(
 /** Removes one. */
 export async function deleteContentBlock(
   eventId: string,
+  workspace: EventWorkspace,
   kind: string,
   id: string,
 ): Promise<ActionResult> {
   if (!id) return { status: "error", message: "Unknown block." };
 
-  return write(eventId, kind, (path) =>
+  return write(eventId, workspace, kind, (path) =>
     adminFetch<void>(`${path}/${id}`, { method: "DELETE" }),
   );
 }
@@ -96,9 +105,16 @@ export async function deleteContentBlock(
  * The kind is checked against the closed set before it becomes part of a URL.
  * These functions are invocable by direct POST, so it is input rather than a
  * parameter, no matter what the interface offers.
+ *
+ * THE WORKSPACE PICKS THE ROUTE. An event Admin holds `/admin/event/<kind>`,
+ * whose event comes from the session, and not the Super Admin's
+ * `/super-admin/events/:id/<kind>`; `auth.Authorize` fails CLOSED, so a write
+ * sent to the wrong one is refused with 403001. This was hard-coded to the
+ * Super Admin's route until 2026-09-17, and every Admin save was refused.
  */
 async function write(
   eventId: string,
+  workspace: EventWorkspace,
   kind: string,
   call: (path: string) => Promise<unknown>,
 ): Promise<ActionResult> {
@@ -106,16 +122,19 @@ async function write(
     return { status: "error", message: "Unknown collection." };
   }
 
+  const admin = workspace === "admin";
   try {
     await requireAdminSession();
-    await call(`/super-admin/events/${eventId}/${kind}`);
+    await call(
+      admin ? `/admin/event/${kind}` : `/super-admin/events/${eventId}/${kind}`,
+    );
   } catch (error) {
     return actionFailure(error);
   }
 
   // The FRAMEWORK's cache, never the browser's. What reaches a query cache is
   // the `invalidates` this action returns (FR-005b-i).
-  revalidatePath(`/super-admin/events/${eventId}`);
+  revalidatePath(admin ? "/admin/event" : `/super-admin/events/${eventId}`);
   // The kind is part of the key, so a change to activities does not discard
   // the guidelines beside it. It is safe to narrow here because `kind` was
   // checked against the closed set above.

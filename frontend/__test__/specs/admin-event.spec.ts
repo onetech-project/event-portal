@@ -1478,6 +1478,81 @@ test.describe("Event Admin: event management", () => {
   });
 
   /**
+   * ═══════════════════════════════════════════════════════════════════════════
+   * FR-230. AN ADMIN'S CONTENT WRITES GO TO THE ADMIN'S OWN ROUTES.
+   *
+   * The terms, social-link and section cards are shared with the Super Admin's
+   * detail, and their actions used to hard-code `/super-admin/events/:id/…`.
+   * That route is granted to role 5 alone, so every save from this workspace
+   * was refused with 403001 — while every READ worked, because this page loads
+   * through `/admin/event/…`. Nothing had pressed Save as an Admin, which is how
+   * it reached UAT.
+   *
+   * Each write is confirmed by reading it back through the ADMIN's API, not by
+   * the card's own line: the terms card says "Terms saved." the moment Save is
+   * pressed, before the action has answered.
+   * ═══════════════════════════════════════════════════════════════════════════
+   */
+  test("an Admin saves terms, a social link and a guest star on their own event", async ({
+    page,
+  }) => {
+    const { admin, adminToken } = await eventWithAdmin("uat-admin-writes");
+    await signInAs(page, admin, "/admin", /\/admin\/leaderboard/);
+
+    await page.goto("/admin/event?tab=content");
+    await page.getByLabel("Terms and conditions editor").click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("Admin authored terms");
+    await page.getByRole("button", { name: "Save terms" }).click();
+    await expect
+      .poll(
+        async () =>
+          (
+            await request<{ content: string }>("/admin/event/terms", {
+              token: adminToken,
+            })
+          ).data.content,
+        { message: "the Admin's terms were not saved" },
+      )
+      .toContain("Admin authored terms");
+
+    await page.goto("/admin/event?tab=social");
+    await page.getByRole("combobox", { name: "Platform" }).click();
+    await page.getByRole("option", { name: "Instagram" }).click();
+    await page
+      .getByLabel("URL", { exact: true })
+      .fill("https://instagram.com/admin_writes");
+    await page.getByRole("button", { name: "Add link" }).click();
+    await expect
+      .poll(
+        async () =>
+          (
+            await request<{ url: string }[]>("/admin/event/social-media", {
+              token: adminToken,
+            })
+          ).data.map((link) => link.url),
+        { message: "the Admin's social link was not saved" },
+      )
+      .toContain("https://instagram.com/admin_writes");
+
+    await page.goto("/admin/event?tab=edit");
+    const guestStar = page.getByRole("form", { name: "Add guest star" });
+    await guestStar.getByLabel("Name").fill("Tulus");
+    await guestStar.getByRole("button", { name: "Add guest star" }).click();
+    await expect
+      .poll(
+        async () =>
+          (
+            await request<{ name: string }[]>("/admin/event/guest-stars", {
+              token: adminToken,
+            })
+          ).data.map((star) => star.name),
+        { message: "the Admin's guest star was not saved" },
+      )
+      .toContain("Tulus");
+  });
+
+  /**
    * US4 §49, FR-252. ONE FORM, TWO PLACES: a dialog for create, inline for edit.
    * Asserted through the SLUG toggle, which only that one form has — a lookalike
    * built separately would not carry it.

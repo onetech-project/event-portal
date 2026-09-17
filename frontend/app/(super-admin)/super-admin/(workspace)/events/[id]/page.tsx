@@ -137,10 +137,18 @@ export default async function AdminEventDetailPage({
         />
       ) : null}
       {tab === "content" ? (
-        <EventContentTab eventId={event.id} content={content} />
+        <EventContentTab
+          eventId={event.id}
+          workspace="super-admin"
+          content={content}
+        />
       ) : null}
       {tab === "social" ? (
-        <EventSocialTab eventId={event.id} content={content} />
+        <EventSocialTab
+          eventId={event.id}
+          workspace="super-admin"
+          content={content}
+        />
       ) : null}
       {/*
         TWO TABS NOW (FR-256), replacing the single merged table. Both keep the

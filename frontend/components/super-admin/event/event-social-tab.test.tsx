@@ -15,6 +15,7 @@ describe("EventSocialTab", () => {
     render(
       <EventSocialTab
         eventId="e-1"
+        workspace="super-admin"
         content={{
           terms: null,
           activities: [],
