@@ -7,18 +7,18 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const adjustVisitorPoints = mock();
-const refresh = mock();
+const adjustVisitorPoints = vi.hoisted(() => vi.fn());
+const refresh = vi.hoisted(() => vi.fn());
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ refresh, push: mock(), replace: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh, push: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/admin/leaderboard",
   useSearchParams: () => new URLSearchParams(),
 }));
 
-mock.module("@/services/points/adjust-visitor-points", () => ({
+vi.mock("@/services/points/adjust-visitor-points", () => ({
   adjustVisitorPoints: (...args: unknown[]) => adjustVisitorPoints(...args),
 }));
 
@@ -62,7 +62,7 @@ describe("AdjustPointsDialog", () => {
     // Three identical dialogs announce themselves identically to a screen
     // reader otherwise, and whose points move is the one thing a reader must be
     // sure of before pressing Save.
-    render(<AdjustPointsDialog target={target} onClose={mock()} />);
+    render(<AdjustPointsDialog target={target} onClose={vi.fn()} />);
 
     expect(await screen.findByText("jive_04812345")).toBeTruthy();
   });
@@ -71,7 +71,7 @@ describe("AdjustPointsDialog", () => {
     // Clarification 2026-09-10, against the recommendation: an admin who means
     // to deduct and does not touch the selector ADDS instead, doubling the
     // error. Pinned here so a change to it is deliberate.
-    render(<AdjustPointsDialog target={target} onClose={mock()} />);
+    render(<AdjustPointsDialog target={target} onClose={vi.fn()} />);
 
     const direction = await screen.findByRole("combobox", {
       name: "Direction",
@@ -81,7 +81,7 @@ describe("AdjustPointsDialog", () => {
 
   it("sends the typed amount with the chosen direction", async () => {
     const user = userEvent.setup();
-    render(<AdjustPointsDialog target={target} onClose={mock()} />);
+    render(<AdjustPointsDialog target={target} onClose={vi.fn()} />);
 
     await screen.findByRole("textbox", { name: "Points" });
     setAmount("500");
@@ -111,7 +111,7 @@ describe("AdjustPointsDialog", () => {
       refused on Save — a field that accepts a keystroke and then rejects it
       fights the person using it.
     */
-    render(<AdjustPointsDialog target={target} onClose={mock()} />);
+    render(<AdjustPointsDialog target={target} onClose={vi.fn()} />);
 
     const amount = await screen.findByRole("textbox", { name: "Points" });
     setAmount("-500");
@@ -123,7 +123,7 @@ describe("AdjustPointsDialog", () => {
     // FR-111 as amended: an adjustment is the one movement built from nothing
     // but an admin's judgement, and the reason is all that explains it.
     const user = userEvent.setup();
-    render(<AdjustPointsDialog target={target} onClose={mock()} />);
+    render(<AdjustPointsDialog target={target} onClose={vi.fn()} />);
 
     await screen.findByRole("textbox", { name: "Points" });
     setAmount("500");
@@ -146,7 +146,7 @@ describe("AdjustPointsDialog", () => {
 
   it("keeps Save disabled with a reason but no amount", async () => {
     const user = userEvent.setup();
-    render(<AdjustPointsDialog target={target} onClose={mock()} />);
+    render(<AdjustPointsDialog target={target} onClose={vi.fn()} />);
 
     await user.type(
       await screen.findByRole("textbox", { name: "Reason" }),
@@ -164,7 +164,7 @@ describe("AdjustPointsDialog", () => {
       fieldErrors: { email: "That address holds no ticket at this event." },
     });
     const user = userEvent.setup();
-    render(<AdjustPointsDialog target={target} onClose={mock()} />);
+    render(<AdjustPointsDialog target={target} onClose={vi.fn()} />);
 
     await screen.findByRole("textbox", { name: "Points" });
     setAmount("500");
@@ -193,7 +193,7 @@ describe("AdjustPointsDialog", () => {
       status: "error",
       fieldErrors: { amount: sentence },
     });
-    const onClose = mock();
+    const onClose = vi.fn();
     const user = userEvent.setup();
     render(<AdjustPointsDialog target={target} onClose={onClose} />);
 
@@ -213,7 +213,7 @@ describe("AdjustPointsDialog", () => {
   });
 
   it("renders nothing with no target", () => {
-    render(<AdjustPointsDialog target={null} onClose={mock()} />);
+    render(<AdjustPointsDialog target={null} onClose={vi.fn()} />);
 
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   });
@@ -229,14 +229,14 @@ describe("AdjustPointsDialog", () => {
       narrowed. On a default event the two totals are identical, so nothing here
       could tell them apart.
     */
-    render(<AdjustPointsDialog target={target} onClose={mock()} />);
+    render(<AdjustPointsDialog target={target} onClose={vi.fn()} />);
 
     expect(await screen.findByText(/current points/i)).toBeTruthy();
     expect(screen.getByText("1,500")).toBeTruthy();
   });
 
   it("reads the direction in words, not glyphs alone", async () => {
-    render(<AdjustPointsDialog target={target} onClose={mock()} />);
+    render(<AdjustPointsDialog target={target} onClose={vi.fn()} />);
 
     const direction = await screen.findByRole("combobox", {
       name: "Direction",
@@ -247,7 +247,7 @@ describe("AdjustPointsDialog", () => {
   it("labels the reason and marks it required", async () => {
     // `Field`'s `required` prop draws the marker AND announces it. A literal
     // asterisk would do only the first, which is the half you cannot see.
-    render(<AdjustPointsDialog target={target} onClose={mock()} />);
+    render(<AdjustPointsDialog target={target} onClose={vi.fn()} />);
 
     expect(await screen.findByText(/reason for adjustment/i)).toBeTruthy();
     // Still reachable, and still the box the reason goes in — a Textarea keeps
@@ -262,7 +262,7 @@ describe("AdjustPointsDialog", () => {
     // a floor, and a guard that refused large credits would assert the opposite
     // of the requirement.
     const user = userEvent.setup();
-    render(<AdjustPointsDialog target={target} onClose={mock()} />);
+    render(<AdjustPointsDialog target={target} onClose={vi.fn()} />);
 
     await screen.findByRole("textbox", { name: "Points" });
     setAmount("999999");

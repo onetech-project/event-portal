@@ -1,11 +1,11 @@
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubGlobal } from "@/lib/test/globals";
 
 import { ApiError } from "@/lib/api-client";
 
 import { apiFetch } from "./api";
 
-const fetchMock = mock();
+const fetchMock = vi.fn();
 
 beforeEach(() => {
   fetchMock.mockReset();

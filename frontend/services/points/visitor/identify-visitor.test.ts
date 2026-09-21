@@ -1,16 +1,23 @@
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as actualLibServerApi from "@/lib/server/api";
 
-const apiFetch = mock();
-const setVisitorToken = mock();
-const requireAdminSession = mock();
+const apiFetch = vi.hoisted(() => vi.fn());
+const setVisitorToken = vi.hoisted(() => vi.fn());
+const requireAdminSession = vi.hoisted(() => vi.fn());
 
-mock.module("@/lib/server/api", () => ({
-  ...actualLibServerApi,
-  apiFetch: (...args: unknown[]) => apiFetch(...args),
-}));
-mock.module("@/lib/server/visitor", () => ({
+vi.mock("@/lib/server/api", async () => {
+  const actual =
+    await vi.importActual<typeof actualLibServerApi>("@/lib/server/api");
+  return {
+    ...actual,
+    apiFetch: (...args: unknown[]) => apiFetch(...args),
+  };
+});
+vi.mock("@/lib/server/visitor", () => ({
   setVisitorToken: (...args: unknown[]) => setVisitorToken(...args),
 }));
 
@@ -109,9 +116,10 @@ describe("identifyVisitor", () => {
     await identifyVisitor("ev-1", { email: "arjuna@gmail.com" });
 
     expect(requireAdminSession).not.toHaveBeenCalled();
-    const source = await Bun.file(
-      import.meta.dir + "/identify-visitor.ts",
-    ).text();
+    const source = await readFile(
+      join(import.meta.dirname, "identify-visitor.ts"),
+      "utf-8",
+    );
     // The comment above the action explains the absence, so this looks for the
     // CALL rather than the word.
     expect(source).not.toMatch(

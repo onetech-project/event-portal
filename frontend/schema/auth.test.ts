@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it } from "vitest";
 
 import { STAFF_SECRET_MIN_LENGTH, staffSignInSchema } from "./auth";
 

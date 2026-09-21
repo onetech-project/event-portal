@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useCopyToClipboard } from "./useCopyToClipboard";
 
@@ -19,7 +19,7 @@ afterEach(() => {
 
 describe("useCopyToClipboard", () => {
   it("reports success and remembers it", async () => {
-    const writeText = mock(() => Promise.resolve());
+    const writeText = vi.fn(() => Promise.resolve());
     withClipboard(writeText);
 
     const { result } = renderHook(() => useCopyToClipboard());
@@ -41,7 +41,7 @@ describe("useCopyToClipboard", () => {
    * separately.
    */
   it("reports a refusal without throwing", async () => {
-    withClipboard(mock(() => Promise.reject(new Error("denied"))));
+    withClipboard(vi.fn(() => Promise.reject(new Error("denied"))));
 
     const { result } = renderHook(() => useCopyToClipboard());
 
@@ -79,7 +79,7 @@ describe("useCopyToClipboard", () => {
    * credential the account does not have.
    */
   it("forgets a previous copy on reset", async () => {
-    withClipboard(mock(() => Promise.resolve()));
+    withClipboard(vi.fn(() => Promise.resolve()));
 
     const { result } = renderHook(() => useCopyToClipboard());
     await act(async () => {

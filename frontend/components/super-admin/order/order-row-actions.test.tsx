@@ -1,12 +1,12 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const resendTicketEmail = mock();
+const resendTicketEmail = vi.hoisted(() => vi.fn());
 
 // The module's whole surface is this one action, so nothing else a
 // neighbouring file imports from it goes missing.
-mock.module("@/services/order/resend-email", () => ({
+vi.mock("@/services/order/resend-email", () => ({
   resendTicketEmail: (...args: unknown[]) => resendTicketEmail(...args),
 }));
 
@@ -90,7 +90,7 @@ describe("OrderRowActions", () => {
   });
 
   it("shows a refused download's reason in the same alert", async () => {
-    globalThis.fetch = mock(() =>
+    globalThis.fetch = vi.fn(() =>
       Promise.resolve(
         new Response(
           JSON.stringify({

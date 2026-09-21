@@ -79,7 +79,7 @@ pass against source you have since edited — the same reason the API is started
 `go run`. Expect a build before the first scenario, and a line saying what the run used:
 
 ```
-e2e → frontend: production build in __test__/.next-e2e | cache: on | throttling: on (shipped thresholds)
+e2e → frontend: production build in __test__/.next-e2e | cache: on | throttle rig: on | main api throttling: OFF | session refresh: on
 ```
 
 `E2E_DEV_SERVER=true` serves it from `next dev` instead. That is an **iteration aid**
@@ -108,6 +108,37 @@ The suite must also pass with the cache off (`E2E_CACHE_ENABLED=false`) and with
 throttling off everywhere (`E2E_RATE_LIMIT_ENABLED=false`) — that is how Principle VII's
 and Principle IX's kill switches are actually verified. In the second mode the throttled
 scenarios skip themselves and the "nothing is refused" ones run.
+
+**Staff sessions SLIDE, and there are two carriers** (spec 030, Better Auth's model).
+
+A staff session lasts `SESSION_TTL` **from its last use**, and using it pushes that
+end forward — at most once per `SESSION_UPDATE_AGE`. There is no absolute ceiling and
+nothing to refresh: one opaque credential lasts as long as the session does. A session ends
+by going a whole lifetime unused, or by being **revoked**, which is now the only early end
+there is.
+
+The two carriers do **not** revoke alike, and the difference is deliberate:
+
+- the **`staff_session` cookie** carries a random 32-byte secret, is resolved against the
+  database on every request, and is refused on the very next one after a revocation. This
+  is what the console uses.
+- a **stateless bearer JWT**, minted at `POST /api/v1/auth/token` against a live session, is
+  accepted on its signature and expiry alone with no row read. A revoked staff member keeps
+  API access until it expires; `JWT_TTL` (15m) is the only bound, and there is no
+  denylist. That exposure is what constitution **10.0.0** amended Principle XIII to admit,
+  under a fence written there — read it before touching that path.
+
+**The rig is ON, the shipped default is OFF.** The main API on 8100 slides sessions with
+`SESSION_UPDATE_AGE=0s`, so a scenario can watch an end move without waiting out the
+shipped 24h; `api-throttle` on 8102 is left unconfigured, so every run also exercises an
+instance where the feature is off. The suite must pass with `E2E_STAFF_REFRESH_ENABLED=false`
+as well — that run verifies SC-002, that a session lasts `SESSION_TTL` from sign-in and never
+moves, exactly as before the feature. The sliding scenarios skip themselves and the off-mode
+one takes over. **Scenarios read the mode from the API's own BEHAVIOUR, not from the flag** —
+they sign in, use the session, and see whether its end moved — so a UAT run against a deployment
+reads the truth rather than a local guess. It used to read the sign-in response's `expires_at`
+instead, which stopped working the day `SESSION_TTL` took over both modes and made the two
+lifetimes identical.
 
 ## The other two test tiers still apply
 

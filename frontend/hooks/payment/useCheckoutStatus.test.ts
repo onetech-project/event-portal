@@ -1,15 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  jest,
-  spyOn,
-} from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubGlobal } from "@/lib/test/globals";
 
 import {
@@ -101,7 +93,7 @@ function harness() {
 
 afterEach(() => {
   FakeEventSource.instances = [];
-  jest.useRealTimers();
+  vi.useRealTimers();
 });
 
 describe("useCheckoutStatus", () => {
@@ -181,7 +173,7 @@ describe("useCheckoutStatus", () => {
 
 describe("useCheckoutStatus liveness watchdog", () => {
   beforeEach(() => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     stubGlobal("EventSource", FakeEventSource);
   });
 
@@ -210,7 +202,7 @@ describe("useCheckoutStatus liveness watchdog", () => {
     act(() => FakeEventSource.instances[0].onopen?.());
     expect(result.current.live).toBe(true);
 
-    act(() => jest.advanceTimersByTime(STREAM_LIVENESS_TIMEOUT_MS + 1_000));
+    act(() => vi.advanceTimersByTime(STREAM_LIVENESS_TIMEOUT_MS + 1_000));
 
     expect(result.current.live).toBe(false);
     expect(result.current.degraded).toBe(true);
@@ -228,7 +220,7 @@ describe("useCheckoutStatus liveness watchdog", () => {
     act(() => FakeEventSource.instances[0].onopen?.());
 
     for (let i = 0; i < 4; i++) {
-      act(() => jest.advanceTimersByTime(STREAM_LIVENESS_TIMEOUT_MS - 5_000));
+      act(() => vi.advanceTimersByTime(STREAM_LIVENESS_TIMEOUT_MS - 5_000));
       act(() => FakeEventSource.instances[0].beat());
     }
 
@@ -273,29 +265,29 @@ describe("useCheckoutStatus liveness watchdog", () => {
   // directly rather than inferred.
   it("issues no repeating reads while the stream is healthy", () => {
     const { client, wrapper } = harness();
-    const invalidate = spyOn(client, "invalidateQueries");
+    const invalidate = vi.spyOn(client, "invalidateQueries");
     renderHook(() => useCheckoutStatus(ORDER_ID, true), { wrapper });
 
     act(() => FakeEventSource.instances[0].onopen?.());
-    act(() => jest.advanceTimersByTime(DEGRADED_POLL_INTERVAL_MS * 6));
+    act(() => vi.advanceTimersByTime(DEGRADED_POLL_INTERVAL_MS * 6));
 
     expect(invalidate).not.toHaveBeenCalled();
   });
 
   it("reads periodically only while degraded, and stops when it recovers", () => {
     const { client, wrapper } = harness();
-    const invalidate = spyOn(client, "invalidateQueries");
+    const invalidate = vi.spyOn(client, "invalidateQueries");
     renderHook(() => useCheckoutStatus(ORDER_ID, true), { wrapper });
 
     act(() => FakeEventSource.instances[0].onopen?.());
     act(() => FakeEventSource.instances[0].onerror?.());
 
-    act(() => jest.advanceTimersByTime(DEGRADED_POLL_INTERVAL_MS * 3));
+    act(() => vi.advanceTimersByTime(DEGRADED_POLL_INTERVAL_MS * 3));
     const whileDegraded = invalidate.mock.calls.length;
     expect(whileDegraded).toBeGreaterThan(0);
 
     act(() => FakeEventSource.instances[0].onopen?.());
-    act(() => jest.advanceTimersByTime(DEGRADED_POLL_INTERVAL_MS * 5));
+    act(() => vi.advanceTimersByTime(DEGRADED_POLL_INTERVAL_MS * 5));
 
     expect(invalidate.mock.calls.length).toBe(whileDegraded);
   });

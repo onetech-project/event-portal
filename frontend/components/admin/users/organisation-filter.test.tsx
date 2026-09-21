@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The tenant and booth filters on the roster (spec 027 FR-198, FR-202, FR-203).
@@ -13,10 +13,10 @@ import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
  * would replace exactly the code under test with an assumption about it.
  */
 
-const replace = mock();
+const replace = vi.hoisted(() => vi.fn());
 let query = "";
 
-mock.module("next/navigation", () => ({
+vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace }),
   usePathname: () => "/super-admin/user-management",
   useSearchParams: () => new URLSearchParams(query),
@@ -24,7 +24,7 @@ mock.module("next/navigation", () => ({
 
 const { OrganisationFilter } = await import("./organisation-filter");
 
-const fetched = mock();
+const fetched = vi.fn();
 const original = globalThis.fetch;
 
 beforeEach(() => {

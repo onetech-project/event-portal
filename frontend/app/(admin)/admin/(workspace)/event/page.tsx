@@ -101,21 +101,13 @@ export default async function EventManagementPage({
       status={event.status}
     >
       {tab === "edit" ? (
-        <EventDetailsTab event={event} workspace="admin" content={content} />
+        <EventDetailsTab event={event} content={content} />
       ) : null}
       {tab === "content" ? (
-        <EventContentTab
-          eventId={event.id}
-          workspace="admin"
-          content={content}
-        />
+        <EventContentTab eventId={event.id} content={content} />
       ) : null}
       {tab === "social" ? (
-        <EventSocialTab
-          eventId={event.id}
-          workspace="admin"
-          content={content}
-        />
+        <EventSocialTab eventId={event.id} content={content} />
       ) : null}
       {/*
         TWO TABS NOW (FR-256). Both keep the HydrationBoundary: the ticket-type
@@ -126,7 +118,6 @@ export default async function EventManagementPage({
         <HydrationBoundary state={dehydrate(queryClient)}>
           <TicketsPanel
             event={event}
-            workspace="admin"
             search={one("tkt_q")}
             offered={one("tkt_offered")}
           />
@@ -136,7 +127,6 @@ export default async function EventManagementPage({
         <HydrationBoundary state={dehydrate(queryClient)}>
           <PackagesPanel
             event={event}
-            workspace="admin"
             search={one("pkg_q")}
             active={one("pkg_active")}
           />
@@ -148,7 +138,6 @@ export default async function EventManagementPage({
         // precisely what makes handing them the tab safe (FR-228).
         <FeeTabPanel
           fees={fees}
-          surface={{ workspace: "admin" }}
           search={one("fee_q")}
           scope={one("fee_scope")}
           feeType={one("fee_type")}
@@ -157,7 +146,6 @@ export default async function EventManagementPage({
       {tab === "others" ? (
         <OthersTab
           eventId={event.id}
-          workspace="admin"
           color={event.brand_primary_color}
           logoUrl={logoUrl}
           prefix={prefix}

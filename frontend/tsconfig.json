@@ -21,18 +21,32 @@
     "paths": {
       "@/*": ["./*"]
     },
-    // Named explicitly, not left to the ambient `@types/*` sweep. TypeScript
-    // 5.9 (the version this repo pins, and the one `bun run typecheck` runs)
-    // auto-includes every package under `node_modules/@types`, so `@types/bun`
-    // arrives on its own and `import { ... } from "bun:test"` resolves. The
-    // TypeScript that VS Code ships is 6.x, and it does NOT auto-include it —
-    // the editor then reports TS2307 "Cannot find module 'bun:test'" on every
-    // `*.test.ts` while the CLI typecheck stays green. Listing it here resolves
-    // it under both. `node` comes along via bun-types' own reference.
-    "types": ["bun"]
+    // Forces jest-dom's `declare module "vitest"` augmentation (every
+    // `toBeInTheDocument` and its neighbours) into EVERY file of the program,
+    // independent of whichever file happens to import it. Needed for `next
+    // build`'s own typecheck specifically: Next constructs its program from
+    // this config without honoring `include`'s array order, so the
+    // (also real, and also kept below) fix of listing `vitest.setup.ts` early
+    // is not enough for that checker on its own — only `bun run typecheck`
+    // (a bare `tsc --noEmit`) responds to it.
+    "types": ["@testing-library/jest-dom/vitest"]
   },
   "include": [
     "next-env.d.ts",
+    // `vitest.setup.ts` and `vitest-matchers.d.ts` MUST be listed before the
+    // blanket "**/*.ts"/"**/*.tsx" below, not left to be swept up by them.
+    // Both carry `declare module "vitest"` augmentations (jest-dom's
+    // matchers by way of `vitest.setup.ts`'s side-effect import, plus
+    // `toStartWith`/`toEndWith`), and with the blanket globs listed first, a
+    // bare `tsc --noEmit`'s ambient-declaration-merging pass loses that
+    // augmentation for most test files — every `toBeInTheDocument` and its
+    // neighbours becomes a false TS2339 across the whole suite. Reproduced
+    // with an otherwise byte-identical config and file list (verified via
+    // `tsc --listFilesOnly`); only the include ORDER differed. `next build`'s
+    // own checker needed the `types` entry above INSTEAD; this fixes `bun run
+    // typecheck`. Keep both — each covers a checker the other does not.
+    "vitest.setup.ts",
+    "vitest-matchers.d.ts",
     "**/*.ts",
     "**/*.tsx",
     ".next/types/**/*.ts",

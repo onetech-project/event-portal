@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CurrencyInput } from "./currency-input";
 
@@ -12,7 +12,7 @@ function Harness({ initial = "" }: { initial?: string }) {
 
 describe("CurrencyInput", () => {
   it("shifts digits in from the right as they are typed", () => {
-    const onChange = mock((...args: unknown[]) => {
+    const onChange = vi.fn((...args: unknown[]) => {
       void args;
     });
     render(<CurrencyInput value="" onChange={onChange} id="price" />);
@@ -37,7 +37,7 @@ describe("CurrencyInput", () => {
   });
 
   it("reports an explicit zero rather than clearing itself", () => {
-    const onChange = mock((...args: unknown[]) => {
+    const onChange = vi.fn((...args: unknown[]) => {
       void args;
     });
     render(<CurrencyInput value="" onChange={onChange} id="price" />);
@@ -49,7 +49,7 @@ describe("CurrencyInput", () => {
 
   /** An empty box stays empty: "not filled in" and "free" are different. */
   it("can still be cleared", () => {
-    const onChange = mock((...args: unknown[]) => {
+    const onChange = vi.fn((...args: unknown[]) => {
       void args;
     });
     render(<CurrencyInput value="50.000,00" onChange={onChange} id="price" />);

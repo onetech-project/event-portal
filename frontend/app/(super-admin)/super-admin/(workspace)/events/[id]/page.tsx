@@ -130,25 +130,13 @@ export default async function AdminEventDetailPage({
       }
     >
       {tab === "edit" ? (
-        <EventDetailsTab
-          event={event}
-          workspace="super-admin"
-          content={content}
-        />
+        <EventDetailsTab event={event} content={content} />
       ) : null}
       {tab === "content" ? (
-        <EventContentTab
-          eventId={event.id}
-          workspace="super-admin"
-          content={content}
-        />
+        <EventContentTab eventId={event.id} content={content} />
       ) : null}
       {tab === "social" ? (
-        <EventSocialTab
-          eventId={event.id}
-          workspace="super-admin"
-          content={content}
-        />
+        <EventSocialTab eventId={event.id} content={content} />
       ) : null}
       {/*
         TWO TABS NOW (FR-256), replacing the single merged table. Both keep the
@@ -159,7 +147,6 @@ export default async function AdminEventDetailPage({
         <HydrationBoundary state={dehydrate(queryClient)}>
           <TicketsPanel
             event={event}
-            workspace="super-admin"
             search={one("tkt_q")}
             offered={one("tkt_offered")}
           />
@@ -169,7 +156,6 @@ export default async function AdminEventDetailPage({
         <HydrationBoundary state={dehydrate(queryClient)}>
           <PackagesPanel
             event={event}
-            workspace="super-admin"
             search={one("pkg_q")}
             active={one("pkg_active")}
           />
@@ -178,7 +164,6 @@ export default async function AdminEventDetailPage({
       {tab === "fees" ? (
         <FeeTabPanel
           fees={fees}
-          surface={{ workspace: "super-admin", eventId: id }}
           search={one("fee_q")}
           scope={one("fee_scope")}
           feeType={one("fee_type")}
@@ -187,7 +172,6 @@ export default async function AdminEventDetailPage({
       {tab === "others" ? (
         <OthersTab
           eventId={id}
-          workspace="super-admin"
           color={event.brand_primary_color}
           logoUrl={logoUrl}
           prefix={prefix}

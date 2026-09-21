@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The visitor token's cookie (spec 029 research R4).
@@ -9,14 +9,18 @@ import { beforeEach, describe, expect, it, mock } from "bun:test";
  */
 
 const jar = new Map<string, { value: string; options?: unknown }>();
-const set = mock((name: string, value: string, options?: unknown) => {
-  jar.set(name, { value, options });
-});
-const remove = mock((name: string) => {
-  jar.delete(name);
-});
+const set = vi.hoisted(() =>
+  vi.fn((name: string, value: string, options?: unknown) => {
+    jar.set(name, { value, options });
+  }),
+);
+const remove = vi.hoisted(() =>
+  vi.fn((name: string) => {
+    jar.delete(name);
+  }),
+);
 
-mock.module("next/headers", () => ({
+vi.mock("next/headers", () => ({
   cookies: async () => ({
     get: (name: string) => {
       const entry = jar.get(name);

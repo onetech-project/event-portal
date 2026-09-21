@@ -1,9 +1,9 @@
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const apiRequest = mock();
-const toApiError = mock();
+const apiRequest = vi.hoisted(() => vi.fn());
+const toApiError = vi.hoisted(() => vi.fn());
 
-mock.module("@/lib/server/api", () => ({
+vi.mock("@/lib/server/api", () => ({
   apiRequest: (...args: unknown[]) => apiRequest(...args),
   toApiError: (...args: unknown[]) => toApiError(...args),
 }));

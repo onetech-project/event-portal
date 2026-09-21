@@ -407,6 +407,24 @@ framework's own origin check on every action. The consequence for this diagram: 
 browser never attaches a bearer token, because it does not have one. The application
 server reads the cookie and attaches it upstream.
 
+**The sign-in SLIDES, and using it is what refreshes it** (spec 030; constitution 10.0.0). Where
+the deployment enables refresh, a staff session lasts a configured lifetime and every
+authenticated request pushes that end forward — throttled by an update age, so the write
+happens at most once per interval rather than once per request. There is no absolute ceiling: a
+session ends when it goes unused for a whole lifetime, or when it is revoked. This is Better
+Auth's session model, adopted deliberately on 2026-09-18.
+
+**Two carriers, and they do not revoke alike.** The console holds a **session cookie** the API
+resolves against the session row on every request, so a revocation lands on the very next one.
+An API consumer — the planned mobile app — may instead hold a **stateless token**, accepted on
+its signature and expiry alone with no lookup. That is the one place in this system where a
+revoked staff member keeps access, for as long as that token's short configured lifetime.
+Principle XIII admits it under a fence: never the browser's credential, never self-renewing,
+minted only against a live session, and the window documented where the setting lives.
+
+Four values are deployment configuration, read at startup: the switch, the session lifetime,
+the update age, and the stateless token's lifetime.
+
 *Journey and decision points*
 
 ```mermaid
@@ -418,7 +436,11 @@ flowchart TD
     E -- no --> F["401 INVALID_CREDENTIALS —<br/>identical for unknown email and wrong password"]
     F --> C
     E -- yes --> G["Set-Cookie: HttpOnly session;<br/>admin returns to where they were headed"]
-    B -- yes --> H["Server reads the cookie and<br/>attaches the bearer upstream"]
+    B -- yes --> V{"Refresh on and<br/>update age passed?"}
+    V -- yes --> W["Session end pushed to<br/>now + lifetime (one write)"]
+    V -- no --> H
+    W --> H
+    H["Server presents the session cookie;<br/>the API resolves it every request"]
     G --> H
 
     H --> I{"What are they doing?"}
@@ -467,13 +489,16 @@ sequenceDiagram
     else Password mismatch
         AS-->>FE: 401 INVALID_CREDENTIALS — byte-identical message
     else Valid
-        AS->>AS: Issue JWT with the configured TTL
-        AS-->>FE: token, expires_at
+        AS->>AS: Open a session whose end SLIDES as it is used (spec 030)
+        Note right of AS: Its credential is high-entropy and stored in a form<br/>nobody reading the row can present. A machine client<br/>may exchange a LIVE session for a short stateless<br/>token; the console never does.
+        AS-->>FE: session credential, expires_at
         FE->>FE: Set-Cookie — HttpOnly, SameSite=Lax, Secure in production
         Note over FE: Read on the SERVER, on every request, so there is no<br/>after-mount effect and no first render to bounce.<br/>A second marker cookie carries no credential and<br/>outlives the session, so an expiry can still be<br/>explained after the browser drops the real one
     end
 
-    Note over FE,API: Every later /admin/* call is made by the APPLICATION SERVER,<br/>which attaches the bearer from the cookie. The browser makes<br/>no call to the API at all. An expired session redirects back<br/>to login with reason=expired
+    Note over FE,API: Every later /admin/* call is made by the APPLICATION SERVER,<br/>which presents the session cookie. The browser makes no call<br/>to the API at all. Each call refreshes the session once the<br/>update age has passed; a session that has ENDED redirects<br/>back to login, with reason=expired only when it really<br/>expired — a revocation is not an expiry
+
+    Note over API: A held-open staff stream re-asks about its session on every<br/>heartbeat, so a sign-out or revocation closes it rather than<br/>feeding a browser whose access has ended (spec 030)
 
     A->>FE: Scan a ticket QR at the door
     FE->>API: POST /api/v1/admin/tickets/validate
@@ -626,7 +651,7 @@ the browser.* The server fetches them through the wrapper and dehydrates them in
 query cache the page ships with, so the first paint costs no browser request; the browser
 then owns them and refreshes on window focus once its freshness window has passed. Every
 such read has a `GET` handler of its own as that refetch path — a hydrated query with
-nowhere to refetch from is stuck with data it cannot renew. Master reference data (the
+nowhere to refetch from is stuck with data it cannot refresh. Master reference data (the
 gender list) is the deliberate exception in the other direction: the browser fetches it
 once and holds it for the session, because seeding a list that cannot change would cost a
 round trip on every navigation that renders a form.

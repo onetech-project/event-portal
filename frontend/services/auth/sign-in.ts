@@ -61,14 +61,12 @@ export async function signIn(
     return { status: "error", message: signInFailureMessage(error) };
   }
 
+  // The whole response, not fields picked out of it. `sessionCookieWrites`
+  // decides which cookies a sign-in produces and what lifetime each carries,
+  // and handing it the response rather than five arguments is what stops this
+  // call site from having an opinion about the set.
   const workspace = workspaceForRole(session.actor?.role);
-  await startSession(
-    session.token,
-    session.expires_at,
-    workspace,
-    session.actor?.brand_primary_color,
-    session.actor?.organisation_name,
-  );
+  await startSession(session, workspace);
 
   return { status: "success", redirectTo: destinationFor(workspace, next) };
 }

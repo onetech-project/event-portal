@@ -15,6 +15,7 @@ import {
   genderIdFor,
   isoHoursFromNow,
   request,
+  staffCredentialHeader,
   updateEvent,
   updateTicketTypeWindow,
 } from "../support/api";
@@ -139,6 +140,23 @@ test.describe("Admin console", () => {
     // do with whether the credential leaked.
     expect(scriptCanSee).not.toContain(credential);
     expect(scriptCanSee).not.toContain("staff_session");
+
+    /*
+      The REFRESH token, where this deployment issues one (spec 030 FR-023).
+
+      It matters more than the access token it mints, not less: it outlives
+      every one of them, so a script that could read it would hold the
+      longest-lived credential this application has. Conditional because the
+      shipped default is renewal off, and a deployment without it has no such
+      cookie to check.
+    */
+    const refresh = jar.find((cookie) => cookie.name === "staff_refresh");
+    if (refresh) {
+      expect(refresh.httpOnly).toBe(true);
+      expect(refresh.sameSite).toBe("Lax");
+      expect(scriptCanSee).not.toContain(refresh.value);
+      expect(scriptCanSee).not.toContain("staff_refresh");
+    }
   });
 
   /**
@@ -448,7 +466,7 @@ test.describe("Admin console", () => {
 
     const response = await fetch(
       `${config.apiURL}/super-admin/tickets/${encodeURIComponent(code)}/use`,
-      { method: "POST", headers: { authorization: `Bearer ${token}` } },
+      { method: "POST", headers: staffCredentialHeader(token) },
     );
 
     expect(response.status).toBe(409);
@@ -575,7 +593,7 @@ test.describe("Admin console", () => {
 
     const response = await fetch(`${config.apiURL}/super-admin/events/${event.id}`, {
       method: "DELETE",
-      headers: { authorization: `Bearer ${token}` },
+      headers: staffCredentialHeader(token),
     });
     expect(response.status).toBe(400);
 
@@ -1862,7 +1880,13 @@ test.describe("Admin document download", () => {
     const id = (await orderRow(orderNumber)).id;
 
     for (const document of ["tickets", "receipt"]) {
-      const attempts: Record<string, string>[] = [{}, { authorization: "Bearer not-a-real-token" }];
+      // Nothing at all, and a cookie carrying a credential no session has. Both
+      // are 401, and indistinguishably so (spec 030): the API resolves what is
+      // presented and says the same thing about unknown, expired and revoked.
+      const attempts: Record<string, string>[] = [
+        {},
+        staffCredentialHeader("not-a-real-credential"),
+      ];
       for (const headers of attempts) {
         const response = await fetch(`${config.apiURL}/super-admin/orders/${id}/${document}`, {
           headers,

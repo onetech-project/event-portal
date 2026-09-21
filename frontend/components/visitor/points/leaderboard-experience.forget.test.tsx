@@ -7,7 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 
 import type { PublicBoard, VisitorStanding } from "@/types/points/visitor";
@@ -30,19 +30,19 @@ class FakeEventSource {
 }
 globalThis.EventSource = FakeEventSource as unknown as typeof EventSource;
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ refresh: mock(), push: mock(), replace: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/events/jive-2026/leaderboard",
   useSearchParams: () => new URLSearchParams(),
 }));
 
-const forgetVisitor = mock();
-mock.module("@/services/points/visitor/forget-visitor", () => ({
+const forgetVisitor = vi.fn();
+vi.mock("@/services/points/visitor/forget-visitor", () => ({
   forgetVisitor: (...args: unknown[]) => forgetVisitor(...args),
 }));
 
-const changeUsername = mock();
-mock.module("@/services/points/visitor/change-username", () => ({
+const changeUsername = vi.fn();
+vi.mock("@/services/points/visitor/change-username", () => ({
   changeUsername: (...args: unknown[]) => changeUsername(...args),
 }));
 
@@ -103,7 +103,7 @@ afterEach(cleanup);
 beforeEach(() => {
   forgetVisitor.mockReset().mockResolvedValue(undefined);
   changeUsername.mockReset();
-  globalThis.fetch = mock(
+  globalThis.fetch = vi.fn(
     async () => new Response(JSON.stringify(standing()), { status: 200 }),
   ) as unknown as typeof fetch;
 });

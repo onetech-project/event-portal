@@ -1,6 +1,6 @@
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubGlobal } from "@/lib/test/globals";
 
 import {
@@ -21,15 +21,17 @@ beforeEach(resetSuccessPage);
 describe("confirmation — resending the email", () => {
   /** Routes the order read one way and the resend the other. */
   function stubResend(resend: Response | (() => Response)) {
-    const spy = mock().mockImplementation((url: string) =>
-      Promise.resolve(
-        String(url).includes("/resend-email")
-          ? typeof resend === "function"
-            ? resend()
-            : resend
-          : envelope(PAID),
-      ),
-    );
+    const spy = vi
+      .fn()
+      .mockImplementation((url: string) =>
+        Promise.resolve(
+          String(url).includes("/resend-email")
+            ? typeof resend === "function"
+              ? resend()
+              : resend
+            : envelope(PAID),
+        ),
+      );
     stubGlobal("fetch", spy);
     return spy;
   }

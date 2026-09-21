@@ -467,11 +467,56 @@ func run(log *logger.Logger) error {
 	// cannot drift apart into a secret mismatch nobody notices until sign-in
 	// starts failing in production.
 	//
-	// The session lifetime is JWT_TTL deliberately: the token's expiry is a
-	// ceiling on the session's, so giving them different values would only
-	// create a window where one is alive and the other is not, for no gain.
-	authTokens := auth.NewTokenIssuer(cfg.JWTSecret, cfg.JWTTTL)
-	authSessions := auth.NewSessions(authRepo, cfg.JWTTTL)
+	// How long a sign-in lasts depends on whether refresh is on (spec 030), and
+	// SESSION_TTL is the length either way — only the end it is counted from
+	// changes:
+	//
+	// OFF: SESSION_TTL from the password sign-in, and it never moves. Exactly
+	// what a session did before this feature.
+	//
+	// ON: the session SLIDES. SESSION_TTL from its LAST USE, pushed forward at
+	// most once per SESSION_UPDATE_AGE — Better Auth's model. There is no
+	// absolute ceiling: a session ends by going a whole lifetime unused, or by
+	// being revoked.
+	//
+	// The settings are read ONCE, here. A change takes effect on restart
+	// (FR-016), and startup has already refused every combination that cannot
+	// work.
+	// The STATELESS carrier (US4, constitution 10.0.0). Signed with the same
+	// secret as everything else this process signs, so rotating JWT_SECRET
+	// invalidates every issued token at once — the only thing that can, since
+	// there is no denylist and will not be one.
+	authTokens := auth.NewStaffTokens(cfg.JWTSecret, cfg.JWTTTL)
+	authSessions := auth.NewSessions(authRepo, cfg.SessionTTL).WithRefresh(auth.RefreshPolicy{
+		Enabled:   cfg.SessionRefreshEnabled,
+		TTL:       cfg.SessionTTL,
+		UpdateAge: cfg.SessionUpdateAge,
+	})
+	// Said out loud at startup, because "am I refreshing?" is the first question
+	// asked when a staff member reports being signed out, and the answer is
+	// otherwise only in an operator's environment.
+	log.Info("staff session refresh",
+		"enabled", cfg.SessionRefreshEnabled,
+		"ttl", cfg.SessionTTL.String(),
+		"update_age", cfg.SessionUpdateAge.String())
+	// Which routes each role holds, read ONCE — `role_permissions` is seed data,
+	// written by migrations and nothing else (research R4). The stateless path
+	// authorizes against this instead of re-reading per request, because it
+	// reads no row at all.
+	//
+	// A FAILURE HERE FAILS STARTUP, deliberately. A map that quietly loaded
+	// nothing would authorize nothing on that path, and "every bearer request
+	// is 403" reads as a permissions bug rather than as a boot problem — the
+	// kind of thing that costs an afternoon at an event.
+	// `startupCtx` carries the startup timeout, so a database that cannot answer
+	// fails the boot rather than hanging it.
+	authRoutes, err := auth.LoadRouteMap(startupCtx, authRepo)
+	if err != nil {
+		return fmt.Errorf("load staff route map: %w", err)
+	}
+	log.Info("staff route map loaded",
+		"routes", authRoutes.Size(), "jwt_ttl", cfg.JWTTTL.String())
+
 	authSvc := auth.NewService(pool, authRepo, authSessions, authTokens, log)
 
 	// --- HTTP -------------------------------------------------------------
@@ -656,7 +701,7 @@ func run(log *logger.Logger) error {
 	// and cmd/api/permissions_test.go is what turns a forgotten seed into a
 	// build failure instead of a runtime mystery.
 	staffAuth := []echo.MiddlewareFunc{
-		auth.Authenticate(authSessions, authTokens, log),
+		auth.Authenticate(authSessions, authTokens, authRoutes, log),
 		auth.Authorize(log),
 	}
 
@@ -741,7 +786,11 @@ func run(log *logger.Logger) error {
 		"interval", cfg.UploadScanInterval.String())
 
 	pointsHandler := points.NewHandler(pointsSvc, proofStore, pointsActor).
-		WithObjectEvents(cfg.ObjectEventToken)
+		WithObjectEvents(cfg.ObjectEventToken).
+		// A held-open staff stream re-asks whether its sign-in is still good
+		// (spec 030). Without it, a stream authorised at connect keeps sending
+		// after a sign-out or a revocation.
+		WithSessionCheck(streamSessionCheck(authSessions))
 	// Mounted on the Echo instance, outside every group: the caller is the
 	// object store, which has no user session and reaches an absolute path it
 	// was configured with — the same shape as the payment gateway's callback.

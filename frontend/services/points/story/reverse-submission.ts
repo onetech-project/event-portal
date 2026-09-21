@@ -5,9 +5,10 @@ import { revalidatePath } from "next/cache";
 import { type ActionResult } from "@/lib/action-state";
 import { actionFailure, requireAdminSession } from "@/lib/server/action-result";
 import { adminFetch } from "@/lib/server/api";
+import type { StaffWorkspace } from "@/lib/staff/workspace";
 
 /** Which console is removing it — the two surfaces differ only in scope. */
-export type StoryWorkspace = "admin" | "super-admin";
+export type StoryWorkspace = StaffWorkspace;
 
 /**
  * Removing an abusive story submission (spec 029 FR-067–FR-069).

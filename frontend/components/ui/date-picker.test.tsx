@@ -6,7 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DatePicker } from "./date-picker";
 
@@ -29,7 +29,7 @@ async function open(user: ReturnType<typeof userEvent.setup>, name: RegExp) {
 
 /** Renders a single picker on September 2026 and opens it. */
 function openSingle(props: Record<string, unknown> = {}) {
-  const onChange = mock(() => {});
+  const onChange = vi.fn(() => {});
   render(
     <DatePicker
       type="single"
@@ -44,7 +44,7 @@ function openSingle(props: Record<string, unknown> = {}) {
 
 /** Renders a range and opens it, returning the spy. */
 function openRange(props: Record<string, unknown> = {}) {
-  const onChange = mock(() => {});
+  const onChange = vi.fn(() => {});
   render(
     <DatePicker
       type="range"
@@ -109,7 +109,7 @@ describe("DatePicker, as a single date and time", () => {
    */
   it("shows the date and time in one control", () => {
     render(
-      <DatePicker type="single" value="2026-08-27T09:00" onChange={mock()} />,
+      <DatePicker type="single" value="2026-08-27T09:00" onChange={vi.fn()} />,
     );
 
     expect(
@@ -125,7 +125,7 @@ describe("DatePicker, as a single date and time", () => {
    * forgot to fill in.
    */
   it("invites a date and time when there is none", () => {
-    render(<DatePicker type="single" value="" onChange={mock()} />);
+    render(<DatePicker type="single" value="" onChange={vi.fn()} />);
 
     expect(
       screen.getByRole("button", { name: /pick a date and time/i }),
@@ -139,7 +139,7 @@ describe("DatePicker, as a single date and time", () => {
   it("shows the time beside the calendar, as hour, minute and meridiem", async () => {
     const user = userEvent.setup();
     render(
-      <DatePicker type="single" value="2026-08-27T09:00" onChange={mock()} />,
+      <DatePicker type="single" value="2026-08-27T09:00" onChange={vi.fn()} />,
     );
     await open(user, /27\/08\/2026/);
 
@@ -162,7 +162,7 @@ describe("DatePicker, as a single date and time", () => {
    * ═══════════════════════════════════════════════════════════════════════════
    */
   it("reports a chosen time in the datetime-local shape its caller speaks", async () => {
-    const onChange = mock();
+    const onChange = vi.fn();
     const user = userEvent.setup();
     render(
       <DatePicker type="single" value="2026-08-27T09:00" onChange={onChange} />,
@@ -176,7 +176,7 @@ describe("DatePicker, as a single date and time", () => {
 
   /** The columns display 12-hour; the value stays 24-hour. */
   it("emits a 24-hour value when the meridiem moves", async () => {
-    const onChange = mock();
+    const onChange = vi.fn();
     const user = userEvent.setup();
     render(
       <DatePicker type="single" value="2026-08-27T09:00" onChange={onChange} />,
@@ -196,7 +196,7 @@ describe("DatePicker, as a single date and time", () => {
    * corrected the day — a data loss with no visible cause.
    */
   it("keeps the time when a new day is picked", async () => {
-    const onChange = mock();
+    const onChange = vi.fn();
     const user = userEvent.setup();
     render(
       <DatePicker type="single" value="2026-08-27T18:00" onChange={onChange} />,
@@ -221,7 +221,7 @@ describe("DatePicker, as a single date and time", () => {
     to 00:00 on an event that began at 09:23.
   */
   it("holds a time change on the bound's day at the bound's time", async () => {
-    const onChange = mock();
+    const onChange = vi.fn();
     const user = userEvent.setup();
     render(
       <DatePicker
@@ -249,7 +249,7 @@ describe("DatePicker, as a single date and time", () => {
     const now = new Date();
     const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
     const monthName = now.toLocaleString("en-US", { month: "long" });
-    const onChange = mock();
+    const onChange = vi.fn();
     const user = userEvent.setup();
     render(
       <DatePicker
@@ -271,7 +271,7 @@ describe("DatePicker, as a single date and time", () => {
       <DatePicker
         type="single"
         value="2026-08-27T09:00"
-        onChange={mock()}
+        onChange={vi.fn()}
         disabled
       />,
     );
@@ -576,7 +576,7 @@ describe("DatePicker, with presets", () => {
   /** A single picker has no preset column — every preset names a span. */
   it("stays off a single picker", () => {
     render(
-      <DatePicker type="single" value="2026-08-27T09:00" onChange={mock()} />,
+      <DatePicker type="single" value="2026-08-27T09:00" onChange={vi.fn()} />,
     );
     fireEvent.click(screen.getByRole("button"));
 

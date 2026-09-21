@@ -6,7 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { BoothRow, LimitMode } from "@/types/points/admin";
 
@@ -19,8 +19,8 @@ import type { BoothRow, LimitMode } from "@/types/points/admin";
   registry is shared across the run, so the safe shape is the complete one, in
   every file that touches it at all.
 */
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ refresh: mock(), push: mock(), replace: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/admin/booths",
   useSearchParams: () => new URLSearchParams(),
 }));
@@ -50,7 +50,7 @@ type Sent = {
   awardPeriod?: string | null;
 };
 
-const saveBooth = mock(async (input: Sent): Promise<SaveResult> => {
+const saveBooth = vi.fn(async (input: Sent): Promise<SaveResult> => {
   void input;
   return { status: "success" };
 });
@@ -63,9 +63,9 @@ const saveBooth = mock(async (input: Sent): Promise<SaveResult> => {
   "Export named 'saveTenant' not found" attributed to the NEIGHBOUR, between
   tests, where no `(fail)` grep finds it.
 */
-mock.module("@/services/admin/organisation", () => ({
+vi.mock("@/services/admin/organisation", () => ({
   saveBooth,
-  saveTenant: mock(),
+  saveTenant: vi.fn(),
 }));
 
 const { BoothForm } = await import("./booth-form");
@@ -130,7 +130,7 @@ async function submit(label: RegExp) {
 
 describe("BoothForm", () => {
   it("creates a booth from an empty form", async () => {
-    const onSaved = mock();
+    const onSaved = vi.fn();
     render(<BoothForm open booth={null} onSaved={onSaved} onCancel={noop} />);
 
     await userEvent.type(nameBox(), "Ring Toss");

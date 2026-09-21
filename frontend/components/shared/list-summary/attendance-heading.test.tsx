@@ -1,5 +1,5 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The Attendance Overview's page header (spec 028 FR-264).
@@ -8,8 +8,8 @@ import { afterEach, describe, expect, it, mock } from "bun:test";
  * file owns is the CAPTION — the sentence the range qualifies — and the one
  * thing a caption must never do is read as a failed lookup.
  */
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ replace: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: vi.fn() }),
   usePathname: () => "/super-admin/attendees",
   useSearchParams: () => new URLSearchParams(""),
 }));

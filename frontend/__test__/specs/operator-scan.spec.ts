@@ -153,7 +153,7 @@ test.describe("A cashier scans a ticket with the camera", () => {
     // A browser whose camera plays this ticket's QR. Launched here rather than
     // configured up front, because the code is baked into the video and the
     // server only issued it a moment ago.
-    const { browser, page } = await browserSeeing(ticketCode);
+    const { browser, page } = await browserSeeing(ticketCode, "operator-scan");
 
     try {
       await signInAs(page, cashier, "/tenant", /\/tenant$/);
@@ -380,7 +380,7 @@ test.describe("A refused code is read once, not in a loop (FR-274)", () => {
     const { cashier } = await cashierAtTheScanner(token, "uat-scan-held-up");
 
     const code = "NOTATICKET";
-    const { browser, page } = await browserSeeing(code);
+    const { browser, page } = await browserSeeing(code, "operator-scan");
 
     try {
       // Every lookup of that code is a navigation to its ticket route, which is
@@ -473,7 +473,7 @@ test.describe("A payment proof is compressed before it reaches the store", () =>
     const tenant = await createTenant(adminToken);
     const cashier = await createTenantUser(adminToken, tenant.id);
 
-    const { browser, page } = await browserSeeing(ticketCode);
+    const { browser, page } = await browserSeeing(ticketCode, "operator-scan");
     try {
       await signInAs(page, cashier, "/tenant", /\/tenant$/);
       await page.getByRole("button", { name: /scan ticket now/i }).click();

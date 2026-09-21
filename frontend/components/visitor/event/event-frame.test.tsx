@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EventFrame } from "./event-frame";
 import type { EventDetail } from "@/types/event/event";
@@ -9,7 +9,7 @@ const SLUG = "jive-2026";
 // Mutable so each test can choose which screen of the journey it frames. The
 // detail page is the default; journey screens set a deeper path.
 let pathname = `/events/${SLUG}`;
-mock.module("next/navigation", () => ({
+vi.mock("next/navigation", () => ({
   usePathname: () => pathname,
 }));
 
@@ -44,7 +44,7 @@ function renderFrame(event: EventDetail = EVENT) {
 }
 
 beforeEach(() => {
-  mock.restore();
+  vi.restoreAllMocks();
   pathname = `/events/${SLUG}`;
 });
 

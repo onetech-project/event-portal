@@ -29,6 +29,7 @@ import { type DataTableFeatures } from "@/lib/data-table/features";
 import { initialsOf } from "@/lib/points/visitor-name";
 import { resetVisitorUsername } from "@/services/points/reset-username";
 import type { Leaderboard, Standing } from "@/types/points/admin";
+import { useStaffEventSurface } from "@/hooks/useStaffEventSurface";
 
 /**
  * The ranking below the podium (design node 1568:30925).
@@ -91,6 +92,10 @@ export function LeaderboardTable({
     so a refusal carrying only field errors left the board looking unchanged
     with nothing to say why. The menu item is not an input: no name is rendered.
   */
+  // Which console is resetting, from the address (spec 030 FR-029). It was
+  // the literal `{ workspace: "admin" }` until then, which is the same value
+  // this screen's own URL states.
+  const surface = useStaffEventSurface();
   const refusal = useFormErrors({ rendered: [] });
   const [pending, startTransition] = useTransition();
   const router = useRouter();
@@ -98,10 +103,7 @@ export function LeaderboardTable({
   const reset = (row: Standing) => {
     refusal.clear();
     startTransition(async () => {
-      const result = await resetVisitorUsername(
-        { workspace: "admin" },
-        row.email,
-      );
+      const result = await resetVisitorUsername(surface, row.email);
       setResetting(null);
       if (result.status === "error") {
         // The API's own sentences. An invented reassurance here would hide a

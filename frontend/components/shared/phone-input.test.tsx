@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PhoneInput } from "./phone-input";
 
@@ -16,7 +16,7 @@ afterEach(cleanup);
  */
 describe("PhoneInput", () => {
   it("reports only the digits of what was typed", async () => {
-    const onChange = mock();
+    const onChange = vi.fn();
     render(<PhoneInput value="" onChange={onChange} />);
 
     await userEvent.type(screen.getByRole("textbox"), "0");
@@ -33,7 +33,7 @@ describe("PhoneInput", () => {
    * typist chose — `62…` or `08…` — is what gets stored.
    */
   it("strips punctuation from a pasted number without reshaping it", async () => {
-    const onChange = mock();
+    const onChange = vi.fn();
     render(<PhoneInput value="" onChange={onChange} />);
 
     await userEvent.click(screen.getByRole("textbox"));
@@ -44,7 +44,7 @@ describe("PhoneInput", () => {
 
   /** Fifteen digits is what the server accepts; the field cannot exceed it. */
   it("caps the value at fifteen digits", async () => {
-    const onChange = mock();
+    const onChange = vi.fn();
     render(<PhoneInput value="" onChange={onChange} />);
 
     await userEvent.click(screen.getByRole("textbox"));

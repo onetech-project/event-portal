@@ -1,17 +1,17 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Standing } from "@/types/points/admin";
 
-const refresh = mock();
+const refresh = vi.hoisted(() => vi.fn());
 // The full surface, not just `useRouter`. `mock.module` replaces a module for
 // the whole test PROCESS, so a partial mock here surfaces as "Export named
 // 'usePathname' not found" in a NEIGHBOURING file — a failure that never names
 // this one. The adjust dialog (FR-223) pulled `useRouter` into this tree, which
 // is what made it matter here.
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ refresh, push: mock(), replace: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh, push: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/admin/leaderboard",
   useSearchParams: () => new URLSearchParams(),
 }));

@@ -54,7 +54,6 @@ export function NewEventPanel({ children }: { children: ReactNode }) {
             dialog re-reads without this component arranging it.
           */}
           <EventForm
-            workspace="super-admin"
             onCancel={() => setOpen(false)}
             onDone={() => setOpen(false)}
           />

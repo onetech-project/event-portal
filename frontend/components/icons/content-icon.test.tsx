@@ -1,5 +1,5 @@
 import { render, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it } from "vitest";
 
 import { ContentIcon } from "@/components/icons/content-icon";
 

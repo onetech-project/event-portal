@@ -8,6 +8,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/manjo/ticketing/backend/internal/auth"
 )
 
 /*
@@ -25,13 +27,21 @@ delete LIVE sessions, which would sign working staff out at every tick.
 
 // seedSession inserts a session with an explicit expiry, which is the whole
 // variable under test. Backdating is arrangement of time, not of state.
+//
+// The credential is a throwaway: nothing here presents one, because the sweeper
+// deletes by expiry and never resolves anything. It exists only because
+// `token_hash` is NOT NULL, which is the constraint that makes a row without a
+// credential impossible to create by accident (spec 030).
 func (l lifecycle) seedSession(t *testing.T, expiresIn time.Duration) uuid.UUID {
 	t.Helper()
+	_, hash, err := auth.NewSessionCredential()
+	require.NoError(t, err)
+
 	var id uuid.UUID
 	require.NoError(t, l.pool.QueryRow(context.Background(), `
-		INSERT INTO sessions (user_id, expires_at)
-		VALUES ($1, now() + $2::interval) RETURNING id`,
-		l.author, expiresIn.String()).Scan(&id))
+		INSERT INTO sessions (user_id, expires_at, token_hash)
+		VALUES ($1, now() + $2::interval, $3) RETURNING id`,
+		l.author, expiresIn.String(), hash).Scan(&id))
 	return id
 }
 

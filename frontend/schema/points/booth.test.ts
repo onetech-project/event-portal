@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it } from "vitest";
 
 import { overridesEventPoints } from "./booth";
 import { AWARD_PERIODS, PERIOD_LABELS } from "./settings";

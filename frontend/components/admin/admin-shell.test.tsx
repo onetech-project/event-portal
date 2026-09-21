@@ -1,17 +1,20 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 let pathname = "/admin/tenants";
 
-mock.module("next/navigation", () => ({
-  // BOTH hooks — see the note in the sibling tests. `mock.module` replaces the
-  // module for the whole test process, so exporting only `usePathname` here
-  // broke every neighbour that imports `useRouter`.
+vi.mock("next/navigation", () => ({
+  // EVERY hook the tree reaches for — see the note in the sibling tests.
+  // `mock.module` replaces the module wholesale, so a missing export is not a
+  // missing value but a module that will not load: leaving out `useRouter`
+  // broke every neighbour that imports it, and leaving out `useParams` broke
+  // the shell itself once `useStaffEventSurface` started reading the route.
   usePathname: () => pathname,
-  useRouter: () => ({ refresh: mock(), push: mock(), replace: mock() }),
+  useParams: () => ({}),
+  useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
 }));
 
-mock.module("@/services/login/logout", () => ({ logout: mock() }));
+vi.mock("@/services/login/logout", () => ({ logout: vi.fn() }));
 
 const { AdminShell } = await import("./admin-shell");
 

@@ -1,8 +1,8 @@
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const clearVisitorToken = mock();
+const clearVisitorToken = vi.hoisted(() => vi.fn());
 
-mock.module("@/lib/server/visitor", () => ({
+vi.mock("@/lib/server/visitor", () => ({
   clearVisitorToken: (...args: unknown[]) => clearVisitorToken(...args),
 }));
 
@@ -32,7 +32,7 @@ describe("forgetVisitor", () => {
       stored, so a revocation request would be a round trip that changes
       nothing — and calling it a sign-out is what Principle XII forbids.
     */
-    const fetchMock = mock();
+    const fetchMock = vi.fn();
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     await forgetVisitor("ev-1");

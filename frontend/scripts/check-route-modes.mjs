@@ -93,7 +93,16 @@ function parseModes(output) {
 
 function runBuild() {
   return new Promise((resolve, reject) => {
-    const build = spawn("node_modules/.bin/next", ["build"], {
+    // THROUGH `bun --bun`, MATCHING package.json's `build` EXACTLY. Spawning
+    // `node_modules/.bin/next` directly does not pin a runtime: that file
+    // carries a `#!/usr/bin/env node` shebang, so on any machine with node on
+    // PATH the kernel hands the build to Node, while the shipped build
+    // (`bun --bun next build`, and a Dockerfile image with no node in it at
+    // all) runs on Bun. This gate asserts and reseeds `route-modes.json`, so
+    // an unpinned spawn would pin every route's rendering mode from a build
+    // that is not the one that ships. Git hooks are where that bites: husky
+    // puts nvm's node on PATH there and nowhere else.
+    const build = spawn("bun", ["--bun", "next", "build"], {
       cwd: join(here, ".."),
       env: process.env,
     });

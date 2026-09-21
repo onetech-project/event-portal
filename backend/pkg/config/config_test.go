@@ -112,7 +112,17 @@ func TestLoadAppliesDefaults(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, "8080", cfg.AppPort)
-	assert.Equal(t, 12*time.Hour, cfg.JWTTTL)
+	// 15 MINUTES, and short on purpose: JWT_TTL is the STATELESS token's
+	// lifetime, which is the only bound on the window in which a revoked staff
+	// member keeps API access (constitution 10.0.0).
+	//
+	// It was 12h while the same name set the SESSION's lifetime with refresh
+	// off — a name that described no JWT at all. That job belongs to SESSION_TTL
+	// now, so an unconfigured deployment's non-sliding session lasts 168h rather
+	// than 12h; the assertion below is the other half of that change.
+	assert.Equal(t, 15*time.Minute, cfg.JWTTTL)
+	assert.Equal(t, 168*time.Hour, cfg.SessionTTL)
+	assert.False(t, cfg.SessionRefreshEnabled)
 	// A throttled public surface has a usable default: a positive rate and a
 	// burst at least as large, so one press is never refused.
 	//
@@ -470,4 +480,187 @@ func TestLoadAcceptsAVisitorSecretOfUsableLength(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, cfg.VisitorSurfaceEnabled())
 	assert.Equal(t, "0123456789abcdef0123456789abcdef", cfg.VisitorTokenSecret)
+}
+
+// --- Staff session refresh (spec 030) ---------------------------------------
+//
+// Four settings, Better Auth's model. The switch is OFF unless configured and
+// the other three carry real defaults, so these cover what an unconfigured
+// deployment gets, what each refusal says, and the two values that LOOK wrong
+// and are not: an update age of zero, and a stateless token outliving its
+// session.
+
+func TestRenewalIsOffWithBetterAuthsDefaultsWhenNothingIsConfigured(t *testing.T) {
+	setRequired(t)
+
+	cfg, err := config.Load()
+
+	require.NoError(t, err)
+	assert.False(t, cfg.SessionRefreshEnabled)
+	// Real defaults rather than a zero standing for "unset": a deployment that
+	// turns refresh on and tunes nothing gets a week, refreshed once a day.
+	assert.Equal(t, 168*time.Hour, cfg.SessionTTL)
+	assert.Equal(t, 24*time.Hour, cfg.SessionUpdateAge)
+	assert.Equal(t, 15*time.Minute, cfg.JWTTTL)
+}
+
+func TestRenewalReadsAllFourSettings(t *testing.T) {
+	setRequired(t)
+	t.Setenv("SESSION_REFRESH_ENABLED", "true")
+	t.Setenv("SESSION_TTL", "72h")
+	t.Setenv("SESSION_UPDATE_AGE", "1h")
+	t.Setenv("JWT_TTL", "5m")
+
+	cfg, err := config.Load()
+
+	require.NoError(t, err)
+	assert.True(t, cfg.SessionRefreshEnabled)
+	assert.Equal(t, 72*time.Hour, cfg.SessionTTL)
+	assert.Equal(t, time.Hour, cfg.SessionUpdateAge)
+	assert.Equal(t, 5*time.Minute, cfg.JWTTTL)
+}
+
+// A Go duration has no day unit, so "7d" — the obvious way to write a week — is
+// refused by the loader with the format message. It is the first thing anyone
+// types, which is why the OTHER messages say 168h out loud.
+func TestRenewalRefusesADurationWithADayUnit(t *testing.T) {
+	setRequired(t)
+	t.Setenv("SESSION_REFRESH_ENABLED", "true")
+	t.Setenv("SESSION_TTL", "7d")
+
+	_, err := config.Load()
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "SESSION_TTL")
+	assert.Contains(t, err.Error(), "7d")
+	// ONE message, not two. A malformed value falls back to a valid default, so
+	// no range check fires on it — a "must be positive, got 0s" here would
+	// describe the fallback and send the operator looking for a zero they never
+	// wrote.
+	assert.NotContains(t, err.Error(), "must be positive")
+}
+
+func TestRenewalRefusesAZeroSessionLifetimeWhileOn(t *testing.T) {
+	setRequired(t)
+	t.Setenv("SESSION_REFRESH_ENABLED", "true")
+	t.Setenv("SESSION_TTL", "0s")
+
+	_, err := config.Load()
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "SESSION_TTL must be positive")
+	assert.Contains(t, err.Error(), "168h")
+}
+
+// Negative is meaningless rather than merely unused, so it is refused whether
+// or not refresh is on.
+func TestRenewalRefusesANegativeUpdateAge(t *testing.T) {
+	setRequired(t)
+	t.Setenv("SESSION_UPDATE_AGE", "-1h")
+
+	_, err := config.Load()
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "SESSION_UPDATE_AGE must not be negative")
+	assert.Contains(t, err.Error(), "0s")
+}
+
+// ZERO IS A CHOICE, NOT AN ABSENCE. Better Auth's `updateAge: 0` refreshes on
+// every request, and the acceptance rig depends on it: a scenario cannot watch
+// a session slide if it has to wait out a day first.
+func TestAZeroUpdateAgeIsAccepted(t *testing.T) {
+	setRequired(t)
+	t.Setenv("SESSION_REFRESH_ENABLED", "true")
+	t.Setenv("SESSION_UPDATE_AGE", "0s")
+
+	cfg, err := config.Load()
+
+	require.NoError(t, err)
+	assert.Equal(t, time.Duration(0), cfg.SessionUpdateAge)
+}
+
+// An update age past the lifetime is a session that expires before it could
+// ever be refreshed — the feature on and inert.
+func TestRenewalRefusesAnUpdateAgeExceedingTheLifetime(t *testing.T) {
+	setRequired(t)
+	t.Setenv("SESSION_REFRESH_ENABLED", "true")
+	t.Setenv("SESSION_TTL", "24h")
+	t.Setenv("SESSION_UPDATE_AGE", "48h")
+
+	_, err := config.Load()
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "SESSION_UPDATE_AGE")
+	// Both values named, because the mistake is the RELATION between them and a
+	// message naming one leaves the operator comparing it against a number they
+	// have to go and look up.
+	assert.Contains(t, err.Error(), "48h")
+	assert.Contains(t, err.Error(), "24h")
+}
+
+// Checked whatever the refresh switch says: the stateless token is minted
+// either way, and its lifetime is the only bound on the window in which a
+// revoked staff member keeps API access.
+func TestAZeroStatelessTokenLifetimeIsRefused(t *testing.T) {
+	setRequired(t)
+	t.Setenv("JWT_TTL", "0s")
+
+	_, err := config.Load()
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "JWT_TTL must be positive")
+	assert.Contains(t, err.Error(), "15m")
+}
+
+// THE AMENDMENT ADMITS THIS. A stateless token outliving its own session is
+// precisely what constitution 10.0.0 allows, so refusing it here would refuse
+// the feature. The exposure is documented where the setting lives instead.
+func TestAStatelessTokenLongerThanTheSessionIsAccepted(t *testing.T) {
+	setRequired(t)
+	t.Setenv("SESSION_REFRESH_ENABLED", "true")
+	t.Setenv("SESSION_TTL", "1h")
+	// Kept under the lifetime, so the only unusual thing here is the one being
+	// asserted: a token that outlives the session it was minted against.
+	t.Setenv("SESSION_UPDATE_AGE", "5m")
+	t.Setenv("JWT_TTL", "24h")
+
+	cfg, err := config.Load()
+
+	require.NoError(t, err)
+	assert.Equal(t, 24*time.Hour, cfg.JWTTTL)
+}
+
+// With refresh off the lifetime and the update age govern nothing, so a value
+// that would be refused with it on is accepted: an operator experimenting
+// should not be blocked by a rule about a feature they have not enabled.
+func TestTheLifetimeRulesDoNotApplyWhileRenewalIsOff(t *testing.T) {
+	setRequired(t)
+	t.Setenv("SESSION_TTL", "1m")
+	t.Setenv("SESSION_UPDATE_AGE", "24h")
+
+	cfg, err := config.Load()
+
+	require.NoError(t, err)
+	assert.False(t, cfg.SessionRefreshEnabled)
+	assert.Equal(t, time.Minute, cfg.SessionTTL)
+}
+
+// Load reports EVERY problem in one pass. An operator fixing a bad switch
+// should not have to restart to discover the lifetime is wrong too.
+func TestRenewalReportsItsProblemsAlongsideEveryOther(t *testing.T) {
+	setRequired(t)
+	t.Setenv("SESSION_REFRESH_ENABLED", "maybe")
+	t.Setenv("SESSION_TTL", "abc")
+	t.Setenv("SESSION_UPDATE_AGE", "-5m")
+	t.Setenv("JWT_TTL", "0s")
+	t.Setenv("SESSION_SWEEP_INTERVAL", "0s")
+
+	_, err := config.Load()
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "SESSION_REFRESH_ENABLED")
+	assert.Contains(t, err.Error(), "SESSION_TTL")
+	assert.Contains(t, err.Error(), "SESSION_UPDATE_AGE")
+	assert.Contains(t, err.Error(), "JWT_TTL")
+	assert.Contains(t, err.Error(), "SESSION_SWEEP_INTERVAL")
 }

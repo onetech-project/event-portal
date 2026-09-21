@@ -15,6 +15,7 @@ import { type ReactNode } from "react";
 import { SidebarShell } from "@/components/layout/sidebar-shell";
 import { StaffTheme } from "@/components/layout/staff-theme";
 import { logout } from "@/services/login/logout";
+import { useStaffWorkspacePrefix } from "@/hooks/useStaffWorkspacePrefix";
 
 /**
  * The Super Admin console's chrome: the shared sidebar shell, wired to this
@@ -41,6 +42,8 @@ import { logout } from "@/services/login/logout";
  * event with no colour set — one path, not a special case.
  */
 export function ConsoleShell({ children }: Readonly<{ children: ReactNode }>) {
+  // Where signing out returns to, from the address (spec 030 FR-036).
+  const workspace = useStaffWorkspacePrefix();
   return (
     /*
       Wrapped in `StaffTheme`, which is what makes the console DARK.
@@ -60,7 +63,7 @@ export function ConsoleShell({ children }: Readonly<{ children: ReactNode }>) {
         // gone, so without this the Super Admin would have no route to changing
         // their own password at all.
         profileHref="/super-admin/profile"
-        signOut={logout.bind(null, "/super-admin")}
+        signOut={logout.bind(null, workspace)}
       >
         {children}
       </SidebarShell>

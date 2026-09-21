@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { chromium, type Browser, type Page } from "@playwright/test";
 import QRCode from "qrcode";
 
-import { config } from "./env";
+import { clientAddressHeaders, config, type CLIENT_SUBNETS } from "./env";
 
 /**
  * A Y4M video file showing one QR code, for Chromium's fake camera.
@@ -122,7 +122,20 @@ export function qrVideoPath(name: string): string {
  * accumulated in `.qr-video/`.
  * ─────────────────────────────────────────────────────────────────────────────
  */
-export async function browserSeeing(code: string): Promise<{
+export async function browserSeeing(
+  code: string,
+  /**
+   * The spec file this browser belongs to, so it presents an address from that
+   * file's own range.
+   *
+   * REQUIRED, and not defaulted: a launched context is invisible to
+   * `clientIdentity`, so without this it sends no `X-Forwarded-For` at all and
+   * pools with every other launched context behind the runner's loopback
+   * address — which the staff-login limit and the account lockout both count
+   * against. See `clientAddressHeaders`.
+   */
+  spec: keyof typeof CLIENT_SUBNETS,
+): Promise<{
   browser: Browser;
   page: Page;
 }> {
@@ -141,6 +154,7 @@ export async function browserSeeing(code: string): Promise<{
   const context = await browser.newContext({
     baseURL: config.frontendURL,
     permissions: ["camera"],
+    extraHTTPHeaders: clientAddressHeaders(spec),
   });
   return { browser, page: await context.newPage() };
 }

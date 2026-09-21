@@ -9,27 +9,31 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { mock } from "bun:test";
+import { vi } from "vitest";
 
 import OrderDonePage from "@/app/(visitor)/events/(journey)/[slug]/orders/[orderNumber]/success/page";
 import { getQueryClient } from "@/lib/query-client";
 import type { TicketOrderDetail } from "@/types/order/order";
 
-export const replace = mock();
-export const notFoundRaised = mock();
+const routerMocks = vi.hoisted(() => ({
+  replace: vi.fn(),
+  notFoundRaised: vi.fn(),
+}));
+export const replace = routerMocks.replace;
+export const notFoundRaised = routerMocks.notFoundRaised;
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ replace, push: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: routerMocks.replace, push: vi.fn() }),
   // The real one signals by throwing, and the page relies on that: nothing after
   // a redirect runs. A recording-only mock would let it render on regardless.
   redirect: (to: string) => {
-    replace(to);
+    routerMocks.replace(to);
     throw new Error(`NEXT_REDIRECT;replace;${to}`);
   },
   // Same reason (FR-026c): `notFound()` throws so the route's `not-found.tsx`
   // renders instead of this page.
   notFound: () => {
-    notFoundRaised();
+    routerMocks.notFoundRaised();
     throw new Error("NEXT_NOT_FOUND");
   },
 }));
@@ -126,7 +130,7 @@ export async function renderDone(eventSlug = PAID.event.slug) {
 }
 
 export function resetSuccessPage() {
-  mock.restore();
+  vi.restoreAllMocks();
   notFoundRaised.mockClear();
   replace.mockClear();
   // The page builds its own client through `getQueryClient()` (FR-005r), which

@@ -1,5 +1,5 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Standing } from "@/types/points/admin";
 
@@ -11,14 +11,14 @@ import type { Standing } from "@/types/points/admin";
   'usePathname' not found" in whichever neighbouring file imports it next — a
   failure that never names this one.
 */
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ refresh: mock(), push: mock(), replace: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/admin/leaderboard",
   useSearchParams: () => new URLSearchParams(),
 }));
 
-mock.module("@/services/points/adjust-visitor-points", () => ({
-  adjustVisitorPoints: mock(async () => ({ status: "success" })),
+vi.mock("@/services/points/adjust-visitor-points", () => ({
+  adjustVisitorPoints: vi.fn(async () => ({ status: "success" })),
 }));
 
 const { LeaderboardPodium } = await import("./leaderboard-podium");

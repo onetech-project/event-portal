@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it, vi } from "vitest";
 
 import { RichTextEditor } from "./rich-text-editor";
 
@@ -45,7 +45,7 @@ describe("RichTextEditor", () => {
   });
 
   it("emits HTML when a mark is toggled", async () => {
-    const onChange = mock();
+    const onChange = vi.fn();
     render(<Harness onChange={onChange} />);
     await waitFor(() =>
       expect(screen.getByRole("toolbar")).toBeInTheDocument(),

@@ -5,7 +5,7 @@
     "`modules` is the exact list of individually-known untested modules: real debt, one line each so a review diff shows exactly what moved. It may shrink and MUST NOT grow.",
     "Adding a path to `modules` records a debt. Adding a `pattern` declares that a whole category is somebody else's job. Do not use the second to do the first.",
     "Globs support ** (crosses path segments, and may match nothing), * (within one segment) and ? (one character). Everything else is literal, so regex syntax cannot be smuggled past a reviewer.",
-    "`patterns` is checked against bunfig.toml's coveragePathIgnorePatterns by eslint-rules/exemptions.test.ts, so the two cannot drift apart unnoticed.",
+    "`patterns` is checked against vitest.config.ts's test.coverage.exclude by eslint-rules/exemptions.test.ts, so the two cannot drift apart unnoticed.",
     "WHY page.tsx IS NOT LISTED HERE AS A PATTERN, since that is the obvious thing to reach for: server components under app/ are exempt by a COMPUTED rule in test-required.cjs, decided by reading the file for a `use client` directive. Measured 2026-09-01, a `**/page.tsx` pattern would behave identically \u2014 no page.tsx in this tree is a client component. The computed rule is kept because it stays correct on the day one becomes a client component, and because it also covers a server component colocated under app/ under any other name. Adding the glob alongside it would be redundant now and actively wrong then."
   ],
   "patterns": [
@@ -70,8 +70,8 @@
       "reason": "Scaffolding the unit tier shares, not a subject (FR-057)."
     },
     {
-      "pattern": "bun-test.setup.ts",
-      "reason": "The unit tier's preload is the harness, not the subject (FR-057)."
+      "pattern": "vitest.setup.ts",
+      "reason": "The unit tier's setup file is the harness, not the subject (FR-057)."
     },
     {
       "pattern": "components/ui/**",

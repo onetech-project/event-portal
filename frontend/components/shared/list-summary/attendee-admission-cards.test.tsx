@@ -1,5 +1,5 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { statusVisual } from "@/components/shared/status-badge";
 import type { AttendeeListSummary } from "@/types/order/order";

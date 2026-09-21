@@ -1,7 +1,15 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-mock.module("@/services/login/logout", () => ({ logout: mock() }));
+vi.mock("@/services/login/logout", () => ({ logout: vi.fn() }));
+// Where signing out returns to comes from the ADDRESS now (spec 030 FR-036).
+const pathname = "/tenant";
+vi.mock("next/navigation", () => ({
+  usePathname: () => pathname,
+  useParams: () => ({}),
+  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }),
+}));
 
 const { OperatorHeader } = await import("./operator-header");
 
@@ -15,7 +23,6 @@ describe("OperatorHeader", () => {
   it("names the organisation", () => {
     render(
       <OperatorHeader
-        workspace="/tenant"
         icon={<svg data-testid="icon" />}
         organisation="Booth Vape Saber"
         role="Game Master"
@@ -34,7 +41,6 @@ describe("OperatorHeader", () => {
   it("falls back to the role when there is no organisation", () => {
     render(
       <OperatorHeader
-        workspace="/tenant"
         icon={<svg data-testid="icon" />}
         organisation={null}
         role="Gate Keeper"
@@ -47,7 +53,6 @@ describe("OperatorHeader", () => {
   it("offers a way out", () => {
     render(
       <OperatorHeader
-        workspace="/tenant"
         icon={<svg data-testid="icon" />}
         organisation="Kopi Kita"
         role="Tenant"
@@ -67,7 +72,6 @@ describe("OperatorHeader", () => {
   it("shows the workspace's own icon", () => {
     render(
       <OperatorHeader
-        workspace="/tenant"
         icon={<svg data-testid="icon" />}
         organisation="Kopi Kita"
         role="Tenant"

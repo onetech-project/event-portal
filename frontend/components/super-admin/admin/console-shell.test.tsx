@@ -1,15 +1,20 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it, vi } from "vitest";
 
 let pathname = "/super-admin/events";
-mock.module("next/navigation", () => ({
+vi.mock("next/navigation", () => ({
+  // Every hook the tree reaches for. `mock.module` replaces the module
+  // wholesale, so an omitted export is a module that will not load rather than
+  // a value that is undefined — `useParams` is here because the staff
+  // workspace hooks read the route's own parameters.
   usePathname: () => pathname,
+  useParams: () => ({}),
 }));
 
 // The sign-out action is a server action; importing it into a unit test would
 // drag the whole server module in. Stubbed at the boundary, which is also what
 // keeps this a test of the chrome rather than of sign-out.
-mock.module("@/services/login/logout", () => ({
+vi.mock("@/services/login/logout", () => ({
   logout: () => {},
 }));
 

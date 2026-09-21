@@ -1,15 +1,15 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Page } from "@/types/common/paging";
 import type { BoothAward } from "@/types/points/admin";
 
-const reverseBoothAward = mock();
-const refresh = mock();
+const reverseBoothAward = vi.hoisted(() => vi.fn());
+const refresh = vi.hoisted(() => vi.fn());
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ refresh, push: mock(), replace: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh, push: vi.fn(), replace: vi.fn() }),
   // The table's search box and pager read the address too (FR-183). Mocking
   // only `useRouter` throws "Export named 'usePathname' not found" as an
   // UNHANDLED error in a NEIGHBOURING file rather than a failure here, so it
@@ -18,7 +18,7 @@ mock.module("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
-mock.module("@/services/points/reverse-booth-award", () => ({
+vi.mock("@/services/points/reverse-booth-award", () => ({
   reverseBoothAward: (...args: unknown[]) => reverseBoothAward(...args),
 }));
 
@@ -205,7 +205,7 @@ describe("BoothActivityTable", () => {
       matters. So the confirmation must be a real dialog in the document, and
       this pins the ABSENCE that keeps it that way.
     */
-    const confirm = mock(() => true);
+    const confirm = vi.fn(() => true);
     globalThis.window.confirm = confirm as unknown as typeof window.confirm;
     const user = userEvent.setup();
     render(

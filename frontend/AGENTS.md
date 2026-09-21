@@ -80,7 +80,7 @@ shrink and MUST NOT grow. Do not add a pattern to record a single debt.
 
 The one exemption still in code is the server-component rule, and it stays there because it
 is computed from the `"use client"` directive rather than listed. `exemptions.test.ts` holds
-that list in step with `bunfig.toml`'s coverage exclusions.
+that list in step with `vitest.config.ts`'s coverage exclusions.
 
 The one that surprises people: **rule 5 counts exported components, not declared ones.** A
 sub-component used only inside its own file is fine. A second `export function Foo()` is
@@ -93,6 +93,28 @@ not.
 - **`proxy.ts` holds `proxy` and `config` and nothing else.** Every decision it makes lives
   in `lib/server/gatekeeper.ts`, because the framework compiles that file apart from the
   application and its execution context is the least like everything else in the tree.
+  Since spec 030 it also ASKS THE API whether the session is still live, and clears the
+  credential cookies when it is not. That has to live there: the credential is opaque, so
+  only the API can answer — and a server component cannot set a cookie, so the clearing
+  has nowhere else to go. Without the clearing a redirect would loop, because a gatekeeper
+  that sees a cookie calls you signed in. The judgement stays in `gatekeeper.ts` and the
+  call in `lib/server/staff-session-check.ts`; `proxy.ts` holds only the orchestration.
+  **It does not refresh anything** — using the session is what refreshes it, and the API does
+  that in the same statement that resolves it.
+  **A server action is skipped entirely** (recognised by `next-action`): an action POSTs to
+  its own page's address, and redirecting one throws away what was typed and replaces a
+  refusal the person can read with one they cannot.
+  Its matcher covers the five workspaces and nothing else. `/api/admin/*` and
+  `/api/super-admin/*` were inside it while the proxy refreshed and are out again — their
+  callers are `fetch` and `EventSource`, which take a redirect as a file to save or a
+  stream to reconnect to forever, so the handler's own 401 is the only answer they can act
+  on. `/api/leaderboard/*` is outside for a different reason: the visitor identity is not a
+  sign-in, and Principle X forbids evaluating a session on a public route.
+- **A staff screen never hand-writes which workspace it is in** (spec 030). The address
+  says it: `useStaffWorkspace()` for an API choice, `useStaffWorkspacePrefix()` for a
+  route — a scan destination, a sign-out destination. The prefix is NOT an API path: the
+  Gate Keeper's screens are `/gate-keeper` and its API is `/gate`, so a URL built by
+  interpolating it works in four workspaces and 404s in the fifth.
 - **The root layout may not touch `cookies()`, `headers()` or `connection()`** — nor
   render anything that does. It is not one route's problem: a request-time API there opts
   **every** route out of prerendering at once, and no page below can opt back in. This
@@ -520,6 +542,7 @@ boundary should sit as low in the tree as it can.
 
 - `useAction.ts` — state, a ref
 - `useBlockAction.ts` — state, a transition, the router
+- `useChangedKeys.ts` — state and an effect (a timer). Which values just changed, for the length of a flash: the podium deliberately does NOT animate rank, and a competitor renaming themselves mid-event is the one thing on it worth noticing. Compared during render, `useRankTransition`'s pattern
 - `useCopyToClipboard.ts` — state, and the CLIPBOARD. Resolves to a boolean instead of throwing: `navigator.clipboard` is absent in an insecure context and refusable by permission, and `?.writeText(v).then(…)` on an absent clipboard throws a TypeError in exactly the browsers the optional chain was meant to protect. `copied` gates a control — the create wizard will not advance until the issued password has been taken — and `reset()` re-locks it when the password is rerolled. It owns no wording: a toast belongs to the surface, whose words depend on what was copied
 - `useDebounce.ts` — state, an effect (a timer)
 - `useFormErrors.ts` — state (the last refusal). A form's refusal, split against the names the form says it renders: what lands on an input is handed to the form's own error mechanism, and everything else is returned for a `FormErrorAlert` inside the form (spec 026 FR-016b, FR-016c). It calls no action — forms take their submission from the form library (FR-015b) — and it re-splits on every render, so a wizard passing the current step's names sees an earlier step's error move into its alert and back
@@ -529,7 +552,9 @@ boundary should sit as low in the tree as it can.
 - `useLiveLeaderboard.ts` — state, a ref, an effect, the router
 - `useRankTransition.ts` — state, an effect (a timer). The diff itself is computed during RENDER, not in an effect: a synchronous setState in an effect cascades a second render, which this project refuses
 - `useRowFlip.ts` — refs and a LAYOUT effect, the one place this project uses one: FLIP measures where each row was, lets React place it, translates it back and animates that away, and an effect running after paint would show the row in its new place for a frame first. Thirty lines rather than a motion library, for research R19's reason — the venue's phones pay for every kilobyte. Shared by the visitor board and the staff table so an overtake looks the same on both
-- `useChangedKeys.ts` — state and an effect (a timer). Which values just changed, for the length of a flash: the podium deliberately does NOT animate rank, and a competitor renaming themselves mid-event is the one thing on it worth noticing. Compared during render, `useRankTransition`'s pattern
+- `useStaffEventSurface.ts` — the route's own PARAMETERS (`useParams`), plus the pathname through `useStaffWorkspace`. A Super Admin's screens are addressed by event; an Admin's event comes from their credential and never from the URL, so the answer is never absent for them. `{ optional: true }` returns null instead of throwing for the ONE surface where no event is a meaningful answer — the fee form, which writes a GLOBAL fee on the platform's own fees page (spec 030 FR-032). It absorbed `useStaffEventSurfaceIfAny`, which was a five-line wrapper that threw
+- `useStaffWorkspace.ts` — the URL. Which of the two SHARED workspaces a screen is in, read from the address rather than threaded down as `workspace="admin"` — a restated literal can disagree with the address, and a panel handed the wrong one calls the other workspace's API and reads as a permissions bug (spec 030 FR-029). It picks between two route SHAPES rather than naming a prefix: an Admin's `/admin/event/x` carries no event id because theirs comes from the session, while a Super Admin's is `/super-admin/events/:id/x`. That is why it is not the prefix hook narrowed
+- `useStaffWorkspacePrefix.ts` — the URL. The workspace as a ROUTE prefix, for a scan destination or a sign-out destination, across all five workspaces. The Gate Keeper used to be an exception here — screens `/gate-keeper`, API `/gate` — and migration 000060 renamed the API to match, so all five now spell their prefix the same way in both places
 - `useTermsAgreement.ts` — state
 
 **`hooks/admin/`**
@@ -623,12 +648,66 @@ starts failing with "Too many attempts." The address must be **public** — the 
 extractor walks past loopback and RFC1918 as proxy hops, so a private one is silently
 ignored and everything pools again.
 
+**A context the scenario LAUNCHES ITSELF gets none of that.** `clientIdentity` is a fixture, so
+it reaches only the context Playwright builds for the scenario. The fake-camera browsers in the
+scan specs call `chromium.launch()` themselves and sent no address at all — pooling every one of
+them behind the runner's loopback, which the staff-login limit and the account lockout both
+count, and which only bites in a FULL run. They take an address from their own range now
+(`clientAddressHeaders`); anything else that launches its own context must do the same.
+
 ## Toolchain
 
-**Bun runs everything** (frontend-architecture-refactor FR-062). There is one package
-manager and one runtime; `npx` does not exist here and Node is not required. Bun resolves
-the local binaries itself, including the ones carrying a `#!/usr/bin/env node` shebang, so
-no `PATH` export is needed any more.
+**Bun is the package manager and the runtime; `npx` does not exist here and Node is not
+required.** Bun resolves the local binaries itself, so no `PATH` export is needed.
+
+**But it only RUNS them itself while node is absent, and that is the sharpest edge in this
+toolchain.** Every binary under `node_modules/.bin` carries a `#!/usr/bin/env node`
+shebang. With no node on `PATH`, Bun executes them on its own runtime; with node on
+`PATH`, Bun honours the shebang and hands them to **Node**. Same command, different
+runtime, no message either way — so a tool can behave one way in your terminal and another
+way somewhere that happens to have node, and nothing in the output names the cause.
+
+**Git hooks are exactly that somewhere.** Husky's wrapper sources
+`~/.config/husky/init.sh`, a machine-local file whose job is to put nvm's node on `PATH`
+for hooks. It is not in this repository and not every machine has one — which is worse
+than if every machine did, because the split is per-developer. Anything whose behaviour
+depends on the runtime must therefore **pin it rather than assume it**: `bun --bun <binary>`
+forces Bun regardless of the shebang. `build`, `dev`, `start`, the four `test:unit*`
+scripts and the `next build` inside `scripts/check-route-modes.mjs` all pin. Add a script
+that cares, and pin it too.
+
+**The unit tier runs on Vitest, invoked through `bun run`** (`bun run test:unit`
+etc. — see `package.json`'s scripts and `vitest.config.ts`). This reverted a brief move to
+Bun's own `bun test` runner: `bunfig.toml` and `bun-test.setup.ts` are gone, replaced by
+`vitest.config.ts` and `vitest.setup.ts`. Bun still executes the `vitest` binary and still
+runs everything ELSE (dev, build, lint, the e2e suite) — only the unit-test RUNNER changed.
+
+**Those four scripts run `bun --bun vitest`, and the pin is the requirement rather than a
+preference.** Run Vitest on Node and happy-dom's `localStorage` is never installed: Node
+22+ defines a global `localStorage` of its own, and Vitest's `populateGlobal` declines to
+overwrite a global that already exists, so `window.localStorage` arrives missing its
+methods. Every test then dies in `vitest.setup.ts`'s `beforeEach` on
+`window.localStorage.clear()`. Measured 2026-09-21: 2788 passing tests became 2788
+identical `TypeError`s, **only inside `git commit`** and never in a terminal, because the
+hook is the only place node was on `PATH`. Nothing in those 2788 messages named a runtime.
+`vitest.setup.ts` now refuses to start and says so instead; it tests for the `clear`
+METHOD, not for a truthy object, because the two installed Node versions disagree about
+which one is missing (v26 leaves `localStorage` undefined, v25 leaves a truthy object with
+no methods on it).
+`@vitest/coverage-istanbul` is deliberate, not `@vitest/coverage-v8`: V8 coverage
+instruments through node:inspector's V8 profiler API, which Bun's JavaScriptCore runtime
+does not implement — Vitest's own docs list Bun among the runtimes the `v8` provider does
+not work on.
+
+`tsconfig.json`'s `include` lists `vitest.setup.ts` and `vitest-matchers.d.ts` explicitly,
+ahead of the blanket `**/*.ts`/`**/*.tsx` globs, and `compilerOptions.types` separately
+force-includes jest-dom's own `vitest.d.ts` augmentation. Both are load-bearing, not
+tidiness: without the `include` ordering, a bare `tsc --noEmit` (`bun run typecheck`) loses
+jest-dom's `declare module "vitest"` augmentation for most test files, and every
+`toBeInTheDocument` becomes a false TS2339 — reproduced with an otherwise byte-identical
+config and file list, only the array order differed. `next build`'s own checker does not
+honor `include` order the same way, which is what the `types` entry is for; each fix covers
+a checker the other does not, so both stay.
 
 ```bash
 bun install --frozen-lockfile
@@ -650,19 +729,26 @@ maintainer (constitution v8.1.0, Principle VIII "Who runs what"). The rule above
 either way: no Node in sight.
 
 This file used to say the opposite, and the wrong advice has now cost three separate sessions
-a full suite run. The mechanism, written down so nobody rediscovers it a fourth time:
+a full suite run. The delegation is the same one described at the top of this section: with
+node on `PATH`, Bun hands `playwright` to Node.
 
-- `"type": "module"` in `package.json` makes Playwright load `playwright.config.ts` as ESM.
-- That config uses `__dirname` (line 12, anchoring the html reporter's output directory).
-- **Bun defines `__dirname` in ESM as a CommonJS compatibility shim. Node does not.**
-- So with Node on `PATH`, Bun spawns Playwright with Node and the run dies before a single
-  test executes:
+**The failure it used to produce no longer reproduces, and this paragraph is kept as a
+record rather than as a live warning.** It read: `"type": "module"` makes Playwright load
+`playwright.config.ts` as ESM; the config used `__dirname`; Bun defines that in ESM as a
+CommonJS shim and Node does not; so under Node the run died before a single test executed,
+with `ReferenceError: __dirname is not defined in ES module scope`. Both configs have since
+moved to `import.meta.dirname` — which this file also used to forbid — so that specific
+error is gone. Checked 2026-09-21: `bun run test:e2e -- --list` reports the same 442 tests
+in 25 files with and without node on `PATH`.
 
-```
-ReferenceError: __dirname is not defined in ES module scope
-    at .../frontend/playwright.config.ts:12:29
-```
+**Run it without Node anyway.** Not because the old error is waiting, but because the
+delegation is still real and a full acceptance run has never been made green under Node —
+`--list` only proves the config parses. Identical test counts are not an identical run: the
+two even report different source columns for the same test, which is the runtime showing
+through on the one thing that was cheap to measure.
 
-The error names `__dirname`; the cause is Node being on `PATH` at all. Remove it and the
-suite runs. **Do not "fix" it with `bun --bun`**, and do not rewrite the config to compute
-its own directory — the working configuration is the one with no Node anywhere in sight.
+**`bun --bun` is the fix for the tiers that pin it, and is NOT to be added here on a
+hunch.** The unit tier and `build:check` pin deliberately, having been measured both ways.
+Pinning the acceptance tier would put Playwright's own Node-shaped internals on Bun, which
+is a bigger change than it looks and which nobody has run to completion. If you want it
+pinned, earn it with a full green run first, and then rewrite this paragraph.

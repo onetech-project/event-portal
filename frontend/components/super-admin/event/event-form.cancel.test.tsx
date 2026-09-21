@@ -5,29 +5,33 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-mock.module("next/navigation", () => ({
+const pathname = "/super-admin/events/e1";
+vi.mock("next/navigation", () => ({
+  usePathname: () => pathname,
+  useParams: () => ({ id: "e1" }),
+  useSearchParams: () => new URLSearchParams(),
   useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }),
 }));
-const createEvent = mock(
+const createEvent = vi.fn(
   async () => ({ status: "success", eventId: "new-1" }) as never,
 );
-const updateEvent = mock(async () => ({ status: "success" }) as never);
-mock.module("@/services/event/save-event", () => ({
+const updateEvent = vi.fn(async () => ({ status: "success" }) as never);
+vi.mock("@/services/event/save-event", () => ({
   createEvent,
   updateEvent,
 }));
-mock.module("@/lib/client/apply-invalidations", () => ({
+vi.mock("@/lib/client/apply-invalidations", () => ({
   applyInvalidations: () => {},
 }));
 // Typed with a rest parameter so the module stub below can forward its
 // arguments; the body ignores them, and the call ledger is what the tests read.
-const uploadBrandImage = mock(async (...args: unknown[]) => {
+const uploadBrandImage = vi.fn(async (...args: unknown[]) => {
   void args;
   return { ok: true } as never;
 });
-mock.module("@/lib/event/upload-brand-asset", () => ({
+vi.mock("@/lib/event/upload-brand-asset", () => ({
   uploadBrandImage: (...args: unknown[]) => uploadBrandImage(...args),
   BRAND_UPLOAD_FAILED: "The image did not upload.",
 }));
@@ -68,7 +72,7 @@ afterEach(cleanup);
 /*
   RESET THE CALL LEDGERS BETWEEN TESTS.
 
-  `mock.restore()` in the preload undoes `spyOn`, not the history a `mock()`
+  `vi.restoreAllMocks()` in the preload undoes `spyOn`, not the history a `vi.fn()`
   accumulates — so without this a `not.toHaveBeenCalled()` assertion reports on
   whatever an EARLIER test did. Measured: "does not upload anything when no
   image was chosen" passed alone and failed in the file.
@@ -138,7 +142,7 @@ describe("EventForm: cancel and layout", () => {
    * ═════════════════════════════════════════════════════════════════════════
    */
   it("returns the Custom Slug toggle to its starting state on Cancel", async () => {
-    render(<EventForm workspace="super-admin" />);
+    render(<EventForm />);
 
     const slugInput = screen.getByLabelText(/^Slug/) as HTMLInputElement;
     expect(slugInput.disabled).toBe(true);
@@ -153,7 +157,7 @@ describe("EventForm: cancel and layout", () => {
   });
 
   it("leaves an EDIT form's toggle on after Cancel, because that is its start", async () => {
-    render(<EventForm event={event} workspace="super-admin" />);
+    render(<EventForm event={event} />);
 
     const slugInput = screen.getByLabelText(/^Slug/) as HTMLInputElement;
     fireEvent.click(screen.getByLabelText("Custom slug"));
@@ -166,7 +170,7 @@ describe("EventForm: cancel and layout", () => {
   });
 
   it("drops a chosen banner on Cancel", async () => {
-    render(<EventForm event={event} workspace="super-admin" />);
+    render(<EventForm event={event} />);
 
     fireEvent.change(screen.getByLabelText("Banner"), {
       target: { files: [new File(["x"], "b.png", { type: "image/png" })] },
@@ -189,7 +193,7 @@ describe("EventForm: cancel and layout", () => {
    * ═════════════════════════════════════════════════════════════════════════
    */
   it("does not upload a banner that Cancel discarded", async () => {
-    render(<EventForm event={event} workspace="super-admin" />);
+    render(<EventForm event={event} />);
 
     fireEvent.change(screen.getByLabelText("Banner"), {
       target: { files: [new File(["x"], "b.png", { type: "image/png" })] },
@@ -207,7 +211,7 @@ describe("EventForm: cancel and layout", () => {
    * starts with a slug that no longer follows the Name (trap 2).
    */
   it("returns the toggle to off after a successful create", async () => {
-    render(<EventForm workspace="super-admin" />);
+    render(<EventForm />);
 
     // NAME FIRST, then the toggle. Turning it on before typing a name leaves the
     // slug empty and never derived, and the schema refuses the submit — correct
@@ -250,9 +254,7 @@ describe("EventForm: cancel and layout", () => {
    * ═════════════════════════════════════════════════════════════════════════
    */
   it("sizes its columns from its own width, with no viewport breakpoint left", () => {
-    const { container } = render(
-      <EventForm event={event} workspace="super-admin" />,
-    );
+    const { container } = render(<EventForm event={event} />);
 
     const viewportGrid = [
       ...container.querySelectorAll<HTMLElement>("*"),
@@ -271,9 +273,7 @@ describe("EventForm: cancel and layout", () => {
    * reintroduces the defect one row at a time.
    */
   it("has no nested fixed column count", () => {
-    const { container } = render(
-      <EventForm event={event} workspace="super-admin" />,
-    );
+    const { container } = render(<EventForm event={event} />);
 
     const fixed = [...container.querySelectorAll<HTMLElement>("*")].filter(
       (el) => /(^|\s)grid-cols-\d/.test(el.className || ""),

@@ -1,24 +1,24 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Page } from "@/types/common/paging";
 import type { TenantSale } from "@/types/points/admin";
 
-const voidSale = mock();
-const proofsForEntry = mock();
+const voidSale = vi.hoisted(() => vi.fn());
+const proofsForEntry = vi.hoisted(() => vi.fn());
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ refresh: mock(), replace: mock(), push: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn(), replace: vi.fn(), push: vi.fn() }),
   usePathname: () => "/admin/tenants/t1",
   useSearchParams: () => new URLSearchParams(),
 }));
 
-mock.module("@/services/points/void-sale", () => ({
+vi.mock("@/services/points/void-sale", () => ({
   voidSale: (...args: unknown[]) => voidSale(...args),
 }));
 
-mock.module("@/services/admin/ledger", () => ({
+vi.mock("@/services/admin/ledger", () => ({
   proofsForEntry: (...args: unknown[]) => proofsForEntry(...args),
 }));
 
@@ -214,7 +214,7 @@ describe("TenantSalesTable", () => {
       asking, because a presigned read is time-limited and a link per row would
       expire before anyone clicked.
     */
-    const opened = mock();
+    const opened = vi.fn();
     globalThis.window.open = opened as unknown as typeof window.open;
     const user = userEvent.setup();
     render(<TenantSalesTable tenantID="t1" sales={page([sale()])} query="" />);

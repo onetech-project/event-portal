@@ -23,7 +23,8 @@ import {
   traceparent,
   type TraceContext,
 } from "./logger";
-import { readSessionToken } from "./session";
+import { clientAddressFrom } from "./client-address";
+import { SESSION_COOKIE, readSessionToken } from "./session";
 
 export { API_CODES };
 
@@ -84,65 +85,14 @@ export type RequestOptions = {
 };
 
 /**
- * Whether headers set by an upstream proxy may be believed.
- *
- * ─────────────────────────────────────────────────────────────────────────────
- * This flag is the whole of the frontend's half of FR-005c/FR-005d, so it is
- * worth being plain about what it buys.
- *
- * The API is about to stop accepting a forwarded address from anyone except
- * this server (FR-005d). That closes the spoofing hole only if this server does
- * not launder it: forwarding a visitor-supplied header unchecked would let any
- * visitor claim any address, through us, and the narrowing would achieve
- * nothing.
- *
- * The framework gives a server component no access to the socket's peer
- * address — there is no equivalent of it in this version — so a proxy header is
- * the only source available, and whether it can be believed is a fact about the
- * deployment's topology rather than anything this code can determine. Hence a
- * setting.
- *
- * Default true, because every environment where the limits matter has a proxy in
- * front of it, and the two failure modes are not symmetric. Trusting the header
- * with no proxy present costs a determined visitor's evasion of a rate limit
- * they could already evade. NOT forwarding costs every honest guest: they all
- * arrive at the API from one address, and the eleventh is refused checkout
- * because ten others are mid-payment (SC-021).
- * ─────────────────────────────────────────────────────────────────────────────
- */
-function trustProxyHeaders(): boolean {
-  return process.env.TRUST_PROXY_HEADERS !== "false";
-}
-
-/**
  * The visitor's address, as far as this server can tell.
  *
- * `x-real-ip` first: a proxy sets it to the peer it actually accepted the
- * connection from, overwriting anything the client sent. `x-forwarded-for` is a
- * chain, and the LAST entry is the one the nearest proxy appended — the first is
- * whatever the client claimed, which is the classic way this check is got wrong.
- *
- * Null when there is nothing to go on. Then no header is sent and the API sees
- * this server's address for every guest, which is honest about what we know and
- * is the local-development case.
+ * The rule itself lives in `client-address.ts`, because the request gatekeeper
+ * needs it too and cannot call `headers()` (spec 030).
  */
 async function clientAddress(): Promise<string | null> {
-  if (!trustProxyHeaders()) return null;
-
   try {
-    const inbound = await headers();
-
-    const realIP = inbound.get("x-real-ip")?.trim();
-    if (realIP) return realIP;
-
-    const chain = inbound.get("x-forwarded-for");
-    if (!chain) return null;
-
-    const hops = chain
-      .split(",")
-      .map((hop) => hop.trim())
-      .filter(Boolean);
-    return hops.at(-1) ?? null;
+    return clientAddressFrom(await headers());
   } catch {
     // Outside a request scope there is no visitor to describe.
     return null;
@@ -215,7 +165,17 @@ async function send(path: string, options: RequestOptions): Promise<Sent> {
         "Your session has expired. Please sign in again.",
       );
     }
-    outgoing.Authorization = `Bearer ${token}`;
+    // A COOKIE HEADER, NOT A BEARER (spec 030). The credential is opaque and
+    // stateful: the API hashes it, looks up the session and renews it in the
+    // same statement, so a revocation reaches this application on its very next
+    // call.
+    //
+    // The `Authorization` slot is deliberately left empty. It belongs to the
+    // STATELESS token, which is accepted on its signature alone and survives a
+    // revocation until it expires — this application never holds one, and
+    // keeping the two carriers in different headers is what makes that visible
+    // in a log and in a packet capture rather than a matter of trust.
+    outgoing.Cookie = `${SESSION_COOKIE}=${token}`;
   }
 
   // The visitor token travels server-to-server only: the browser holds it in an
@@ -395,7 +355,10 @@ export async function openAdminStream(
   }
 
   return fetch(`${apiBaseUrl()}${path}`, {
-    headers: { Authorization: `Bearer ${token}` },
+    // The cookie carrier, exactly as `adminFetch` above sends it — this stream
+    // is authenticated the same way every other staff call is, and its session
+    // is re-checked on every heartbeat.
+    headers: { Cookie: `${SESSION_COOKIE}=${token}` },
     // The client going away must close the upstream connection too, or the API
     // keeps a subscriber alive for a browser that has gone.
     signal,

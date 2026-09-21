@@ -8,15 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  jest,
-  mock,
-} from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 
 import type {
@@ -44,15 +36,15 @@ globalThis.EventSource = FakeEventSource;
   for the whole test process, and a partial mock surfaces as "Export named
   'usePathname' not found" in a neighbouring file.
 */
-const replace = mock();
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ refresh: mock(), push: mock(), replace: mock() }),
+const replace = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/events/jive-2026/leaderboard",
   useSearchParams: () => new URLSearchParams(),
 }));
 
-const forgetVisitor = mock();
-mock.module("@/services/points/visitor/forget-visitor", () => ({
+const forgetVisitor = vi.fn();
+vi.mock("@/services/points/visitor/forget-visitor", () => ({
   forgetVisitor: (...args: unknown[]) => forgetVisitor(...args),
 }));
 
@@ -130,7 +122,7 @@ function prefersReducedMotion(reduce: boolean) {
   })) as typeof window.matchMedia;
 }
 
-const fetchMock = mock();
+const fetchMock = vi.fn();
 
 beforeEach(() => {
   replace.mockClear();
@@ -148,7 +140,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  jest.useRealTimers();
+  vi.useRealTimers();
 });
 
 describe("LeaderboardExperience", () => {
@@ -158,7 +150,7 @@ describe("LeaderboardExperience", () => {
   });
 
   it("opens on the intro, then the onboarding, then the board", () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     show(<LeaderboardExperience initial={board(5)} slug="jive-2026" />);
 
     expect(
@@ -166,14 +158,14 @@ describe("LeaderboardExperience", () => {
     ).toBeInTheDocument();
 
     act(() => {
-      jest.advanceTimersByTime(INTRO_HOLD_MS - 1);
+      vi.advanceTimersByTime(INTRO_HOLD_MS - 1);
     });
     expect(
       screen.queryByRole("heading", { name: "How to Earn Points" }),
     ).toBeNull();
 
     act(() => {
-      jest.advanceTimersByTime(1);
+      vi.advanceTimersByTime(1);
     });
     expect(
       screen.getByRole("heading", { name: "How to Earn Points" }),
@@ -193,12 +185,12 @@ describe("LeaderboardExperience", () => {
 
   // FR-003: reduced motion replaces the held fade with an immediate change.
   it("skips the held intro when the device asks for reduced motion", () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     prefersReducedMotion(true);
     show(<LeaderboardExperience initial={board(5)} slug="jive-2026" />);
 
     act(() => {
-      jest.advanceTimersByTime(0);
+      vi.advanceTimersByTime(0);
     });
 
     expect(
@@ -254,7 +246,7 @@ describe("LeaderboardExperience", () => {
   // FR-003: returning from the mission page does not replay the arrival, and
   // the parameter that said so leaves the address.
   it("starts on the board for view=board, and strips it from the address", () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     show(
       <LeaderboardExperience
         initial={board(5)}
@@ -275,7 +267,7 @@ describe("LeaderboardExperience", () => {
 
     // And nothing later drags it back to the intro.
     act(() => {
-      jest.advanceTimersByTime(INTRO_HOLD_MS * 2);
+      vi.advanceTimersByTime(INTRO_HOLD_MS * 2);
     });
     expect(
       screen.getByRole("heading", { name: "LEADERBOARD" }),

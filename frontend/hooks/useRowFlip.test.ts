@@ -1,5 +1,5 @@
 import { cleanup, render, renderHook } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createElement, StrictMode } from "react";
 
 import { useRowFlip } from "./useRowFlip";
@@ -13,10 +13,10 @@ import { useRowFlip } from "./useRowFlip";
  * a row that was 60px higher must be translated +60px and eased to zero.
  */
 
-type Fake = { offsetTop: number; animate: ReturnType<typeof mock> };
+type Fake = { offsetTop: number; animate: ReturnType<typeof vi.fn> };
 
 function node(offsetTop: number): Fake {
-  return { offsetTop, animate: mock() };
+  return { offsetTop, animate: vi.fn() };
 }
 
 afterEach(() => {

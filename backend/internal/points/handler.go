@@ -49,11 +49,56 @@ type Handler struct {
 	// boardStreams caps open public board streams per address (spec 029).
 	// Nil until WithBoardStreamCap, which means uncapped.
 	boardStreams *boardStreamLimiter
+	// sessionCheck re-asks whether the staff member holding an open stream is
+	// still entitled to it (spec 030). Nil means never re-asked, which is what
+	// every caller but cmd/api wants.
+	sessionCheck SessionCheck
+	// streamHeartbeat is how often a held-open stream writes its keep-alive, and
+	// therefore how often sessionCheck runs.
+	streamHeartbeat time.Duration
 }
+
+// SessionCheck reports whether the request's session is still live and still
+// entitled to act. A non-nil error ends the stream.
+//
+// A function rather than a dependency, because `points` may not import `auth`
+// (Principle II). cmd/api supplies the closure that resolves the session.
+type SessionCheck func(c echo.Context) error
+
+// defaultStreamHeartbeat is the keep-alive interval for a held-open stream. SSE
+// has no application-level ping, and an idle connection is dropped by proxies
+// and by some mobile networks after a minute or two.
+const defaultStreamHeartbeat = 25 * time.Second
 
 // NewHandler builds the points HTTP handler.
 func NewHandler(svc *Service, proofs objectstore.Proofs, actor ActorResolver) *Handler {
-	return &Handler{svc: svc, proofs: proofs, actor: actor, log: svc.log}
+	return &Handler{
+		svc: svc, proofs: proofs, actor: actor, log: svc.log,
+		streamHeartbeat: defaultStreamHeartbeat,
+	}
+}
+
+// WithSessionCheck makes a held-open staff stream re-ask whether its sign-in is
+// still good (spec 030).
+//
+// Without it a stream is authorised ONCE, at connect, and then runs until the
+// browser goes away — so a sign-out, a deactivation or a replayed refresh token
+// would leave live data flowing to someone whose access has ended. That gap
+// mattered less when a session lasted as long as its token; renewal makes these
+// connections outlive several credentials.
+func (h *Handler) WithSessionCheck(check SessionCheck) *Handler {
+	h.sessionCheck = check
+	return h
+}
+
+// WithStreamHeartbeat overrides the keep-alive interval. For TESTS: a scenario
+// proving a stream closes when its session ends should not wait 25 seconds to
+// see it.
+func (h *Handler) WithStreamHeartbeat(d time.Duration) *Handler {
+	if d > 0 {
+		h.streamHeartbeat = d
+	}
+	return h
 }
 
 // WithObjectEvents supplies the secret the store must present.
@@ -1336,7 +1381,7 @@ func (h *Handler) leaderboardStream(c echo.Context) error {
 	// idle connection is dropped by proxies and by some mobile networks after a
 	// minute or two — a colon-prefixed line is ignored by the client and is
 	// enough to keep the socket alive.
-	heartbeat := time.NewTicker(25 * time.Second)
+	heartbeat := time.NewTicker(h.streamHeartbeat)
 	defer heartbeat.Stop()
 
 	for {
@@ -1346,6 +1391,21 @@ func (h *Handler) leaderboardStream(c echo.Context) error {
 			// without it the hub would publish to this channel forever.
 			return nil
 		case <-heartbeat.C:
+			// The sign-in is re-asked on the same beat (spec 030). Authorising
+			// once at connect would leave this writing to someone who has since
+			// signed out, been deactivated, or had their session ended by a
+			// replayed refresh token — for as long as they left the tab open.
+			//
+			// Closing is the whole remedy: `EventSource` reconnects through the
+			// application's route handler, which renews the credential if it
+			// can and is refused if it cannot.
+			if h.sessionCheck != nil {
+				if err := h.sessionCheck(c); err != nil {
+					h.log.InfoContext(req.Context(),
+						"leaderboard stream closed: sign-in no longer valid")
+					return nil
+				}
+			}
 			if _, err := res.Write([]byte(": keep-alive\n\n")); err != nil {
 				return nil
 			}

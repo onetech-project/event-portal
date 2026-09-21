@@ -6,14 +6,28 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-mock.module("next/navigation", () => ({
+// The workspace comes from the ADDRESS now, not from a prop, so the path this
+// dialog is displayed at is what picks the API route it saves through.
+const pathname = "/super-admin/events/e1";
+vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }),
+  usePathname: () => pathname,
+  useParams: () => ({ id: "e1" }),
+  useSearchParams: () => new URLSearchParams(),
 }));
-const saveTicketType = mock(async () => ({ status: "success" }) as never);
-mock.module("@/services/ticket/save-ticket-type", () => ({ saveTicketType }));
-mock.module("@/lib/client/apply-invalidations", () => ({
+const saveTicketType = vi.fn(async () => ({ status: "success" }) as never);
+// `deleteTicketType` is stubbed although nothing here deletes: `mock.module`
+// replaces the whole module for the WHOLE run unless `bun test` is given
+// `--isolate`, so a mock listing only the exports one file uses breaks the next
+// file's import of the same module. `tickets-panel.test.tsx` needs this one.
+const deleteTicketType = vi.fn(async () => ({ status: "success" }) as never);
+vi.mock("@/services/ticket/save-ticket-type", () => ({
+  saveTicketType,
+  deleteTicketType,
+}));
+vi.mock("@/lib/client/apply-invalidations", () => ({
   applyInvalidations: () => {},
 }));
 
@@ -57,14 +71,7 @@ const ticketType = {
  */
 describe("TicketFormDialog", () => {
   it("creates when given no record", () => {
-    render(
-      <TicketFormDialog
-        event={event}
-        workspace="super-admin"
-        open
-        onClose={() => {}}
-      />,
-    );
+    render(<TicketFormDialog event={event} open onClose={() => {}} />);
 
     expect(screen.getByText("Create ticket")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Create" })).toBeInTheDocument();
@@ -74,7 +81,6 @@ describe("TicketFormDialog", () => {
     render(
       <TicketFormDialog
         event={event}
-        workspace="super-admin"
         ticketType={ticketType}
         open
         onClose={() => {}}
@@ -96,7 +102,6 @@ describe("TicketFormDialog", () => {
     render(
       <TicketFormDialog
         event={event}
-        workspace="super-admin"
         ticketType={ticketType}
         open
         onClose={() => {}}
@@ -117,7 +122,6 @@ describe("TicketFormDialog", () => {
     render(
       <TicketFormDialog
         event={event}
-        workspace="super-admin"
         ticketType={ticketType}
         open
         onClose={() => {}}
@@ -134,14 +138,7 @@ describe("TicketFormDialog", () => {
    * than shortening to something that reads as visibility alone.
    */
   it("names the sell switch, and defaults it on for a new ticket", () => {
-    render(
-      <TicketFormDialog
-        event={event}
-        workspace="super-admin"
-        open
-        onClose={() => {}}
-      />,
-    );
+    render(<TicketFormDialog event={event} open onClose={() => {}} />);
 
     // `getByRole`, not `getByLabelText`: the switch carries an `aria-label` AND
     // sits inside a <label> whose visible text says the same thing, so a text
@@ -158,14 +155,7 @@ describe("TicketFormDialog", () => {
   });
 
   it("offers both ranges as single controls", () => {
-    render(
-      <TicketFormDialog
-        event={event}
-        workspace="super-admin"
-        open
-        onClose={() => {}}
-      />,
-    );
+    render(<TicketFormDialog event={event} open onClose={() => {}} />);
 
     expect(screen.getByText("Sales Start - End")).toBeInTheDocument();
     expect(screen.getByText("Event Start - End")).toBeInTheDocument();
@@ -173,12 +163,7 @@ describe("TicketFormDialog", () => {
 
   it("renders nothing when closed", () => {
     const { container } = render(
-      <TicketFormDialog
-        event={event}
-        workspace="super-admin"
-        open={false}
-        onClose={() => {}}
-      />,
+      <TicketFormDialog event={event} open={false} onClose={() => {}} />,
     );
 
     expect(container.textContent).toBe("");
@@ -199,7 +184,6 @@ describe("TicketFormDialog", () => {
     render(
       <TicketFormDialog
         event={event}
-        workspace="super-admin"
         ticketType={{ ...(ticketType as object), price: "0.00" } as never}
         open
         onClose={() => {}}
@@ -232,7 +216,6 @@ describe("TicketFormDialog", () => {
     render(
       <TicketFormDialog
         event={event}
-        workspace="super-admin"
         ticketType={ticketType}
         open
         onClose={() => {}}
@@ -261,7 +244,6 @@ describe("TicketFormDialog", () => {
     render(
       <TicketFormDialog
         event={event}
-        workspace="super-admin"
         ticketType={ticketType}
         open
         onClose={() => {}}
@@ -305,7 +287,6 @@ describe("TicketFormDialog", () => {
     render(
       <TicketFormDialog
         event={event}
-        workspace="super-admin"
         ticketType={
           {
             ...(ticketType as object),
@@ -338,7 +319,6 @@ describe("TicketFormDialog", () => {
     render(
       <TicketFormDialog
         event={event}
-        workspace="super-admin"
         ticketType={ticketType}
         open
         onClose={() => {}}
@@ -356,7 +336,6 @@ describe("TicketFormDialog", () => {
     render(
       <TicketFormDialog
         event={event}
-        workspace="super-admin"
         ticketType={ticketType}
         open
         onClose={() => {}}

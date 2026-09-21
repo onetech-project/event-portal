@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { UnitInput } from "./unit-input";
 
@@ -12,7 +12,7 @@ describe("UnitInput", () => {
       <UnitInput
         label="Standard check-in points"
         value="200"
-        onChange={mock()}
+        onChange={vi.fn()}
         unit="PTS"
       />,
     );
@@ -28,7 +28,7 @@ describe("UnitInput", () => {
       <UnitInput
         label="Multiply amount"
         value="50000"
-        onChange={mock()}
+        onChange={vi.fn()}
         prefix="Rp"
       />,
     );
@@ -49,7 +49,7 @@ describe("UnitInput", () => {
       <UnitInput
         label="Daily upload limit"
         value="200"
-        onChange={mock()}
+        onChange={vi.fn()}
         unit="TIMES"
       />,
     );
@@ -60,7 +60,7 @@ describe("UnitInput", () => {
 
   it("reports what was typed", async () => {
     const user = userEvent.setup();
-    const onChange = mock();
+    const onChange = vi.fn();
     render(
       <UnitInput
         label="Visit limit"
@@ -82,7 +82,7 @@ describe("UnitInput", () => {
       <UnitInput
         label="Visit limit"
         value="5"
-        onChange={mock()}
+        onChange={vi.fn()}
         unit="Visit"
         disabled
       />,
@@ -110,7 +110,7 @@ describe("UnitInput", () => {
       <UnitInput
         label="Rule 1 reward points"
         value="20"
-        onChange={mock()}
+        onChange={vi.fn()}
         unit="PTS"
         affix="inline"
         size="compact"
@@ -123,7 +123,7 @@ describe("UnitInput", () => {
   });
 
   it("still reports what was typed in the inline treatment", () => {
-    const onChange = mock();
+    const onChange = vi.fn();
     render(
       <UnitInput
         label="Rule 1 transaction value"
@@ -164,7 +164,7 @@ describe("UnitInput", () => {
       <UnitInput
         label="Rule 1 reward points"
         value="20"
-        onChange={mock()}
+        onChange={vi.fn()}
         unit="PTS"
         affix="inline"
         tone="primary"
@@ -182,7 +182,7 @@ describe("UnitInput", () => {
       <UnitInput
         label="Standard check-in points"
         value="200"
-        onChange={mock()}
+        onChange={vi.fn()}
         unit="PTS"
       />,
     );

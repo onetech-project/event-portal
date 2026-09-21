@@ -22,7 +22,6 @@ export default function TenantHomePage() {
           ticket.
         </>
       }
-      destination="/tenant"
     />
   );
 }

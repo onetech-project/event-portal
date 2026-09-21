@@ -17,6 +17,7 @@ import { type ReactNode } from "react";
 import { SidebarShell } from "@/components/layout/sidebar-shell";
 import { StaffTheme } from "@/components/layout/staff-theme";
 import { logout } from "@/services/login/logout";
+import { useStaffWorkspacePrefix } from "@/hooks/useStaffWorkspacePrefix";
 
 /**
  * The event Admin's chrome: the shared sidebar shell wired to this workspace's
@@ -59,6 +60,8 @@ export function AdminShell({
    */
   logoUrl?: string | null;
 }>) {
+  // Where signing out returns to, from the address (spec 030 FR-036).
+  const workspace = useStaffWorkspacePrefix();
   return (
     /*
       Wrapped in `StaffTheme`, which is what makes the console DARK.
@@ -82,7 +85,7 @@ export function AdminShell({
         // The Super Admin's console now passes one too: the asymmetry that
         // justified its rail entry is gone with the page it pointed at.
         profileHref="/admin/profile"
-        signOut={logout.bind(null, "/admin")}
+        signOut={logout.bind(null, workspace)}
       >
         {children}
       </SidebarShell>

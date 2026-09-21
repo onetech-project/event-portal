@@ -1,17 +1,17 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Page } from "@/types/common/paging";
 import type { EventAdminView } from "@/types/event/event";
 
 let events: Page<EventAdminView> | undefined;
 
-mock.module("next/navigation", () => ({
+vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }),
   usePathname: () => "/super-admin/events",
   useSearchParams: () => new URLSearchParams(),
 }));
-mock.module("@/hooks/admin/useAdminEvents", () => ({
+vi.mock("@/hooks/admin/useAdminEvents", () => ({
   useAdminEvents: () => ({ data: events }),
 }));
 

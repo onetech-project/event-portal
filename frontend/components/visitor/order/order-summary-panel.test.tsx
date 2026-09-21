@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it } from "vitest";
 
 import { OrderSummaryPanel } from "./order-summary-panel";
 import type { PublicOrderItem, TicketOrderDetail } from "@/types/order/order";

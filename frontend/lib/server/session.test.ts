@@ -1,7 +1,13 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it } from "vitest";
 import { restoreAll, stubEnv } from "@/lib/test/globals";
 
-import { sessionCookieOptions, sessionMaxAge } from "./session";
+import type { LoginResponse } from "@/types/admin/session";
+
+import {
+  sessionCookieOptions,
+  sessionCookieWrites,
+  sessionMaxAge,
+} from "./session";
 
 /**
  * The expiry arithmetic (frontend-architecture-refactor T044).
@@ -81,5 +87,111 @@ describe("the cookie's attributes", () => {
       restoreAll();
       expect(process.env.NODE_ENV).toBe(original);
     }
+  });
+});
+
+/**
+ * What a sign-in stores (spec 030 FR-023, contracts/frontend.md §1).
+ *
+ * The arithmetic above proves one expiry is read correctly. These prove the
+ * right set of cookies carries it — and there is only ONE expiry now. The
+ * withdrawn design had two, days apart, and this block existed largely to keep
+ * the access cookie and the label cookies from drifting to different ends.
+ */
+describe("sessionCookieWrites", () => {
+  const now = Date.parse("2026-09-18T12:00:00Z");
+  const sessionExpiry = "2026-09-25T12:00:00Z"; // 7 days: the sliding default
+
+  const signIn: LoginResponse = {
+    session_token: "Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MGFiY2RlZmdoaWo",
+    expires_at: sessionExpiry,
+    actor: {
+      user_id: "u1",
+      display_name: "Ada",
+      role: "Admin",
+      scope_kind: "EVENT",
+      event_id: "e1",
+      tenant_id: null,
+      booth_id: null,
+      brand_primary_color: "#112233",
+      organisation_name: "Booth Vape Saber",
+    },
+  };
+
+  const written = (session: LoginResponse, workspace?: string | null) =>
+    Object.fromEntries(
+      sessionCookieWrites(session, workspace, now).set.map((c) => [c.name, c]),
+    );
+
+  it("stores ONE credential, for the session's whole lifetime", () => {
+    const cookies = written(signIn, "/admin");
+
+    expect(cookies.staff_session).toMatchObject({
+      value: signIn.session_token,
+      maxAge: 7 * 24 * 3600,
+    });
+    // There is no second credential to store. A jar holding one from the
+    // withdrawn design is cleared below rather than topped up.
+    expect(cookies.staff_refresh).toBeUndefined();
+  });
+
+  /*
+   * One end for everything. The labels used to need their own lifetime because
+   * the credential's was minutes and theirs was days; with one credential
+   * lasting as long as the session, a difference between them could only be a
+   * mistake — and the mistake it would produce is the workspace hint vanishing
+   * mid-shift, which is what the gatekeeper uses to refuse another role's
+   * workspace.
+   */
+  it("gives every cookie the session's lifetime", () => {
+    const cookies = written(signIn, "/admin");
+
+    for (const name of [
+      "staff_session",
+      "staff_workspace",
+      "staff_brand",
+      "staff_org",
+    ]) {
+      expect(cookies[name]?.maxAge).toBe(7 * 24 * 3600);
+    }
+  });
+
+  it("marks when the session ends, so an expiry can still be explained", () => {
+    const marker = written(signIn, "/admin").staff_session_expiry;
+
+    expect(marker?.value).toBe(sessionExpiry);
+    // Outlives the session by a month: someone back from leave still gets told
+    // why they are being asked to sign in.
+    expect(marker?.maxAge).toBe(7 * 24 * 3600 + 30 * 24 * 3600);
+  });
+
+  /*
+   * A jar can still hold a `staff_refresh` from a sign-in made during the
+   * withdrawn design. No deployment will ever accept it again, and leaving it
+   * there means attaching a dead credential to every request.
+   */
+  it("clears a refresh cookie left over from the withdrawn design", () => {
+    expect(sessionCookieWrites(signIn, "/admin", now).remove).toContain(
+      "staff_refresh",
+    );
+  });
+
+  it("omits labels the actor does not carry", () => {
+    const cookies = written(
+      {
+        ...signIn,
+        actor: {
+          ...signIn.actor!,
+          brand_primary_color: null,
+          organisation_name: null,
+        },
+      },
+      null,
+    );
+
+    expect(cookies.staff_brand).toBeUndefined();
+    expect(cookies.staff_org).toBeUndefined();
+    expect(cookies.staff_workspace).toBeUndefined();
+    expect(cookies.staff_session).toBeDefined();
   });
 });

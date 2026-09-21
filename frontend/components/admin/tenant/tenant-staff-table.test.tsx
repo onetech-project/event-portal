@@ -1,5 +1,5 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Page } from "@/types/common/paging";
 import type { StaffRow } from "@/types/points/admin";
@@ -9,8 +9,8 @@ import type { StaffRow } from "@/types/points/admin";
   the address. jsdom has no app router, so without this every render throws
   "invariant expected app router to be mounted".
 */
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ replace: mock(), push: mock(), refresh: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }),
   usePathname: () => "/admin/tenants/t1",
   useSearchParams: () => new URLSearchParams(),
 }));

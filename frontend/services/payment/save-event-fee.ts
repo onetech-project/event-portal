@@ -7,6 +7,7 @@ import { queryFamilies } from "@/lib/query-key";
 import { type ActionResult } from "@/lib/action-state";
 import { actionFailure, requireAdminSession } from "@/lib/server/action-result";
 import { adminFetch } from "@/lib/server/api";
+import type { StaffEventSurface } from "@/lib/staff/workspace";
 import type { FeeAdminView } from "@/types/payment/fee";
 
 /**
@@ -37,8 +38,7 @@ export type EventFeeResult = ActionResult<EventFeeForm>;
  * (Principle XIII). `super-admin` names the event explicitly, because a Super
  * Admin has no single event of their own.
  */
-export type FeeSurface =
-  { workspace: "admin" } | { workspace: "super-admin"; eventId: string };
+export type FeeSurface = StaffEventSurface;
 
 function pathFor(surface: FeeSurface, id?: string): string {
   const base =

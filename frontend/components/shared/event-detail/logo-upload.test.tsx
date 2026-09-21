@@ -5,16 +5,23 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-mock.module("next/navigation", () => ({
+// The address the control is rendered at: which workspace's upload endpoint it
+// calls comes from there now rather than from a prop. Super Admin is the
+// default here; the one test that wants the Admin's says so itself.
+let pathname = "/super-admin/events/e-1";
+let params: Record<string, string> = { id: "e-1" };
+vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }),
+  usePathname: () => pathname,
+  useParams: () => params,
 }));
-const uploadBrandImage = mock(async (...args: unknown[]) => {
+const uploadBrandImage = vi.fn(async (...args: unknown[]) => {
   void args;
   return { ok: true } as never;
 });
-mock.module("@/lib/event/upload-brand-asset", () => ({
+vi.mock("@/lib/event/upload-brand-asset", () => ({
   uploadBrandImage: (...args: unknown[]) => uploadBrandImage(...args),
   BRAND_UPLOAD_FAILED: "The image did not upload.",
 }));
@@ -24,8 +31,10 @@ const { LogoUpload } = await import("./logo-upload");
 const realCreate = URL.createObjectURL;
 const realRevoke = URL.revokeObjectURL;
 beforeEach(() => {
-  URL.createObjectURL = mock(() => "blob:chosen") as never;
-  URL.revokeObjectURL = mock(() => {}) as never;
+  pathname = "/super-admin/events/e-1";
+  params = { id: "e-1" };
+  URL.createObjectURL = vi.fn(() => "blob:chosen") as never;
+  URL.revokeObjectURL = vi.fn(() => {}) as never;
   uploadBrandImage.mockClear().mockResolvedValue({ ok: true } as never);
 });
 afterEach(() => {
@@ -47,9 +56,7 @@ describe("LogoUpload", () => {
    * `uploads` row for the sweeper.
    */
   it("does not upload until the save is pressed", () => {
-    render(
-      <LogoUpload eventId="e-1" workspace="super-admin" currentUrl={null} />,
-    );
+    render(<LogoUpload eventId="e-1" currentUrl={null} />);
 
     choose();
 
@@ -57,7 +64,10 @@ describe("LogoUpload", () => {
   });
 
   it("uploads with a kind of logo, not banner", async () => {
-    render(<LogoUpload eventId="e-1" workspace="admin" currentUrl={null} />);
+    // An Admin's address, so an Admin's endpoint is the one asked.
+    pathname = "/admin/event";
+    params = {};
+    render(<LogoUpload eventId="e-1" currentUrl={null} />);
 
     choose();
     fireEvent.click(screen.getByRole("button", { name: "Save logo" }));
@@ -71,9 +81,7 @@ describe("LogoUpload", () => {
 
   /** Nothing chosen is nothing to upload. */
   it("cannot be saved with no image chosen", () => {
-    render(
-      <LogoUpload eventId="e-1" workspace="super-admin" currentUrl={null} />,
-    );
+    render(<LogoUpload eventId="e-1" currentUrl={null} />);
 
     const save = screen.getByRole("button", {
       name: "Save logo",
@@ -87,9 +95,7 @@ describe("LogoUpload", () => {
       ok: false,
       error: "The image did not upload.",
     } as never);
-    render(
-      <LogoUpload eventId="e-1" workspace="super-admin" currentUrl={null} />,
-    );
+    render(<LogoUpload eventId="e-1" currentUrl={null} />);
 
     choose();
     fireEvent.click(screen.getByRole("button", { name: "Save logo" }));
@@ -102,11 +108,7 @@ describe("LogoUpload", () => {
 
   it("shows the logo already set", () => {
     render(
-      <LogoUpload
-        eventId="e-1"
-        workspace="super-admin"
-        currentUrl="https://cdn.example/logo.png"
-      />,
+      <LogoUpload eventId="e-1" currentUrl="https://cdn.example/logo.png" />,
     );
 
     expect((screen.getByRole("img") as HTMLImageElement).src).toContain(

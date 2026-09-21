@@ -1,6 +1,6 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubGlobal } from "@/lib/test/globals";
 
 import OrderPage from "./page";
@@ -28,10 +28,10 @@ import {
  * this file. Split at the 500-line ceiling (frontend-architecture-refactor FR-033b).
  */
 
-const replace = mock();
-const push = mock();
+const replace = vi.hoisted(() => vi.fn());
+const push = vi.hoisted(() => vi.fn());
 
-mock.module("next/navigation", () => ({
+vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace, push }),
   redirect: (to: string) => {
     throw new Error(`NEXT_REDIRECT;replace;${to}`);
@@ -39,7 +39,7 @@ mock.module("next/navigation", () => ({
 }));
 
 beforeEach(() => {
-  mock.restore();
+  vi.restoreAllMocks();
   replace.mockClear();
   push.mockClear();
   // One test below renders the page itself, which builds its own client through
@@ -439,7 +439,7 @@ describe("order page — registration phase (payment not started)", () => {
     // `envelope`, not `unwrapped`: the page reads through the SERVER wrapper,
     // which is the thing that unwraps. The client query below sees the other
     // shape because its handler already did.
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(PENDING)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(PENDING)));
 
     // Spec 011 FR-020: the QR has an address of its own, so this page has
     // nothing left to render for a started order and forwards instead — and it

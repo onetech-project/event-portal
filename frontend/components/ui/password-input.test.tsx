@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PasswordInput } from "./password-input";
 
@@ -12,7 +12,7 @@ afterEach(cleanup);
  */
 function renderInForm(
   props: React.ComponentProps<typeof PasswordInput> = {},
-  onSubmit = mock((e: React.FormEvent) => e.preventDefault()),
+  onSubmit = vi.fn((e: React.FormEvent) => e.preventDefault()),
 ) {
   render(
     <form onSubmit={onSubmit} aria-label="Sign in">

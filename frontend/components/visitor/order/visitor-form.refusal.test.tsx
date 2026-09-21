@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubGlobal } from "@/lib/test/globals";
 
 import { OrderForms } from "./visitor-form";
@@ -76,15 +76,17 @@ function order(slots: TicketOrderSlot[]): TicketOrderDetail {
 function refuseCheckout(status: number, body: unknown) {
   stubGlobal(
     "fetch",
-    mock().mockImplementation((url: string) =>
-      Promise.resolve(
-        String(url).includes("/ticket/checkout/")
-          ? new Response(JSON.stringify(body), { status })
-          : new Response(
-              JSON.stringify({ code: 200000, message: "Success", data: {} }),
-            ),
+    vi
+      .fn()
+      .mockImplementation((url: string) =>
+        Promise.resolve(
+          String(url).includes("/ticket/checkout/")
+            ? new Response(JSON.stringify(body), { status })
+            : new Response(
+                JSON.stringify({ code: 200000, message: "Success", data: {} }),
+              ),
+        ),
       ),
-    ),
   );
 }
 
@@ -114,7 +116,7 @@ async function formAlert() {
 }
 
 beforeEach(() => {
-  mock.restore();
+  vi.restoreAllMocks();
 });
 
 describe("OrderForms — a refused checkout", () => {

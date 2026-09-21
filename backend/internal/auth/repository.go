@@ -51,18 +51,37 @@ func (r *Repository) GetByUsername(ctx context.Context, username string) (User, 
 	}, nil
 }
 
-// ResolveActor answers "who is this request, and what may it do" in one query.
+// ResolveActorByToken answers "who is this request, and what may it do" in one
+// query — and, since spec 030, refreshes the session in the same one.
 //
 // It runs on every authenticated request, so its cost is the cost of the whole
 // authorization layer — hence one round trip rather than an actor query plus a
-// permissions query. Its result MUST NOT be cached: a revoked session has to
-// stop working on the very next request, and a cached actor is exactly the
-// window that would not close.
+// permissions query, and hence refresh folded in rather than added beside it.
+// Its result MUST NOT be cached: a revoked session has to stop working on the
+// very next request, and a cached actor is exactly the window that would not
+// close.
 //
-// A missing row is ErrNoSession and nothing more specific. Revoked, expired and
-// never-issued are the same answer on purpose.
-func (r *Repository) ResolveActor(ctx context.Context, sessionID uuid.UUID) (Actor, error) {
-	row, err := r.queries.ResolveActor(ctx, sessionID)
+// It is keyed on the HASH of what the client presented. The caller hashes the
+// presentation; nothing here ever sees the credential, and nothing anywhere
+// stores it.
+//
+// The policy travels INTO the statement rather than being applied around it, so
+// the database's clock decides both "is this live" and "has the update age
+// passed". Refresh cannot therefore resurrect an expired session, and no clock
+// skew between this process and PostgreSQL can put them on opposite sides of a
+// boundary.
+//
+// A missing row is ErrNoSession and nothing more specific. Revoked, expired,
+// unknown and malformed are the same answer on purpose.
+func (r *Repository) ResolveActorByToken(ctx context.Context, hash []byte, policy RefreshPolicy) (Actor, error) {
+	row, err := r.queries.ResolveActor(ctx, authsql.ResolveActorParams{
+		TokenHash:      hash,
+		RefreshEnabled: policy.Enabled,
+		// Seconds, because a Go duration has no PostgreSQL equivalent sqlc can
+		// infer; `make_interval` turns them back into intervals in the query.
+		LifetimeSeconds:  policy.TTL.Seconds(),
+		UpdateAgeSeconds: policy.UpdateAge.Seconds(),
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Actor{}, ErrNoSession
 	}
@@ -76,6 +95,7 @@ func (r *Repository) ResolveActor(ctx context.Context, sessionID uuid.UUID) (Act
 	}
 
 	return Actor{
+		SessionID:    row.SessionID,
 		UserID:       row.UserID,
 		DisplayName:  row.DisplayName,
 		RoleID:       row.RoleID,
@@ -95,10 +115,17 @@ func (r *Repository) ResolveActor(ctx context.Context, sessionID uuid.UUID) (Act
 	}, nil
 }
 
-// CreateSession opens a session. The returned id is what a cookie carries and
-// what a JWT names in its payload — the token is a way to present this id, not
-// a second source of authority.
-func (r *Repository) CreateSession(ctx context.Context, userID uuid.UUID, expiresAt time.Time, ip netip.Addr, userAgent string) (Session, error) {
+// CreateSession opens a session against the hash of a credential the caller has
+// already minted.
+//
+// The HASH is the parameter, never the credential: this layer cannot leak what
+// it is not given, and the mint-and-hash pair stays in one place
+// (NewSessionCredential) so the two halves cannot come from different values.
+//
+// `expiresAt` arrives computed because which lifetime applies is a
+// configuration question — the sliding TTL when refresh is on, the access TTL
+// when it is off — and that belongs with the policy rather than here or in SQL.
+func (r *Repository) CreateSession(ctx context.Context, userID uuid.UUID, expiresAt time.Time, hash []byte, ip netip.Addr, userAgent string) (Session, error) {
 	var addr *netip.Addr
 	if ip.IsValid() {
 		addr = &ip
@@ -106,13 +133,16 @@ func (r *Repository) CreateSession(ctx context.Context, userID uuid.UUID, expire
 	row, err := r.queries.CreateSession(ctx, authsql.CreateSessionParams{
 		UserID:    userID,
 		ExpiresAt: expiresAt,
+		TokenHash: hash,
 		IpAddress: addr,
 		UserAgent: &userAgent,
 	})
 	if err != nil {
 		return Session{}, fmt.Errorf("create session: %w", err)
 	}
-	return Session{ID: row.ID, UserID: row.UserID, ExpiresAt: row.ExpiresAt, CreatedAt: row.CreatedAt}, nil
+	return Session{
+		ID: row.ID, UserID: row.UserID, ExpiresAt: row.ExpiresAt, CreatedAt: row.CreatedAt,
+	}, nil
 }
 
 // Touch records that a session was used. Best-effort by design: a failure here

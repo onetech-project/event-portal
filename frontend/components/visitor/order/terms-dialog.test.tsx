@@ -2,17 +2,17 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type ReactNode } from "react";
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubGlobal } from "@/lib/test/globals";
 
 import { TermsDialog } from "./terms-dialog";
 import { type RefusalMessage } from "@/lib/ticket/availability";
 import type { SelectionLine } from "@/types/ticket/selection";
 
-const push = mock();
+const push = vi.hoisted(() => vi.fn());
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ push, replace: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push, replace: vi.fn() }),
 }));
 
 const EVENT_ID = "11111111-1111-1111-1111-111111111111";
@@ -66,7 +66,7 @@ function unwrapped(data: unknown, status = 200) {
  * The dialog's three calls, routed by URL. Overrides let a test fail one leg.
  */
 function stubApi(overrides: { book?: Response; agreement?: Response } = {}) {
-  const spy = mock().mockImplementation((rawUrl: string | URL) => {
+  const spy = vi.fn().mockImplementation((rawUrl: string | URL) => {
     const url = String(rawUrl);
     if (url.includes("/ticket/book")) {
       return Promise.resolve(
@@ -144,7 +144,7 @@ function setup(
 }
 
 beforeEach(() => {
-  mock.restore();
+  vi.restoreAllMocks();
   push.mockClear();
 });
 
@@ -320,7 +320,7 @@ describe("TermsDialog", () => {
 });
 
 /** Rewires the shared spy so the agreement leg now succeeds. */
-function stubApiSecondAttempt(spy: ReturnType<typeof mock>) {
+function stubApiSecondAttempt(spy: ReturnType<typeof vi.fn>) {
   spy.mockImplementation((rawUrl: string | URL) => {
     const url = String(rawUrl);
     if (url.includes(`/ticket/terms-condition/${ORDER_ID}`)) {

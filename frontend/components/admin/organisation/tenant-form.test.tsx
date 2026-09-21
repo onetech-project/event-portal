@@ -6,7 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Typed with its real signature AND its real return union, so `mock.calls` is a
 // typed tuple and an error implementation type-checks. Declared bare, `.calls[0]`
@@ -19,18 +19,20 @@ type SaveResult =
       message?: string;
       fieldErrors?: Record<string, string>;
     };
-const saveTenant = mock(
-  async (input: {
-    id?: string;
-    name: string;
-    code: string;
-    isActive?: boolean;
-  }): Promise<SaveResult> => {
-    void input;
-    return { status: "success" };
-  },
+const saveTenant = vi.hoisted(() =>
+  vi.fn(
+    async (input: {
+      id?: string;
+      name: string;
+      code: string;
+      isActive?: boolean;
+    }): Promise<SaveResult> => {
+      void input;
+      return { status: "success" };
+    },
+  ),
 );
-mock.module("@/services/admin/organisation", () => ({ saveTenant }));
+vi.mock("@/services/admin/organisation", () => ({ saveTenant }));
 
 const { TenantForm } = await import("./tenant-form");
 
@@ -47,7 +49,7 @@ const noop = () => {};
 
 describe("TenantForm", () => {
   it("creates a tenant from an empty form", async () => {
-    const onSaved = mock();
+    const onSaved = vi.fn();
     render(<TenantForm open tenant={null} onSaved={onSaved} onCancel={noop} />);
 
     await userEvent.type(screen.getByLabelText(/name/i), "Kopi Kita");
@@ -120,7 +122,7 @@ describe("TenantForm", () => {
       status: "error",
       message: "That code is already taken.",
     }));
-    const onSaved = mock();
+    const onSaved = vi.fn();
 
     render(<TenantForm open tenant={null} onSaved={onSaved} onCancel={noop} />);
     await userEvent.type(screen.getByLabelText(/name/i), "Kopi Kita");

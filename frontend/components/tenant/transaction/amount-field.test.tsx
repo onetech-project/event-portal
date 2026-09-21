@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AmountField } from "./amount-field";
 
@@ -15,7 +15,7 @@ afterEach(cleanup);
  */
 describe("AmountField", () => {
   it("says nothing about a field nobody has typed in", () => {
-    render(<AmountField value="" onChange={mock()} />);
+    render(<AmountField value="" onChange={vi.fn()} />);
 
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -29,18 +29,18 @@ describe("AmountField", () => {
    * raise nothing at all.
    */
   it("says nothing about any positive amount, however small", () => {
-    render(<AmountField value="1" onChange={mock()} />);
+    render(<AmountField value="1" onChange={vi.fn()} />);
     expect(screen.queryByRole("alert")).toBeNull();
 
     cleanup();
-    render(<AmountField value="5000" onChange={mock()} />);
+    render(<AmountField value="5000" onChange={vi.fn()} />);
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
   // What remains is malformed input, and zero is the case an operator can
   // actually reach by typing.
   it("refuses zero", () => {
-    render(<AmountField value="0" onChange={mock()} />);
+    render(<AmountField value="0" onChange={vi.fn()} />);
 
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Enter an amount greater than zero.",
@@ -48,7 +48,7 @@ describe("AmountField", () => {
   });
 
   it("explains an entry it cannot read as money", () => {
-    render(<AmountField value="fifty thousand" onChange={mock()} />);
+    render(<AmountField value="fifty thousand" onChange={vi.fn()} />);
 
     expect(screen.getByRole("alert")).toHaveTextContent(/like 50\.000/);
   });
@@ -64,7 +64,7 @@ describe("AmountField", () => {
     render(
       <AmountField
         value="10000"
-        onChange={mock()}
+        onChange={vi.fn()}
 
         error="The minimum transaction is Rp 25000."
       />,
@@ -84,7 +84,7 @@ describe("AmountField", () => {
    */
   it("shifts a typed digit in from the right", async () => {
     const user = userEvent.setup();
-    const onChange = mock();
+    const onChange = vi.fn();
     render(<AmountField value="" onChange={onChange} />);
 
     await user.type(screen.getByRole("textbox"), "5");
@@ -94,7 +94,7 @@ describe("AmountField", () => {
 
   it("groups thousands as the amount grows", async () => {
     const user = userEvent.setup();
-    const onChange = mock();
+    const onChange = vi.fn();
     // The field is controlled, so each keystroke is reported against the value
     // it was given — this asserts the transformation, not accumulation.
     render(<AmountField value="1.000,00" onChange={onChange} />);
@@ -110,7 +110,7 @@ describe("AmountField", () => {
    * figure being charged.
    */
   it("is a text box with a numeric keypad, not a number input", () => {
-    render(<AmountField value="" onChange={mock()} />);
+    render(<AmountField value="" onChange={vi.fn()} />);
 
     const input = screen.getByRole("textbox");
     // `decimal` rather than `numeric`, so the phone keypad is the one carrying

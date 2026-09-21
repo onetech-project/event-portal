@@ -6,14 +6,27 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-mock.module("next/navigation", () => ({
+// The workspace comes from the ADDRESS now, not from a prop, so the path this
+// dialog is displayed at is what picks the API route it saves through.
+const pathname = "/super-admin/events/e1";
+vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }),
+  usePathname: () => pathname,
+  useParams: () => ({ id: "e1" }),
+  useSearchParams: () => new URLSearchParams(),
 }));
-const savePackage = mock(async () => ({ status: "success" }) as never);
-mock.module("@/services/ticket/save-package", () => ({ savePackage }));
-mock.module("@/lib/client/apply-invalidations", () => ({
+const savePackage = vi.fn(async () => ({ status: "success" }) as never);
+// Stubbed although nothing here deletes — see `ticket-form-dialog.test.tsx`:
+// without `--isolate`, this module mock is the one `packages-panel.test.tsx`
+// inherits, so it has to carry every export that file's subject imports.
+const deletePackage = vi.fn(async () => ({ status: "success" }) as never);
+vi.mock("@/services/ticket/save-package", () => ({
+  savePackage,
+  deletePackage,
+}));
+vi.mock("@/lib/client/apply-invalidations", () => ({
   applyInvalidations: () => {},
 }));
 
@@ -65,7 +78,6 @@ function open(props: Record<string, unknown> = {}) {
     <PackageFormDialog
       event={event}
       ticketTypes={ticketTypes}
-      workspace="super-admin"
       open
       onClose={() => {}}
       {...props}
@@ -213,7 +225,6 @@ describe("PackageFormDialog", () => {
       <PackageFormDialog
         event={event}
         ticketTypes={ticketTypes}
-        workspace="super-admin"
         open={false}
         onClose={() => {}}
       />,

@@ -235,6 +235,28 @@ export const config = {
   cacheEnabled: env("E2E_CACHE_ENABLED", "true") === "true",
 
   /**
+   * Whether this run expects the main API to RENEW staff sessions (spec 030).
+   *
+   * A session slides: using it pushes its end to now + the configured lifetime.
+   * The rig also sets the update age to zero, so every request renews and a
+   * scenario can observe sliding without waiting out the shipped 24h throttle.
+   *
+   * ON by default, because that is the behaviour the refresh spec exists to
+   * prove. The SHIPPED default is off, and `api-throttle` on 8102 is left
+   * unconfigured, so an unconfigured instance is exercised on every run.
+   *
+   * `E2E_STAFF_REFRESH_ENABLED=false` is the maintainer's second full run and
+   * what verifies SC-002: with refresh off, using a session does not move its
+   * end and sign-in behaves exactly as it did before this feature. The variable
+   * KEEPS its name across the model change, so nothing outside spec 030 has to
+   * move.
+   *
+   * Scenarios detect the mode from the API's own sign-in response rather than
+   * from this flag, so a UAT run against a remote deployment reads the truth.
+   */
+  staffRefreshEnabled: env("E2E_STAFF_REFRESH_ENABLED", "true") === "true",
+
+  /**
    * Whether this run expects request throttling to be on (Constitution
    * Principle IX). The suite MUST pass either way; scenarios whose entire
    * subject is a throttle refusal skip themselves when this is false, exactly
@@ -401,10 +423,42 @@ export const CLIENT_SUBNETS = {
   "attendance-overview": 31,
   "visitor-leaderboard": 32,
   "story-mission": 33,
+  "staff-session-refresh": 34,
 } as const;
 
 /** Scenarios issued so far per file, so each gets its own fourth octet. */
 const issued = new Map<string, number>();
+
+/**
+ * The next client address for a spec file, as a header block.
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * FOR A CONTEXT THE TEST LAUNCHES ITSELF, which `clientIdentity` cannot reach.
+ *
+ * `clientIdentity` is a FIXTURE: it sets `extraHTTPHeaders` on the context
+ * Playwright builds for the scenario. A scenario that calls `chromium.launch()`
+ * and `browser.newContext()` itself — the fake-camera browsers the scan specs
+ * need — gets none of that, so it presented the runner's own address. That
+ * address is loopback, which the API's extractor walks past as a proxy hop, so
+ * EVERY such context pooled into one allowance.
+ *
+ * The staff-login limit and the account lockout are still on, on the rig. Five
+ * scenarios across two spec files sign in through those pooled contexts, and in
+ * a FULL run — never in isolation — that is enough to start refusing.
+ *
+ * It shares the same counter as the fixture, so a launched context and a
+ * fixture context in the same file never collide on a fourth octet.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+export function clientAddressHeaders(
+  spec: keyof typeof CLIENT_SUBNETS,
+): Record<string, string> {
+  const n = (issued.get(spec) ?? 0) + 1;
+  issued.set(spec, n);
+  return {
+    "X-Forwarded-For": `198.18.${CLIENT_SUBNETS[spec]}.${(n % 254) + 1}`,
+  };
+}
 
 /**
  * The option block a spec file declares at its top, so every scenario in it
@@ -458,6 +512,10 @@ export function describeRun(): string {
         ? "on (shipped thresholds)"
         : "OFF"
     }`,
+    // Which of spec 030's two modes this run proves: sessions that slide as
+    // they are used, or sessions that do not. The off run verifies SC-002, and
+    // a report that did not say which mode produced it would describe neither.
+    `session refresh: ${config.staffRefreshEnabled ? "on" : "OFF"}`,
   ].join(" | ");
 }
 

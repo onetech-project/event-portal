@@ -1,25 +1,28 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { TicketTypeAdminView } from "@/types/ticket/ticket-type";
 
 let ticketTypes: TicketTypeAdminView[] = [];
 
-mock.module("next/navigation", () => ({
+// Mutable: the workspace is read from the ADDRESS, not handed down as a prop.
+let pathname = "/super-admin/events/e1";
+vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }),
-  usePathname: () => "/super-admin/events/e1",
+  usePathname: () => pathname,
+  useParams: () => ({ id: "e1" }),
   useSearchParams: () => new URLSearchParams(),
 }));
-mock.module("@/hooks/admin/useAdminEventTicketTypes", () => ({
+vi.mock("@/hooks/admin/useAdminEventTicketTypes", () => ({
   useAdminEventTicketTypes: () => ({ data: ticketTypes }),
 }));
-mock.module("@/components/shared/event-detail/ticket-form-dialog", () => ({
+vi.mock("@/components/shared/event-detail/ticket-form-dialog", () => ({
   TicketFormDialog: ({ open }: { open: boolean }) =>
     open ? <div>ticket form</div> : null,
 }));
-const deleteTicketType = mock(async () => ({ status: "success" }) as never);
-mock.module("@/services/ticket/save-ticket-type", () => ({ deleteTicketType }));
-mock.module("@/lib/client/apply-invalidations", () => ({
+const deleteTicketType = vi.fn(async () => ({ status: "success" }) as never);
+vi.mock("@/services/ticket/save-ticket-type", () => ({ deleteTicketType }));
+vi.mock("@/lib/client/apply-invalidations", () => ({
   applyInvalidations: () => {},
 }));
 
@@ -29,6 +32,7 @@ afterEach(() => {
   cleanup();
   ticketTypes = [];
   deleteTicketType.mockClear();
+  pathname = "/super-admin/events/e1";
 });
 
 function ticketType(over: Partial<TicketTypeAdminView> = {}) {
@@ -84,7 +88,7 @@ async function openDelete() {
 
 describe("TicketsPanel", () => {
   it("offers a create control", () => {
-    render(<TicketsPanel event={event()} workspace="super-admin" />);
+    render(<TicketsPanel event={event()} />);
     expect(
       screen.getByRole("button", { name: /new ticket type/i }),
     ).toBeInTheDocument();
@@ -99,7 +103,7 @@ describe("TicketsPanel", () => {
         event_end: "2026-10-06T00:00:00Z",
       }),
     ];
-    render(<TicketsPanel event={event()} workspace="super-admin" />);
+    render(<TicketsPanel event={event()} />);
 
     expect(
       screen.getByText(/days the event no longer runs/i),
@@ -108,14 +112,14 @@ describe("TicketsPanel", () => {
 
   it("says nothing when every window is inside the event", () => {
     ticketTypes = [ticketType()];
-    render(<TicketsPanel event={event()} workspace="super-admin" />);
+    render(<TicketsPanel event={event()} />);
 
     expect(screen.queryByText(/days the event no longer runs/i)).toBeNull();
   });
 
   it("asks before deleting, naming the row", async () => {
     ticketTypes = [ticketType()];
-    render(<TicketsPanel event={event()} workspace="super-admin" />);
+    render(<TicketsPanel event={event()} />);
 
     await openDelete();
 
@@ -135,7 +139,7 @@ describe("TicketsPanel", () => {
       message: "Orders reference this ticket type.",
     } as never);
 
-    render(<TicketsPanel event={event()} workspace="super-admin" />);
+    render(<TicketsPanel event={event()} />);
     await openDelete();
     fireEvent.click(screen.getByRole("button", { name: /yes, delete it/i }));
 
@@ -155,7 +159,7 @@ describe("TicketsPanel", () => {
       fieldErrors: { id: "That ticket type has already been deleted." },
     } as never);
 
-    render(<TicketsPanel event={event()} workspace="super-admin" />);
+    render(<TicketsPanel event={event()} />);
     await openDelete();
     fireEvent.click(screen.getByRole("button", { name: /yes, delete it/i }));
 
@@ -166,8 +170,10 @@ describe("TicketsPanel", () => {
   });
 
   it("passes its workspace to the delete", async () => {
+    // Displayed at an Admin address, so the delete goes to the Admin API.
+    pathname = "/admin/event";
     ticketTypes = [ticketType()];
-    render(<TicketsPanel event={event()} workspace="admin" />);
+    render(<TicketsPanel event={event()} />);
 
     await openDelete();
     fireEvent.click(screen.getByRole("button", { name: /yes, delete it/i }));

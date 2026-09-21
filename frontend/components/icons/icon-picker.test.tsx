@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubGlobal } from "@/lib/test/globals";
 
 import { IconPicker } from "@/components/icons/icon-picker";
@@ -48,7 +48,7 @@ beforeEach(() => {
 
 describe("IconPicker (vendored, adapted to base-ui)", () => {
   it("opens, searches, and fires onValueChange for a match", async () => {
-    const onValueChange = mock();
+    const onValueChange = vi.fn();
     const user = userEvent.setup();
     render(<IconPicker onValueChange={onValueChange} />);
 

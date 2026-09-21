@@ -24,12 +24,9 @@ import {
   eventFormSchema,
   type EventForm as EventValues,
 } from "@/schema/event/event-form";
-import {
-  createEvent,
-  updateEvent,
-  type EventWorkspace,
-} from "@/services/event/save-event";
+import { createEvent, updateEvent } from "@/services/event/save-event";
 import type { EventAdminView } from "@/types/event/event";
+import { useStaffWorkspace } from "@/hooks/useStaffWorkspace";
 
 /**
  * The event's fields — ONE form, for creating and for editing (spec 027 FR-252).
@@ -103,22 +100,23 @@ function toValues(event: EventAdminView): EventValues {
 
 export function EventForm({
   event,
-  workspace,
   onCancel,
   onDone,
 }: Readonly<{
   /** Present when editing; absent when creating. */
   event?: EventAdminView;
-  /**
-   * Which workspace is saving — it picks the API route (FR-245). An event Admin
-   * holds `PUT /admin/event` and not the Super Admin's by-id route, and
-   * `auth.Authorize` fails CLOSED, so the wrong one is refused outright.
-   */
-  workspace: EventWorkspace;
   /** Given by a surface that can close, such as the create dialog. */
   onCancel?: () => void;
   onDone?: () => void;
 }>) {
+  /*
+    Which workspace is saving — it picks the API route (FR-245). An event Admin
+    holds `PUT /admin/event` and not the Super Admin's by-id route, and
+    `auth.Authorize` fails CLOSED, so the wrong one is refused outright. Read
+    from the ADDRESS since spec 030, because the screen already says which
+    console it is.
+  */
+  const workspace = useStaffWorkspace();
   const router = useRouter();
   const [saved, setSaved] = useState(false);
 

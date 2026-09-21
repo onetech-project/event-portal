@@ -31,6 +31,7 @@ import { savePackage } from "@/services/ticket/save-package";
 import type { EventAdminDetail } from "@/types/event/event";
 import type { PackageAdminView } from "@/types/ticket/package";
 import type { TicketTypeAdminView } from "@/types/ticket/ticket-type";
+import { useStaffWorkspace } from "@/hooks/useStaffWorkspace";
 
 /**
  * Create AND edit a package, in one dialog (spec 027 FR-248, FR-249).
@@ -79,7 +80,6 @@ const RENDERED = [
 export function PackageFormDialog({
   event,
   ticketTypes,
-  workspace,
   pkg,
   open,
   onClose,
@@ -87,13 +87,15 @@ export function PackageFormDialog({
   event: EventAdminDetail;
   /** A package is composed FROM these, so its form needs the list. */
   ticketTypes: TicketTypeAdminView[];
-  /** Which workspace is saving — it picks the API route (FR-245). */
-  workspace: "admin" | "super-admin";
   /** ABSENT is create, PRESENT is edit. */
   pkg?: PackageAdminView;
   open: boolean;
   onClose: () => void;
 }>) {
+  /* Which workspace is saving — it picks the API route (FR-245), and it comes
+     from the ADDRESS since spec 030: the page this dialog opens on already says
+     which console it is. */
+  const workspace = useStaffWorkspace();
   const router = useRouter();
   const isEditing = pkg !== undefined;
 

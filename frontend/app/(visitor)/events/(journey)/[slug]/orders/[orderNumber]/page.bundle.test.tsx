@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubGlobal } from "@/lib/test/globals";
 
 import {
@@ -28,10 +28,10 @@ import type { TicketOrderDetail } from "@/types/order/order";
  * tickets. Split at the 500-line ceiling (frontend-architecture-refactor FR-033b).
  */
 
-const replace = mock();
-const push = mock();
+const replace = vi.hoisted(() => vi.fn());
+const push = vi.hoisted(() => vi.fn());
 
-mock.module("next/navigation", () => ({
+vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace, push }),
   redirect: (to: string) => {
     throw new Error(`NEXT_REDIRECT;replace;${to}`);
@@ -39,7 +39,7 @@ mock.module("next/navigation", () => ({
 }));
 
 beforeEach(() => {
-  mock.restore();
+  vi.restoreAllMocks();
   replace.mockClear();
   push.mockClear();
 });
@@ -273,7 +273,7 @@ describe("order page — registration phase with a bundle", () => {
   it("routes a server error on a fanned-out entry back onto the bundle form", async () => {
     const message =
       "All tickets in the same bundle must use the same visitor information.";
-    const fetchSpy = mock().mockImplementation((url: string) => {
+    const fetchSpy = vi.fn().mockImplementation((url: string) => {
       if (String(url).includes("/ticket/genders")) {
         return Promise.resolve(envelope(GENDERS));
       }

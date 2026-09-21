@@ -5,29 +5,35 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-mock.module("next/navigation", () => ({
+// Which workspace saves comes from the ADDRESS now (spec 030), so the pathname
+// is what a test sets to choose one.
+let pathname = "/super-admin/events/e1";
+vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }),
+  usePathname: () => pathname,
+  useParams: () => ({ id: "e1" }),
+  useSearchParams: () => new URLSearchParams(),
 }));
-const createEvent = mock(
+const createEvent = vi.fn(
   async () => ({ status: "success", eventId: "new-1" }) as never,
 );
-const updateEvent = mock(async () => ({ status: "success" }) as never);
-mock.module("@/services/event/save-event", () => ({
+const updateEvent = vi.fn(async () => ({ status: "success" }) as never);
+vi.mock("@/services/event/save-event", () => ({
   createEvent,
   updateEvent,
 }));
-mock.module("@/lib/client/apply-invalidations", () => ({
+vi.mock("@/lib/client/apply-invalidations", () => ({
   applyInvalidations: () => {},
 }));
 // Typed with a rest parameter so the module stub below can forward its
 // arguments; the body ignores them, and the call ledger is what the tests read.
-const uploadBrandImage = mock(async (...args: unknown[]) => {
+const uploadBrandImage = vi.fn(async (...args: unknown[]) => {
   void args;
   return { ok: true } as never;
 });
-mock.module("@/lib/event/upload-brand-asset", () => ({
+vi.mock("@/lib/event/upload-brand-asset", () => ({
   uploadBrandImage: (...args: unknown[]) => uploadBrandImage(...args),
   BRAND_UPLOAD_FAILED: "The image did not upload.",
 }));
@@ -68,7 +74,7 @@ afterEach(cleanup);
 /*
   RESET THE CALL LEDGERS BETWEEN TESTS.
 
-  `mock.restore()` in the preload undoes `spyOn`, not the history a `mock()`
+  `vi.restoreAllMocks()` in the preload undoes `spyOn`, not the history a `vi.fn()`
   accumulates — so without this a `not.toHaveBeenCalled()` assertion reports on
   whatever an EARLIER test did. Measured: "does not upload anything when no
   image was chosen" passed alone and failed in the file.
@@ -128,7 +134,7 @@ function pickEventDates() {
 
 describe("EventForm", () => {
   it("creates when given no record", () => {
-    render(<EventForm workspace="super-admin" />);
+    render(<EventForm />);
 
     expect(screen.getByRole("form", { name: "New event" })).toBeDefined();
     expect(screen.getByRole("button", { name: "Create event" })).toBeDefined();
@@ -136,7 +142,7 @@ describe("EventForm", () => {
   });
 
   it("edits when given one, and the same fields are filled from it", () => {
-    render(<EventForm event={event} workspace="super-admin" />);
+    render(<EventForm event={event} />);
 
     expect(screen.getByRole("form", { name: "Edit event" })).toBeDefined();
     expect(screen.getByRole("button", { name: "Save changes" })).toBeDefined();
@@ -155,7 +161,7 @@ describe("EventForm", () => {
    * number nothing else writes (trap 3).
    */
   it("keeps the expected-visitor figure the drawing omits", () => {
-    render(<EventForm event={event} workspace="super-admin" />);
+    render(<EventForm event={event} />);
 
     expect((screen.getByLabelText(/Scale/) as HTMLInputElement).value).toBe(
       "30000",
@@ -169,9 +175,7 @@ describe("EventForm", () => {
    * beside a leftover pair.
    */
   it("asks for the event's dates as ONE range control", () => {
-    const { container } = render(
-      <EventForm event={event} workspace="super-admin" />,
-    );
+    const { container } = render(<EventForm event={event} />);
 
     expect(screen.getByText("Event Start - End")).toBeDefined();
     expect(screen.queryAllByLabelText("Starts").length).toBe(0);
@@ -186,7 +190,7 @@ describe("EventForm", () => {
    * WYSIWYG, so an event's description depended on which screen made it.
    */
   it("offers the rich description editor when CREATING too", () => {
-    render(<EventForm workspace="super-admin" />);
+    render(<EventForm />);
 
     expect(screen.getByLabelText("Event description editor")).toBeDefined();
   });
@@ -203,7 +207,7 @@ describe("EventForm", () => {
    * ═════════════════════════════════════════════════════════════════════════
    */
   it("shows the derived slug in a DISABLED input while the toggle is off", async () => {
-    render(<EventForm workspace="super-admin" />);
+    render(<EventForm />);
 
     const slug = screen.getByLabelText(/^Slug/) as HTMLInputElement;
     expect(slug.disabled).toBe(true);
@@ -217,7 +221,7 @@ describe("EventForm", () => {
   });
 
   it("enables that SAME input when the toggle goes on, and stops deriving", async () => {
-    render(<EventForm workspace="super-admin" />);
+    render(<EventForm />);
 
     const slug = screen.getByLabelText(/^Slug/) as HTMLInputElement;
     fireEvent.change(screen.getByLabelText("Name"), {
@@ -250,7 +254,7 @@ describe("EventForm", () => {
    * live event on the first keystroke in Name.
    */
   it("starts with the toggle ON when editing", () => {
-    render(<EventForm event={event} workspace="super-admin" />);
+    render(<EventForm event={event} />);
 
     const slug = screen.getByLabelText(/^Slug/) as HTMLInputElement;
     expect(slug.value).toBe("jazz-fest");
@@ -263,7 +267,7 @@ describe("EventForm", () => {
    */
   it("warns only when a PUBLISHED event's slug changes, and still submits", async () => {
     const published = { ...(event as object), status: "PUBLISHED" } as never;
-    render(<EventForm event={published} workspace="super-admin" />);
+    render(<EventForm event={published} />);
 
     expect(
       screen.queryAllByText(/stops the existing link working/).length,
@@ -284,7 +288,7 @@ describe("EventForm", () => {
   });
 
   it("does not warn when a DRAFT event's slug changes", async () => {
-    render(<EventForm event={event} workspace="super-admin" />);
+    render(<EventForm event={event} />);
 
     fireEvent.change(screen.getByLabelText(/^Slug/), {
       target: { value: "renamed-fest" },
@@ -314,7 +318,7 @@ describe("EventForm", () => {
    * ═════════════════════════════════════════════════════════════════════════
    */
   it("uploads the banner against the id a CREATE returned", async () => {
-    render(<EventForm workspace="super-admin" />);
+    render(<EventForm />);
 
     fireEvent.change(screen.getByLabelText("Name"), {
       target: { value: "Jazz Night" },
@@ -351,7 +355,7 @@ describe("EventForm", () => {
       ok: false,
       error: "The image did not upload.",
     } as never);
-    render(<EventForm event={event} workspace="super-admin" />);
+    render(<EventForm event={event} />);
 
     fireEvent.change(screen.getByLabelText("Banner"), {
       target: { files: [new File(["x"], "b.png", { type: "image/png" })] },
@@ -377,7 +381,7 @@ describe("EventForm", () => {
         ticket_types: "Two ticket types admit outside those dates.",
       },
     } as never);
-    render(<EventForm event={event} workspace="super-admin" />);
+    render(<EventForm event={event} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
@@ -391,7 +395,7 @@ describe("EventForm", () => {
   });
 
   it("does not upload anything when no image was chosen", async () => {
-    render(<EventForm event={event} workspace="super-admin" />);
+    render(<EventForm event={event} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
@@ -404,7 +408,8 @@ describe("EventForm", () => {
    * so a save sent to the wrong one is refused outright rather than mis-scoped.
    */
   it("routes an Admin's save through the Admin workspace", async () => {
-    render(<EventForm event={event} workspace="admin" />);
+    pathname = "/admin/event";
+    render(<EventForm event={event} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
@@ -423,7 +428,7 @@ describe("EventForm", () => {
    * paste a URL for an image they had no way to host.
    */
   it("asks for a banner as a file, not as a URL", () => {
-    render(<EventForm workspace="super-admin" />);
+    render(<EventForm />);
 
     expect(screen.queryAllByLabelText(/Banner URL/).length).toBe(0);
     expect((screen.getByLabelText("Banner") as HTMLInputElement).type).toBe(
@@ -436,7 +441,7 @@ describe("EventForm", () => {
    * back, the create dialog would nest one inside a dialog.
    */
   it("renders no card of its own", () => {
-    const { container } = render(<EventForm workspace="super-admin" />);
+    const { container } = render(<EventForm />);
 
     expect(container.querySelectorAll("[data-slot='card']").length).toBe(0);
   });

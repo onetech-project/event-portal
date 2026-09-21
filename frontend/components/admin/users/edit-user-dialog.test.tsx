@@ -7,26 +7,28 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as actualStaffService from "@/services/admin/staff";
 
 import type { StaffRow } from "@/types/points/admin";
 
 // Typed as the service's own result, so a FAILURE implementation type-checks.
-const updateUser = mock(
-  async (): ReturnType<typeof actualStaffService.updateUser> => ({
+const updateUser = vi.hoisted(() =>
+  vi.fn(async (): ReturnType<typeof actualStaffService.updateUser> => ({
     status: "success",
-  }),
+  })),
 );
 
 /** The arguments the dialog sent, typed at the read site rather than on the mock. */
 const sentEdits = () =>
   updateUser.mock.calls as unknown as [{ password?: string }, string?][];
-const resetStaffPassword = mock(async () => ({
-  status: "success" as const,
-  password: "SHOULD-NOT-BE-CALLED",
-}));
+const resetStaffPassword = vi.hoisted(() =>
+  vi.fn(async () => ({
+    status: "success" as const,
+    password: "SHOULD-NOT-BE-CALLED",
+  })),
+);
 /*
   SPREAD THE REAL MODULE, never replace it.
 
@@ -36,11 +38,16 @@ const resetStaffPassword = mock(async () => ({
   "Export named 'updateUser' not found", a failure that names a module this file
   does not test and points at no line in it.
 */
-mock.module("@/services/admin/staff", () => ({
-  ...actualStaffService,
-  updateUser,
-  resetStaffPassword,
-}));
+vi.mock("@/services/admin/staff", async () => {
+  const actual = await vi.importActual<typeof actualStaffService>(
+    "@/services/admin/staff",
+  );
+  return {
+    ...actual,
+    updateUser,
+    resetStaffPassword,
+  };
+});
 
 const { EditUserDialog } = await import("./edit-user-dialog");
 
@@ -305,7 +312,7 @@ describe("EditUserDialog", () => {
       status: "error",
       message: "That user was not found.",
     }));
-    const onSaved = mock();
+    const onSaved = vi.fn();
     renderDialog({ onSaved });
 
     await userEvent.click(saveButton());

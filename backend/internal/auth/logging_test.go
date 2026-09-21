@@ -48,18 +48,23 @@ func captured(t *testing.T, run func(e *echo.Echo, log *logger.Logger)) string {
 
 // driveRequest drives one request through the middleware pair, presenting the leaky
 // username and secret in every place a request can carry them.
-func driveRequest(e *echo.Echo, sessionID string) {
+func driveRequest(e *echo.Echo, credential string) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/tenant/transaction",
 		strings.NewReader(`{"username":"`+leakUsername+`","password":"`+leakSecret+`"}`))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
-	if sessionID != "" {
-		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: sessionID})
+	if credential != "" {
+		// The session cookie, which is the staff carrier since spec 030. The
+		// credential is opaque, so a log that echoed any part of it would be
+		// publishing a working credential rather than an identifier.
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: credential})
 	}
 	e.ServeHTTP(httptest.NewRecorder(), req)
 }
 
 func mount(e *echo.Echo, log *logger.Logger, resolver auth.Resolver) {
-	g := e.Group("", auth.Authenticate(resolver, nil, log), auth.Authorize(log))
+	g := e.Group("",
+		auth.Authenticate(resolver, testIssuer(), testRoutes(), log),
+		auth.Authorize(log))
 	g.POST("/api/v1/tenant/transaction", func(c echo.Context) error {
 		return c.NoContent(http.StatusOK)
 	})
@@ -71,7 +76,7 @@ func TestAnAllowedRequestIsRecordedWithItsRouteAndOutcome(t *testing.T) {
 
 	out := captured(t, func(e *echo.Echo, log *logger.Logger) {
 		mount(e, log, &stubResolver{actor: actor})
-		driveRequest(e, uuid.NewString())
+		driveRequest(e, liveCredential())
 	})
 
 	assert.Contains(t, out, `"outcome":"allowed"`)
@@ -93,7 +98,7 @@ func TestEveryRefusalIsRecordedWithWhichOneItWas(t *testing.T) {
 	} {
 		out := captured(t, func(e *echo.Echo, log *logger.Logger) {
 			mount(e, log, &stubResolver{err: tc.cause})
-			driveRequest(e, uuid.NewString())
+			driveRequest(e, liveCredential())
 		})
 		assert.Contains(t, out, `"outcome":"`+tc.want+`"`, "cause %v", tc.cause)
 	}
@@ -104,7 +109,7 @@ func TestARouteTheRoleDoesNotHoldIsRecorded(t *testing.T) {
 
 	out := captured(t, func(e *echo.Echo, log *logger.Logger) {
 		mount(e, log, &stubResolver{actor: actor})
-		driveRequest(e, uuid.NewString())
+		driveRequest(e, liveCredential())
 	})
 
 	assert.Contains(t, out, `"outcome":"route_not_granted"`)
@@ -117,7 +122,7 @@ func TestABrokenResolverIsRecordedAsUnverifiableNotAsRefused(t *testing.T) {
 	// during a database outage.
 	out := captured(t, func(e *echo.Echo, log *logger.Logger) {
 		mount(e, log, &stubResolver{err: errors.New("connection refused")})
-		driveRequest(e, uuid.NewString())
+		driveRequest(e, liveCredential())
 	})
 
 	assert.Contains(t, out, `"outcome":"resolver_error"`)
@@ -144,7 +149,7 @@ func TestNoDecisionRecordCarriesANameUsernameOrSecret(t *testing.T) {
 	for name, resolver := range paths {
 		out := captured(t, func(e *echo.Echo, log *logger.Logger) {
 			mount(e, log, resolver)
-			driveRequest(e, uuid.NewString())
+			driveRequest(e, liveCredential())
 		})
 		require.NotEmpty(t, out, "%s produced no record at all", name)
 
@@ -164,4 +169,73 @@ func TestAnUnauthenticatedRequestIsRecordedWithoutInventingAnActor(t *testing.T)
 	assert.Contains(t, out, `"outcome":"no_credential"`)
 	assert.NotContains(t, out, `"user_id"`,
 		"a request with no credential named a user")
+}
+
+/*
+NEITHER CARRIER'S CREDENTIAL REACHES A LOG (spec 030 US4, FR-118).
+
+The prohibition is the half worth testing, and it grew a second half with the
+stateless carrier: a bearer token is a self-contained credential, so a log line
+echoing one is a log line anybody holding the log can authenticate with. The
+session credential is the same and worse, because it does not expire on its own.
+
+THE HASH IS ALSO OUT. It is not a credential — it cannot be presented — but a
+log carrying one turns a leaked log into a lookup key for the sessions table,
+and there is no reason to spend that.
+*/
+func TestNeitherCarriersCredentialIsEverRecorded(t *testing.T) {
+	actor := auth.NewActorForTest(uuid.New(), auth.ScopeTenant,
+		"POST /api/v1/tenant/transaction")
+
+	credential := liveCredential()
+	hash := auth.HashSessionCredential(credential)
+
+	out := captured(t, func(e *echo.Echo, log *logger.Logger) {
+		mount(e, log, &stubResolver{actor: actor})
+		driveRequest(e, credential)
+	})
+
+	assert.NotContains(t, out, credential, "the session credential reached a log")
+	assert.NotContains(t, out, string(hash), "the credential's hash reached a log")
+	// The decision itself is still recorded, or this test would pass against a
+	// logger that had stopped working.
+	assert.Contains(t, out, `"outcome"`)
+}
+
+func TestAStatelessTokenIsNeverRecordedEither(t *testing.T) {
+	held := auth.NewActorForTest(uuid.New(), auth.ScopeTenant)
+	held.RoleID = 1
+	signed, _, err := testIssuer().Mint(held)
+	require.NoError(t, err)
+
+	out := captured(t, func(e *echo.Echo, log *logger.Logger) {
+		mount(e, log, &stubResolver{err: auth.ErrNoSession})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/tenant/transaction",
+			strings.NewReader(`{}`))
+		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		req.Header.Set(echo.HeaderAuthorization, "Bearer "+signed)
+		e.ServeHTTP(httptest.NewRecorder(), req)
+	})
+
+	assert.NotContains(t, out, signed, "a bearer token reached a log")
+	// Not even a fragment. A signature alone is not presentable, but the
+	// payload is, and splitting hairs about which third is safe is not worth it.
+	for _, part := range strings.Split(signed, ".") {
+		assert.NotContains(t, out, part)
+	}
+}
+
+// A REFUSED request is where a credential is most tempting to log and most
+// dangerous to: the refused ones are what an attacker generates, so a log that
+// recorded them would accumulate exactly the values worth stealing.
+func TestARefusedRequestRecordsNoCredentialEither(t *testing.T) {
+	credential := liveCredential()
+
+	out := captured(t, func(e *echo.Echo, log *logger.Logger) {
+		mount(e, log, &stubResolver{err: auth.ErrNoSession})
+		driveRequest(e, credential)
+	})
+
+	assert.Contains(t, out, `"outcome":"no_live_session"`)
+	assert.NotContains(t, out, credential)
 }

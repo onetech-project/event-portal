@@ -33,6 +33,7 @@ import {
 import { saveTicketType } from "@/services/ticket/save-ticket-type";
 import type { EventAdminDetail } from "@/types/event/event";
 import type { TicketTypeAdminView } from "@/types/ticket/ticket-type";
+import { useStaffWorkspace } from "@/hooks/useStaffWorkspace";
 
 /**
  * Create AND edit a ticket type, in one dialog (spec 027 FR-246).
@@ -95,24 +96,26 @@ const RENDERED = [
 
 export function TicketFormDialog({
   event,
-  workspace,
   ticketType,
   open,
   onClose,
 }: Readonly<{
   /** The parent event, for the window bounds below. */
   event: EventAdminDetail;
-  /**
-   * Which workspace is saving — it picks the API route (FR-245). An event Admin
-   * holds `/admin/ticket-types` and not the Super Admin's, and `auth.Authorize`
-   * fails CLOSED, so a forgotten workspace is a dialog that silently cannot save.
-   */
-  workspace: "admin" | "super-admin";
   /** ABSENT is create, PRESENT is edit. There is no third state. */
   ticketType?: TicketTypeAdminView;
   open: boolean;
   onClose: () => void;
 }>) {
+  /*
+    Which workspace is saving — it picks the API route (FR-245). An event Admin
+    holds `/admin/ticket-types` and not the Super Admin's, and `auth.Authorize`
+    fails CLOSED, so the wrong answer here is a dialog that silently cannot
+    save. It comes from the ADDRESS since spec 030: the page this dialog opens
+    on already says which console it is, and a prop threaded through two
+    components could disagree with it.
+  */
+  const workspace = useStaffWorkspace();
   const router = useRouter();
   const isEditing = ticketType !== undefined;
 

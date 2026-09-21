@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as actualStaffService from "@/services/admin/staff";
 
@@ -11,8 +11,8 @@ import * as actualStaffService from "@/services/admin/staff";
   `mockImplementationOnce` with a FAILURE outcome — and the failure path is a
   branch this file has to cover.
 */
-const createUser = mock(
-  async (): Promise<actualStaffService.NewUserResult> => ({
+const createUser = vi.hoisted(() =>
+  vi.fn(async (): Promise<actualStaffService.NewUserResult> => ({
     status: "success",
     credential: {
       id: "u9",
@@ -21,7 +21,7 @@ const createUser = mock(
       role_name: "Tenant",
       initial_password: "Ab3Cd4Ef5Gh6",
     },
-  }),
+  })),
 );
 /*
   SPREAD THE REAL MODULE, never replace it.
@@ -32,23 +32,28 @@ const createUser = mock(
   "Export named 'updateUser' not found", a failure that names a module this file
   does not test and points at no line in it.
 */
-mock.module("@/services/admin/staff", () => ({
-  ...actualStaffService,
-  createUser,
-}));
+vi.mock("@/services/admin/staff", async () => {
+  const actual = await vi.importActual<typeof actualStaffService>(
+    "@/services/admin/staff",
+  );
+  return {
+    ...actual,
+    createUser,
+  };
+});
 
 const { CreateUserWizard } = await import("./create-user-wizard");
 
-const toast = {
-  success: mock(),
-  error: mock(),
-};
+const toast = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+}));
 /*
   Sonner portals to <body> and is mounted by the workspace shell, not by this
   dialog — so the real toast would render nowhere in a component test. Mocked at
   the module so the CALL is the assertion, which is the part this file owns.
 */
-mock.module("sonner", () => ({ toast }));
+vi.mock("sonner", () => ({ toast }));
 
 const written: string[] = [];
 
@@ -399,7 +404,7 @@ describe("CreateUserWizard", () => {
    * ───────────────────────────────────────────────────────────────────────────
    */
   it("closes and announces the account when the create succeeds", async () => {
-    const onCreated = mock();
+    const onCreated = vi.fn();
     renderWizard({ onCreated });
     await reachAccountSettings();
     await copyPassword();
@@ -458,7 +463,7 @@ describe("CreateUserWizard", () => {
       status: "error" as const,
       message: "That username is already taken.",
     }));
-    const onCreated = mock();
+    const onCreated = vi.fn();
     renderWizard({ onCreated });
     await reachAccountSettings();
     await copyPassword();

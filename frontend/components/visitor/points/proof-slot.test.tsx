@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PROOF_MAX_BYTES } from "@/schema/points/transaction";
 
@@ -27,7 +27,7 @@ describe("ProofSlot", () => {
       <ProofSlot
         label="1. Proof of Following @jive.expo"
         file={null}
-        onPick={mock()}
+        onPick={vi.fn()}
       />,
     );
 
@@ -37,7 +37,7 @@ describe("ProofSlot", () => {
       <ProofSlot
         label="1. Proof of Following @jive.expo"
         file={fileOf("follow.png", "image/png")}
-        onPick={mock()}
+        onPick={vi.fn()}
       />,
     );
 
@@ -51,7 +51,7 @@ describe("ProofSlot", () => {
     mission impossible to complete on the phone it is designed for.
   */
   it("offers the gallery as well as the camera", () => {
-    render(<ProofSlot label="Proof" file={null} onPick={mock()} />);
+    render(<ProofSlot label="Proof" file={null} onPick={vi.fn()} />);
 
     const input = document.querySelector(
       'input[type="file"]',
@@ -61,7 +61,7 @@ describe("ProofSlot", () => {
   });
 
   it("refuses a file that is not an image, at the gallery", () => {
-    const onPick = mock();
+    const onPick = vi.fn();
     render(<ProofSlot label="Proof" file={null} onPick={onPick} />);
 
     pick(fileOf("receipt.pdf", "application/pdf"));
@@ -73,7 +73,7 @@ describe("ProofSlot", () => {
   // The 5 MB rule runs on the ORIGINAL, before any re-encode: a visitor must be
   // told at the gallery rather than after an upload they cannot see.
   it("refuses a file over five megabytes, naming its size", () => {
-    const onPick = mock();
+    const onPick = vi.fn();
     render(<ProofSlot label="Proof" file={null} onPick={onPick} />);
 
     pick(fileOf("huge.jpg", "image/jpeg", PROOF_MAX_BYTES + 1));
@@ -83,7 +83,7 @@ describe("ProofSlot", () => {
   });
 
   it("hands an acceptable photo to the form", () => {
-    const onPick = mock();
+    const onPick = vi.fn();
     render(<ProofSlot label="Proof" file={null} onPick={onPick} />);
     const chosen = fileOf("story.png", "image/png");
 
@@ -105,7 +105,7 @@ describe("ProofSlot", () => {
         label="Proof"
         requirement="Must tag Jive and Manjo"
         file={null}
-        onPick={mock()}
+        onPick={vi.fn()}
       />,
     );
 
@@ -119,7 +119,7 @@ describe("ProofSlot", () => {
         label="1. Proof of Following @jive.expo"
         hint="Screenshot showing you have followed Instagram @jive.expo."
         file={null}
-        onPick={mock()}
+        onPick={vi.fn()}
       />,
     );
 
@@ -141,7 +141,7 @@ describe("ProofSlot", () => {
       <ProofSlot
         label="2. Proof of Following @manjoindonesia"
         file={null}
-        onPick={mock()}
+        onPick={vi.fn()}
       />,
     );
 

@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { GeneratedPasswordControl } from "./generated-password-control";
 
@@ -21,8 +21,8 @@ describe("GeneratedPasswordControl", () => {
     render(
       <GeneratedPasswordControl
         password="Abc23Xyz9Kmn"
-        onReroll={mock()}
-        onTaken={mock()}
+        onReroll={vi.fn()}
+        onTaken={vi.fn()}
       />,
     );
 
@@ -32,12 +32,12 @@ describe("GeneratedPasswordControl", () => {
 
   it("asks the caller for a different password", async () => {
     const user = userEvent.setup();
-    const onReroll = mock();
+    const onReroll = vi.fn();
     render(
       <GeneratedPasswordControl
         password="Abc23Xyz9Kmn"
         onReroll={onReroll}
-        onTaken={mock()}
+        onTaken={vi.fn()}
       />,
     );
 
@@ -60,8 +60,8 @@ describe("GeneratedPasswordControl", () => {
     render(
       <GeneratedPasswordControl
         password="Abc23Xyz9Kmn"
-        onReroll={mock()}
-        onTaken={mock()}
+        onReroll={vi.fn()}
+        onTaken={vi.fn()}
       />,
     );
 

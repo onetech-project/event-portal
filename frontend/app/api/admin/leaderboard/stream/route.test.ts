@@ -1,13 +1,15 @@
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // Parameters named and USED, so the signature that types `mock.calls` is real
 // rather than something a comment asserts.
-const openAdminStream = mock(async (path: string, signal: AbortSignal) => {
-  void signal;
-  return new Response(`data: {"path":${JSON.stringify(path)}}\n\n`, {
-    status: 200,
-  });
-});
+const openAdminStream = vi.hoisted(() =>
+  vi.fn(async (path: string, signal: AbortSignal) => {
+    void signal;
+    return new Response(`data: {"path":${JSON.stringify(path)}}\n\n`, {
+      status: 200,
+    });
+  }),
+);
 
 class FakeApiError extends Error {
   constructor(readonly status: number) {
@@ -15,7 +17,7 @@ class FakeApiError extends Error {
   }
 }
 
-mock.module("@/lib/server/api", () => ({
+vi.mock("@/lib/server/api", () => ({
   openAdminStream,
   ApiError: FakeApiError,
 }));

@@ -6,31 +6,23 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  jest,
-  mock,
-} from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const replace = mock();
-const uploadStoryProofs = mock();
-const submitStory = mock();
+const replace = vi.hoisted(() => vi.fn());
+const uploadStoryProofs = vi.hoisted(() => vi.fn());
+const submitStory = vi.hoisted(() => vi.fn());
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ replace, push: mock(), refresh: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace, push: vi.fn(), refresh: vi.fn() }),
   usePathname: () => "/events/jive-2026/leaderboard/mission",
   useSearchParams: () => new URLSearchParams(),
 }));
-mock.module("@/lib/points/upload-story-proofs", () => ({
+vi.mock("@/lib/points/upload-story-proofs", () => ({
   uploadStoryProofs: (...args: unknown[]) => uploadStoryProofs(...args),
   STORY_UPLOAD_FAILED:
     "The photos did not upload. Check the connection and try again.",
 }));
-mock.module("@/services/points/visitor/submit-story", () => ({
+vi.mock("@/services/points/visitor/submit-story", () => ({
   submitStory: (...args: unknown[]) => submitStory(...args),
 }));
 
@@ -98,7 +90,7 @@ afterEach(() => {
   // Real timers FIRST: `cleanup()` unmounts, and an unmount that runs while the
   // clock is still faked leaves the confirmation's pending timer behind — which
   // surfaces as the NEXT test timing out, three tests away from the cause.
-  jest.useRealTimers();
+  vi.useRealTimers();
   cleanup();
 });
 
@@ -244,7 +236,11 @@ describe("MissionForm", () => {
   });
 
   it("uploads, then submits, then confirms — and returns to the board", async () => {
-    jest.useFakeTimers();
+    // shouldAdvanceTime: testing-library's `waitFor` polls with a real
+    // setInterval; without this, fake timers never let that polling tick and
+    // the wait for `submitStory` to have been called hangs until the test
+    // timeout.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     show();
     attachAll();
 
@@ -264,7 +260,7 @@ describe("MissionForm", () => {
     expect(screen.queryAllByRole("button")).toHaveLength(0);
 
     act(() => {
-      jest.advanceTimersByTime(3000);
+      vi.advanceTimersByTime(3000);
     });
     expect(replace).toHaveBeenCalledWith(
       "/events/jive-2026/leaderboard?view=board",

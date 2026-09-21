@@ -17,6 +17,7 @@ import { useFormErrors } from "@/hooks/useFormErrors";
 import { deleteTicketType } from "@/services/ticket/save-ticket-type";
 import type { EventAdminDetail } from "@/types/event/event";
 import type { TicketTypeAdminView } from "@/types/ticket/ticket-type";
+import { useStaffWorkspace } from "@/hooks/useStaffWorkspace";
 
 /**
  * The Tickets tab (spec 027 FR-256): the ticket-type table and what writes to it.
@@ -37,16 +38,17 @@ import type { TicketTypeAdminView } from "@/types/ticket/ticket-type";
  */
 export function TicketsPanel({
   event,
-  workspace,
   search,
   offered,
 }: {
   event: EventAdminDetail;
-  /** Picks the API route for every read and write here (FR-245). */
-  workspace: "admin" | "super-admin";
   search?: string;
   offered?: string;
 }) {
+  // Which workspace's API this panel calls, from the address it is rendered at
+  // (spec 030 FR-029). It was threaded down from the page until then; the URL
+  // already said it, and a value restated can disagree.
+  const workspace = useStaffWorkspace();
   const eventId = event.id;
   const [editing, setEditing] = useState<TicketTypeAdminView | null>(null);
   const [creating, setCreating] = useState(false);
@@ -138,7 +140,6 @@ export function TicketsPanel({
       <TicketTypesTable
         eventId={eventId}
         eventSlug={event.slug}
-        workspace={workspace}
         search={search}
         offered={offered}
         onEdit={setEditing}
@@ -148,7 +149,6 @@ export function TicketsPanel({
       <TicketFormDialog
         key={editing?.id ?? (creating ? "new" : "none")}
         event={event}
-        workspace={workspace}
         ticketType={editing ?? undefined}
         open={creating || editing !== null}
         onClose={() => {

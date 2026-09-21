@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, spyOn } from "bun:test";
+import type { MockInstance } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { applyInvalidations } from "./apply-invalidations";
 import { queryFamilies, queryKeys } from "@/lib/query-key";
@@ -14,12 +15,14 @@ import { getQueryClient } from "@/lib/query-client";
  * this action never saw.
  */
 describe("applyInvalidations", () => {
-  let invalidate: ReturnType<typeof spyOn>;
+  let invalidate: MockInstance<
+    ReturnType<typeof getQueryClient>["invalidateQueries"]
+  >;
 
   beforeEach(() => {
-    invalidate = spyOn(getQueryClient(), "invalidateQueries").mockResolvedValue(
-      undefined,
-    );
+    invalidate = vi
+      .spyOn(getQueryClient(), "invalidateQueries")
+      .mockResolvedValue(undefined);
   });
 
   it("invalidates every key the action named", () => {

@@ -163,7 +163,7 @@ test.describe("A gate keeper admits a ticket holder", () => {
 
     // The status screen READS first and admits nobody (FR-151).
     const before = await request<GateRead>(
-      `/gate/tickets/${encodeURIComponent(ticketCode)}`,
+      `/gate-keeper/tickets/${encodeURIComponent(ticketCode)}`,
       { token: keeperToken },
     );
     expect(before.status).toBe(200);
@@ -188,7 +188,7 @@ test.describe("A gate keeper admits a ticket holder", () => {
 
     // And the status screen now says so too, with no admit offered.
     const after = await request<GateRead>(
-      `/gate/tickets/${encodeURIComponent(ticketCode)}`,
+      `/gate-keeper/tickets/${encodeURIComponent(ticketCode)}`,
       { token: keeperToken },
     );
     expect(after.data.status).toBe("USED");
@@ -209,7 +209,7 @@ test.describe("A gate keeper admits a ticket holder", () => {
     const keeperToken = await staffLogin(keeper.username, keeper.password);
 
     const read = await request(
-      `/gate/tickets/${encodeURIComponent(theirs.ticketCode)}`,
+      `/gate-keeper/tickets/${encodeURIComponent(theirs.ticketCode)}`,
       { token: keeperToken },
     );
     expect(read.status).toBe(404);
@@ -225,9 +225,34 @@ test.describe("A gate keeper admits a ticket holder", () => {
 
     The ticket page caught every failed read and redirected home with "Ticket not
     recognised" — so a gate keeper whose session had been ended was told a
-    perfectly good ticket was not one, and would turn its holder away. Their
-    browser still holds the cookie, which is all the gatekeeper checks; only the
-    API knows the session is gone.
+    perfectly good ticket was not one, and would turn its holder away.
+
+    ───────────────────────────────────────────────────────────────────────────
+    WHERE THEY LAND CHANGED WITH SPEC 030, and the reason the old answer existed
+    is what went away.
+
+    This used to assert the workspace HOME with `?refused=signed_out`, and its
+    note said why: "the browser still holds the cookie, and the gatekeeper sends
+    anyone holding one away from a sign-in screen, so a redirect there would
+    bounce straight back." That constraint is gone. `proxy.ts` now resolves the
+    credential on the navigation itself and CLEARS it when the API says the
+    session has ended, so the sign-in screen is reachable — and US2's acceptance
+    scenario 4 requires it: "they are sent to the sign-in screen and not shown an
+    error page."
+
+    It is also the better answer for the person holding the queue up. The old
+    screen told them to "sign out and sign in again"; they now arrive at their
+    own workspace's sign-in with the ticket they were scanning remembered in
+    `next`, so signing in puts them back on it.
+
+    THE `signed_out` WORDING IS NOT DEAD and must not be deleted: the check
+    answers `unknown` during an API outage, and a session can still end between
+    the check and the page's own read. Both land on that branch, which is now a
+    narrow race-guard rather than the ordinary path.
+    ───────────────────────────────────────────────────────────────────────────
+
+    What this case has always really protected is unchanged: a refused read is
+    never presented as an unknown ticket.
   */
   test("a keeper whose session ended is told so, not that the ticket is unknown", async ({
     page,
@@ -251,17 +276,25 @@ test.describe("A gate keeper admits a ticket holder", () => {
     await page.goto(`/gate-keeper/${ticketCode}`);
 
     /*
-      HOME, WITH THE REASON — not the sign-in screen. The browser still holds
-      the cookie, and the gatekeeper sends anyone holding one away from a
-      sign-in screen, so a redirect there would bounce straight back. The home
-      is where refusals are already worded and where the sign-out control is.
+      THEIR OWN workspace's sign-in screen, not the Super Admin's, and carrying
+      the ticket they were scanning so signing in returns them to it.
     */
-    await expect(page).toHaveURL(/\/gate-keeper\?refused=signed_out/);
-    await expect(
-      page.getByText(
-        "Your session has ended, so nothing was checked. Sign out and sign in again to keep scanning.",
-      ),
-    ).toBeVisible();
+    await expect(page).toHaveURL(
+      new RegExp(`/gate-keeper/login\\?next=%2Fgate-keeper%2F${ticketCode}`),
+    );
+
+    // The credentials went with them. Without that the next navigation would
+    // bounce off the sign-in screen and back into the workspace that refused
+    // them.
+    const jar = await page.context().cookies();
+    expect(jar.find((c) => c.name === "staff_session")).toBeUndefined();
+
+    // NOT an expiry: an administrator ended it, and telling someone to wait for
+    // a session that is never coming back sends them to the wrong remedy.
+    expect(page.url()).not.toContain("reason=expired");
+
+    // The point of the case, unchanged: a perfectly good ticket is never called
+    // an unknown one.
     await expect(page.getByText("Ticket not recognised")).toHaveCount(0);
   });
 
@@ -319,7 +352,7 @@ test.describe("A refused scan stays on the scanner (FR-151)", () => {
       admittingNow: false,
     });
 
-    const { browser, page } = await browserSeeing(ticketCode);
+    const { browser, page } = await browserSeeing(ticketCode, "gate-keeper");
     try {
       await signInAs(page, keeper, "/gate-keeper", /\/gate-keeper/);
       await openScanner(page);
@@ -349,7 +382,7 @@ test.describe("A refused scan stays on the scanner (FR-151)", () => {
     // And the read names why. Asserted AFTER the browser half, so a run against
     // a build without the field still shows the redirect defect first.
     const read = await request<GateRead>(
-      `/gate/tickets/${encodeURIComponent(ticketCode)}`,
+      `/gate-keeper/tickets/${encodeURIComponent(ticketCode)}`,
       { token: keeperToken },
     );
     expect(read.data.refusal).toBe("NOT_YET_VALID");
@@ -359,7 +392,7 @@ test.describe("A refused scan stays on the scanner (FR-151)", () => {
     const { ticketCode, keeper, keeperToken } = await gateFor("uat-gate-reused");
     expect((await admitAtGate(keeperToken, ticketCode)).status).toBe(200);
 
-    const { browser, page } = await browserSeeing(ticketCode);
+    const { browser, page } = await browserSeeing(ticketCode, "gate-keeper");
     try {
       await signInAs(page, keeper, "/gate-keeper", /\/gate-keeper/);
       await openScanner(page);
@@ -387,7 +420,7 @@ test.describe("Admitting ends the way a sale does (FR-151, FR-146)", () => {
   test("asks first, admits on confirmation, and returns home with the camera closed", async () => {
     const { ticketCode, keeper, keeperToken } = await gateFor("uat-gate-confirm");
 
-    const { browser, page } = await browserSeeing(ticketCode);
+    const { browser, page } = await browserSeeing(ticketCode, "gate-keeper");
     try {
       await signInAs(page, keeper, "/gate-keeper", /\/gate-keeper/);
       await openScanner(page);
@@ -405,7 +438,7 @@ test.describe("Admitting ends the way a sale does (FR-151, FR-146)", () => {
       await expect(page.getByRole("dialog")).toHaveCount(0);
       expect(await ticketStatusOf(ticketCode)).toBe("ACTIVE");
       const unchanged = await request<GateRead>(
-        `/gate/tickets/${encodeURIComponent(ticketCode)}`,
+        `/gate-keeper/tickets/${encodeURIComponent(ticketCode)}`,
         { token: keeperToken },
       );
       expect(unchanged.data.refusal).toBeNull();

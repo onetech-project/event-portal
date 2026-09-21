@@ -1,6 +1,6 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The camera, stubbed at the library boundary.
@@ -10,11 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
  * that it stops on the first decode, that a rejection degrades to the field —
  * while the part that genuinely needs hardware is the acceptance suite's.
  */
-const stop = mock();
+const stop = vi.hoisted(() => vi.fn());
 let decode: ((text: string) => void) | null = null;
 let startFails = false;
 
-mock.module("@zxing/browser", () => ({
+vi.mock("@zxing/browser", () => ({
   BrowserQRCodeReader: class {
     decodeFromVideoDevice(
       _device: unknown,
@@ -45,8 +45,8 @@ async function scan(text: string) {
   });
 }
 
-function renderScanner(props: Partial<{ onSubmit: ReturnType<typeof mock> }>) {
-  const onSubmit = props.onSubmit ?? mock();
+function renderScanner(props: Partial<{ onSubmit: ReturnType<typeof vi.fn> }>) {
+  const onSubmit = props.onSubmit ?? vi.fn();
   render(
     <TicketScanner
       onSubmit={onSubmit}
@@ -101,7 +101,7 @@ describe("TicketScanner", () => {
   it("puts a scan and a keystroke through one identical path", async () => {
     const user = userEvent.setup();
 
-    const scanned = mock();
+    const scanned = vi.fn();
     render(
       <TicketScanner
         onSubmit={scanned}
@@ -115,7 +115,7 @@ describe("TicketScanner", () => {
     expect(scanned).toHaveBeenCalled();
     cleanup();
 
-    const typed = mock();
+    const typed = vi.fn();
     render(
       <TicketScanner
         onSubmit={typed}
@@ -175,7 +175,7 @@ describe("TicketScanner", () => {
 
   it("refuses both paths while the caller is busy", async () => {
     const user = userEvent.setup();
-    const onSubmit = mock();
+    const onSubmit = vi.fn();
     render(
       <TicketScanner
         onSubmit={onSubmit}
@@ -199,7 +199,7 @@ describe("TicketScanner", () => {
   it("shows the caller's objection against the field", () => {
     render(
       <TicketScanner
-        onSubmit={mock()}
+        onSubmit={vi.fn()}
         formLabel="Find ticket"
         submitLabel="Look up"
         scanLabel="SCAN TICKET NOW"

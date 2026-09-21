@@ -1,9 +1,9 @@
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PROOF_MAX_BYTES } from "@/schema/points/transaction";
 
-const mintProofUpload = mock();
-mock.module("@/services/points/mint-upload", () => ({
+const mintProofUpload = vi.hoisted(() => vi.fn());
+vi.mock("@/services/points/mint-upload", () => ({
   mintProofUpload: (...args: unknown[]) => mintProofUpload(...args),
 }));
 
@@ -14,8 +14,8 @@ mock.module("@/services/points/mint-upload", () => ({
   proved end to end by the acceptance suite reading JPEG bytes back out of the
   store after a PNG was attached.
 */
-const compressForUpload = mock();
-mock.module("@/lib/upload/compress-image", () => ({
+const compressForUpload = vi.fn();
+vi.mock("@/lib/upload/compress-image", () => ({
   compressForUpload: (...args: unknown[]) => compressForUpload(...args),
   ImageEncodeError: class ImageEncodeError extends Error {},
 }));
@@ -51,7 +51,7 @@ beforeEach(() => {
     .mockImplementation(async () => fileOf("receipt.jpg", "image/jpeg", 700));
   sent = null;
   uploadOk = true;
-  globalThis.fetch = mock((url: string, init: RequestInit) => {
+  globalThis.fetch = vi.fn((url: string, init: RequestInit) => {
     sent = { url, init };
     return Promise.resolve({ ok: uploadOk } as Response);
   }) as unknown as typeof fetch;
@@ -126,7 +126,7 @@ describe("uploadProof", () => {
   });
 
   it("reports a connection that died the same way", async () => {
-    globalThis.fetch = mock(() =>
+    globalThis.fetch = vi.fn(() =>
       Promise.reject(new TypeError("Failed to fetch")),
     ) as unknown as typeof fetch;
 

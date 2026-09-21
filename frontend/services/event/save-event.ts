@@ -10,6 +10,7 @@ import { eventFormSchema, type EventForm } from "@/schema/event/event-form";
 import { actionFailure, requireAdminSession } from "@/lib/server/action-result";
 import { adminFetch } from "@/lib/server/api";
 import type { EventAdminView } from "@/types/event/event";
+import type { StaffWorkspace } from "@/lib/staff/workspace";
 
 export type EventResult = ActionResult<EventForm> & {
   /**
@@ -31,7 +32,7 @@ export type EventResult = ActionResult<EventForm> & {
  * event comes from the session, which is what makes another event's record
  * unaddressable from that workspace.
  */
-export type EventWorkspace = "admin" | "super-admin";
+export type EventWorkspace = StaffWorkspace;
 
 /**
  * The API's field names, where they differ from the form's, so a validation

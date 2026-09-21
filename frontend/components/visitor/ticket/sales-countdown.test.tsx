@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
-import { afterEach, describe, expect, it, jest } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SalesCountdown } from "./sales-countdown";
 
@@ -10,7 +10,7 @@ function inDays(days: number): string {
 }
 
 afterEach(() => {
-  jest.useRealTimers();
+  vi.useRealTimers();
 });
 
 describe("SalesCountdown", () => {
@@ -85,10 +85,10 @@ describe("SalesCountdown", () => {
 
     const first = renderToString(<SalesCountdown startDate={startDate} />);
 
-    jest.useFakeTimers();
-    jest.setSystemTime(Date.now() + 1500);
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.now() + 1500);
     const second = renderToString(<SalesCountdown startDate={startDate} />);
-    jest.useRealTimers();
+    vi.useRealTimers();
 
     expect(first).toBe(second);
     expect(first).toBe("");

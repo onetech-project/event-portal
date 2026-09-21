@@ -1,11 +1,11 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ProofLink } from "@/types/points/admin";
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ refresh: mock(), replace: mock(), push: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn(), replace: vi.fn(), push: vi.fn() }),
   usePathname: () => "/admin/tenants/t1",
   useSearchParams: () => new URLSearchParams(),
 }));
@@ -108,7 +108,7 @@ describe("ReceiptDialog", () => {
       the footer's button and the query simply found the header's X, which also
       closes — so the test passed while the thing it named was gone.
     */
-    const onClose = mock();
+    const onClose = vi.fn();
     const user = userEvent.setup();
     const { container } = render(
       <ReceiptDialog proofs={[proof("p1")]} onClose={onClose} />,

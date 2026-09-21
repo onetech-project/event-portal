@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SocialLinksCard } from "@/components/super-admin/event/social-links-card";
 import type { EventSocialLink, SocialPlatform } from "@/types/event/event";
@@ -8,18 +8,33 @@ import type { EventSocialLink, SocialPlatform } from "@/types/event/event";
 // The link writes are server actions now (frontend-architecture-refactor FR-014a). Mocked here so
 // these tests assert what this card SENDS and how it words a refusal; what the
 // action does with the payload is its own test's business.
-const createContentBlock = mock<
-  typeof import("@/services/event/save-content-block").createContentBlock
->(async () => ({ status: "success" as const }));
+const createContentBlock = vi.hoisted(() =>
+  vi.fn<
+    typeof import("@/services/event/save-content-block").createContentBlock
+  >(async () => ({ status: "success" as const })),
+);
 
-mock.module("@/services/event/save-content-block", () => ({
+vi.mock("@/services/event/save-content-block", () => ({
   createContentBlock,
-  updateContentBlock: mock(async () => ({ status: "success" as const })),
-  deleteContentBlock: mock(async () => ({ status: "success" as const })),
+  updateContentBlock: vi.fn(async () => ({ status: "success" as const })),
+  deleteContentBlock: vi.fn(async () => ({ status: "success" as const })),
 }));
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ refresh: mock() }),
+// The card reads its workspace from the ADDRESS now (spec 030 FR-029), so the
+// address is what a test sets. Mutable, because one case below is specifically
+// about the OTHER workspace.
+//
+// Every hook the tree reaches for is exported: `mock.module` replaces the module
+// wholesale, and an omission is a module that will not load rather than a value
+// that is undefined.
+const routeState = vi.hoisted(() => ({
+  pathname: "/super-admin/events/e-1",
+  params: { id: "e-1" } as Record<string, string>,
+}));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn() }),
+  usePathname: () => routeState.pathname,
+  useParams: () => routeState.params,
 }));
 
 const EVENT_ID = "11111111-1111-1111-1111-111111111111";
@@ -47,17 +62,21 @@ const EXISTING: EventSocialLink[] = [
   },
 ];
 
+/**
+ * Renders the card at an address.
+ *
+ * The workspace is no longer a parameter — the card reads it from the address —
+ * so `at` is how a case chooses which workspace is saving.
+ */
 function renderCard(
   links: EventSocialLink[] = [],
-  workspace: "admin" | "super-admin" = "super-admin",
+  at: "admin" | "super-admin" = "super-admin",
 ) {
+  routeState.pathname =
+    at === "admin" ? "/admin/event" : "/super-admin/events/e-1";
+  routeState.params = at === "admin" ? {} : { id: "e-1" };
   return render(
-    <SocialLinksCard
-      eventId={EVENT_ID}
-      workspace={workspace}
-      links={links}
-      platforms={PLATFORMS}
-    />,
+    <SocialLinksCard eventId={EVENT_ID} links={links} platforms={PLATFORMS} />,
   );
 }
 
@@ -149,7 +168,8 @@ describe("SocialLinksCard", () => {
 
   // The card is mounted by BOTH workspaces, and the workspace picks the route.
   // Dropping it here sent every event Admin's link to the Super Admin's route,
-  // which refused it with 403001.
+  // which refused it with 403001. Since spec 030 the ADDRESS is what says which
+  // — so this case renders at an Admin's address rather than passing a literal.
   it("tells the action which workspace is saving", async () => {
     renderCard([], "admin");
 

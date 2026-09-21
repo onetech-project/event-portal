@@ -1,6 +1,6 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubGlobal } from "@/lib/test/globals";
 
 import {
@@ -23,22 +23,22 @@ import {
  * this file. Split at the 500-line ceiling (frontend-architecture-refactor FR-033b).
  */
 
-const replace = mock();
-const push = mock();
+const replace = vi.hoisted(() => vi.fn());
+const push = vi.hoisted(() => vi.fn());
 
-mock.module("next/navigation", () => ({
+vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace, push }),
 }));
 
 beforeEach(() => {
-  mock.restore();
+  vi.restoreAllMocks();
   replace.mockClear();
   push.mockClear();
 });
 
 describe("checkout page — awaiting payment", () => {
   it("shows the order, the QR code, and the amount to pay", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(PENDING)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(PENDING)));
 
     renderCheckout();
 
@@ -99,9 +99,9 @@ describe("checkout page — awaiting payment", () => {
   it("collapses the breakdown to the total alone when the order predates fees", async () => {
     stubGlobal(
       "fetch",
-      mock().mockResolvedValue(
-        envelope({ ...PENDING, subtotal: null, fees: [] }),
-      ),
+      vi
+        .fn()
+        .mockResolvedValue(envelope({ ...PENDING, subtotal: null, fees: [] })),
     );
 
     renderCheckout();
@@ -112,7 +112,7 @@ describe("checkout page — awaiting payment", () => {
   });
 
   it("expands the how-to-pay collapsible to the QRIS steps", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(PENDING)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(PENDING)));
 
     renderCheckout();
     const trigger = await screen.findByRole("button", {
@@ -138,7 +138,7 @@ describe("checkout page — awaiting payment", () => {
   // that only re-read our own database would be useless in exactly the case it
   // existed for.
   it("offers no status-check button, because nothing can answer it", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(PENDING)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(PENDING)));
 
     renderCheckout();
     await screen.findByText(/scan to pay/i);
@@ -151,7 +151,7 @@ describe("checkout page — awaiting payment", () => {
   // The primary action is inert while the order is pending: payment happens in
   // the guest's banking app, not on this page.
   it("shows an inert primary action while payment is pending", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(PENDING)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(PENDING)));
 
     renderCheckout();
 
@@ -162,7 +162,7 @@ describe("checkout page — awaiting payment", () => {
   });
 
   it("shows no ticket holder forms — those belong to the previous step", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(PENDING)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(PENDING)));
 
     renderCheckout();
     await screen.findByText(/scan to pay/i);
@@ -181,7 +181,7 @@ describe("checkout page — awaiting payment", () => {
 // never bounces between two screens that forward to each other.
 describe("checkout page — state forwards", () => {
   it("sends an order whose payment never started back to the forms", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(HELD)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(HELD)));
 
     renderCheckout();
 
@@ -194,7 +194,7 @@ describe("checkout page — state forwards", () => {
   });
 
   it("sends a paid order to the confirmation screen", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(PAID)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(PAID)));
 
     renderCheckout();
 
@@ -203,7 +203,7 @@ describe("checkout page — state forwards", () => {
   });
 
   it("keeps an order that is genuinely awaiting payment where it is", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(PENDING)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(PENDING)));
 
     renderCheckout();
 
@@ -214,7 +214,7 @@ describe("checkout page — state forwards", () => {
   // The dead ends outrank the forwards: an expired order has nowhere better to
   // be, and a congratulations screen would misreport it (spec 007 FR-020).
   it("shows the Time's Up dialog for an expired order instead of forwarding", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(EXPIRED)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(EXPIRED)));
 
     renderCheckout();
 
@@ -230,7 +230,7 @@ describe("checkout page — state forwards", () => {
   // FR-022's actual demand: the screen is not replaced. Without this the suite
   // passes for the full-page card too — it also showed a "Time's Up" heading.
   it("keeps the payment screen rendered behind the dialog", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(EXPIRED)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(EXPIRED)));
 
     renderCheckout();
     await screen.findByRole("heading", { name: /time's up/i });
@@ -244,7 +244,7 @@ describe("checkout page — state forwards", () => {
   // — but an expired order still must not present anything scannable
   // (US5 scenario 7), and the server has already stopped issuing the payload.
   it("keeps the QRIS frame but drops the code once the order has expired", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(EXPIRED)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(EXPIRED)));
 
     renderCheckout();
     await screen.findByRole("heading", { name: /time's up/i });
@@ -264,9 +264,11 @@ describe("checkout page — state forwards", () => {
   it("shows a cancelled order the same dialog, worded as cancelled", async () => {
     stubGlobal(
       "fetch",
-      mock().mockResolvedValue(
-        envelope({ ...PENDING, status: "CANCELLED", payment: null }),
-      ),
+      vi
+        .fn()
+        .mockResolvedValue(
+          envelope({ ...PENDING, status: "CANCELLED", payment: null }),
+        ),
     );
 
     renderCheckout();

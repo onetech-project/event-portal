@@ -6,11 +6,11 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { TenantRow } from "@/types/points/admin";
 
-const refresh = mock();
+const refresh = vi.hoisted(() => vi.fn());
 type SaveResult =
   | { status: "success" }
   | {
@@ -18,19 +18,21 @@ type SaveResult =
       message?: string;
       fieldErrors?: Record<string, string>;
     };
-const saveTenant = mock(
-  async (input: {
-    id?: string;
-    name: string;
-    code: string;
-    isActive?: boolean;
-  }): Promise<SaveResult> => {
-    void input;
-    return { status: "success" };
-  },
+const saveTenant = vi.hoisted(() =>
+  vi.fn(
+    async (input: {
+      id?: string;
+      name: string;
+      code: string;
+      isActive?: boolean;
+    }): Promise<SaveResult> => {
+      void input;
+      return { status: "success" };
+    },
+  ),
 );
-mock.module("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
-mock.module("@/services/admin/organisation", () => ({ saveTenant }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
+vi.mock("@/services/admin/organisation", () => ({ saveTenant }));
 
 const { TenantDetailHeader } = await import("./tenant-detail-header");
 

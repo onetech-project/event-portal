@@ -1,9 +1,18 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ProofViewerDialog } from "./proof-viewer-dialog";
+// Which console's proof route is read comes from the ADDRESS (spec 030).
+let pathname = "/admin/story-management";
+vi.mock("next/navigation", () => ({
+  usePathname: () => pathname,
+  useParams: () => ({}),
+  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }),
+}));
 
-const fetchMock = mock();
+const { ProofViewerDialog } = await import("./proof-viewer-dialog");
+
+const fetchMock = vi.fn();
 
 const PROOFS = {
   proofs: [
@@ -36,14 +45,7 @@ afterEach(cleanup);
 
 describe("ProofViewerDialog", () => {
   it("carries the three proofs into the carousel, each labelled", async () => {
-    render(
-      <ProofViewerDialog
-        submissionId="sub-1"
-        workspace="admin"
-        open
-        onClose={mock()}
-      />,
-    );
+    render(<ProofViewerDialog submissionId="sub-1" open onClose={vi.fn()} />);
 
     /*
       CAPTIONED BY WHAT THEY ARE, not by an account's name (FR-080): the
@@ -65,14 +67,8 @@ describe("ProofViewerDialog", () => {
   });
 
   it("reads them from the console it was opened in", async () => {
-    render(
-      <ProofViewerDialog
-        submissionId="sub-1"
-        workspace="super-admin"
-        open
-        onClose={mock()}
-      />,
-    );
+    pathname = "/super-admin/story-management";
+    render(<ProofViewerDialog submissionId="sub-1" open onClose={vi.fn()} />);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(String(fetchMock.mock.calls[0][0])).toBe(
@@ -86,12 +82,7 @@ describe("ProofViewerDialog", () => {
   */
   it("asks for nothing until it is opened", () => {
     render(
-      <ProofViewerDialog
-        submissionId="sub-1"
-        workspace="admin"
-        open={false}
-        onClose={mock()}
-      />,
+      <ProofViewerDialog submissionId="sub-1" open={false} onClose={vi.fn()} />,
     );
 
     expect(fetchMock).not.toHaveBeenCalled();
@@ -100,14 +91,7 @@ describe("ProofViewerDialog", () => {
   it("says so when the proofs cannot be opened", async () => {
     fetchMock.mockResolvedValue(new Response("nope", { status: 500 }));
 
-    render(
-      <ProofViewerDialog
-        submissionId="sub-1"
-        workspace="admin"
-        open
-        onClose={mock()}
-      />,
-    );
+    render(<ProofViewerDialog submissionId="sub-1" open onClose={vi.fn()} />);
 
     expect(
       await screen.findByText(
@@ -133,14 +117,7 @@ describe("ProofViewerDialog", () => {
       ),
     );
 
-    render(
-      <ProofViewerDialog
-        submissionId="sub-1"
-        workspace="admin"
-        open
-        onClose={mock()}
-      />,
-    );
+    render(<ProofViewerDialog submissionId="sub-1" open onClose={vi.fn()} />);
 
     expect(
       await screen.findByText(
@@ -157,14 +134,7 @@ describe("ProofViewerDialog", () => {
       new Response(JSON.stringify({ code: 500000 }), { status: 500 }),
     );
 
-    render(
-      <ProofViewerDialog
-        submissionId="sub-1"
-        workspace="admin"
-        open
-        onClose={mock()}
-      />,
-    );
+    render(<ProofViewerDialog submissionId="sub-1" open onClose={vi.fn()} />);
 
     expect(
       await screen.findByText(
@@ -176,14 +146,7 @@ describe("ProofViewerDialog", () => {
   it("keeps the fixed line when no answer arrives at all", async () => {
     fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
 
-    render(
-      <ProofViewerDialog
-        submissionId="sub-1"
-        workspace="admin"
-        open
-        onClose={mock()}
-      />,
-    );
+    render(<ProofViewerDialog submissionId="sub-1" open onClose={vi.fn()} />);
 
     expect(
       await screen.findByText(

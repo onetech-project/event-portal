@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it } from "vitest";
 
 import { strandedTicketTypes } from "./event-window";
 import type { TicketTypeAdminView } from "@/types/ticket/ticket-type";

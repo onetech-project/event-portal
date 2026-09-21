@@ -28,7 +28,6 @@ export default async function GameMasterWorkspaceLayout({
         <div className="flex min-h-dvh flex-col">
           <OperatorHeader
             icon={<FaGamepad aria-hidden className="size-4" />}
-            workspace="/game-master"
             organisation={await readOrganisationName()}
             role="Game Master"
           />

@@ -26,7 +26,6 @@ export default async function GateKeeperWorkspaceLayout({
         <div className="flex min-h-dvh flex-col">
           <OperatorHeader
             icon={<FaShield aria-hidden className="size-4" />}
-            workspace="/gate-keeper"
             organisation={await readOrganisationName()}
             role="Gate Keeper"
           />

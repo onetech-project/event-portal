@@ -1,16 +1,19 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Leaderboard, Standing } from "@/types/points/admin";
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ refresh: mock(), push: mock(), replace: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/admin/leaderboard",
+  // The route's own parameters, read by the staff workspace hooks. An omitted
+  // export is a module that will not load, not a value that is undefined.
+  useParams: () => ({}),
   useSearchParams: () => new URLSearchParams(),
 }));
 
-mock.module("@/services/admin/leaderboard", () => ({
-  setLeaderboardWindow: mock(),
+vi.mock("@/services/admin/leaderboard", () => ({
+  setLeaderboardWindow: vi.fn(),
 }));
 
 /*

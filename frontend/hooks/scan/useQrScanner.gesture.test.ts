@@ -7,13 +7,13 @@
  * about what the reader does once one is running (decoding, frame errors,
  * teardown). They change for different reasons.
  */
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 
-const decodeFromVideoDevice = mock();
-const stop = mock();
+const decodeFromVideoDevice = vi.hoisted(() => vi.fn());
+const stop = vi.hoisted(() => vi.fn());
 
-mock.module("@zxing/browser", () => ({
+vi.mock("@zxing/browser", () => ({
   BrowserQRCodeReader: class {
     decodeFromVideoDevice = (...args: unknown[]) =>
       decodeFromVideoDevice(...args);
@@ -30,7 +30,7 @@ const { useQrScanner } = await import("./useQrScanner");
  */
 function withCamera() {
   Object.defineProperty(navigator, "mediaDevices", {
-    value: { getUserMedia: mock() },
+    value: { getUserMedia: vi.fn() },
     configurable: true,
   });
 }
@@ -46,7 +46,7 @@ let permission: PermissionState = "prompt";
 function withPermission(state: PermissionState) {
   permission = state;
   Object.defineProperty(navigator, "permissions", {
-    value: { query: mock(() => Promise.resolve({ state: permission })) },
+    value: { query: vi.fn(() => Promise.resolve({ state: permission })) },
     configurable: true,
   });
 }
@@ -57,7 +57,7 @@ beforeEach(() => {
   withCamera();
   withPermission("prompt");
 });
-afterEach(() => mock.restore());
+afterEach(() => vi.restoreAllMocks());
 
 /**
  * Attaches a real <video>, the way React does when the element mounts.
@@ -109,7 +109,7 @@ describe("useQrScanner — opening and releasing the camera", () => {
   it("asks the browser for nothing until the operator presses the button", async () => {
     decodeFromVideoDevice.mockResolvedValue({ stop });
 
-    const { result } = renderHook(() => useQrScanner(mock()));
+    const { result } = renderHook(() => useQrScanner(vi.fn()));
     expect(result.current.state).toBe("idle");
 
     // Mounting the element is NOT consent. This is the exact sequence the old
@@ -145,7 +145,7 @@ describe("useQrScanner — opening and releasing the camera", () => {
     withPermission("granted");
 
     const { result } = renderHook(() =>
-      useQrScanner(mock(), { resumeWhenGranted: true }),
+      useQrScanner(vi.fn(), { resumeWhenGranted: true }),
     );
     attach(result.current.videoRef);
 
@@ -166,7 +166,7 @@ describe("useQrScanner — opening and releasing the camera", () => {
     decodeFromVideoDevice.mockResolvedValue({ stop });
     withPermission("granted");
 
-    const { result } = renderHook(() => useQrScanner(mock()));
+    const { result } = renderHook(() => useQrScanner(vi.fn()));
     attach(result.current.videoRef);
     await act(async () => {
       await Promise.resolve();
@@ -192,7 +192,7 @@ describe("useQrScanner — opening and releasing the camera", () => {
       // Opted IN, so what refuses here is the permission state and nothing
       // else. Without the flag this scenario would pass for the wrong reason.
       const { result } = renderHook(() =>
-        useQrScanner(mock(), { resumeWhenGranted: true }),
+        useQrScanner(vi.fn(), { resumeWhenGranted: true }),
       );
       attach(result.current.videoRef);
       await act(async () => {
@@ -215,7 +215,7 @@ describe("useQrScanner — opening and releasing the camera", () => {
     decodeFromVideoDevice.mockResolvedValue({ stop });
     Object.defineProperty(navigator, "permissions", {
       value: {
-        query: mock(() => {
+        query: vi.fn(() => {
           throw new TypeError("camera is not a valid enum value");
         }),
       },
@@ -223,7 +223,7 @@ describe("useQrScanner — opening and releasing the camera", () => {
     });
 
     const { result } = renderHook(() =>
-      useQrScanner(mock(), { resumeWhenGranted: true }),
+      useQrScanner(vi.fn(), { resumeWhenGranted: true }),
     );
     attach(result.current.videoRef);
     await act(async () => {
@@ -248,7 +248,7 @@ describe("useQrScanner — opening and releasing the camera", () => {
   it("releases the camera when the viewfinder is closed", async () => {
     decodeFromVideoDevice.mockResolvedValue({ stop });
 
-    const { result } = renderHook(() => useQrScanner(mock()));
+    const { result } = renderHook(() => useQrScanner(vi.fn()));
     press(result);
     await waitFor(() => expect(result.current.state).toBe("scanning"));
 

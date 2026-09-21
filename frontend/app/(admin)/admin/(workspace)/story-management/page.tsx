@@ -34,11 +34,7 @@ export default async function StoryManagementPage({
         subtitle="Manage Instagram story proofs and validate visitor points."
       />
 
-      <StorySubmissionsTable
-        submissions={submissions}
-        query={query}
-        workspace="admin"
-      />
+      <StorySubmissionsTable submissions={submissions} query={query} />
     </div>
   );
 }

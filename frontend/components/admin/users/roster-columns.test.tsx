@@ -1,4 +1,4 @@
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it, vi } from "vitest";
 
 import { columnsFor } from "./roster-columns";
 
@@ -14,7 +14,7 @@ import { columnsFor } from "./roster-columns";
 
 /** The columns' ids, flattened out of the grouped definition. */
 function idsOf(superAdmin: boolean): string[] {
-  return columnsFor(superAdmin, mock(), mock()).map(
+  return columnsFor(superAdmin, vi.fn(), vi.fn()).map(
     (column) =>
       (column as { accessorKey?: string; id?: string }).accessorKey ??
       (column as { id?: string }).id ??

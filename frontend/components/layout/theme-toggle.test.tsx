@@ -1,11 +1,11 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const setTheme = mock();
+const setTheme = vi.hoisted(() => vi.fn());
 let resolvedTheme = "dark";
 
-mock.module("next-themes", () => ({
+vi.mock("next-themes", () => ({
   useTheme: () => ({ resolvedTheme, setTheme }),
 }));
 

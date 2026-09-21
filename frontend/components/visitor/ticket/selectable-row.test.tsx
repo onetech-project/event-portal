@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it, vi } from "vitest";
 
 import { SelectableRow } from "./selectable-row";
 import type { PackageSummary } from "@/types/ticket/package";
@@ -68,7 +68,7 @@ describe("SelectableRow", () => {
         item={ticketItem()}
         now={NOW}
         quantity={0}
-        onChange={mock()}
+        onChange={vi.fn()}
       />,
     );
 
@@ -77,7 +77,7 @@ describe("SelectableRow", () => {
   });
 
   it("turns into a stepper at 1 once added", async () => {
-    const onChange = mock();
+    const onChange = vi.fn();
     render(
       <SelectableRow
         item={ticketItem()}
@@ -98,7 +98,7 @@ describe("SelectableRow", () => {
         item={ticketItem()}
         now={NOW}
         quantity={2}
-        onChange={mock()}
+        onChange={vi.fn()}
       />,
     );
 
@@ -107,7 +107,7 @@ describe("SelectableRow", () => {
   });
 
   it("returns to the Add state when decremented from 1", async () => {
-    const onChange = mock();
+    const onChange = vi.fn();
     render(
       <SelectableRow
         item={ticketItem()}
@@ -131,7 +131,7 @@ describe("SelectableRow", () => {
         item={bundleItem()}
         now={NOW}
         quantity={0}
-        onChange={mock()}
+        onChange={vi.fn()}
       />,
     );
     expect(screen.getByText("Bundle")).toBeTruthy();
@@ -142,7 +142,7 @@ describe("SelectableRow", () => {
         item={ticketItem()}
         now={NOW}
         quantity={0}
-        onChange={mock()}
+        onChange={vi.fn()}
       />,
     );
     expect(screen.queryByText("Bundle")).toBeNull();
@@ -154,7 +154,7 @@ describe("SelectableRow", () => {
         item={bundleItem({ available_units: 2 })}
         now={NOW}
         quantity={2}
-        onChange={mock()}
+        onChange={vi.fn()}
       />,
     );
 
@@ -173,7 +173,7 @@ describe("SelectableRow", () => {
         item={ticketItem({ quota_remaining: 3 })}
         now={NOW}
         quantity={3}
-        onChange={mock()}
+        onChange={vi.fn()}
       />,
     );
 
@@ -190,7 +190,7 @@ describe("SelectableRow", () => {
         item={bundleItem({ available_units: 0, purchasable: false })}
         now={NOW}
         quantity={0}
-        onChange={mock()}
+        onChange={vi.fn()}
       />,
     );
 
@@ -209,7 +209,7 @@ describe("SelectableRow", () => {
         item={bundleItem({ available_units: 5, purchasable: false })}
         now={NOW}
         quantity={0}
-        onChange={mock()}
+        onChange={vi.fn()}
       />,
     );
 

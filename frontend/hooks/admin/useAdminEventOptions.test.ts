@@ -1,12 +1,14 @@
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as actualReactQuery from "@tanstack/react-query";
 
 /** Typed at the read site, so the mock needs no unused parameters. */
 const askedPaths = () => apiFetch.mock.calls as unknown as [string][];
 
-const apiFetch = mock(async () => [{ id: "e1", name: "JIVE Jakarta" }]);
-mock.module("@/lib/client/api", () => ({ apiFetch }));
+const apiFetch = vi.hoisted(() =>
+  vi.fn(async () => [{ id: "e1", name: "JIVE Jakarta" }]),
+);
+vi.mock("@/lib/client/api", () => ({ apiFetch }));
 
 type Captured = {
   queryKey: unknown[];
@@ -23,13 +25,18 @@ const captured: Captured[] = [];
   import — and bun's module mocks are process-wide, so this file would break
   tests that never mention it.
 */
-mock.module("@tanstack/react-query", () => ({
-  ...actualReactQuery,
-  useInfiniteQuery: (options: Captured) => {
-    captured.push(options);
-    return { data: undefined, isPending: true, isFetching: false };
-  },
-}));
+vi.mock("@tanstack/react-query", async () => {
+  const actual = await vi.importActual<typeof actualReactQuery>(
+    "@tanstack/react-query",
+  );
+  return {
+    ...actual,
+    useInfiniteQuery: (options: Captured) => {
+      captured.push(options);
+      return { data: undefined, isPending: true, isFetching: false };
+    },
+  };
+});
 
 const { useAdminEventOptions } = await import("./useAdminEventOptions");
 

@@ -87,7 +87,7 @@ export async function staffLogin(
   username: string,
   password: string,
 ): Promise<string> {
-  const { status, data } = await request<{ token: string }>("/auth/login", {
+  const { status, data } = await request<{ session_token: string }>("/auth/login", {
     method: "POST",
     body: JSON.stringify({ username, password }),
   });
@@ -96,7 +96,7 @@ export async function staffLogin(
       `staff login for ${username} failed with ${status}: ${JSON.stringify(data)}`,
     );
   }
-  return data.token;
+  return data.session_token;
 }
 
 /** Attempts a sign-in and reports the status rather than throwing. */
@@ -354,7 +354,7 @@ export async function admitAtGate(
   gateToken: string,
   ticketCode: string,
 ): Promise<{ status: number; data: Record<string, unknown> }> {
-  return request(`/gate/tickets/${encodeURIComponent(ticketCode)}/use`, {
+  return request(`/gate-keeper/tickets/${encodeURIComponent(ticketCode)}/use`, {
     method: "POST",
     token: gateToken,
   });
@@ -573,6 +573,25 @@ export async function deactivateUser(
   return request(`/admin/users/${userID}/deactivate`, {
     method: "PATCH",
     token: adminToken,
+    body: JSON.stringify({ is_active: false }),
+  });
+}
+
+/**
+ * Deactivates a user as a SUPER ADMIN, from anywhere (FR-043).
+ *
+ * A different route from the one above, and deliberately: an event Admin is
+ * deactivated by a Super Admin and nobody else, so `/admin/users/:id/deactivate`
+ * answers 403 for one. Both exist because the two are different capabilities
+ * rather than the same one behind two paths.
+ */
+export async function deactivateUserAnywhere(
+  superToken: string,
+  userID: string,
+): Promise<{ status: number; data: unknown }> {
+  return request(`/super-admin/users/${userID}/deactivate`, {
+    method: "PATCH",
+    token: superToken,
     body: JSON.stringify({ is_active: false }),
   });
 }

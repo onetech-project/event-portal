@@ -6,22 +6,24 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const refresh = mock();
-const saveBrandColor = mock();
+const refresh = vi.hoisted(() => vi.fn());
+const saveBrandColor = vi.hoisted(() => vi.fn());
 
-mock.module("next/navigation", () => ({
-  // BOTH hooks, always. `mock.module` replaces the module for the whole test
+vi.mock("next/navigation", () => ({
+  // EVERY hook, always. `mock.module` replaces the module for the whole test
   // PROCESS, and Bun shares one across files — so a mock exporting only what
-  // its own file needs breaks every neighbour that imports the other hook.
-  // The failure surfaces as "Export named 'useRouter' not found", far from the
-  // file that caused it.
-  useRouter: () => ({ refresh, push: mock(), replace: mock() }),
+  // its own file needs breaks every neighbour that imports the others. The
+  // failure surfaces as "Export named 'useRouter' not found", far from the
+  // file that caused it. `useParams` joined the list when the staff workspace
+  // hooks started reading the route.
+  useRouter: () => ({ refresh, push: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/admin",
+  useParams: () => ({}),
 }));
 
-mock.module("@/services/admin/brand", () => ({
+vi.mock("@/services/admin/brand", () => ({
   saveBrandColor: (...args: unknown[]) => saveBrandColor(...args),
 }));
 

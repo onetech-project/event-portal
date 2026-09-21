@@ -13,6 +13,7 @@ import { useFormErrors } from "@/hooks/useFormErrors";
 import { deletePackage } from "@/services/ticket/save-package";
 import type { EventAdminDetail } from "@/types/event/event";
 import type { PackageAdminView } from "@/types/ticket/package";
+import { useStaffWorkspace } from "@/hooks/useStaffWorkspace";
 
 /**
  * The Packages tab (spec 027 FR-256): the package table and what writes to it.
@@ -34,15 +35,17 @@ import type { PackageAdminView } from "@/types/ticket/package";
  */
 export function PackagesPanel({
   event,
-  workspace,
   search,
   active,
 }: {
   event: EventAdminDetail;
-  workspace: "admin" | "super-admin";
   search?: string;
   active?: string;
 }) {
+  // Which workspace's API this calls, from the address it is rendered at
+  // (spec 030 FR-029). A prop threaded down from the page said the same thing,
+  // and a restatement can disagree.
+  const workspace = useStaffWorkspace();
   const eventId = event.id;
   const [editing, setEditing] = useState<PackageAdminView | null>(null);
   const [creating, setCreating] = useState(false);
@@ -86,7 +89,6 @@ export function PackagesPanel({
 
       <PackagesTable
         eventId={eventId}
-        workspace={workspace}
         search={search}
         active={active}
         onEdit={setEditing}
@@ -97,7 +99,6 @@ export function PackagesPanel({
         key={editing?.id ?? (creating ? "new" : "none")}
         event={event}
         ticketTypes={ticketTypes}
-        workspace={workspace}
         pkg={editing ?? undefined}
         open={creating || editing !== null}
         onClose={() => {

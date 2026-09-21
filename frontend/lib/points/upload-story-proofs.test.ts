@@ -1,12 +1,12 @@
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mintStoryUploads = mock();
-const compressForUpload = mock();
+const mintStoryUploads = vi.hoisted(() => vi.fn());
+const compressForUpload = vi.hoisted(() => vi.fn());
 
-mock.module("@/services/points/visitor/mint-story-uploads", () => ({
+vi.mock("@/services/points/visitor/mint-story-uploads", () => ({
   mintStoryUploads: (...args: unknown[]) => mintStoryUploads(...args),
 }));
-mock.module("@/lib/upload/compress-image", () => ({
+vi.mock("@/lib/upload/compress-image", () => ({
   compressForUpload: (...args: unknown[]) => compressForUpload(...args),
   ImageEncodeError: class ImageEncodeError extends Error {},
 }));
@@ -51,7 +51,7 @@ beforeEach(() => {
     Object.defineProperty(out, "size", { value: 512 });
     return out;
   });
-  globalThis.fetch = mock((url: string, init: RequestInit) => {
+  globalThis.fetch = vi.fn((url: string, init: RequestInit) => {
     posted.push({ url, init });
     return Promise.resolve({ ok: uploadOk } as Response);
   }) as unknown as typeof fetch;

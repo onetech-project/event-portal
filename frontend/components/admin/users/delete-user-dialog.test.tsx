@@ -1,6 +1,6 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as actualStaffService from "@/services/admin/staff";
 
@@ -10,20 +10,25 @@ import type { StaffRow } from "@/types/points/admin";
   Typed as the service's own result, so a FAILURE implementation type-checks —
   inferred from the success shape, Bun pins the mock to it.
 */
-const deleteUser = mock(
-  async (): ReturnType<typeof actualStaffService.deleteUser> => ({
+const deleteUser = vi.hoisted(() =>
+  vi.fn(async (): ReturnType<typeof actualStaffService.deleteUser> => ({
     status: "success",
-  }),
+  })),
 );
 /*
   SPREAD THE REAL MODULE, never replace it — `mock.module` is PROCESS-WIDE, so a
   factory returning only this file's symbol deletes every other export for every
   other test file in the run.
 */
-mock.module("@/services/admin/staff", () => ({
-  ...actualStaffService,
-  deleteUser,
-}));
+vi.mock("@/services/admin/staff", async () => {
+  const actual = await vi.importActual<typeof actualStaffService>(
+    "@/services/admin/staff",
+  );
+  return {
+    ...actual,
+    deleteUser,
+  };
+});
 
 const { DeleteUserDialog } = await import("./delete-user-dialog");
 
@@ -100,7 +105,7 @@ describe("DeleteUserDialog", () => {
   });
 
   it("reports the deletion once the action succeeds", async () => {
-    const onDeleted = mock();
+    const onDeleted = vi.fn();
     render(
       <DeleteUserDialog
         user={user}
@@ -127,7 +132,7 @@ describe("DeleteUserDialog", () => {
       status: "error",
       fieldErrors: { id: "That account authored sales and cannot be deleted." },
     }));
-    const onDeleted = mock();
+    const onDeleted = vi.fn();
     render(
       <DeleteUserDialog
         user={user}

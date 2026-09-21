@@ -7,7 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 
 import { Toaster } from "@/components/ui/sonner";
@@ -20,8 +20,8 @@ import type { RoleCount, StaffPage, StaffRow } from "@/types/points/admin";
   address. jsdom has no app router, so without this every render throws
   "invariant expected app router to be mounted".
 */
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ replace: mock(), push: mock(), refresh: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }),
   usePathname: () => "/admin/user-management",
   useSearchParams: () => new URLSearchParams(),
 }));
@@ -31,11 +31,16 @@ mock.module("next/navigation", () => ({
   only `updateUser` would delete every other export for every other test file
   (edit-user-dialog.test.tsx records the failure that taught this).
 */
-const updateUser = mock(async () => ({ status: "success" as const }));
-mock.module("@/services/admin/staff", () => ({
-  ...actualStaffService,
-  updateUser,
-}));
+const updateUser = vi.fn(async () => ({ status: "success" as const }));
+vi.mock("@/services/admin/staff", async () => {
+  const actual = await vi.importActual<typeof actualStaffService>(
+    "@/services/admin/staff",
+  );
+  return {
+    ...actual,
+    updateUser,
+  };
+});
 
 const { UserManagement } = await import("./user-management");
 

@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/netip"
 	"strings"
 	"time"
@@ -38,7 +39,7 @@ type Service struct {
 	pool     db.Beginner
 	repo     *Repository
 	sessions *Sessions
-	tokens   *TokenIssuer
+	tokens   *StaffTokens
 	log      *logger.Logger
 
 	// points supplies the accumulated totals the organisation screens display
@@ -50,7 +51,7 @@ type Service struct {
 }
 
 // NewService builds the auth service.
-func NewService(pool db.Beginner, repo *Repository, sessions *Sessions, tokens *TokenIssuer, log *logger.Logger) *Service {
+func NewService(pool db.Beginner, repo *Repository, sessions *Sessions, tokens *StaffTokens, log *logger.Logger) *Service {
 	return &Service{pool: pool, repo: repo, sessions: sessions, tokens: tokens, log: log}
 }
 
@@ -112,17 +113,18 @@ func (s *Service) SignIn(ctx context.Context, req SignInRequest, ip netip.Addr, 
 		return SignInResponse{}, apperr.Unauthorized(apperr.CodeInvalidCredentials, invalidCredentialsMessage)
 	}
 
-	session, err := s.sessions.Issue(ctx, user.ID, ip, userAgent)
+	session, credential, err := s.sessions.Issue(ctx, user.ID, ip, userAgent)
 	if err != nil {
 		return SignInResponse{}, err
 	}
 
-	// Resolved through the SAME path every subsequent request uses, rather than
-	// assembled from what sign-in happens to know. If an account cannot resolve
-	// to an actor — no active assignment, a deactivated organisation — then it
-	// cannot do anything either, and letting it sign in would hand someone a
-	// session that is refused by every route they try.
-	actor, err := s.sessions.Resolve(ctx, session.ID)
+	// Resolved through the SAME path every subsequent request uses — with the
+	// credential, exactly as a request would present it — rather than assembled
+	// from what sign-in happens to know. If an account cannot resolve to an
+	// actor — no active assignment, a deactivated organisation — then it cannot
+	// do anything either, and letting it sign in would hand someone a session
+	// that is refused by every route they try.
+	actor, err := s.sessions.Resolve(ctx, credential)
 	if err != nil {
 		// The session was opened a moment ago; close it rather than leave a row
 		// nobody will ever present.
@@ -150,28 +152,92 @@ func (s *Service) SignIn(ctx context.Context, req SignInRequest, ip netip.Addr, 
 		s.log.WarnContext(ctx, "could not stamp last_login_at", "user_id", user.ID.String(), "error", err.Error())
 	}
 
-	token, tokenExpiresAt, err := s.tokens.Issue(session.ID, session.ExpiresAt)
-	if err != nil {
-		return SignInResponse{}, err
+	// NO TOKEN IS MINTED HERE any more (spec 030). Sign-in used to hand back a
+	// JWT naming the session; it hands back the session's own credential
+	// instead, and a client that wants a bearer token asks for one at
+	// POST /auth/token against this live session (US4). One credential comes
+	// out of proving a password, and it is the one the browser holds.
+	return SignInResponse{
+		SessionToken: credential,
+		// As of NOW. With refresh on, the next use pushes it forward; nothing
+		// but this response ever reports it, so a client that needs the current
+		// end finds out by using the session.
+		ExpiresAt: session.ExpiresAt,
+		Actor:     actingContext(actor),
+	}, nil
+}
+
+// IssueToken mints a stateless bearer token for a live session (spec 030 US4,
+// constitution 10.0.0).
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// THE SESSION IS RE-RESOLVED HERE, and that is the amendment's condition rather
+// than caution.
+//
+// "Minted only against a LIVE session" has to be true at the moment of minting,
+// not at the moment the request was authenticated. The two differ whenever a
+// revocation lands in between — which is precisely the case this endpoint would
+// otherwise turn into a fresh credential with a full lifetime ahead of it.
+//
+// Re-resolving also RENEWS the session, because resolving is refreshing. That is
+// correct: asking for a token is using the session.
+//
+// The caller is the AUTHENTICATED group, so only a cookie reaches this. A
+// bearer presented here is refused before it arrives, which is what makes "it
+// MUST NOT refresh itself" structural rather than a check someone could delete.
+// ─────────────────────────────────────────────────────────────────────────────
+func (s *Service) IssueToken(ctx context.Context, credential string) (TokenResponse, error) {
+	actor, err := s.sessions.Resolve(ctx, credential)
+	switch {
+	case err == nil:
+		// Fall through.
+	case errors.Is(err, ErrNoSession), errors.Is(err, ErrUserInactive), errors.Is(err, ErrOrgInactive):
+		// One answer for three causes, as everywhere else (FR-029).
+		s.log.InfoContext(ctx, "staff token refused",
+			"outcome", "no_live_session")
+		return TokenResponse{}, apperr.Unauthorized(apperr.CodeUnauthorized, "Sign in to continue.")
+	default:
+		// The question could not be answered, so nothing is minted. Failing
+		// closed here matters more than usual: what is being handed out is a
+		// credential nothing can revoke.
+		s.log.ErrorContext(ctx, "staff token unverifiable",
+			"outcome", "resolver_error", "error", err.Error())
+		return TokenResponse{}, apperr.Wrap(err, http.StatusServiceUnavailable,
+			apperr.CodeAuthUnavailable, "Sign-in could not be verified right now.")
 	}
 
-	return SignInResponse{
-		Token:     token,
-		ExpiresAt: tokenExpiresAt,
-		Actor: ActingContext{
-			UserID:      actor.UserID,
-			DisplayName: actor.DisplayName,
-			Role:        actor.RoleName,
-			ScopeKind:   actor.ScopeKind,
-			EventID:     actor.EventID,
-			TenantID:    actor.TenantID,
-			BoothID:     actor.BoothID,
+	token, expiresAt, err := s.tokens.Mint(actor)
+	if err != nil {
+		return TokenResponse{}, err
+	}
 
-			OrganisationName: actor.OrganisationName,
+	// Recorded because it is the one credential this system cannot take back:
+	// when a revoked staff member turns out to have kept access, this line is
+	// what says for how long and to whom. The TOKEN itself never appears.
+	s.log.InfoContext(ctx, "staff token issued",
+		"user_id", actor.UserID.String(), "role", actor.RoleName,
+		"expires_at", expiresAt.Format(time.RFC3339))
 
-			BrandPrimaryColor: actor.BrandPrimaryColor,
-		},
-	}, nil
+	return TokenResponse{Token: token, ExpiresAt: expiresAt}, nil
+}
+
+// actingContext projects the resolved actor onto the wire shape. Shared by
+// sign-in and refresh so the two can never describe the same person
+// differently.
+func actingContext(actor Actor) ActingContext {
+	return ActingContext{
+		UserID:      actor.UserID,
+		DisplayName: actor.DisplayName,
+		Role:        actor.RoleName,
+		ScopeKind:   actor.ScopeKind,
+		EventID:     actor.EventID,
+		TenantID:    actor.TenantID,
+		BoothID:     actor.BoothID,
+
+		OrganisationName: actor.OrganisationName,
+
+		BrandPrimaryColor: actor.BrandPrimaryColor,
+	}
 }
 
 // ChangePassword sets a new password for the signed-in user and ends every

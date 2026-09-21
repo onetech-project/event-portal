@@ -15,14 +15,12 @@ import { formatPoints } from "@/lib/points/format-points";
 import { initialsOf } from "@/lib/points/visitor-name";
 import { useCopyToClipboard } from "@/hooks/useCopyToClipboard";
 import { useFormErrors } from "@/hooks/useFormErrors";
-import {
-  reverseStorySubmission,
-  type StoryWorkspace,
-} from "@/services/points/story/reverse-submission";
+import { reverseStorySubmission } from "@/services/points/story/reverse-submission";
 import type { Page } from "@/types/common/paging";
 import type { StorySubmissionRow } from "@/types/points/visitor";
 
 import { ProofViewerDialog } from "./proof-viewer-dialog";
+import { useStaffWorkspace } from "@/hooks/useStaffWorkspace";
 
 /**
  * Story Management (spec 029 FR-064–FR-068, design node 1244-5376).
@@ -43,17 +41,17 @@ import { ProofViewerDialog } from "./proof-viewer-dialog";
 export function StorySubmissionsTable({
   submissions,
   query,
-  workspace,
   showEventFilter = false,
   eventId,
 }: Readonly<{
   submissions: Page<StorySubmissionRow>;
   query: string;
-  workspace: StoryWorkspace;
   showEventFilter?: boolean;
   /** The event the Super Admin has narrowed to, if any. */
   eventId?: string;
 }>) {
+  // Which console this is, from the address (spec 030 FR-029).
+  const workspace = useStaffWorkspace();
   const [viewing, setViewing] = useState<string | null>(null);
   const [removing, setRemoving] = useState<StorySubmissionRow | null>(null);
   /*
@@ -106,7 +104,6 @@ export function StorySubmissionsTable({
 
       <ProofViewerDialog
         submissionId={viewing}
-        workspace={workspace}
         open={viewing !== null}
         onClose={() => setViewing(null)}
       />

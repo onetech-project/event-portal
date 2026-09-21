@@ -3,6 +3,7 @@
 import { type ActionResult } from "@/lib/action-state";
 import { actionFailure, requireAdminSession } from "@/lib/server/action-result";
 import { adminFetch } from "@/lib/server/api";
+import type { StaffEventSurface } from "@/lib/staff/workspace";
 import type { Brand } from "@/types/points/admin";
 
 /**
@@ -34,8 +35,7 @@ export type BrandResult = ActionResult<{ brandPrimaryColor: string }> & {
  * event, because a Super Admin administers none and would otherwise have no
  * route to the Brand tab at all.
  */
-export type BrandSurface =
-  { workspace: "admin" } | { workspace: "super-admin"; eventId: string };
+export type BrandSurface = StaffEventSurface;
 
 export async function saveBrandColor(
   color: string | null,

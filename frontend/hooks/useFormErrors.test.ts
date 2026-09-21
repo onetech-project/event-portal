@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it, vi } from "vitest";
 
 import { useFormErrors } from "./useFormErrors";
 
@@ -14,7 +14,7 @@ const REFUSED = {
 
 describe("useFormErrors", () => {
   it("places what the form renders and keeps the rest for its alert", () => {
-    const place = mock();
+    const place = vi.fn();
     const { result } = renderHook(() =>
       useFormErrors({ rendered: ["name"], place }),
     );

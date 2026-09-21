@@ -1,36 +1,45 @@
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubEnv, stubGlobal } from "@/lib/test/globals";
 
-import * as actualLogger from "./logger";
+import * as actualLogger from "@/lib/server/logger";
 
 // A type-only import, which is erased at runtime and so does not defeat the
 // mocks below. The values come from the dynamic import further down — that
 // binding carries no type, which is why this line exists.
 import type { ApiError as ApiErrorShape } from "./api";
 
-const inboundHeaders = new Map<string, string>();
-const readSessionToken = mock();
-const logApiCall = mock();
+const inboundHeaders = vi.hoisted(() => new Map<string, string>());
+const readSessionToken = vi.hoisted(() => vi.fn());
+const logApiCall = vi.hoisted(() => vi.fn());
 
-mock.module("next/headers", () => ({
+vi.mock("next/headers", () => ({
   headers: async () => ({
     get: (name: string) => inboundHeaders.get(name.toLowerCase()) ?? null,
   }),
 }));
 
-mock.module("./session", () => ({
+vi.mock("@/lib/server/session", () => ({
   readSessionToken: () => readSessionToken(),
+  // The real constant, not a literal: the cookie's NAME is what the API reads,
+  // so a test that spelled its own would keep passing after a rename that broke
+  // every staff request.
+  SESSION_COOKIE: "staff_session",
 }));
 
-mock.module("./logger", () => ({
-  ...actualLogger,
-  logApiCall: (...args: unknown[]) => logApiCall(...args),
-}));
+vi.mock("@/lib/server/logger", async () => {
+  const actual = await vi.importActual<typeof actualLogger>(
+    "@/lib/server/logger",
+  );
+  return {
+    ...actual,
+    logApiCall: (...args: unknown[]) => logApiCall(...args),
+  };
+});
 
 const { API_CODES, ApiError, apiFetch, apiRequest, adminFetch } =
   await import("./api");
 
-const fetchMock = mock();
+const fetchMock = vi.fn();
 
 /** The API's own envelope, which is what every JSON endpoint returns. */
 function envelope(data: unknown, code = 200000) {
@@ -193,10 +202,25 @@ describe("error mapping", () => {
 });
 
 describe("the admin credential", () => {
-  it("attaches the session token to an admin call", async () => {
+  /**
+   * A COOKIE HEADER, NOT A BEARER (spec 030, contracts/frontend.md §2.3).
+   *
+   * The credential is opaque and stateful: the API hashes it, resolves the
+   * session and renews it in one statement, so a revocation reaches this
+   * application on its very next call.
+   *
+   * The `Authorization` slot is left EMPTY on purpose, and that is asserted
+   * rather than assumed. It belongs to the stateless token, which is accepted
+   * on its signature alone and survives a revocation until it expires — this
+   * application never holds one, and keeping the two carriers in different
+   * headers is what makes that visible in a log and in a packet capture instead
+   * of being a matter of trust.
+   */
+  it("attaches the credential as a session cookie, and no bearer", async () => {
     await adminFetch("/super-admin/events");
 
-    expect(sentHeaders().Authorization).toBe("Bearer jwt-abc");
+    expect(sentHeaders().Cookie).toBe("staff_session=jwt-abc");
+    expect(sentHeaders()).not.toHaveProperty("Authorization");
   });
 
   // The guest half of the API must never carry one, and the distinction is the
@@ -204,6 +228,7 @@ describe("the admin credential", () => {
   it("attaches nothing to an unauthenticated call", async () => {
     await apiFetch("/event");
 
+    expect(sentHeaders()).not.toHaveProperty("Cookie");
     expect(sentHeaders()).not.toHaveProperty("Authorization");
     expect(readSessionToken).not.toHaveBeenCalled();
   });
@@ -388,6 +413,6 @@ describe("apiRequest, the raw entry point", () => {
   it("carries the credential when asked to", async () => {
     await apiRequest("/super-admin/orders/ord-1/qris", { auth: true });
 
-    expect(sentHeaders().Authorization).toBe("Bearer jwt-abc");
+    expect(sentHeaders().Cookie).toBe("staff_session=jwt-abc");
   });
 });

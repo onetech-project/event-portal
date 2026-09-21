@@ -14,11 +14,15 @@
  * decides whether protected *content* is produced; it does not stop a protected
  * *action* being invoked — every server action authorises itself (FR-006e).
  *
- * Which is why the expiry check below reads the token's claim without verifying
- * its signature. Verification here would buy nothing: a forged token still fails
- * at the API, and the only thing this decides is whether to render a page or a
- * redirect.
  * ─────────────────────────────────────────────────────────────────────────────
+ *
+ * IT CANNOT READ AN EXPIRY, AND THAT IS A REAL REGRESSION (spec 030). The
+ * credential used to be a JWT, so this could open it and refuse a page whose
+ * token had already died. The credential is opaque now — 32 random bytes, with
+ * nothing inside to read — so the presence of the cookie is the whole of what
+ * this knows. A request holding a dead session therefore renders one page's
+ * worth of API refusals rather than a redirect, and the next navigation lands
+ * on sign-in. The API is still the boundary; this was never it.
  */
 
 import { ADMIN_LOGIN_PATH, safeDestination } from "@/lib/admin/destination";
@@ -51,13 +55,16 @@ export type GatekeeperDecision =
 /**
  * Decides whether a request may proceed, expressed as data rather than as a
  * framework response — so it can be exercised without one.
+ *
+ * HOLDING THE COOKIE IS THE WHOLE TEST. Whether the session behind it is still
+ * live is the API's answer and cannot be reached from here — see the note at
+ * the top of this file.
  */
 export function decide(
   request: GatekeeperRequest,
   now = Date.now(),
 ): GatekeeperDecision {
-  const token = request.cookie(SESSION_COOKIE);
-  const signedIn = Boolean(token) && !hasExpired(token, now);
+  const signedIn = Boolean(request.cookie(SESSION_COOKIE));
 
   // Which workspace is being asked for, and which one this account owns. Both
   // may be null: a path outside every workspace, and a session from before the
@@ -94,7 +101,7 @@ export function decide(
   const parameters = new URLSearchParams({
     next: `${request.pathname}${request.search}`,
   });
-  if (endedByExpiry(request, token, now)) {
+  if (endedByExpiry(request, now)) {
     parameters.set("reason", "expired");
   }
 
@@ -106,59 +113,24 @@ export function decide(
 }
 
 /**
- * Whether a present token has already died.
- *
- * Normally it has not: the cookie's `Max-Age` is the token's own lifetime, so
- * the browser discards it at the same instant. This covers the gap either side
- * of that — a clock a little out of step, a request already in flight.
- *
- * An undecodable token counts as expired. Something is wrong with it either way,
- * and sending the holder to sign in again is the useful answer.
- */
-function hasExpired(token: string | undefined, now: number): boolean {
-  if (!token) return true;
-
-  const claims = decodeClaims(token);
-  if (typeof claims?.exp !== "number") return true;
-
-  return claims.exp * 1000 <= now;
-}
-
-/**
  * Whether the absent session ended by expiring, as opposed to never existing.
  *
- * Once the session cookie is gone the credential cannot answer this, so the
- * expiry marker does — see `SESSION_EXPIRY_COOKIE`. Without it the login screen
- * loses its explanation in every ordinary case, because the ordinary case is
- * coming back the next morning to a cookie the browser dropped hours ago.
+ * The credential cannot answer this — it is opaque, and by the time this is
+ * asked the browser has dropped it anyway — so the expiry marker does; see
+ * `SESSION_EXPIRY_COOKIE`. Without it the login screen loses its explanation in
+ * every ordinary case, because the ordinary case is coming back the next
+ * morning to a cookie the browser dropped hours ago.
+ *
+ * WITH A SLIDING SESSION THE MARKER IS A LOWER BOUND, not a fact. It is written
+ * at the end reported by the LAST response the browser saw, and the session may
+ * have been refreshed past it by a request made since. A marker in the future
+ * therefore says nothing and produces no reason, which is the safe direction:
+ * "expired" is claimed only when the last known end has definitely passed.
  */
-function endedByExpiry(
-  request: GatekeeperRequest,
-  token: string | undefined,
-  now: number,
-): boolean {
-  // Still holding a token, and it is dead. Unambiguous.
-  if (token) return true;
-
+function endedByExpiry(request: GatekeeperRequest, now: number): boolean {
   const marker = request.cookie(SESSION_EXPIRY_COOKIE);
   if (!marker) return false;
 
   const expiry = Date.parse(marker);
   return !Number.isNaN(expiry) && expiry <= now;
-}
-
-/** The payload of a JWT, unverified. */
-function decodeClaims(token: string): { exp?: number } | null {
-  const payload = token.split(".")[1];
-  if (!payload) return null;
-
-  try {
-    // base64url, which `atob` does not accept, and whose padding is optional.
-    const base64 = payload.replaceAll("-", "+").replaceAll("_", "/");
-    return JSON.parse(Buffer.from(base64, "base64").toString("utf8")) as {
-      exp?: number;
-    };
-  } catch {
-    return null;
-  }
 }

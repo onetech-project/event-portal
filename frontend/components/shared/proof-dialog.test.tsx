@@ -1,6 +1,6 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ProofDialog, type ProofSlide } from "./proof-dialog";
 
@@ -19,7 +19,7 @@ function open(slides: ProofSlide[], extra: Record<string, unknown> = {}) {
       slides={slides}
       title="Receipt"
       description="The proof attached to this sale."
-      onClose={mock()}
+      onClose={vi.fn()}
       {...extra}
     />,
   );
@@ -41,7 +41,7 @@ describe("ProofDialog", () => {
         slides={[]}
         title="Receipt"
         description="…"
-        onClose={mock()}
+        onClose={vi.fn()}
       />,
     );
 
@@ -150,7 +150,7 @@ describe("ProofDialog", () => {
   });
 
   it("closes from the footer button as well as the header control", async () => {
-    const onClose = mock();
+    const onClose = vi.fn();
     render(
       <ProofDialog
         open

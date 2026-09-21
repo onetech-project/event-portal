@@ -1,19 +1,23 @@
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as actualLibServerApi from "@/lib/server/api";
 
 import { API_CODES, ApiError } from "@/lib/server/api";
 import type { TicketAdmitted } from "@/types/gate/admission";
 
-const adminFetch = mock();
-const readSessionToken = mock();
+const adminFetch = vi.hoisted(() => vi.fn());
+const readSessionToken = vi.hoisted(() => vi.fn());
 
-mock.module("@/lib/server/api", () => ({
-  ...actualLibServerApi,
-  adminFetch: (...args: unknown[]) => adminFetch(...args),
-}));
+vi.mock("@/lib/server/api", async () => {
+  const actual =
+    await vi.importActual<typeof actualLibServerApi>("@/lib/server/api");
+  return {
+    ...actual,
+    adminFetch: (...args: unknown[]) => adminFetch(...args),
+  };
+});
 
-mock.module("@/lib/server/session", () => ({
+vi.mock("@/lib/server/session", () => ({
   readSessionToken: () => readSessionToken(),
 }));
 
@@ -31,9 +35,12 @@ describe("admitTicket", () => {
     const result = await admitTicket("ABC234DEFG");
 
     expect(result).toEqual({ status: "success", admitted: ADMITTED });
-    expect(adminFetch).toHaveBeenCalledWith("/gate/tickets/ABC234DEFG/use", {
-      method: "POST",
-    });
+    expect(adminFetch).toHaveBeenCalledWith(
+      "/gate-keeper/tickets/ABC234DEFG/use",
+      {
+        method: "POST",
+      },
+    );
 
     // The event is NOT a parameter, and that is the assertion. It comes from
     // the credential on the API side; sending it too would create a second
@@ -46,7 +53,7 @@ describe("admitTicket", () => {
     await admitTicket("AB/C?D#E");
 
     expect(adminFetch).toHaveBeenCalledWith(
-      "/gate/tickets/AB%2FC%3FD%23E/use",
+      "/gate-keeper/tickets/AB%2FC%3FD%23E/use",
       { method: "POST" },
     );
   });
@@ -54,9 +61,12 @@ describe("admitTicket", () => {
   it("trims what the scanner hands over", async () => {
     await admitTicket("  ABC234DEFG \n");
 
-    expect(adminFetch).toHaveBeenCalledWith("/gate/tickets/ABC234DEFG/use", {
-      method: "POST",
-    });
+    expect(adminFetch).toHaveBeenCalledWith(
+      "/gate-keeper/tickets/ABC234DEFG/use",
+      {
+        method: "POST",
+      },
+    );
   });
 
   /**

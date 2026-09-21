@@ -14,13 +14,13 @@
 # and `bunx` does; more to the point, the project has one package manager now,
 # and a hook reaching for a second one is how two lockfiles happened.
 #
-# It runs the NAMED SCRIPT rather than a bare runner invocation, so the flags
-# live in one place. Two of them are load-bearing and must not be dropped:
-# `--isolate` (module mocks are process-global without it, and the suite's result
-# then depends on file order — research R42) and `--parallel` (131s → 24s, and it
-# implies --isolate anyway).
+# It runs a NAMED SCRIPT rather than a bare runner invocation, so the flags
+# live in one place. `test:unit:precommit` is `test:unit` plus `--reporter=dot`
+# — a hook's output is read for pass/fail, not for which test ran, and one
+# character per test keeps a 2700+-test run from scrolling the real signal (a
+# failure, or the coverage gate's own numbers) off the terminal.
 #
-# The test line becomes the COVERAGE-INSTRUMENTED invocation at landing 37
+# The test line is the COVERAGE-INSTRUMENTED invocation at landing 37
 # (FR-044a, FR-056) — one run, not two, because instrumenting does not change
 # which tests execute.
 #
@@ -31,7 +31,7 @@
 root="$(git rev-parse --show-toplevel)" || exit 1
 
 (cd "$root/frontend" && bunx lint-staged) || exit 1
-(cd "$root/frontend" && bun run test:unit) || exit 1
+(cd "$root/frontend" && bun run test:unit:precommit) || exit 1
 
 # The client-component census in AGENTS.md must match the tree.
 #

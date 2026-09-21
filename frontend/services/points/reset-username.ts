@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { type ActionResult } from "@/lib/action-state";
 import { actionFailure, requireAdminSession } from "@/lib/server/action-result";
 import { adminFetch } from "@/lib/server/api";
+import type { StaffEventSurface } from "@/lib/staff/workspace";
 
 /**
  * Staff taking back a username a visitor chose (spec 029 FR-041, US7).
@@ -32,8 +33,7 @@ import { adminFetch } from "@/lib/server/api";
  * written to access logs, proxies and browser history, and a visitor's address
  * is not something to scatter across them for the sake of a REST shape.
  */
-export type UsernameResetSurface =
-  { workspace: "admin" } | { workspace: "super-admin"; eventId: string };
+export type UsernameResetSurface = StaffEventSurface;
 
 export type UsernameReset = { email: string };
 

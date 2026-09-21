@@ -1,8 +1,8 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 const captured: Record<string, unknown> = {};
-mock.module("next-themes", () => ({
+vi.mock("next-themes", () => ({
   ThemeProvider: (props: Record<string, unknown>) => {
     Object.assign(captured, props);
     return <>{props.children as React.ReactNode}</>;

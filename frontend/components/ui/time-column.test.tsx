@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TimeColumn } from "./time-column";
 
@@ -51,7 +51,7 @@ describe("TimeColumn", () => {
   });
 
   it("advances by one when the next chevron is pressed", () => {
-    const onChange = mock(() => {});
+    const onChange = vi.fn(() => {});
     render(
       <TimeColumn options={HOURS} value={5} onChange={onChange} label="Hour" />,
     );
@@ -62,7 +62,7 @@ describe("TimeColumn", () => {
   });
 
   it("goes back by one when the previous chevron is pressed", () => {
-    const onChange = mock(() => {});
+    const onChange = vi.fn(() => {});
     render(
       <TimeColumn options={HOURS} value={5} onChange={onChange} label="Hour" />,
     );
@@ -77,7 +77,7 @@ describe("TimeColumn", () => {
    * satisfy every test above and still be the wrong control.
    */
   it("continues at the first value after the last", () => {
-    const onChange = mock(() => {});
+    const onChange = vi.fn(() => {});
     render(
       <TimeColumn
         options={HOURS}
@@ -93,7 +93,7 @@ describe("TimeColumn", () => {
   });
 
   it("continues at the last value before the first", () => {
-    const onChange = mock(() => {});
+    const onChange = vi.fn(() => {});
     render(
       <TimeColumn options={HOURS} value={1} onChange={onChange} label="Hour" />,
     );
@@ -166,7 +166,7 @@ describe("TimeColumn", () => {
    * ═══════════════════════════════════════════════════════════════════════════
    */
   it("stops at the last option when bounded", () => {
-    const onChange = mock(() => {});
+    const onChange = vi.fn(() => {});
     render(
       <TimeColumn
         options={["AM", "PM"]}
@@ -184,7 +184,7 @@ describe("TimeColumn", () => {
   });
 
   it("stops at the first option when bounded", () => {
-    const onChange = mock(() => {});
+    const onChange = vi.fn(() => {});
     render(
       <TimeColumn
         options={["AM", "PM"]}
@@ -204,7 +204,7 @@ describe("TimeColumn", () => {
   });
 
   it("still moves between the two when bounded", () => {
-    const onChange = mock(() => {});
+    const onChange = vi.fn(() => {});
     render(
       <TimeColumn
         options={["AM", "PM"]}

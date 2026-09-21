@@ -10,7 +10,8 @@ import { Field } from "@/components/ui/field";
 import { StatusAlert } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
 import { useFormErrors } from "@/hooks/useFormErrors";
-import { type PrefixSurface, savePrefix } from "@/services/event/save-prefix";
+import { savePrefix } from "@/services/event/save-prefix";
+import { useStaffEventSurface } from "@/hooks/useStaffEventSurface";
 
 /**
  * The Prefix tab (spec 027 FR-230, spec 028 FR-037).
@@ -41,13 +42,11 @@ import { type PrefixSurface, savePrefix } from "@/services/event/save-prefix";
 */
 const RENDERED = ["username_prefix"] as const;
 
-export function PrefixForm({
-  surface,
-  prefix,
-}: {
-  surface: PrefixSurface;
-  prefix: string;
-}) {
+export function PrefixForm({ prefix }: { prefix: string }) {
+  // The surface this writes, from the address it is rendered at (spec 030
+  // FR-029). It was threaded down as a prop until then; the URL already said
+  // it, and a restatement can disagree.
+  const surface = useStaffEventSurface();
   const router = useRouter();
   const [value, setValue] = useState(prefix);
   const refusal = useFormErrors({ rendered: RENDERED });

@@ -1,6 +1,6 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ConfirmDestructiveDialog } from "./confirm-destructive-dialog";
 
@@ -44,8 +44,8 @@ describe("ConfirmDestructiveDialog", () => {
   });
 
   it("confirms only when the confirming button is pressed", async () => {
-    const onConfirm = mock();
-    const onCancel = mock();
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
     const user = userEvent.setup();
     render(
       <ConfirmDestructiveDialog
@@ -66,8 +66,8 @@ describe("ConfirmDestructiveDialog", () => {
   });
 
   it("cancels without confirming", async () => {
-    const onConfirm = mock();
-    const onCancel = mock();
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
     const user = userEvent.setup();
     render(
       <ConfirmDestructiveDialog

@@ -33,3 +33,23 @@ func (l *Lockout) Size() int {
 	defer l.mu.Unlock()
 	return len(l.entries)
 }
+
+// NewRouteMapForTest builds a startup route map holding exactly the given
+// "METHOD /pattern" routes per role.
+//
+// It lives in an _test.go file so it ships in no binary, and it exists for the
+// same reason NewActorForTest does: the map's contents are unexported ON
+// PURPOSE, because nothing outside this package may assemble a set of
+// permissions. The real map is read from `role_permissions` at startup; this is
+// the one sanctioned way to stand one up without a database.
+func NewRouteMapForTest(byRole map[int16][]string) *RouteMap {
+	out := &RouteMap{byRole: make(map[int16]map[string]struct{}, len(byRole))}
+	for role, routes := range byRole {
+		granted := make(map[string]struct{}, len(routes))
+		for _, r := range routes {
+			granted[r] = struct{}{}
+		}
+		out.byRole[role] = granted
+	}
+	return out
+}

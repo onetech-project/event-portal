@@ -5,20 +5,24 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { TicketTypeAdminView } from "@/types/ticket/ticket-type";
 
 let ticketTypes: TicketTypeAdminView[] = [];
 
 // `DataTable` reads the address for its sort and page state, so the app router
-// has to exist before it renders.
-mock.module("next/navigation", () => ({
+// has to exist before it renders — and the workspace is read from that address
+// too, not handed down as a prop, so the path this table is displayed at is
+// what picks the API route it reads through.
+const pathname = "/super-admin/events/e1";
+vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }),
-  usePathname: () => "/super-admin/events/e1",
+  usePathname: () => pathname,
+  useParams: () => ({ id: "e1" }),
   useSearchParams: () => new URLSearchParams(),
 }));
-mock.module("@/hooks/admin/useAdminEventTicketTypes", () => ({
+vi.mock("@/hooks/admin/useAdminEventTicketTypes", () => ({
   useAdminEventTicketTypes: () => ({ data: ticketTypes }),
 }));
 
@@ -52,7 +56,6 @@ function table(props: Record<string, unknown> = {}) {
     <TicketTypesTable
       eventId="e1"
       eventSlug="jazz-fest"
-      workspace="super-admin"
       onEdit={() => {}}
       onDelete={() => {}}
       {...props}
@@ -145,8 +148,8 @@ describe("TicketTypesTable", () => {
    */
   it("offers edit and delete inside a menu named for its row", async () => {
     ticketTypes = [ticketType()];
-    const onEdit = mock(() => {});
-    const onDelete = mock(() => {});
+    const onEdit = vi.fn(() => {});
+    const onDelete = vi.fn(() => {});
     table({ onEdit, onDelete });
 
     fireEvent.click(

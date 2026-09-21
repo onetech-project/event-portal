@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TimeColumns } from "./time-columns";
 
@@ -27,7 +27,7 @@ describe("TimeColumns", () => {
    * ═══════════════════════════════════════════════════════════════════════════
    */
   it("moves only the hour when the meridiem changes", () => {
-    const onChange = mock(() => {});
+    const onChange = vi.fn(() => {});
     render(<TimeColumns value="09:07" onChange={onChange} />);
 
     fireEvent.click(screen.getByRole("button", { name: /next am or pm/i }));
@@ -36,7 +36,7 @@ describe("TimeColumns", () => {
   });
 
   it("keeps the minute when the hour changes", () => {
-    const onChange = mock(() => {});
+    const onChange = vi.fn(() => {});
     render(<TimeColumns value="09:07" onChange={onChange} />);
 
     fireEvent.click(screen.getByRole("button", { name: /next hour/i }));
@@ -59,7 +59,7 @@ describe("TimeColumns", () => {
    * ═══════════════════════════════════════════════════════════════════════════
    */
   it("does not carry the hour into the meridiem", () => {
-    const onChange = mock(() => {});
+    const onChange = vi.fn(() => {});
     render(<TimeColumns value="11:30" onChange={onChange} />);
 
     fireEvent.click(screen.getByRole("button", { name: /next hour/i }));
@@ -69,7 +69,7 @@ describe("TimeColumns", () => {
   });
 
   it("wraps the minute at the top of the hour", () => {
-    const onChange = mock(() => {});
+    const onChange = vi.fn(() => {});
     render(<TimeColumns value="09:59" onChange={onChange} />);
 
     fireEvent.click(screen.getByRole("button", { name: /next minute/i }));
@@ -131,7 +131,7 @@ describe("TimeColumns", () => {
    * ═══════════════════════════════════════════════════════════════════════════
    */
   it("stops at PM rather than looping back to AM", () => {
-    const onChange = mock(() => {});
+    const onChange = vi.fn(() => {});
     render(<TimeColumns value="21:00" onChange={onChange} />);
 
     const next = screen.getByRole("button", { name: /next am or pm/i });
@@ -143,7 +143,7 @@ describe("TimeColumns", () => {
   });
 
   it("stops at AM rather than looping forward to PM", () => {
-    const onChange = mock(() => {});
+    const onChange = vi.fn(() => {});
     render(<TimeColumns value="09:00" onChange={onChange} />);
 
     const previous = screen.getByRole("button", {
@@ -156,7 +156,7 @@ describe("TimeColumns", () => {
   });
 
   it("still wraps the hour, which has twelve options to travel", () => {
-    const onChange = mock(() => {});
+    const onChange = vi.fn(() => {});
     render(<TimeColumns value="12:30" onChange={onChange} />);
 
     fireEvent.click(screen.getByRole("button", { name: /next hour/i }));

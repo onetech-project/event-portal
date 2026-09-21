@@ -1,21 +1,21 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { toast } from "sonner";
 
 import { Toaster } from "@/components/ui/sonner";
 import type { GateTicket } from "@/types/gate/admission";
 
-const replace = mock();
-const refresh = mock();
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ replace, refresh, push: mock() }),
+const replace = vi.hoisted(() => vi.fn());
+const refresh = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace, refresh, push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }));
 
-const admitTicket = mock();
-mock.module("@/services/gate/admit-ticket", () => ({
+const admitTicket = vi.fn();
+vi.mock("@/services/gate/admit-ticket", () => ({
   admitTicket: (...args: unknown[]) => admitTicket(...args),
 }));
 

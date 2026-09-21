@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The Attendance Overview's Scanner filter (spec 027 FR-268, FR-269).
@@ -14,10 +14,10 @@ import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
  *     "choose an event first" are different claims, and an empty list makes the
  *     wrong one.
  */
-const replace = mock();
+const replace = vi.hoisted(() => vi.fn());
 let query = "";
 
-mock.module("next/navigation", () => ({
+vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace }),
   usePathname: () => "/super-admin/attendees",
   useSearchParams: () => new URLSearchParams(query),
@@ -25,7 +25,7 @@ mock.module("next/navigation", () => ({
 
 const { ScannerFilter } = await import("./scanner-filter");
 
-const fetched = mock();
+const fetched = vi.fn();
 const original = globalThis.fetch;
 
 beforeEach(() => {

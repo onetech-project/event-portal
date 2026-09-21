@@ -1,11 +1,11 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, jest, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SuccessModal } from "./success-modal";
 
 afterEach(() => {
   cleanup();
-  jest.useRealTimers();
+  vi.useRealTimers();
 });
 
 const COPY = {
@@ -16,7 +16,7 @@ const COPY = {
 
 describe("SuccessModal", () => {
   it("stays out of the way until a sale has been recorded", () => {
-    render(<SuccessModal open={false} {...COPY} onDone={mock()} />);
+    render(<SuccessModal open={false} {...COPY} onDone={vi.fn()} />);
 
     expect(screen.queryByText(/has been saved/)).toBeNull();
   });
@@ -28,7 +28,7 @@ describe("SuccessModal", () => {
         open
         title="Points awarded!"
         description="The points have been credited to the visitor's account."
-        onDone={mock()}
+        onDone={vi.fn()}
       />,
     );
 
@@ -53,7 +53,7 @@ describe("SuccessModal", () => {
    * stopped being true and only the surfaces refuse it.
    */
   it("renders nothing beyond the words it was given", async () => {
-    render(<SuccessModal open {...COPY} onDone={mock()} />);
+    render(<SuccessModal open {...COPY} onDone={vi.fn()} />);
     await screen.findByText(/has been saved/);
 
     // No figure of its own — the amount was discarded before the response was
@@ -70,20 +70,20 @@ describe("SuccessModal", () => {
    * till underneath.
    */
   it("returns to the workspace on its own, with nothing to press", async () => {
-    jest.useFakeTimers();
-    const onDone = mock();
+    vi.useFakeTimers();
+    const onDone = vi.fn();
     render(<SuccessModal open {...COPY} onDone={onDone} />);
 
     expect(screen.queryAllByRole("button")).toHaveLength(0);
     expect(onDone).not.toHaveBeenCalled();
 
     act(() => {
-      jest.advanceTimersByTime(2999);
+      vi.advanceTimersByTime(2999);
     });
     expect(onDone).not.toHaveBeenCalled();
 
     act(() => {
-      jest.advanceTimersByTime(1);
+      vi.advanceTimersByTime(1);
     });
     expect(onDone).toHaveBeenCalledTimes(1);
   });
@@ -95,15 +95,15 @@ describe("SuccessModal", () => {
    * belonging to a sale that is already over.
    */
   it("does not fire a timer belonging to a sale that already ended", () => {
-    jest.useFakeTimers();
-    const onDone = mock();
+    vi.useFakeTimers();
+    const onDone = vi.fn();
     const { rerender } = render(
       <SuccessModal open {...COPY} onDone={onDone} />,
     );
 
     rerender(<SuccessModal open={false} {...COPY} onDone={onDone} />);
     act(() => {
-      jest.advanceTimersByTime(5000);
+      vi.advanceTimersByTime(5000);
     });
 
     expect(onDone).not.toHaveBeenCalled();

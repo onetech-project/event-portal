@@ -6,11 +6,11 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { BoothRow } from "@/types/points/admin";
 
-const refresh = mock();
+const refresh = vi.hoisted(() => vi.fn());
 type SaveResult =
   | { status: "success" }
   | {
@@ -18,19 +18,21 @@ type SaveResult =
       message?: string;
       fieldErrors?: Record<string, string>;
     };
-const saveBooth = mock(
-  async (input: {
-    id?: string;
-    name: string;
-    isActive?: boolean;
-    awardOverride?: string | null;
-    limitMode?: string;
-    awardLimit?: number | null;
-    awardPeriod?: string | null;
-  }): Promise<SaveResult> => {
-    void input;
-    return { status: "success" };
-  },
+const saveBooth = vi.hoisted(() =>
+  vi.fn(
+    async (input: {
+      id?: string;
+      name: string;
+      isActive?: boolean;
+      awardOverride?: string | null;
+      limitMode?: string;
+      awardLimit?: number | null;
+      awardPeriod?: string | null;
+    }): Promise<SaveResult> => {
+      void input;
+      return { status: "success" };
+    },
+  ),
 );
 
 /*
@@ -42,12 +44,12 @@ const saveBooth = mock(
   not found", reported as an unhandled error in THAT file rather than as a
   failure here — which is why it does not show up in a `(fail)` grep.
 */
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ refresh, push: mock(), replace: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh, push: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/admin/booths/b1",
   useSearchParams: () => new URLSearchParams(),
 }));
-mock.module("@/services/admin/organisation", () => ({ saveBooth }));
+vi.mock("@/services/admin/organisation", () => ({ saveBooth }));
 
 /*
   The editor is a STUB, and deliberately not the real dialog.
@@ -59,11 +61,11 @@ mock.module("@/services/admin/organisation", () => ({ saveBooth }));
   is where those belong. The stub renders only when open, so "is it open" is
   answerable from the screen rather than from the props alone.
 */
-const BoothForm = mock(
+const BoothForm = vi.fn(
   ({ open, booth }: Readonly<{ open: boolean; booth: BoothRow | null }>) =>
     open ? <p>Editing {booth?.name}</p> : null,
 );
-mock.module("@/components/admin/organisation/booth-form", () => ({
+vi.mock("@/components/admin/organisation/booth-form", () => ({
   BoothForm,
 }));
 

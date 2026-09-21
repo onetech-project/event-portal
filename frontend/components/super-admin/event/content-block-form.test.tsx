@@ -6,7 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it, vi } from "vitest";
 
 import { EventContentManager } from "@/components/super-admin/event/content-block-form";
 import type { ActivityBlock } from "@/types/event/content-block";
@@ -14,31 +14,39 @@ import type { ActivityBlock } from "@/types/event/content-block";
 // The block writes are server actions now (frontend-architecture-refactor FR-014a). Mocked here so
 // these tests assert what this component SENDS; what the action does with it —
 // mapping an unchosen icon to null rather than "" — is its own test's business.
-const createContentBlock = mock<
-  typeof import("@/services/event/save-content-block").createContentBlock
->(async () => ({ status: "success" as const }));
+const createContentBlock = vi.hoisted(() =>
+  vi.fn<
+    typeof import("@/services/event/save-content-block").createContentBlock
+  >(async () => ({ status: "success" as const })),
+);
 
-mock.module("@/services/event/save-content-block", () => ({
+vi.mock("@/services/event/save-content-block", () => ({
   createContentBlock,
-  updateContentBlock: mock(async () => ({ status: "success" as const })),
-  deleteContentBlock: mock(async () => ({ status: "success" as const })),
+  updateContentBlock: vi.fn(async () => ({ status: "success" as const })),
+  deleteContentBlock: vi.fn(async () => ({ status: "success" as const })),
 }));
 
-mock.module("@/services/event/save-terms", () => ({
-  saveEventTerms: mock(async () => ({ status: "success" as const })),
+vi.mock("@/services/event/save-terms", () => ({
+  saveEventTerms: vi.fn(async () => ({ status: "success" as const })),
 }));
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ refresh: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn() }),
+  // The card reads its workspace from the ADDRESS now (spec 030 FR-029), so the
+  // address is what a test sets. Every hook the tree reaches for is exported:
+  // `mock.module` replaces the module wholesale, and an omission is a module
+  // that will not load rather than a value that is undefined.
+  usePathname: () => "/super-admin/events/e-1",
+  useParams: () => ({ id: "e-1" }),
 }));
 
 // The T&C editor drags in tiptap and is exercised by its own test file; the
 // icon picker is virtualized and lazy-loaded and is stubbed per spec 009 R7.
-mock.module("@/components/super-admin/event/rich-text-editor", () => ({
+vi.mock("@/components/super-admin/event/rich-text-editor", () => ({
   RichTextEditor: () => <div data-testid="rich-text-editor" />,
 }));
 
-mock.module("@/components/icons/icon-picker", () => ({
+vi.mock("@/components/icons/icon-picker", () => ({
   IconPicker: ({
     onValueChange,
     children,
@@ -61,7 +69,6 @@ function renderManager(activities: ActivityBlock[] = []) {
   return render(
     <EventContentManager
       eventId={EVENT_ID}
-      workspace="super-admin"
       content={{
         terms: "<p>rules</p>",
         activities,

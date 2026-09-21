@@ -1,6 +1,9 @@
+import { ExternalLink } from "lucide-react";
+
 import { EventTimeDialog } from "@/components/admin/leaderboard/event-time-dialog";
 import { LiveLeaderboard } from "@/components/admin/leaderboard/live-leaderboard";
 import { LeaderboardTable } from "@/components/admin/leaderboard/leaderboard-table";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import type { Leaderboard } from "@/types/points/admin";
 
@@ -30,6 +33,7 @@ export function LeaderboardView({
   query,
   eventStart,
   eventEnd,
+  eventSlug,
 }: Readonly<{
   leaderboard: Leaderboard;
   query: string;
@@ -39,6 +43,9 @@ export function LeaderboardView({
    */
   eventStart?: string;
   eventEnd?: string;
+  /** The event's slug, for the public leaderboard link. Undefined when the
+   * page's event read failed. */
+  eventSlug?: string;
 }>) {
   const searching = query.trim() !== "";
   const nothingAtAll = leaderboard.podium.length === 0 && !searching;
@@ -55,12 +62,30 @@ export function LeaderboardView({
           </p>
         </div>
 
-        <EventTimeDialog
-          from={leaderboard.from}
-          to={leaderboard.to}
-          eventStart={eventStart}
-          eventEnd={eventEnd}
-        />
+        <div className="flex items-center gap-2">
+          {eventSlug ? (
+            <Button
+              variant="outline"
+              render={
+                <a
+                  href={`/events/${eventSlug}/leaderboard?view=board`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                />
+              }
+            >
+              <ExternalLink aria-hidden className="size-4" />
+              Open Leaderboard
+            </Button>
+          ) : null}
+
+          <EventTimeDialog
+            from={leaderboard.from}
+            to={leaderboard.to}
+            eventStart={eventStart}
+            eventEnd={eventEnd}
+          />
+        </div>
       </div>
 
       {/*

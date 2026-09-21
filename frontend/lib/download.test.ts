@@ -1,12 +1,12 @@
-import { beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { stubGlobal } from "@/lib/test/globals";
 
 import { downloadFilename, fetchOrderDocument, saveBlob } from "./download";
 
 function stubObjectURL() {
-  const createObjectURL = mock(() => "blob:fake-url");
-  const revokeObjectURL = mock(() => {});
+  const createObjectURL = vi.fn(() => "blob:fake-url");
+  const revokeObjectURL = vi.fn(() => {});
   stubGlobal("URL", { ...URL, createObjectURL, revokeObjectURL });
   return { createObjectURL, revokeObjectURL };
 }
@@ -15,7 +15,7 @@ describe("saveBlob", () => {
   it("hands the blob to the browser under the given filename", () => {
     const { createObjectURL } = stubObjectURL();
     const clicked: HTMLAnchorElement[] = [];
-    spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
       this: HTMLAnchorElement,
     ) {
       clicked.push(this);
@@ -34,15 +34,15 @@ describe("saveBlob", () => {
   // life of the page — the "link outlives the download" case FR-016 rules out.
   it("revokes the object URL after the click", () => {
     const order: string[] = [];
-    const revokeObjectURL = mock(() => {
+    const revokeObjectURL = vi.fn(() => {
       order.push("revoke");
     });
     stubGlobal("URL", {
       ...URL,
-      createObjectURL: mock(() => "blob:fake-url"),
+      createObjectURL: vi.fn(() => "blob:fake-url"),
       revokeObjectURL,
     });
-    spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {
       order.push("click");
     });
 
@@ -54,7 +54,7 @@ describe("saveBlob", () => {
 
   it("revokes the object URL even when the click throws", () => {
     const { revokeObjectURL } = stubObjectURL();
-    spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {
       throw new Error("popup blocked");
     });
 
@@ -65,7 +65,7 @@ describe("saveBlob", () => {
 
   it("leaves no anchor behind in the document", () => {
     stubObjectURL();
-    spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
 
     saveBlob(new Blob(["x"]), "f.pdf");
 
@@ -101,7 +101,7 @@ describe("downloadFilename", () => {
  * refused at a door.
  */
 describe("fetchOrderDocument", () => {
-  const fetchMock = mock();
+  const fetchMock = vi.fn();
 
   function pdfResponse(filename = "tickets-ORD-1.pdf") {
     return new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]), {

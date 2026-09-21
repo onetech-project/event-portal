@@ -5,7 +5,6 @@ import { useState } from "react";
 import { FeeTab } from "@/components/shared/event-detail/fee-tab";
 import { FeeFormDialog } from "@/components/shared/event-detail/fee-form-dialog";
 import { Button } from "@/components/ui/button";
-import type { FeeSurface } from "@/services/payment/save-event-fee";
 import type { Page } from "@/types/common/paging";
 import type { FeeAdminView } from "@/types/payment/fee";
 
@@ -22,13 +21,11 @@ import type { FeeAdminView } from "@/types/payment/fee";
  */
 export function FeeTabPanel({
   fees,
-  surface,
   search,
   scope,
   feeType,
 }: {
   fees: Page<FeeAdminView>;
-  surface: FeeSurface;
   /** Prefixed filters from the address (FR-257). */
   search?: string;
   scope?: string;
@@ -54,7 +51,6 @@ export function FeeTabPanel({
 
       <FeeTab
         fees={fees}
-        surface={surface}
         search={search}
         scope={scope}
         feeType={feeType}
@@ -63,7 +59,6 @@ export function FeeTabPanel({
 
       <FeeFormDialog
         fee={editing ?? undefined}
-        surface={surface}
         open={creating || editing !== null}
         onClose={() => {
           setCreating(false);

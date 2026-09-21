@@ -31,7 +31,7 @@ func newAuthService(t *testing.T) (*auth.Service, *testsupport.Pool) {
 
 	repo := auth.NewRepository(pool)
 	sessions := auth.NewSessions(repo, time.Hour)
-	tokens := auth.NewTokenIssuer(testSecret, time.Hour)
+	tokens := auth.NewStaffTokens(testSecret, time.Hour)
 	return auth.NewService(pool, repo, sessions, tokens, testsupport.DiscardLogger()), pool
 }
 
@@ -47,6 +47,20 @@ func signInAs(t *testing.T, svc *auth.Service, req auth.SignInRequest) (auth.Sig
 	return svc.SignIn(context.Background(), req, netip.MustParseAddr("203.0.113.9"), "test-agent")
 }
 
+// sessionIDOf resolves a credential back to the session it names.
+//
+// Since spec 030 a sign-in response carries the CREDENTIAL and not the id — the
+// id is an answer the resolver gives, not something the client is told — so a
+// test that needs one asks the same way a request does. It used to be decoded
+// out of the JWT, which was testing the token format as much as anything else.
+func sessionIDOf(t *testing.T, pool *testsupport.Pool, credential string) uuid.UUID {
+	t.Helper()
+	sessions := auth.NewSessions(auth.NewRepository(pool), time.Hour)
+	actor, err := sessions.Resolve(context.Background(), credential)
+	require.NoError(t, err)
+	return actor.SessionID
+}
+
 func TestASuperAdminSignsInWithAUsernameLikeEveryOtherRole(t *testing.T) {
 	// Spec 027 FR-007, rewritten 2026-09-08. This asserted an EMAIL sign-in
 	// until the two-kinds rule was withdrawn; the Super Admin now signs in the
@@ -58,7 +72,7 @@ func TestASuperAdminSignsInWithAUsernameLikeEveryOtherRole(t *testing.T) {
 		Username: testsupport.UsernameFor("boss@example.com"), Password: password})
 
 	require.NoError(t, err)
-	assert.NotEmpty(t, resp.Token)
+	assert.NotEmpty(t, resp.SessionToken)
 	assert.True(t, resp.ExpiresAt.After(time.Now()))
 	assert.Equal(t, "Super Admin", resp.Actor.Role)
 	assert.Equal(t, auth.ScopeGlobal, resp.Actor.ScopeKind)
@@ -178,35 +192,35 @@ func TestTheUsernameIsTrimmedBeforeLookup(t *testing.T) {
 		Username: "  " + testsupport.UsernameFor("mixed@example.com") + "  ", Password: password})
 
 	require.NoError(t, err)
-	assert.NotEmpty(t, resp.Token)
+	assert.NotEmpty(t, resp.SessionToken)
 }
 
-func TestTheTokenNamesALiveSessionAndNothingElse(t *testing.T) {
-	// The whole design in one assertion: the token carries a session id, and
-	// that session must resolve. Delete the row and the same token — signature
-	// still valid, expiry still in the future — stops working.
+func TestTheCredentialNamesALiveSessionAndNothingElse(t *testing.T) {
+	// The whole design in one assertion: the credential IS the session. Delete
+	// the row and the same credential — unexpired, unchanged, still in the
+	// browser — stops working on the very next request.
+	//
+	// It used to be a JWT, and the assertion had to say "signature still valid,
+	// expiry still in the future" to be worth making. It does not now: there is
+	// nothing inside the credential to be valid, which is the improvement.
 	svc, pool := newAuthService(t)
 	testsupport.SeedAdmin(t, pool, "session@example.com", hashed(t))
 
 	resp, err := signInAs(t, svc, auth.SignInRequest{Username: testsupport.UsernameFor("session@example.com"), Password: password})
 	require.NoError(t, err)
 
-	tokens := auth.NewTokenIssuer(testSecret, time.Hour)
-	sessionID, err := tokens.Verify(resp.Token)
-	require.NoError(t, err, "the token does not verify")
-
 	repo := auth.NewRepository(pool)
 	sessions := auth.NewSessions(repo, time.Hour)
 
-	actor, err := sessions.Resolve(context.Background(), sessionID)
+	actor, err := sessions.Resolve(context.Background(), resp.SessionToken)
 	require.NoError(t, err)
 	assert.Equal(t, resp.Actor.UserID, actor.UserID)
 
-	require.NoError(t, sessions.End(context.Background(), sessionID))
+	require.NoError(t, sessions.End(context.Background(), actor.SessionID))
 
-	_, err = sessions.Resolve(context.Background(), sessionID)
+	_, err = sessions.Resolve(context.Background(), resp.SessionToken)
 	require.ErrorIs(t, err, auth.ErrNoSession,
-		"a revoked session still resolved; the token would grant access on its own")
+		"a revoked session still resolved; the credential would grant access on its own")
 }
 
 func TestAPasswordChangeEndsEveryOtherSession(t *testing.T) {
@@ -220,11 +234,7 @@ func TestAPasswordChangeEndsEveryOtherSession(t *testing.T) {
 	second, err := signInAs(t, svc, auth.SignInRequest{Username: testsupport.UsernameFor("rotate@example.com"), Password: password})
 	require.NoError(t, err)
 
-	tokens := auth.NewTokenIssuer(testSecret, time.Hour)
-	keep, err := tokens.Verify(second.Token)
-	require.NoError(t, err)
-	dropped, err := tokens.Verify(first.Token)
-	require.NoError(t, err)
+	keep := sessionIDOf(t, pool, second.SessionToken)
 
 	require.NoError(t, svc.ChangePassword(context.Background(),
 		second.Actor.UserID, keep, password, "a-brand-new-password"))
@@ -232,10 +242,10 @@ func TestAPasswordChangeEndsEveryOtherSession(t *testing.T) {
 	repo := auth.NewRepository(pool)
 	sessions := auth.NewSessions(repo, time.Hour)
 
-	_, err = sessions.Resolve(context.Background(), keep)
+	_, err = sessions.Resolve(context.Background(), second.SessionToken)
 	assert.NoError(t, err, "the session doing the changing was signed out")
 
-	_, err = sessions.Resolve(context.Background(), dropped)
+	_, err = sessions.Resolve(context.Background(), first.SessionToken)
 	assert.ErrorIs(t, err, auth.ErrNoSession, "another session survived the password change")
 
 	// And the new password is the one that works now.
@@ -251,13 +261,11 @@ func TestAPasswordChangeNeedsTheCurrentPassword(t *testing.T) {
 
 	resp, err := signInAs(t, svc, auth.SignInRequest{Username: testsupport.UsernameFor("guarded@example.com"), Password: password})
 	require.NoError(t, err)
-	sessionID, err := auth.NewTokenIssuer(testSecret, time.Hour).Verify(resp.Token)
-	require.NoError(t, err)
+	sessionID := sessionIDOf(t, pool, resp.SessionToken)
 
 	err = svc.ChangePassword(context.Background(), resp.Actor.UserID, sessionID, "wrong", "whatever-else")
 
 	requireUnauthorized(t, err)
-	_ = pool
 }
 
 func requireUnauthorized(t *testing.T, err error) {

@@ -1,5 +1,5 @@
 import { act, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, jest, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   clockOffsetMs,
@@ -13,7 +13,7 @@ const remainingFrom = (expiresAt: string, serverTime: string, now: number) =>
   remainingMs(expiresAt, clockOffsetMs(serverTime, now), now);
 
 afterEach(() => {
-  jest.useRealTimers();
+  vi.useRealTimers();
 });
 
 describe("remainingMs", () => {
@@ -86,9 +86,9 @@ describe("formatRemaining", () => {
 
 describe("ExpiryCountdown", () => {
   it("shows the remaining time and ticks down", () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     const now = Date.parse("2026-08-01T10:00:00Z");
-    jest.setSystemTime(now);
+    vi.setSystemTime(now);
 
     render(
       <ExpiryCountdown
@@ -99,15 +99,15 @@ describe("ExpiryCountdown", () => {
 
     expect(screen.getByText("5:00")).toBeInTheDocument();
 
-    act(() => jest.advanceTimersByTime(2000));
+    act(() => vi.advanceTimersByTime(2000));
     expect(screen.getByText("4:58")).toBeInTheDocument();
   });
 
   it("reports expiry once, when the countdown reaches zero", () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     const now = Date.parse("2026-08-01T10:00:00Z");
-    jest.setSystemTime(now);
-    const onExpired = mock();
+    vi.setSystemTime(now);
+    const onExpired = vi.fn();
 
     render(
       <ExpiryCountdown
@@ -119,7 +119,7 @@ describe("ExpiryCountdown", () => {
 
     expect(onExpired).not.toHaveBeenCalled();
 
-    act(() => jest.advanceTimersByTime(4000));
+    act(() => vi.advanceTimersByTime(4000));
 
     expect(onExpired).toHaveBeenCalled();
     expect(screen.getByText(/expired/i)).toBeInTheDocument();
@@ -129,8 +129,8 @@ describe("ExpiryCountdown", () => {
   // deadline. Replacing it with the word "Expired" removed it at the one moment
   // the guest was looking straight at it.
   it("holds the digits at zero rather than replacing them once time runs out", () => {
-    jest.useFakeTimers();
-    jest.setSystemTime(Date.parse("2026-08-01T10:00:00Z"));
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse("2026-08-01T10:00:00Z"));
 
     render(
       <ExpiryCountdown
@@ -142,7 +142,7 @@ describe("ExpiryCountdown", () => {
 
     expect(screen.getByText("0 : 03")).toBeInTheDocument();
 
-    act(() => jest.advanceTimersByTime(4000));
+    act(() => vi.advanceTimersByTime(4000));
 
     expect(screen.getByText("0 : 00")).toBeInTheDocument();
     expect(screen.queryByText(/^expired$/i)).not.toBeInTheDocument();
@@ -152,7 +152,7 @@ describe("ExpiryCountdown", () => {
   // The clock still shows, because a banner that vanishes reads as a broken
   // page rather than as a closed window.
   it("shows a zeroed clock when there is no deadline left", () => {
-    const onExpired = mock();
+    const onExpired = vi.fn();
 
     render(
       <ExpiryCountdown
@@ -179,8 +179,8 @@ describe("ExpiryCountdown", () => {
    * telling a guest they have longer to pay than they do.
    */
   it("does not restart when a refetch delivers a newer server time", () => {
-    jest.useFakeTimers();
-    jest.setSystemTime(Date.parse("2026-08-01T10:00:00Z"));
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse("2026-08-01T10:00:00Z"));
 
     const { rerender } = render(
       <ExpiryCountdown
@@ -191,7 +191,7 @@ describe("ExpiryCountdown", () => {
     );
 
     act(() => {
-      jest.advanceTimersByTime(120_000);
+      vi.advanceTimersByTime(120_000);
     });
     expect(screen.getByText("3 : 00")).toBeInTheDocument();
 

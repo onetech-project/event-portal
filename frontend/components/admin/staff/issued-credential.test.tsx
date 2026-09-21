@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { IssuedCredential } from "./issued-credential";
 
@@ -12,7 +12,7 @@ describe("IssuedCredential", () => {
       <IssuedCredential
         username="budi"
         password="K7MPQR3XTVWY"
-        onDismiss={mock()}
+        onDismiss={vi.fn()}
       />,
     );
 
@@ -32,7 +32,7 @@ describe("IssuedCredential", () => {
       <IssuedCredential
         username="budi"
         password="K7MPQR3XTVWY"
-        onDismiss={mock()}
+        onDismiss={vi.fn()}
       />,
     );
 
@@ -45,7 +45,7 @@ describe("IssuedCredential", () => {
   // screen allows: dismissing before the password has been written down.
   it("cannot be dismissed until the admin confirms they wrote it down", async () => {
     const user = userEvent.setup();
-    const onDismiss = mock();
+    const onDismiss = vi.fn();
     render(
       <IssuedCredential
         username="budi"
@@ -70,7 +70,7 @@ describe("IssuedCredential", () => {
         username="budi"
         password="K7MPQR3XTVWY"
         displayName="Budi Santoso"
-        onDismiss={mock()}
+        onDismiss={vi.fn()}
       />,
     );
 

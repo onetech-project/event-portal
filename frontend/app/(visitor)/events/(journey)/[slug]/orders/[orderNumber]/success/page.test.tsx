@@ -1,5 +1,5 @@
 import { screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubGlobal } from "@/lib/test/globals";
 
 import {
@@ -19,7 +19,7 @@ describe("confirmation — an order still awaiting payment", () => {
   it("sends an order that is already paying back to the QR screen", async () => {
     stubGlobal(
       "fetch",
-      mock().mockResolvedValue(envelope({ ...PAID, status: "PENDING" })),
+      vi.fn().mockResolvedValue(envelope({ ...PAID, status: "PENDING" })),
     );
 
     // The redirect is the response now (frontend-architecture-refactor FR-010d), so it throws rather
@@ -33,7 +33,7 @@ describe("confirmation — an order still awaiting payment", () => {
   it("sends an order whose payment never started back to the holder forms", async () => {
     stubGlobal(
       "fetch",
-      mock().mockResolvedValue(
+      vi.fn().mockResolvedValue(
         envelope({
           ...PAID,
           status: "PENDING",
@@ -52,7 +52,7 @@ describe("confirmation — an order still awaiting payment", () => {
   it("never calls a pending order cancelled on the way", async () => {
     stubGlobal(
       "fetch",
-      mock().mockResolvedValue(envelope({ ...PAID, status: "PENDING" })),
+      vi.fn().mockResolvedValue(envelope({ ...PAID, status: "PENDING" })),
     );
 
     await expect(renderDone()).rejects.toThrow(/NEXT_REDIRECT/);
@@ -67,7 +67,7 @@ describe("confirmation — an order still awaiting payment", () => {
   it("does not forward a pending order reached through the wrong event", async () => {
     stubGlobal(
       "fetch",
-      mock().mockResolvedValue(envelope({ ...PAID, status: "PENDING" })),
+      vi.fn().mockResolvedValue(envelope({ ...PAID, status: "PENDING" })),
     );
 
     // Raised, not rendered (FR-026c), and it outranks the step forward — which
@@ -81,7 +81,7 @@ describe("confirmation — an order still awaiting payment", () => {
 
 describe("confirmation — a paid order", () => {
   it("confirms the payment and names the event", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(PAID)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(PAID)));
 
     await renderDone();
 
@@ -92,7 +92,7 @@ describe("confirmation — a paid order", () => {
   });
 
   it("shows the order number and the total paid", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(PAID)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(PAID)));
 
     await renderDone();
 
@@ -101,7 +101,7 @@ describe("confirmation — a paid order", () => {
   });
 
   it("lists every purchased item with its quantity", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(PAID)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(PAID)));
 
     await renderDone();
 
@@ -114,7 +114,7 @@ describe("confirmation — a paid order", () => {
   });
 
   it("says a confirmation email was sent, and offers a way home", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(PAID)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(PAID)));
 
     await renderDone();
 
@@ -136,7 +136,7 @@ describe("confirmation — a paid order", () => {
 
 describe("confirmation — an order that never got paid", () => {
   it("reports an expired order instead of congratulating the guest", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(EXPIRED)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(EXPIRED)));
 
     await renderDone();
 
@@ -152,7 +152,7 @@ describe("confirmation — an order that never got paid", () => {
   });
 
   it("reports a cancelled order distinctly from an expired one", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(CANCELLED)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(CANCELLED)));
 
     await renderDone();
 
@@ -162,7 +162,7 @@ describe("confirmation — an order that never got paid", () => {
   });
 
   it("offers no resend for an order with no tickets", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(EXPIRED)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(EXPIRED)));
 
     await renderDone();
     await screen.findByRole("heading", { name: /order expired/i });
@@ -176,7 +176,7 @@ describe("confirmation — an order that never got paid", () => {
 // FR-013: a confirmation discloses as much as the order itself.
 describe("confirmation — wrong event", () => {
   it("raises a dead end for an order belonging to another event", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(PAID)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(PAID)));
 
     await expect(renderDone("some-other-event")).rejects.toThrow(
       /NEXT_NOT_FOUND/,

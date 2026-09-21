@@ -6,16 +6,16 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const replace = mock();
+const replace = vi.hoisted(() => vi.fn());
 let search = new URLSearchParams();
 
 // `useSearchParams` as well as `useRouter`: the form reads `next` and `reason`
 // from the URL now rather than taking them as props, which is what keeps
 // `/login` a static page. `mock.module` is process-wide, so both must be
 // exported here or a neighbouring file loses whichever is missing.
-mock.module("next/navigation", () => ({
+vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace }),
   useSearchParams: () => search,
   // The form reads the path to decide whether the helpdesk note applies; a
@@ -25,8 +25,8 @@ mock.module("next/navigation", () => ({
 
 let pathname = "/tenant/login";
 
-const signIn = mock();
-mock.module("@/services/auth/sign-in", () => ({
+const signIn = vi.fn();
+vi.mock("@/services/auth/sign-in", () => ({
   signIn: (...args: unknown[]) => signIn(...args),
 }));
 
@@ -46,7 +46,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  mock.restore();
+  vi.restoreAllMocks();
 });
 
 describe("the credential field", () => {
