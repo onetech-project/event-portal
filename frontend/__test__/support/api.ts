@@ -37,6 +37,22 @@ export type ApiResult<T> = { status: number; data: T };
 */
 const SEEDED_BANNER_URL = `${config.frontendURL}/next.svg`;
 
+/**
+ * How a staff credential is presented to the API (spec 030).
+ *
+ * A COOKIE, not a bearer. The credential is the opaque secret sign-in hands
+ * back; the API hashes it, resolves the session and renews it in one statement.
+ * The `Authorization` slot belongs to the stateless JWT, which nothing in this
+ * suite holds except the scenarios that mint one deliberately.
+ *
+ * `token` keeps its name across every helper here — there are well over a
+ * hundred call sites and what they mean by it, "the thing that authenticates
+ * this call", has not changed.
+ */
+export function staffCredentialHeader(token: string): Record<string, string> {
+  return { cookie: `staff_session=${token}` };
+}
+
 export async function request<T>(
   path: string,
   init: RequestInit & { token?: string } = {},
@@ -47,7 +63,7 @@ export async function request<T>(
     ...rest,
     headers: {
       "content-type": "application/json",
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(token ? staffCredentialHeader(token) : {}),
       ...headers,
     },
   });
@@ -64,14 +80,17 @@ export async function adminLogin(): Promise<string> {
   // a permission check there would need the session this call issues.
   // A USERNAME, not an email (spec 027 FR-016, 2026-09-08). Every role signs in
   // the same way now; an address presented here is refused (FR-018).
-  const { status, data } = await request<{ token: string }>("/auth/login", {
+  // `session_token` since spec 030: one opaque credential, no JWT and no
+  // refresh token. A build still reading `token` gets undefined here and every
+  // subsequent call is refused, which is the intended way to notice.
+  const { status, data } = await request<{ session_token: string }>("/auth/login", {
     method: "POST",
     body: JSON.stringify({ username: config.admin.username, password: config.admin.password }),
   });
   if (status !== 200) {
     throw new Error(`admin login failed with ${status}: ${JSON.stringify(data)}`);
   }
-  return data.token;
+  return data.session_token;
 }
 
 export type SeededEvent = {
@@ -1040,7 +1059,7 @@ export async function requestRaw(
     ...rest,
     headers: {
       "content-type": "application/json",
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(token ? staffCredentialHeader(token) : {}),
       ...headers,
     },
   });

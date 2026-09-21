@@ -3,6 +3,7 @@
 import { Camera, ShoppingCart } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition, type ReactNode } from "react";
+import { toast } from "sonner";
 
 import { SaveCard } from "@/components/admin/settings/save-card";
 import { ActivityBasePointsCard } from "@/components/admin/settings/activity-base-points-card";
@@ -10,7 +11,6 @@ import { SettingsSection } from "@/components/admin/settings/settings-section";
 import { TenantRuleEditor } from "@/components/admin/settings/tenant-rule-editor";
 import { UnitInput } from "@/components/admin/settings/unit-input";
 import { FormErrorAlert } from "@/components/shared/form-error-alert";
-import { StatusAlert } from "@/components/ui/feedback";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useFormErrors } from "@/hooks/useFormErrors";
 import { settingsProblems } from "@/schema/points/settings";
@@ -61,7 +61,6 @@ export function PointSettingsForm({
   const [saved, setSaved] = useState(settings);
   const [form, setForm] = useState(() => toForm(settings));
 
-  const [confirmed, setConfirmed] = useState(false);
   const [pending, startTransition] = useTransition();
 
   /*
@@ -100,19 +99,16 @@ export function PointSettingsForm({
 
   const patch = (next: Partial<FormState>) => {
     setForm((current) => ({ ...current, ...next }));
-    setConfirmed(false);
   };
 
   const discard = () => {
     setForm(toForm(saved));
     errors.clear();
-    setConfirmed(false);
   };
 
   const submit = () => {
     startTransition(async () => {
       errors.clear();
-      setConfirmed(false);
 
       const outcome = await savePointSettings({
         // The WHOLE rule, including the branch the mode does not select. The API
@@ -133,7 +129,10 @@ export function PointSettingsForm({
         // two can differ, and the screen must show what is actually in force.
         setSaved(outcome.settings);
         setForm(toForm(outcome.settings));
-        setConfirmed(true);
+        toast.success("Saved", {
+          description:
+            "New awards follow these values; awards already granted are unchanged.",
+        });
         router.refresh();
         return;
       }
@@ -156,12 +155,6 @@ export function PointSettingsForm({
       className="space-y-6 pb-28"
     >
       <FormErrorAlert errors={errors.unplaced} />
-      {confirmed ? (
-        <StatusAlert tone="success">
-          Saved. New awards follow these values; awards already granted are
-          unchanged.
-        </StatusAlert>
-      ) : null}
 
       <ActivityBasePointsCard form={form} patch={patch} problem={problem} />
 

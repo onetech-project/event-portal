@@ -1,7 +1,9 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-let sidebar = { state: "expanded", isMobile: false };
+const sidebarState = vi.hoisted(() => ({
+  sidebar: { state: "expanded", isMobile: false },
+}));
 
 /*
  * The real module, with ONLY `useSidebar` overridden.
@@ -13,12 +15,15 @@ let sidebar = { state: "expanded", isMobile: false };
  * which no `(fail)` grep leads back to here. Spreading the real module keeps the
  * other exports intact.
  */
-const actual = await import("@/components/ui/sidebar");
-
-mock.module("@/components/ui/sidebar", () => ({
-  ...actual,
-  useSidebar: () => sidebar,
-}));
+vi.mock("@/components/ui/sidebar", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/components/ui/sidebar")
+  >("@/components/ui/sidebar");
+  return {
+    ...actual,
+    useSidebar: () => sidebarState.sidebar,
+  };
+});
 
 const { ContentColumn } = await import("./content-column");
 
@@ -47,14 +52,14 @@ describe("ContentColumn", () => {
     );
 
   it("publishes the full sidebar width while expanded", () => {
-    sidebar = { state: "expanded", isMobile: false };
+    sidebarState.sidebar = { state: "expanded", isMobile: false };
     renderColumn();
 
     expect(insetOf()).toBe("var(--sidebar-width)");
   });
 
   it("publishes the RAIL's width once collapsed", () => {
-    sidebar = { state: "collapsed", isMobile: false };
+    sidebarState.sidebar = { state: "collapsed", isMobile: false };
     renderColumn();
 
     expect(insetOf()).toBe("var(--sidebar-width-icon)");
@@ -62,14 +67,14 @@ describe("ContentColumn", () => {
 
   it("publishes zero on mobile, where the sidebar is an overlay", () => {
     // Not a column at all there, so the content starts at the viewport edge.
-    sidebar = { state: "expanded", isMobile: true };
+    sidebarState.sidebar = { state: "expanded", isMobile: true };
     renderColumn();
 
     expect(insetOf()).toBe("0px");
   });
 
   it("renders what it is given", () => {
-    sidebar = { state: "expanded", isMobile: false };
+    sidebarState.sidebar = { state: "expanded", isMobile: false };
     render(
       <ContentColumn>
         <p>page</p>

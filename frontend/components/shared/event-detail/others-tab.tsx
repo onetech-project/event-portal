@@ -2,9 +2,6 @@ import { BrandForm } from "@/components/admin/settings/brand-form";
 import { LogoUpload } from "@/components/shared/event-detail/logo-upload";
 import { PrefixForm } from "@/components/shared/event-detail/prefix-form";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import type { BrandSurface } from "@/services/admin/brand";
-import type { EventWorkspace } from "@/services/event/save-event";
-import type { PrefixSurface } from "@/services/event/save-prefix";
 
 /**
  * The Others TAB: the event's identity — its colour, its logo and the prefix
@@ -30,26 +27,22 @@ import type { PrefixSurface } from "@/services/event/save-prefix";
  */
 export function OthersTab({
   eventId,
-  workspace,
   color,
   logoUrl,
   prefix,
 }: Readonly<{
   eventId: string;
-  workspace: EventWorkspace;
   color: string | null;
   logoUrl: string | null;
   prefix: string;
 }>) {
-  // The two forms below take the same surface in different shapes, because they
-  // were written for different routes. An Admin's carries no event id — the
-  // event comes from the session — which is what keeps another event's identity
-  // unaddressable from that workspace.
-  const surface =
-    workspace === "admin"
-      ? ({ workspace: "admin" } as const)
-      : ({ workspace: "super-admin", eventId } as const);
-
+  /*
+    It forwards no workspace any more (spec 030 FR-029). Each form below reads
+    it from the address, which is the same fact this component used to restate:
+    an Admin's surface carries no event id — theirs comes from the session,
+    which is what keeps another event's identity unaddressable from that
+    workspace — and a Super Admin's carries the event in the URL.
+  */
   return (
     <div className="space-y-6">
       <Card>
@@ -57,7 +50,7 @@ export function OthersTab({
           <CardTitle>Brand colour</CardTitle>
         </CardHeader>
         <CardContent>
-          <BrandForm color={color} surface={surface as BrandSurface} />
+          <BrandForm color={color} />
         </CardContent>
       </Card>
 
@@ -66,11 +59,7 @@ export function OthersTab({
           <CardTitle>Logo</CardTitle>
         </CardHeader>
         <CardContent>
-          <LogoUpload
-            eventId={eventId}
-            workspace={workspace}
-            currentUrl={logoUrl}
-          />
+          <LogoUpload eventId={eventId} currentUrl={logoUrl} />
         </CardContent>
       </Card>
 
@@ -79,7 +68,7 @@ export function OthersTab({
           <CardTitle>Visitor prefix</CardTitle>
         </CardHeader>
         <CardContent>
-          <PrefixForm surface={surface as PrefixSurface} prefix={prefix} />
+          <PrefixForm prefix={prefix} />
         </CardContent>
       </Card>
     </div>

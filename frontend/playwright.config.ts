@@ -237,6 +237,19 @@ export default defineConfig({
             RATE_LIMIT_STAFF_LOGIN_ENABLED: "false",
             AUTH_LOCKOUT_ENABLED: "false",
 
+            // Staff session refresh (spec 030). ON here by default, because
+            // this is the instance every browser scenario drives and sliding
+            // is what `staff-session-refresh.spec.ts` exists to prove.
+            //
+            // THE UPDATE AGE IS ZERO ON PURPOSE. At the shipped 24h a scenario
+            // could not observe a refresh at all without waiting a day; at 0s
+            // every request refreshes, which is Better Auth's own `updateAge: 0`
+            // and exactly what makes sliding visible inside a test.
+            SESSION_REFRESH_ENABLED: String(env.staffRefreshEnabled),
+            SESSION_TTL: "24h",
+            SESSION_UPDATE_AGE: "0s",
+            JWT_TTL: "15m",
+
             CACHE_TTL: "10m",
             METRICS_ENABLED: "true",
 
@@ -292,6 +305,12 @@ export default defineConfig({
             SMTP_HOST: process.env.E2E_SMTP_HOST ?? "localhost",
             SMTP_PORT: process.env.E2E_SMTP_PORT ?? "1025",
             SMTP_FROM: "uat@example.com",
+
+            // SESSION_* is deliberately UNSET here (spec 030 FR-017).
+            // The shipped default is off, so this instance proves on every run
+            // that an unconfigured deployment starts and signs staff in with a
+            // session that does not slide — the state every existing
+            // deployment is in the moment this ships.
 
             // The whole point of this instance. Follows the run's mode so the
             // throttling-off run exercises the disabled path on the same rig.

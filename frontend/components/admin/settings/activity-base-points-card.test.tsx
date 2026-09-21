@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AwardPeriod } from "@/types/points/admin";
 
@@ -22,7 +22,7 @@ describe("ActivityBasePointsCard", () => {
     render(
       <ActivityBasePointsCard
         form={limited}
-        patch={mock()}
+        patch={vi.fn()}
         problem={() => undefined}
       />,
     );
@@ -47,7 +47,7 @@ describe("ActivityBasePointsCard", () => {
     const { rerender } = render(
       <ActivityBasePointsCard
         form={limited}
-        patch={mock()}
+        patch={vi.fn()}
         problem={() => undefined}
       />,
     );
@@ -59,7 +59,7 @@ describe("ActivityBasePointsCard", () => {
     rerender(
       <ActivityBasePointsCard
         form={{ ...limited, unlimited: true }}
-        patch={mock()}
+        patch={vi.fn()}
         problem={() => undefined}
       />,
     );
@@ -71,7 +71,7 @@ describe("ActivityBasePointsCard", () => {
 
   it("turning it OFF asks for unlimited", async () => {
     const user = userEvent.setup();
-    const patch = mock();
+    const patch = vi.fn();
     render(
       <ActivityBasePointsCard
         form={limited}
@@ -87,7 +87,7 @@ describe("ActivityBasePointsCard", () => {
 
   it("turning it ON asks for a limit", async () => {
     const user = userEvent.setup();
-    const patch = mock();
+    const patch = vi.fn();
     render(
       <ActivityBasePointsCard
         form={{ ...limited, unlimited: true }}
@@ -107,7 +107,7 @@ describe("ActivityBasePointsCard", () => {
     render(
       <ActivityBasePointsCard
         form={{ ...limited, unlimited: true }}
-        patch={mock()}
+        patch={vi.fn()}
         problem={() => undefined}
       />,
     );
@@ -118,7 +118,7 @@ describe("ActivityBasePointsCard", () => {
 
   it("offers the design's reset options and keeps the stored value", async () => {
     const user = userEvent.setup();
-    const patch = mock();
+    const patch = vi.fn();
     render(
       <ActivityBasePointsCard
         form={limited}
@@ -144,7 +144,7 @@ describe("ActivityBasePointsCard", () => {
     render(
       <ActivityBasePointsCard
         form={limited}
-        patch={mock()}
+        patch={vi.fn()}
         problem={(field) =>
           field === "default_award_limit" ? "Enter the award limit." : undefined
         }

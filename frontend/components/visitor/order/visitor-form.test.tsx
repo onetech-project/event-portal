@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubGlobal } from "@/lib/test/globals";
 
 import { OrderForms } from "./visitor-form";
@@ -109,7 +109,7 @@ const EMPTY = order([slot({ id: "s1" })]);
 function stubFetch() {
   stubGlobal(
     "fetch",
-    mock().mockImplementation((url: string) => {
+    vi.fn().mockImplementation((url: string) => {
       if (String(url).includes("/ticket/genders")) {
         return Promise.resolve(envelope(GENDERS));
       }
@@ -159,7 +159,7 @@ const phoneInput = () => screen.getByPlaceholderText("081234567890");
 const dobInput = () => screen.getByPlaceholderText("DD/MM/YYYY");
 
 beforeEach(() => {
-  mock.restore();
+  vi.restoreAllMocks();
   stubFetch();
 });
 

@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type ReactNode } from "react";
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubGlobal } from "@/lib/test/globals";
 
 import { TermsDialogShell } from "./terms-dialog-shell";
@@ -92,7 +92,7 @@ function agreeButton() {
 beforeEach(() => {
   stubGlobal(
     "fetch",
-    mock().mockImplementation(() => Promise.resolve(envelope(TERMS))),
+    vi.fn().mockImplementation(() => Promise.resolve(envelope(TERMS))),
   );
 });
 
@@ -134,7 +134,7 @@ describe("TermsDialogShell", () => {
   });
 
   it("runs the caller's handler when Agree is pressed", async () => {
-    const onAction = mock();
+    const onAction = vi.fn();
     render(<Harness onAction={onAction} />, { wrapper: wrapper() });
     await screen.findByText(/all ticket sales are final/i);
 

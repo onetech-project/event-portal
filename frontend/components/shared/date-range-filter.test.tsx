@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The Attendance Overview header's date range (spec 028 FR-264, FR-240).
@@ -10,10 +10,10 @@ import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
  * a clear that leaves a parameter behind, or a filter change that keeps the
  * reader on page 4 of a result set that no longer has one.
  */
-const replace = mock();
+const replace = vi.hoisted(() => vi.fn());
 let query = "";
 
-mock.module("next/navigation", () => ({
+vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace }),
   usePathname: () => "/super-admin/attendees",
   useSearchParams: () => new URLSearchParams(query),

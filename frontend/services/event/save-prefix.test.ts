@@ -1,21 +1,21 @@
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it, vi } from "vitest";
 
 const calls: Array<{ path: string; init?: Record<string, unknown> }> = [];
 
-mock.module("@/lib/server/action-result", () => ({
+vi.mock("@/lib/server/action-result", () => ({
   requireAdminSession: async () => "token",
   actionFailure: (error: unknown) => ({
     status: "error",
     message: String(error),
   }),
 }));
-mock.module("@/lib/server/api", () => ({
+vi.mock("@/lib/server/api", () => ({
   adminFetch: async (path: string, init?: Record<string, unknown>) => {
     calls.push({ path, init });
     return { username_prefix: "jive" };
   },
 }));
-mock.module("next/cache", () => ({ revalidatePath: () => {} }));
+vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 
 const { savePrefix } = await import("./save-prefix");
 

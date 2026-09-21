@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   ROLE_ADMIN,
@@ -19,7 +19,7 @@ import { RoleAssignmentFields } from "./role-assignment-fields";
  * subject — name over code, tinted when chosen — and mocking the hook would
  * replace the fetch-and-map under test with an assumption about it.
  */
-const fetched = mock();
+const fetched = vi.fn();
 const original = globalThis.fetch;
 
 beforeEach(() => {
@@ -86,7 +86,7 @@ describe("RoleAssignmentFields", () => {
   });
 
   it("reports the role a chip names", async () => {
-    const onRole = mock();
+    const onRole = vi.fn();
     renderFields({ onRole });
 
     await userEvent.click(chip(/Gate Keeper/));
@@ -142,7 +142,7 @@ describe("RoleAssignmentFields", () => {
 
   /** The caller needs the NAME for the Confirm step, not just the id. */
   it("reports the chosen organisation's id and name", async () => {
-    const onTenant = mock();
+    const onTenant = vi.fn();
     renderFields({ roleID: ROLE_TENANT, onTenant });
 
     await userEvent.click(await screen.findByText("Trick Shot Zone"));

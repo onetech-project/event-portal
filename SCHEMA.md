@@ -904,28 +904,58 @@ CREATE TABLE user_roles (
     )
 );
 
--- 23. SESSIONS (migration 000019) -- the authority for a signed-in staff user
+-- 23. SESSIONS (migrations 000019, 000058) -- the authority for a signed-in staff user
 -- PostgreSQL is authoritative. Redis MAY cache a session for speed, but a cache
 -- miss falls through to here and SUCCEEDS, and flushing Redis signs nobody out.
 -- Every revocation deletes the row and the cached entry together; a cached
 -- session outliving its row is the one failure this design must not have.
 --
--- A JWT carries this id in its payload and nothing else load-bearing. It grants
--- NOTHING on its own -- a JWT whose session was revoked is refused even though
--- its signature verifies and its expiry has not passed. It exists for a planned
--- mobile app that wants a bearer token rather than a cookie.
---
 -- There is deliberately NO `token_epoch` on `users`. With sessions, killing a
 -- user's credentials is DELETE FROM sessions WHERE user_id = $1 -- the same
 -- operation revocation already needs, not a second mechanism beside it.
+--
+-- SLIDING SESSIONS (migration 000058, spec 030, Better Auth's model). A session
+-- lasts SESSION_TTL and USING IT pushes that end forward, at most once per
+-- SESSION_UPDATE_AGE. There is no absolute ceiling: a session ends by
+-- going unused for a whole lifetime, or by being revoked. With refresh off it
+-- lasts SESSION_TTL from SIGN-IN and never moves, which is what it always did.
+--
+-- TWO CARRIERS, AND THEY DO NOT REVOKE ALIKE (constitution 10.0.0):
+--   * the session COOKIE carries `token_hash`'s pre-image and is resolved here
+--     on every request, so a revocation lands on the next one;
+--   * a stateless JWT is accepted on its signature and expiry alone, with NO row
+--     read. A revoked staff member keeps API access until it expires, which
+--     JWT_TTL (15m by default) bounds. Nothing about those tokens is
+--     recorded here -- a record of them would be the denylist Principle XIII
+--     forbids.
 CREATE TABLE sessions (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(), -- the value a cookie or a JWT payload names
+    -- A ROW IDENTIFIER, NEVER A CREDENTIAL. It was presentable in a cookie until
+    -- spec 030 removed that carrier: the id is readable from any token naming
+    -- the session, so resolving by it ignored the token's own expiry.
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE, -- ending a user ends their sessions
+    -- The end of the SIGN-IN, and it MOVES. Refresh on: every use past the
+    -- update age sets it to now() + SESSION_TTL, so a shortened setting
+    -- reaches sessions that already exist. Refresh off: sign-in + SESSION_TTL,
+    -- fixed.
     expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    -- When the PASSWORD sign-in happened. Nothing derives an expiry from it any
+    -- more -- the model has no ceiling -- but it is what says how old a sign-in
+    -- is, and refresh never rewrites it.
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
     last_used_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
     ip_address INET, -- captured at creation, for the admin's session list
-    user_agent TEXT
+    user_agent TEXT,
+    -- SHA-256 of the credential the client presents. The credential itself is
+    -- NEVER stored (a leaked backup must not be a bag of working sessions), and
+    -- a plain hash is right here: the input is 32 bytes of uniform randomness,
+    -- so there is no dictionary to resist and no work factor worth paying on the
+    -- path every authenticated request takes.
+    token_hash BYTEA NOT NULL,
+    -- When `expires_at` last moved. The update age is measured from here, which
+    -- keeps a busy staff member to one write per interval rather than one per
+    -- request.
+    last_renewed_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
 );
 
 -- 24. EVENT_POINT_SETTINGS (migration 000021)
@@ -1571,6 +1601,11 @@ CREATE INDEX idx_event_social_media_event_id ON event_social_media(event_id);
 -- by expiry.
 CREATE INDEX idx_sessions_user_id ON sessions (user_id);
 CREATE INDEX idx_sessions_expires_at ON sessions (expires_at);
+-- Spec 030 (migration 000058). The lookup EVERY authenticated request makes, so
+-- it is not optional. UNIQUE because two sessions sharing a credential would
+-- make "which session is this?" unanswerable, and that answer decides who the
+-- caller is.
+CREATE UNIQUE INDEX idx_sessions_token_hash ON sessions (token_hash);
 -- A request resolves to exactly ONE permission. Partial because every folder
 -- row has NULLs in both columns; stating it partially says the intent rather
 -- than relying on NULLs not colliding in a plain UNIQUE.

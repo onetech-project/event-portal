@@ -1,18 +1,22 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as actualLibServerApi from "@/lib/server/api";
 
 import { API_CODES, ApiError } from "@/lib/server/api";
 
-const apiFetch = mock();
-const startSession = mock();
+const apiFetch = vi.hoisted(() => vi.fn());
+const startSession = vi.hoisted(() => vi.fn());
 
-mock.module("@/lib/server/api", () => ({
-  ...actualLibServerApi,
-  apiFetch: (...args: unknown[]) => apiFetch(...args),
-}));
+vi.mock("@/lib/server/api", async () => {
+  const actual =
+    await vi.importActual<typeof actualLibServerApi>("@/lib/server/api");
+  return {
+    ...actual,
+    apiFetch: (...args: unknown[]) => apiFetch(...args),
+  };
+});
 
-mock.module("@/lib/server/session", () => ({
+vi.mock("@/lib/server/session", () => ({
   startSession: (...args: unknown[]) => startSession(...args),
 }));
 
@@ -22,7 +26,9 @@ const CREDENTIALS = { username: "ring-toss-1", password: "123456" };
 
 function response(role: string, brand: string | null = null) {
   return {
-    token: "jwt-abc",
+    // The opaque session credential (spec 030). It replaced a JWT called
+    // `token`, and nothing here decodes it — which is the point.
+    session_token: "Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MGFiY2RlZmdoaWo",
     expires_at: "2026-09-02T00:00:00+07:00",
     actor: {
       user_id: "6f1b0c9e-0000-4000-8000-000000000001",
@@ -43,7 +49,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  mock.restore();
+  vi.restoreAllMocks();
 });
 
 describe("a successful sign-in", () => {
@@ -65,15 +71,13 @@ describe("a successful sign-in", () => {
 
     await signIn(CREDENTIALS);
 
+    // THE WHOLE RESPONSE plus the workspace, not fields picked out of it.
+    // `sessionCookieWrites` owns which cookies a sign-in produces — including
+    // the brand colour and the organisation label — so this call site passes
+    // the shape and has no opinion about the set.
     expect(startSession).toHaveBeenCalledWith(
-      "jwt-abc",
-      "2026-09-02T00:00:00+07:00",
+      response("Game Master", "#3b82f6"),
       "/game-master",
-      "#3b82f6",
-      // The organisation an operator acts as, for their workspace header.
-      // Undefined for a role scoped to none — the API returns null and the
-      // cookie is simply not written.
-      undefined,
     );
   });
 
@@ -209,12 +213,8 @@ describe("when it does not work", () => {
 
     const result = await signIn(CREDENTIALS);
     expect(result.redirectTo).toBe("/");
-    expect(startSession).toHaveBeenCalledWith(
-      "jwt-abc",
-      "2026-09-02T00:00:00+07:00",
-      null,
-      null,
-      undefined,
-    );
+    // No workspace passed at all, so no workspace cookie is written and the
+    // gatekeeper reads that as "cannot tell" rather than as a refusal.
+    expect(startSession).toHaveBeenCalledWith(response("Auditor"), null);
   });
 });

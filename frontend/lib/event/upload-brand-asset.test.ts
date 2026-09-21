@@ -1,8 +1,8 @@
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mintBrandUpload = mock();
-const attachBrandAsset = mock();
-mock.module("@/services/event/brand-upload", () => ({
+const mintBrandUpload = vi.hoisted(() => vi.fn());
+const attachBrandAsset = vi.hoisted(() => vi.fn());
+vi.mock("@/services/event/brand-upload", () => ({
   mintBrandUpload: (...args: unknown[]) => mintBrandUpload(...args),
   attachBrandAsset: (...args: unknown[]) => attachBrandAsset(...args),
 }));
@@ -12,8 +12,8 @@ mock.module("@/services/event/brand-upload", () => ({
   pinned in `lib/upload/compress-image.test.ts`; what matters HERE is which kind
   goes through it — a banner does, a logo must not (FR-077).
 */
-const compressForUpload = mock();
-mock.module("@/lib/upload/compress-image", () => ({
+const compressForUpload = vi.fn();
+vi.mock("@/lib/upload/compress-image", () => ({
   compressForUpload: (...args: unknown[]) => compressForUpload(...args),
   ImageEncodeError: class ImageEncodeError extends Error {},
 }));
@@ -44,7 +44,7 @@ beforeEach(() => {
     .mockImplementation(
       async () => new File(["j"], "banner.jpg", { type: "image/jpeg" }),
     );
-  globalThis.fetch = mock(
+  globalThis.fetch = vi.fn(
     async () => new Response("", { status: 204 }),
   ) as never;
 });
@@ -110,7 +110,7 @@ describe("uploadBrandImage", () => {
   it("appends every policy field before the file", async () => {
     await uploadBrandImage(image(), "e1", "super-admin", "banner");
 
-    const [, init] = (globalThis.fetch as unknown as ReturnType<typeof mock>)
+    const [, init] = (globalThis.fetch as unknown as ReturnType<typeof vi.fn>)
       .mock.calls[0] as [string, { body: FormData }];
     const keys = [...init.body.keys()];
 
@@ -124,7 +124,7 @@ describe("uploadBrandImage", () => {
    * rather than none.
    */
   it("does not claim the upload when the push to the store failed", async () => {
-    globalThis.fetch = mock(
+    globalThis.fetch = vi.fn(
       async () => new Response("no", { status: 403 }),
     ) as never;
 
@@ -140,7 +140,7 @@ describe("uploadBrandImage", () => {
   });
 
   it("does not report success when the push threw", async () => {
-    globalThis.fetch = mock(async () => {
+    globalThis.fetch = vi.fn(async () => {
       throw new Error("network down");
     }) as never;
 
@@ -207,7 +207,7 @@ describe("uploadBrandImage", () => {
     await uploadBrandImage(chosen, "e1", "super-admin", "banner");
 
     expect(compressForUpload).toHaveBeenCalledWith(chosen);
-    const body = (globalThis.fetch as unknown as ReturnType<typeof mock>).mock
+    const body = (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock
       .calls[0][1].body as FormData;
     expect((body.get("file") as File).type).toBe("image/jpeg");
   });
@@ -224,7 +224,7 @@ describe("uploadBrandImage", () => {
       "logo",
       "image/png",
     );
-    const body = (globalThis.fetch as unknown as ReturnType<typeof mock>).mock
+    const body = (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock
       .calls[0][1].body as FormData;
     expect((body.get("file") as File).type).toBe("image/png");
     expect((body.get("file") as File).name).toBe("logo.png");

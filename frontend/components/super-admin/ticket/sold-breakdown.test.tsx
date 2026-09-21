@@ -1,5 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it } from "vitest";
 
 import { SoldBreakdown } from "@/components/super-admin/ticket/sold-breakdown";
 import type { SoldBucket } from "@/types/ticket/ticket-type";

@@ -1,10 +1,10 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PROOF_MAX_BYTES } from "@/schema/points/transaction";
 
-const mintProofUpload = mock();
-mock.module("@/services/points/mint-upload", () => ({
+const mintProofUpload = vi.hoisted(() => vi.fn());
+vi.mock("@/services/points/mint-upload", () => ({
   mintProofUpload: (...args: unknown[]) => mintProofUpload(...args),
 }));
 
@@ -47,8 +47,8 @@ describe("ProofUploader", () => {
    * now, so choosing a file must talk to NOTHING.
    */
   it("chooses a file without minting or sending anything", () => {
-    const onChange = mock();
-    const sent = mock();
+    const onChange = vi.fn();
+    const sent = vi.fn();
     globalThis.fetch = sent as unknown as typeof fetch;
     render(<ProofUploader onChange={onChange} />);
 
@@ -67,7 +67,7 @@ describe("ProofUploader", () => {
    * come alive over a file the API is going to refuse.
    */
   it("refuses the wrong kind of file and hands the form nothing", () => {
-    const onChange = mock();
+    const onChange = vi.fn();
     render(<ProofUploader onChange={onChange} />);
 
     drop(fileOf("contract.pdf", "application/pdf", 1024));
@@ -77,7 +77,7 @@ describe("ProofUploader", () => {
   });
 
   it("refuses a file over 5 MB, naming what it weighs", () => {
-    const onChange = mock();
+    const onChange = vi.fn();
     render(<ProofUploader onChange={onChange} />);
 
     drop(fileOf("huge.jpg", "image/jpeg", PROOF_MAX_BYTES + 1));
@@ -87,7 +87,7 @@ describe("ProofUploader", () => {
   });
 
   it("refuses an SVG", () => {
-    const onChange = mock();
+    const onChange = vi.fn();
     render(<ProofUploader onChange={onChange} />);
 
     drop(fileOf("logo.svg", "image/svg+xml", 1024));
@@ -103,7 +103,7 @@ describe("ProofUploader", () => {
   it("shows a failure the sale reports back", () => {
     render(
       <ProofUploader
-        onChange={mock()}
+        onChange={vi.fn()}
         error="The document did not upload. Check the connection and attach it again."
       />,
     );
@@ -119,7 +119,7 @@ describe("ProofUploader", () => {
    */
   it("lets a fresh refusal win over the sale's older complaint", () => {
     render(
-      <ProofUploader onChange={mock()} error="The document did not upload." />,
+      <ProofUploader onChange={vi.fn()} error="The document did not upload." />,
     );
 
     drop(fileOf("contract.pdf", "application/pdf", 1024));
@@ -135,7 +135,7 @@ describe("ProofUploader", () => {
    * prop dropped in between would leave the zone's own test passing.
    */
   it("opens the camera for the photo the operator is there to take", () => {
-    render(<ProofUploader onChange={mock()} />);
+    render(<ProofUploader onChange={vi.fn()} />);
 
     const input = screen.getByLabelText("Select Document");
     expect(input).toHaveAttribute("capture", "environment");
@@ -153,7 +153,7 @@ describe("ProofUploader", () => {
    * nothing in the store yet.
    */
   it("shows the operator the image they just attached", () => {
-    render(<ProofUploader onChange={mock()} />);
+    render(<ProofUploader onChange={vi.fn()} />);
 
     drop(fileOf("receipt.jpg", "image/jpeg", 1024));
 
@@ -170,7 +170,7 @@ describe("ProofUploader", () => {
    * them the file was refused.
    */
   it("clears the preview when the next file is refused", () => {
-    render(<ProofUploader onChange={mock()} />);
+    render(<ProofUploader onChange={vi.fn()} />);
 
     drop(fileOf("receipt.jpg", "image/jpeg", 1024));
     expect(screen.getByRole("presentation")).toBeInTheDocument();

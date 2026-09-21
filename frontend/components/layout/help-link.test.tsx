@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubGlobal } from "@/lib/test/globals";
 
 import { HelpLink } from "./help-link";
@@ -20,7 +20,7 @@ const SLUG = "jive-2026";
 // usePathname. `{}` is what Next actually hands back on a non-event page — the
 // homepage, the event LIST, and ticket lookup all resolve no slug.
 let params: Record<string, string> = { slug: SLUG };
-mock.module("next/navigation", () => ({
+vi.mock("next/navigation", () => ({
   useParams: () => params,
   usePathname: () => "/",
 }));
@@ -53,7 +53,7 @@ const WHATSAPP: EventSocialLink = {
 function withEvent(links: EventSocialLink[]) {
   stubGlobal(
     "fetch",
-    mock(
+    vi.fn(
       async () =>
         new Response(JSON.stringify(links), {
           status: 200,
@@ -115,7 +115,7 @@ describe("HelpLink", () => {
     params = {};
     stubGlobal(
       "fetch",
-      mock(async () => {
+      vi.fn(async () => {
         throw new Error("must not fetch");
       }),
     );

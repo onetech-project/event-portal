@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * A filter whose options are a CLOSED SET (spec 027 FR-269).
@@ -13,10 +13,10 @@ import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
  * strings: the type filter writes `package` while the screen reads "Bundle"
  * (FR-272), and a control that wrote the label would break every saved link.
  */
-const replace = mock();
+const replace = vi.hoisted(() => vi.fn());
 let query = "";
 
-mock.module("next/navigation", () => ({
+vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace }),
   usePathname: () => "/super-admin/attendees",
   useSearchParams: () => new URLSearchParams(query),

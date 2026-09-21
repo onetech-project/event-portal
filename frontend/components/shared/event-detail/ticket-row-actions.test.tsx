@@ -5,7 +5,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { toast } from "sonner";
 
@@ -55,8 +55,8 @@ describe("TicketRowActions", () => {
   });
 
   it("reports edit and delete", async () => {
-    const onEdit = mock(() => {});
-    const onDelete = mock(() => {});
+    const onEdit = vi.fn(() => {});
+    const onDelete = vi.fn(() => {});
     renderActions({}, { onEdit, onDelete });
 
     fireEvent.click(screen.getByRole("button", { name: /Actions for/ }));

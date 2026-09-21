@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it } from "vitest";
 
 import tsParser from "@typescript-eslint/parser";
 import { type Rule, Linter } from "eslint";

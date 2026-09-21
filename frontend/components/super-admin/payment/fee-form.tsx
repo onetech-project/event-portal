@@ -23,10 +23,9 @@ import {
   saveFee,
   type FeeForm as FeeValues,
 } from "@/services/payment/save-fee";
-import {
-  type FeeSurface,
-  saveEventFee,
-} from "@/services/payment/save-event-fee";
+import { saveEventFee } from "@/services/payment/save-event-fee";
+
+import { useStaffEventSurface } from "@/hooks/useStaffEventSurface";
 
 /** "11.00" → "11", "2.50" → "2.5" for display and for the edit input. */
 export function trimPercent(value: string): string {
@@ -52,24 +51,24 @@ const RENDERED = ["name", "fee_type", "value"] as const;
 export function FeeForm({
   fee,
   onDone,
-  surface,
 }: {
   fee: FeeAdminView | null;
   onDone: () => void;
-  /**
-   * Which scope this form writes (spec 027 FR-228).
-   *
-   * Absent — the default — writes a GLOBAL fee through `/super-admin/fees`,
-   * which is what the standalone platform-fees page does. Given, it writes an
-   * EVENT fee on that event's detail tab.
-   *
-   * ONE FORM RATHER THAN TWO. Every rule it renders — which types exist, what a
-   * percentage may be — is identical at both scopes; only the endpoint differs.
-   * A forked copy would drift on the fields and leave the scopes validating
-   * differently for no reason anyone could state.
-   */
-  surface?: FeeSurface;
 }) {
+  /*
+    Which scope this form writes (spec 027 FR-228), read from the address since
+    spec 030.
+
+    NULL — a Super Admin screen naming no event — writes a GLOBAL fee through
+    `/super-admin/fees`, which is what the standalone platform-fees page does.
+    An event surface writes an EVENT fee on that event's detail tab.
+
+    ONE FORM RATHER THAN TWO. Every rule it renders — which types exist, what a
+    percentage may be — is identical at both scopes; only the endpoint differs.
+    A forked copy would drift on the fields and leave the scopes validating
+    differently for no reason anyone could state.
+  */
+  const surface = useStaffEventSurface({ optional: true });
   const router = useRouter();
 
   const {

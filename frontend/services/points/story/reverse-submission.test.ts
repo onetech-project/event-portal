@@ -1,24 +1,28 @@
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as actualLibServerApi from "@/lib/server/api";
 
-const adminFetch = mock();
-const readSessionToken = mock();
-const revalidatePath = mock();
+const adminFetch = vi.hoisted(() => vi.fn());
+const readSessionToken = vi.hoisted(() => vi.fn());
+const revalidatePath = vi.hoisted(() => vi.fn());
 
-mock.module("@/lib/server/api", () => ({
-  ...actualLibServerApi,
-  adminFetch: (...args: unknown[]) => adminFetch(...args),
-}));
+vi.mock("@/lib/server/api", async () => {
+  const actual =
+    await vi.importActual<typeof actualLibServerApi>("@/lib/server/api");
+  return {
+    ...actual,
+    adminFetch: (...args: unknown[]) => adminFetch(...args),
+  };
+});
 /*
   The GUARD ITSELF RUNS. `readSessionToken` is stubbed underneath it rather than
   `requireAdminSession` being replaced, so removing the guard line from the
   action fails the last test here instead of passing silently.
 */
-mock.module("@/lib/server/session", () => ({
+vi.mock("@/lib/server/session", () => ({
   readSessionToken: (...args: unknown[]) => readSessionToken(...args),
 }));
-mock.module("next/cache", () => ({
+vi.mock("next/cache", () => ({
   revalidatePath: (...args: unknown[]) => revalidatePath(...args),
 }));
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it } from "vitest";
 
 import { BOOKING_STEPS } from "@/components/visitor/order/booking-steps";
 import { bookingStageFromPathname } from "./booking-stage";

@@ -1,4 +1,7 @@
-import { describe, expect, it, mock } from "bun:test";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+
+import { describe, expect, it, vi } from "vitest";
 
 import {
   COMPRESSED_TYPE,
@@ -24,7 +27,7 @@ function pngFile(name = "receipt.png"): File {
 
 /** A bitmap stand-in that records whether it was released. */
 function fakeBitmap() {
-  const close = mock();
+  const close = vi.fn();
   return {
     bitmap: { width: 800, height: 600, close } as unknown as ImageBitmap,
     close,
@@ -34,7 +37,7 @@ function fakeBitmap() {
 describe("compressForUpload", () => {
   it("re-encodes to JPEG at quality 0.7, renaming the file", async () => {
     const { bitmap } = fakeBitmap();
-    const encode = mock(
+    const encode = vi.fn(
       async () => new Blob(["jpeg"], { type: COMPRESSED_TYPE }),
     );
 
@@ -109,9 +112,10 @@ describe("the platform encoder", () => {
     dropping the white fill turns a transparent PNG into a black rectangle.
   */
   it("applies the image's own orientation and fills white before drawing", async () => {
-    const source = await Bun.file(
-      import.meta.dir + "/compress-image.ts",
-    ).text();
+    const source = await readFile(
+      join(import.meta.dirname, "compress-image.ts"),
+      "utf-8",
+    );
 
     expect(source).toContain('imageOrientation: "from-image"');
     expect(source).toContain('context.fillStyle = "#ffffff"');

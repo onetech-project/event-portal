@@ -3,7 +3,6 @@ import { GuestStarsCard } from "@/components/super-admin/event/guest-stars-card"
 import { GuidelinesCard } from "@/components/super-admin/event/guidelines-card";
 import { SocialLinksCard } from "@/components/super-admin/event/social-links-card";
 import { TermsEditorCard } from "@/components/super-admin/event/terms-editor-card";
-import type { EventWorkspace } from "@/services/event/save-event";
 
 import type {
   ActivityBlock,
@@ -47,38 +46,19 @@ export type EventContent = {
  */
 export function EventContentManager({
   eventId,
-  workspace,
   content,
 }: {
   eventId: string;
-  workspace: EventWorkspace;
   content: EventContent;
 }) {
   return (
     <div className="space-y-6">
-      <TermsEditorCard
-        eventId={eventId}
-        workspace={workspace}
-        terms={content.terms}
-      />
-      <ActivitiesCard
-        eventId={eventId}
-        workspace={workspace}
-        blocks={content.activities}
-      />
-      <GuestStarsCard
-        eventId={eventId}
-        workspace={workspace}
-        blocks={content.guestStars}
-      />
-      <GuidelinesCard
-        eventId={eventId}
-        workspace={workspace}
-        blocks={content.guidelines}
-      />
+      <TermsEditorCard eventId={eventId} terms={content.terms} />
+      <ActivitiesCard eventId={eventId} blocks={content.activities} />
+      <GuestStarsCard eventId={eventId} blocks={content.guestStars} />
+      <GuidelinesCard eventId={eventId} blocks={content.guidelines} />
       <SocialLinksCard
         eventId={eventId}
-        workspace={workspace}
         links={content.socialLinks}
         platforms={content.socialPlatforms}
       />

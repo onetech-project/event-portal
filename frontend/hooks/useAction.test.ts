@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it, vi } from "vitest";
 
 import { useAction } from "./useAction";
 
@@ -14,7 +14,7 @@ function deferred() {
 
 describe("useAction", () => {
   it("returns the action's own result rather than a flag it invented", async () => {
-    const action = mock().mockResolvedValue({ status: "success", data: 42 });
+    const action = vi.fn().mockResolvedValue({ status: "success", data: 42 });
     const { result } = renderHook(() => useAction(action));
 
     let outcome: unknown;
@@ -52,7 +52,7 @@ describe("useAction", () => {
    */
   it("blocks a second call fired in the same tick as the first", async () => {
     const { promise, release } = deferred();
-    const action = mock(() => promise);
+    const action = vi.fn(() => promise);
     const { result } = renderHook(() => useAction(action));
 
     let second: unknown;
@@ -70,7 +70,7 @@ describe("useAction", () => {
   });
 
   it("allows a second call once the first has settled", async () => {
-    const action = mock().mockResolvedValue({ status: "success" });
+    const action = vi.fn().mockResolvedValue({ status: "success" });
     const { result } = renderHook(() => useAction(action));
 
     await act(async () => {
@@ -86,7 +86,7 @@ describe("useAction", () => {
   // A failure must not wedge the button shut — the guard has to clear even when
   // the action throws rather than returning an error result.
   it("releases the guard when the action throws", async () => {
-    const action = mock().mockRejectedValue(new Error("boom"));
+    const action = vi.fn().mockRejectedValue(new Error("boom"));
     const { result } = renderHook(() => useAction(action));
 
     await act(async () => {
@@ -103,7 +103,7 @@ describe("useAction", () => {
   });
 
   it("surfaces a failed result's own message, not a generic one", async () => {
-    const action = mock().mockResolvedValue({
+    const action = vi.fn().mockResolvedValue({
       status: "error",
       message: "Only 1 Regular ticket remains.",
     });
@@ -118,7 +118,7 @@ describe("useAction", () => {
   });
 
   it("reports no error for a failure that carried no message", async () => {
-    const action = mock().mockResolvedValue({ status: "error" });
+    const action = vi.fn().mockResolvedValue({ status: "error" });
     const { result } = renderHook(() => useAction(action));
 
     await act(async () => {
@@ -132,7 +132,9 @@ describe("useAction", () => {
   // A reopened dialog must start clean rather than showing the failure that
   // closed it last time.
   it("clears the last result on reset", async () => {
-    const action = mock().mockResolvedValue({ status: "error", message: "No" });
+    const action = vi
+      .fn()
+      .mockResolvedValue({ status: "error", message: "No" });
     const { result } = renderHook(() => useAction(action));
 
     await act(async () => {
@@ -151,7 +153,7 @@ describe("useAction's error line", () => {
   // map's sentences belong in the one line it shows — reading `message` alone
   // is how they went unseen.
   it("includes field errors, not only the message", async () => {
-    const action = mock().mockResolvedValue({
+    const action = vi.fn().mockResolvedValue({
       status: "error",
       fieldErrors: { order_id: "Choose an order to resend." },
     });
@@ -165,7 +167,7 @@ describe("useAction's error line", () => {
   });
 
   it("is null after a success", async () => {
-    const action = mock().mockResolvedValue({ status: "success" });
+    const action = vi.fn().mockResolvedValue({ status: "success" });
     const { result } = renderHook(() => useAction(action));
 
     await act(async () => {

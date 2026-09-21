@@ -29,6 +29,55 @@ export const WORKSPACE_PREFIXES = [
 export type WorkspacePrefix = (typeof WORKSPACE_PREFIXES)[number];
 
 /**
+ * The two workspaces that share screens, and therefore share an API choice.
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * THE API PREFIX AND THE SCREEN PREFIX ARE THE SAME WORD, IN ALL FIVE.
+ *
+ * They were not always. The Gate Keeper's screens were `/gate-keeper` while its
+ * API was `/gate`, so a path built by interpolating a workspace worked in four
+ * places and 404'd in the fifth — the kind of bug that ships, because the four
+ * that work are the ones anybody tests by hand. Migration 000060 renamed the
+ * API to match, which is why `useStaffWorkspace` can now hand out one value for
+ * both purposes.
+ *
+ * KEEP IT THAT WAY. A new staff route whose API prefix differs from its screens
+ * brings the exception back, and the hook would start lying rather than start
+ * failing.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+export type StaffWorkspace = "admin" | "super-admin";
+
+/**
+ * A screen's workspace plus, for a Super Admin, the event it is acting on.
+ *
+ * An Admin needs no event: theirs comes from their credential, which is what
+ * makes another event's data unaddressable rather than merely unlinked.
+ */
+export type StaffEventSurface =
+  { workspace: "admin" } | { workspace: "super-admin"; eventId: string };
+
+/**
+ * Which of the two shared workspaces an address belongs to, or null.
+ *
+ * Built on `workspaceForPath` so there is ONE mapping from address to
+ * workspace in the application — the same one the route gatekeeper uses to
+ * decide whether a page may be rendered at all. Two mappings would eventually
+ * disagree, and the disagreement would be invisible: a screen calling the wrong
+ * workspace's API is refused by that API, which reads as a permissions bug.
+ */
+export function staffWorkspaceForPath(pathname: string): StaffWorkspace | null {
+  switch (workspaceForPath(pathname)) {
+    case "/admin":
+      return "admin";
+    case "/super-admin":
+      return "super-admin";
+    default:
+      return null;
+  }
+}
+
+/**
  * Role name to workspace, keyed on the name the API returns.
  *
  * The names are the seeded `roles.name` values, which are human-readable by

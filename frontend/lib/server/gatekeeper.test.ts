@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it } from "vitest";
 
 import { decide, type GatekeeperRequest } from "./gatekeeper";
 import {
@@ -9,17 +9,16 @@ import {
 
 const NOW = Date.parse("2026-08-13T12:00:00Z");
 
-/** A JWT-shaped token whose `exp` claim is what it says. Never verified. */
-function token(expiresAt: number): string {
-  const payload = Buffer.from(
-    JSON.stringify({ sub: "admin", exp: Math.floor(expiresAt / 1000) }),
-  )
-    .toString("base64")
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/, "");
-  return `header.${payload}.signature`;
-}
+/**
+ * A credential shaped like the real thing (spec 030): 43 base64url characters
+ * of randomness, with NOTHING inside to read.
+ *
+ * The tests it replaced built a JWT and set its `exp`, because the gatekeeper
+ * used to open the token and judge the expiry itself. It cannot now, and no
+ * amount of shaping this value changes any decision — which is the property the
+ * cases below are really asserting.
+ */
+const CREDENTIAL = "Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MGFiY2RlZmdoaWo";
 
 function request(
   pathname: string,
@@ -35,7 +34,7 @@ function request(
   };
 }
 
-const live = { [SESSION_COOKIE]: token(NOW + 3_600_000) };
+const live = { [SESSION_COOKIE]: CREDENTIAL };
 
 describe("a protected route", () => {
   it("lets a valid session through", () => {
@@ -56,20 +55,29 @@ describe("a protected route", () => {
     });
   });
 
-  // A dead token still in hand is unambiguous, and normally a narrow window: the
-  // cookie's Max-Age is the token's own lifetime, so the browser usually drops
-  // it at the same instant. Clock skew and in-flight requests land here.
-  it("treats a held-but-expired token as expired", () => {
-    const decision = decide(
-      request("/super-admin/orders", { [SESSION_COOKIE]: token(NOW - 1000) }),
-      NOW,
-    );
+  /*
+   * A REAL REGRESSION, held in place so nobody "fixes" it by decoding the
+   * credential (spec 030, contracts/frontend.md §2.2).
+   *
+   * The credential used to be a JWT and this could read its `exp`, so a held
+   * but dead token was redirected here. It is opaque now — and with a sliding
+   * session there is no expiry to read even in principle, because the end moves
+   * on the API side and this application is never told. So a request holding a
+   * dead session renders one page's worth of API refusals, and the next
+   * navigation lands on sign-in. The API is the boundary; this never was.
+   */
+  it("lets a dead session through, because it cannot tell", () => {
+    const marker = new Date(NOW - 1000).toISOString();
 
-    expect(decision).toMatchObject({ kind: "redirect" });
-    expect(decision).toHaveProperty(
-      "to",
-      expect.stringContaining("reason=expired"),
-    );
+    expect(
+      decide(
+        request("/super-admin/orders", {
+          [SESSION_COOKIE]: CREDENTIAL,
+          [SESSION_EXPIRY_COOKIE]: marker,
+        }),
+        NOW,
+      ),
+    ).toEqual({ kind: "continue" });
   });
 
   /**
@@ -102,8 +110,14 @@ describe("a protected route", () => {
     );
   });
 
-  // Signing out deletes the marker along with the session, so the login screen
-  // does not announce an expiry to someone who left deliberately.
+  /*
+   * Two cases at once. Signing out deletes the marker along with the session,
+   * so the login screen does not announce an expiry to someone who left
+   * deliberately — and with a SLIDING session the marker is only a lower bound,
+   * written at sign-in and never updated, so a future one says nothing either
+   * way. Both resolve to "no reason", which is the safe direction: "expired" is
+   * claimed only when the last known end has definitely passed.
+   */
   it("says nothing about expiry when the marker is still in the future", () => {
     const decision = decide(
       request("/super-admin/orders", {
@@ -118,14 +132,20 @@ describe("a protected route", () => {
     );
   });
 
+  /*
+   * NOTHING ABOUT THE VALUE IS INSPECTED, and that is the requirement rather
+   * than an omission. A credential is opaque: the only thing that can say
+   * whether one is good is the API, and a shape check here would refuse a
+   * perfectly valid credential the day its encoding changed.
+   */
   it.each([
-    ["not a JWT", "nonsense"],
-    ["missing its payload", "header"],
-    ["carrying no exp claim", "header.eyJzdWIiOiJhZG1pbiJ9.signature"],
-  ])("treats a token %s as unusable", (_label, value) => {
+    ["shaped like nothing in particular", "nonsense"],
+    ["shaped like a JWT", "header.eyJzdWIiOiJhZG1pbiJ9.signature"],
+    ["a session row id", "6ba7b810-9dad-11d1-80b4-00c04fd430c8"],
+  ])("carries a cookie %s through untouched", (_label, value) => {
     expect(
       decide(request("/super-admin/orders", { [SESSION_COOKIE]: value }), NOW),
-    ).toMatchObject({ kind: "redirect" });
+    ).toEqual({ kind: "continue" });
   });
 });
 
@@ -233,5 +253,36 @@ describe("a workspace the role does not own (spec 027 FR-037)", () => {
       kind: "redirect",
       to: "/game-master/login?next=%2Fgame-master%2Faward",
     });
+  });
+});
+
+/**
+ * What the gatekeeper NO LONGER does (spec 030, contracts/frontend.md §2).
+ *
+ * `needsRenewal`, `RENEW_MARGIN_MS`, `isStaffRouteHandlerPath`, the
+ * `RenewalState` argument and the `unavailable` decision are all gone, with the
+ * tests that covered them. They existed because an earlier draft of this
+ * feature refreshed the session HERE; the API refreshes now, in the same statement
+ * that resolves it, so there is nothing for this file to attempt and nothing
+ * for it to make of the answer.
+ *
+ * The one behaviour worth keeping a case for is the matcher's consequence: the
+ * staff route handlers are outside it entirely, so nothing decides them.
+ */
+describe("the application's own staff endpoints", () => {
+  /*
+   * They are not matched by `proxy.ts` any more, so `decide` is never asked
+   * about them. Were one to arrive anyway, it must not be redirected: the
+   * callers are EventSource and fetch, which take an HTML sign-in page as a
+   * stream to reconnect to or a file to save. The handler's own 401 is what
+   * they can act on.
+   */
+  it("is not redirected if one reaches the gatekeeper at all", () => {
+    // It falls through as an unclassified path rather than by a rule of its
+    // own — `workspaceForPath` returns nothing for `/api/...`, so the
+    // ownership check does not apply.
+    expect(decide(request("/api/admin/leaderboard/stream", live), NOW)).toEqual(
+      { kind: "continue" },
+    );
   });
 });

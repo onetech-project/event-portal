@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubGlobal } from "@/lib/test/globals";
 
 import { OrderPaymentPanel } from "./order-payment-panel";
@@ -65,7 +65,7 @@ const NOTIFICATIONS = [
 ];
 
 function stubApi(holds: unknown, notifications: unknown = NOTIFICATIONS) {
-  const spy = mock().mockImplementation((rawUrl: string | URL) => {
+  const spy = vi.fn().mockImplementation((rawUrl: string | URL) => {
     const url = String(rawUrl);
     if (url.includes("/notifications"))
       return Promise.resolve(json(notifications));

@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it, vi } from "vitest";
 
 import { PaginationSection } from "./pagination-section";
 import { DEFAULT_PAGE_SIZE } from "@/types/common/paging";
@@ -105,7 +105,7 @@ describe("what it offers", () => {
 
 describe("what it does", () => {
   it("moves forward and back by one", async () => {
-    const onPageChange = mock();
+    const onPageChange = vi.fn();
     renderPagination({ page: 4, totalPages: 7, onPageChange });
 
     await userEvent.click(screen.getByRole("button", { name: /next page/i }));
@@ -118,7 +118,7 @@ describe("what it does", () => {
   });
 
   it("jumps to the first and last page", async () => {
-    const onPageChange = mock();
+    const onPageChange = vi.fn();
     renderPagination({ page: 4, totalPages: 7, onPageChange });
 
     await userEvent.click(screen.getByRole("button", { name: /first page/i }));
@@ -129,7 +129,7 @@ describe("what it does", () => {
   });
 
   it("jumps to a numbered page", async () => {
-    const onPageChange = mock();
+    const onPageChange = vi.fn();
     renderPagination({ page: 1, totalPages: 7, onPageChange });
 
     await userEvent.click(screen.getByRole("button", { name: "Page 3" }));
@@ -137,7 +137,7 @@ describe("what it does", () => {
   });
 
   it("is reachable and operable by keyboard alone", async () => {
-    const onPageChange = mock();
+    const onPageChange = vi.fn();
     renderPagination({ page: 1, totalPages: 7, onPageChange });
 
     const next = screen.getByRole("button", { name: /next page/i });
@@ -157,7 +157,7 @@ describe("page size", () => {
   });
 
   it("reports a new size to the caller", async () => {
-    const onPageSizeChange = mock();
+    const onPageSizeChange = vi.fn();
     renderPagination({ pageSize: 20, onPageSizeChange });
 
     await userEvent.click(screen.getByLabelText(/rows per page/i));

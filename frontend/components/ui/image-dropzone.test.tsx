@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ImageDropzone } from "./image-dropzone";
 
@@ -11,8 +11,8 @@ import { ImageDropzone } from "./image-dropzone";
 const realCreate = URL.createObjectURL;
 const realRevoke = URL.revokeObjectURL;
 beforeEach(() => {
-  URL.createObjectURL = mock(() => "blob:chosen-file") as never;
-  URL.revokeObjectURL = mock(() => {}) as never;
+  URL.createObjectURL = vi.fn(() => "blob:chosen-file") as never;
+  URL.revokeObjectURL = vi.fn(() => {}) as never;
 });
 afterEach(() => {
   URL.createObjectURL = realCreate;
@@ -41,7 +41,7 @@ describe("ImageDropzone", () => {
    * click instead of a filled-in form.
    */
   it("refuses a file over the size limit and names its size", () => {
-    const onFile = mock(() => {});
+    const onFile = vi.fn(() => {});
     render(
       <ImageDropzone
         label="Banner"
@@ -60,7 +60,7 @@ describe("ImageDropzone", () => {
   });
 
   it("refuses a file that is not one of the accepted types", () => {
-    const onFile = mock(() => {});
+    const onFile = vi.fn(() => {});
     render(
       <ImageDropzone
         label="Banner"
@@ -79,7 +79,7 @@ describe("ImageDropzone", () => {
   });
 
   it("refuses an empty file, which would upload as a broken image", () => {
-    const onFile = mock(() => {});
+    const onFile = vi.fn(() => {});
     render(<ImageDropzone label="Banner" file={null} onFile={onFile} />);
 
     choose(fileOf("empty.png", "image/png", 0));
@@ -89,7 +89,7 @@ describe("ImageDropzone", () => {
   });
 
   it("hands an acceptable file to the form and shows no refusal", () => {
-    const onFile = mock(() => {});
+    const onFile = vi.fn(() => {});
     render(<ImageDropzone label="Banner" file={null} onFile={onFile} />);
 
     const good = fileOf("banner.png", "image/png", 2 * MB);
@@ -138,7 +138,7 @@ describe("ImageDropzone", () => {
   });
 
   it("clears the choice when Remove is pressed", () => {
-    const onFile = mock(() => {});
+    const onFile = vi.fn(() => {});
     render(
       <ImageDropzone
         label="Banner"

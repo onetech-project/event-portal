@@ -10,6 +10,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
+import { Checkbox } from "./checkbox";
 
 export type TicketComponent = {
   ticketTypeId: string;
@@ -24,19 +25,16 @@ export type TicketOption = {
 };
 
 /**
- * Which ticket types a package contains, and how many of each (spec 027 FR-249).
+ * Which ticket types a package contains (spec 027 FR-249). Every component is
+ * exactly one of its ticket type — a package never contains more than one of
+ * the same type.
  *
  * ─────────────────────────────────────────────────────────────────────────────
- * BARE CHIPS OUTSIDE, QUANTITIES INSIDE.
+ * BARE CHIPS.
  *
  * The collapsed field shows one chip per selected ticket type with a remove
  * control, and an overflow count standing in for the rest — so the field stays
- * one line however many components a package has. The QUANTITY for each is a
- * stepper in the open dropdown.
- *
- * The accepted cost, recorded because it is a real one: a collapsed row does not
- * say what it contains until it is opened. The chips name the ticket types; the
- * numbers are one click away.
+ * one line however many components a package has.
  * ─────────────────────────────────────────────────────────────────────────────
  *
  * ─────────────────────────────────────────────────────────────────────────────
@@ -62,13 +60,10 @@ export type TicketOption = {
  * ─────────────────────────────────────────────────────────────────────────────
  *
  * ─────────────────────────────────────────────────────────────────────────────
- * THE QUANTITY IS NOT DECORATION.
+ * QUANTITY IS ALWAYS 1.
  *
- * `package_tickets.quantity` carries `CHECK (quantity > 0)` and checkout
- * consumes that many seats per package sold, so "family pass = 2 adult + 2
- * child" depends on it. The console used to send 1 for every component, which
- * meant such a package could exist in the database and could not survive an edit
- * — the loss surfacing only when the seats were consumed.
+ * `package_tickets.quantity` carries `CHECK (quantity > 0)`; this picker always
+ * writes 1, so there is nothing left in the UI to edit or clamp.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 const CHIPS_SHOWN = 2;
@@ -97,16 +92,6 @@ export function TicketComponentPicker({
         : // A newly added component starts at one of it — the smallest value
           // the column admits, never zero.
           [...value, { ticketTypeId: id, quantity: 1 }],
-    );
-  }
-
-  function setQuantity(id: string, quantity: number) {
-    // Clamped rather than refused: the stepper cannot be allowed to reach a
-    // value `CHECK (quantity > 0)` would reject and the form would only discover
-    // on submit.
-    const safe = Math.max(1, Math.floor(quantity) || 1);
-    onChange(
-      value.map((c) => (c.ticketTypeId === id ? { ...c, quantity: safe } : c)),
     );
   }
 
@@ -175,7 +160,7 @@ export function TicketComponentPicker({
         }
       />
 
-      <PopoverContent align="start" className="w-80 p-2">
+      <PopoverContent align="start" className="max-w-full p-2">
         {options.length === 0 ? (
           <p className="p-2 text-sm text-muted-foreground">
             This event has no ticket types yet. Add one before creating a
@@ -193,42 +178,20 @@ export function TicketComponentPicker({
                     aria-checked={component !== undefined}
                     onClick={() => toggle(option.id)}
                     className={cn(
-                      "flex flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent",
+                      "flex flex-1 items-center gap-2 cursor-pointer rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent",
                       component && "font-medium",
                     )}
                   >
-                    <span
+                    <Checkbox
+                      checked={component !== undefined}
                       aria-hidden
-                      className={cn(
-                        "size-4 shrink-0 rounded border",
-                        component
-                          ? "border-primary bg-primary"
-                          : "border-border",
-                      )}
+                      className="size-4 shrink-0 rounded border"
                     />
                     <span className="flex-1">{option.name}</span>
                     <span className="text-xs text-muted-foreground">
                       {option.quota} left
                     </span>
                   </button>
-
-                  {/*
-                    The stepper appears only for a SELECTED ticket. A quantity on
-                    something the package does not contain is a number with
-                    nothing to mean.
-                  */}
-                  {component ? (
-                    <input
-                      type="number"
-                      min={1}
-                      value={component.quantity}
-                      aria-label={`Quantity of ${option.name}`}
-                      onChange={(event) =>
-                        setQuantity(option.id, Number(event.target.value))
-                      }
-                      className="h-8 w-14 rounded-md border border-border bg-background px-2 text-sm tabular-nums"
-                    />
-                  ) : null}
                 </li>
               );
             })}

@@ -1,5 +1,5 @@
 import { renderHook } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useObjectUrl } from "./useObjectUrl";
 
@@ -42,7 +42,7 @@ describe("useObjectUrl", () => {
    * never released is 5 MB held for the life of the tab.
    */
   it("releases the URL when the component goes", () => {
-    const revoke = mock();
+    const revoke = vi.fn();
     URL.revokeObjectURL = revoke as unknown as typeof URL.revokeObjectURL;
 
     const file = fileOf();
@@ -54,7 +54,7 @@ describe("useObjectUrl", () => {
   });
 
   it("releases the old URL when the file is replaced", () => {
-    const revoke = mock();
+    const revoke = vi.fn();
     URL.revokeObjectURL = revoke as unknown as typeof URL.revokeObjectURL;
 
     const { result, rerender } = renderHook(

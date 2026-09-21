@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { StatusAlert } from "@/components/ui/feedback";
 import { ImageDropzone } from "@/components/ui/image-dropzone";
 import { uploadBrandImage } from "@/lib/event/upload-brand-asset";
-import type { EventWorkspace } from "@/services/event/save-event";
+import { useStaffWorkspace } from "@/hooks/useStaffWorkspace";
 
 /**
  * The event's logo (spec 027 FR-253).
@@ -25,14 +25,15 @@ import type { EventWorkspace } from "@/services/event/save-event";
  */
 export function LogoUpload({
   eventId,
-  workspace,
   currentUrl,
 }: Readonly<{
   eventId: string;
-  workspace: EventWorkspace;
   /** The logo already set, or null. */
   currentUrl: string | null;
 }>) {
+  // Which workspace's upload endpoint this calls, from the address it is
+  // rendered at (spec 030 FR-029).
+  const workspace = useStaffWorkspace();
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);

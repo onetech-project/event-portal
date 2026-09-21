@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { VisitorStanding } from "@/types/points/visitor";
 
@@ -32,7 +32,7 @@ function standing(overrides: Partial<VisitorStanding> = {}): VisitorStanding {
 
 describe("VisitorChip", () => {
   it("names the visitor and their place when they hold one", () => {
-    render(<VisitorChip standing={standing({ rank: 8 })} onEdit={mock()} />);
+    render(<VisitorChip standing={standing({ rank: 8 })} onEdit={vi.fn()} />);
 
     expect(screen.getByText("JIVE_star")).toBeInTheDocument();
     expect(screen.getByText("Rank 8")).toBeInTheDocument();
@@ -45,7 +45,7 @@ describe("VisitorChip", () => {
     the product declines to give.
   */
   it("says nothing about a rank the visitor does not have", () => {
-    render(<VisitorChip standing={standing()} onEdit={mock()} />);
+    render(<VisitorChip standing={standing()} onEdit={vi.fn()} />);
 
     expect(screen.getByText("JIVE_star")).toBeInTheDocument();
     expect(screen.queryByText(/rank/i)).toBeNull();
@@ -58,7 +58,7 @@ describe("VisitorChip", () => {
   });
 
   it("offers a way to change the name, named for what it changes", () => {
-    const onEdit = mock();
+    const onEdit = vi.fn();
     render(<VisitorChip standing={standing({ rank: 1 })} onEdit={onEdit} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Change username" }));

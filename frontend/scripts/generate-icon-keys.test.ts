@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { dynamicIconImports } from "lucide-react/dynamic";
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it } from "vitest";
 
 import { BRAND_ICONS } from "../lib/icons/brand-icons";
 import { brandIconsData } from "../lib/icons/brand-icons-data";

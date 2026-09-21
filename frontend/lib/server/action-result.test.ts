@@ -1,10 +1,10 @@
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it, vi } from "vitest";
 
 import { actionFailure, requireAdminSession } from "./action-result";
 import { API_CODES, ApiError } from "./api";
 
-const cookieStore = { get: mock() };
-mock.module("next/headers", () => ({ cookies: async () => cookieStore }));
+const cookieStore = { get: vi.fn() };
+vi.mock("next/headers", () => ({ cookies: async () => cookieStore }));
 
 type EventForm = { name: string; startDate: string; bannerUrl: string };
 

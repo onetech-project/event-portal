@@ -1,15 +1,15 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Page } from "@/types/common/paging";
 import type { BoothAward, StaffRow } from "@/types/points/admin";
 
-const replace = mock();
-const push = mock();
+const replace = vi.hoisted(() => vi.fn());
+const push = vi.hoisted(() => vi.fn());
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ refresh: mock(), replace, push }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn(), replace, push }),
   // Both tables below page on the SERVER, so the pager and the Activity search
   // box read the address (FR-174, FR-183). Mocking only `useRouter` throws
   // "Export named 'usePathname' not found" as an UNHANDLED error between test

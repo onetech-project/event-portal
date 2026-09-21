@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ConfirmSaleDialog } from "./confirm-dialog";
 
@@ -28,7 +28,7 @@ describe("ConfirmSaleDialog", () => {
       <ConfirmSaleDialog
         amount="50000"
         visitorName="Budi Santoso"
-        onConfirm={mock()}
+        onConfirm={vi.fn()}
       />,
     );
 
@@ -44,7 +44,7 @@ describe("ConfirmSaleDialog", () => {
       <ConfirmSaleDialog
         amount="50000"
         visitorName="Budi Santoso"
-        onConfirm={mock()}
+        onConfirm={vi.fn()}
       />,
     );
     await open();
@@ -70,7 +70,7 @@ describe("ConfirmSaleDialog", () => {
       <ConfirmSaleDialog
         amount="1250000"
         visitorName="Rina Wijaya"
-        onConfirm={mock()}
+        onConfirm={vi.fn()}
       />,
     );
     await open();
@@ -85,7 +85,7 @@ describe("ConfirmSaleDialog", () => {
       <ConfirmSaleDialog
         amount="50000"
         visitorName="Budi Santoso"
-        onConfirm={mock()}
+        onConfirm={vi.fn()}
       />,
     );
     await open();
@@ -99,7 +99,7 @@ describe("ConfirmSaleDialog", () => {
   });
 
   it("records nothing when the answer is Not anymore (FR-084)", async () => {
-    const onConfirm = mock();
+    const onConfirm = vi.fn();
     render(
       <ConfirmSaleDialog
         amount="50000"
@@ -121,7 +121,7 @@ describe("ConfirmSaleDialog", () => {
   });
 
   it("commits on Sure, let's go!", async () => {
-    const onConfirm = mock();
+    const onConfirm = vi.fn();
     render(
       <ConfirmSaleDialog
         amount="50000"
@@ -144,7 +144,7 @@ describe("ConfirmSaleDialog", () => {
         amount="0"
         visitorName="Budi Santoso"
         disabled
-        onConfirm={mock()}
+        onConfirm={vi.fn()}
       />,
     );
 
@@ -160,7 +160,7 @@ describe("ConfirmSaleDialog", () => {
         amount="50000"
         visitorName="Budi Santoso"
         pending
-        onConfirm={mock()}
+        onConfirm={vi.fn()}
       />,
     );
 
@@ -180,7 +180,7 @@ describe("ConfirmSaleDialog", () => {
       <ConfirmSaleDialog
         amount="50000"
         visitorName="Budi Santoso"
-        onConfirm={mock()}
+        onConfirm={vi.fn()}
       />,
     );
     await open();

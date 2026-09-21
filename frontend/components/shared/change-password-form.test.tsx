@@ -6,20 +6,20 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const changePassword = mock();
-const refresh = mock();
-const toast = { success: mock(), error: mock() };
+const changePassword = vi.hoisted(() => vi.fn());
+const refresh = vi.hoisted(() => vi.fn());
+const toast = { success: vi.fn(), error: vi.fn() };
 
-mock.module("sonner", () => ({ toast }));
+vi.mock("sonner", () => ({ toast }));
 
-mock.module("@/services/auth/change-password", () => ({
+vi.mock("@/services/auth/change-password", () => ({
   changePassword: (...args: unknown[]) => changePassword(...args),
 }));
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ refresh, push: mock(), replace: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh, push: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/admin/profile",
   useSearchParams: () => new URLSearchParams(),
 }));
@@ -181,7 +181,7 @@ describe("ChangePasswordForm", () => {
    */
   it("announces the change in a toast and asks to be closed", async () => {
     const user = userEvent.setup();
-    const onDone = mock();
+    const onDone = vi.fn();
     render(<ChangePasswordForm onDone={onDone} />);
 
     await fillAndSave(user);

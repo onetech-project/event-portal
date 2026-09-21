@@ -1,12 +1,12 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Page } from "@/types/common/paging";
 import type { StaffRow, TenantSale } from "@/types/points/admin";
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ refresh: mock(), replace: mock(), push: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn(), replace: vi.fn(), push: vi.fn() }),
   usePathname: () => "/admin/tenants/t1",
   useSearchParams: () => new URLSearchParams(),
 }));

@@ -24,7 +24,7 @@
  *
  *   frontend/.env          `npm run dev` on the host  → localhost:<API_PORT>
  *   playwright*.config.ts  the acceptance suite       → its own API port
- *   bun-test.setup.ts      the unit tier              → a fixture address
+ *   vitest.setup.ts        the unit tier              → a fixture address
  *   docker-compose.yml     the container              → the default, stated
  *
  * The failure mode this chooses is the loud one. A host-run server with no

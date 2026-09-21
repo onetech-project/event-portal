@@ -1,11 +1,11 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Page } from "@/types/common/paging";
 import type { LedgerEntry } from "@/types/points/admin";
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ refresh: mock(), push: mock(), replace: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
   // The table's search box and pager read the address too (FR-183). Mocking
   // only `useRouter` throws "Export named 'usePathname' not found" as an
   // UNHANDLED error in a NEIGHBOURING file rather than a failure here.

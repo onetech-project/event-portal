@@ -1,24 +1,27 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Leaderboard, Standing } from "@/types/points/admin";
 
-mock.module("@/services/points/adjust-visitor-points", () => ({
-  adjustVisitorPoints: mock(async () => ({ status: "success" })),
+vi.mock("@/services/points/adjust-visitor-points", () => ({
+  adjustVisitorPoints: vi.fn(async () => ({ status: "success" })),
 }));
 
-const resetVisitorUsername = mock();
-const refresh = mock();
+const resetVisitorUsername = vi.fn();
+const refresh = vi.fn();
 
-mock.module("@/services/points/reset-username", () => ({
+vi.mock("@/services/points/reset-username", () => ({
   resetVisitorUsername: (...args: unknown[]) => resetVisitorUsername(...args),
 }));
 
-mock.module("next/navigation", () => ({
+vi.mock("next/navigation", () => ({
   usePathname: () => "/admin/leaderboard",
+  // The route's own parameters, read by the staff workspace hooks. An omitted
+  // export is a module that will not load, not a value that is undefined.
+  useParams: () => ({}),
   useSearchParams: () => new URLSearchParams(),
-  useRouter: () => ({ push: mock(), replace: mock(), refresh }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh }),
 }));
 
 const { LeaderboardTable } = await import("./leaderboard-table");

@@ -1,11 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { NotFoundException } from "@zxing/library";
 
-const decodeFromVideoDevice = mock();
-const stop = mock();
+const decodeFromVideoDevice = vi.hoisted(() => vi.fn());
+const stop = vi.hoisted(() => vi.fn());
 
-mock.module("@zxing/browser", () => ({
+vi.mock("@zxing/browser", () => ({
   BrowserQRCodeReader: class {
     decodeFromVideoDevice = (...args: unknown[]) =>
       decodeFromVideoDevice(...args);
@@ -22,7 +22,7 @@ const { useQrScanner, classifyScannerFault } = await import("./useQrScanner");
  */
 function withCamera() {
   Object.defineProperty(navigator, "mediaDevices", {
-    value: { getUserMedia: mock() },
+    value: { getUserMedia: vi.fn() },
     configurable: true,
   });
 }
@@ -38,7 +38,7 @@ let permission: PermissionState = "prompt";
 function withPermission(state: PermissionState) {
   permission = state;
   Object.defineProperty(navigator, "permissions", {
-    value: { query: mock(() => Promise.resolve({ state: permission })) },
+    value: { query: vi.fn(() => Promise.resolve({ state: permission })) },
     configurable: true,
   });
 }
@@ -49,7 +49,7 @@ beforeEach(() => {
   withCamera();
   withPermission("prompt");
 });
-afterEach(() => mock.restore());
+afterEach(() => vi.restoreAllMocks());
 
 /**
  * Attaches a real <video>, the way React does when the element mounts.
@@ -92,7 +92,7 @@ describe("useQrScanner", () => {
   it("opens the camera on the operator's press", async () => {
     decodeFromVideoDevice.mockResolvedValue({ stop });
 
-    const { result } = renderHook(() => useQrScanner(mock()));
+    const { result } = renderHook(() => useQrScanner(vi.fn()));
     press(result);
 
     await waitFor(() => expect(result.current.state).toBe("scanning"));
@@ -111,7 +111,7 @@ describe("useQrScanner", () => {
   it("reports a refused camera as its own state", async () => {
     decodeFromVideoDevice.mockRejectedValue(new Error("NotAllowedError"));
 
-    const { result } = renderHook(() => useQrScanner(mock()));
+    const { result } = renderHook(() => useQrScanner(vi.fn()));
     press(result);
 
     await waitFor(() => expect(result.current.state).toBe("failed"));
@@ -153,7 +153,7 @@ describe("useQrScanner", () => {
       configurable: true,
     });
 
-    const { result } = renderHook(() => useQrScanner(mock()));
+    const { result } = renderHook(() => useQrScanner(vi.fn()));
     press(result);
 
     await waitFor(() => expect(result.current.fault).toBe("insecure"));
@@ -177,7 +177,7 @@ describe("useQrScanner", () => {
       },
     );
 
-    const { result } = renderHook(() => useQrScanner(mock()));
+    const { result } = renderHook(() => useQrScanner(vi.fn()));
     press(result);
     await waitFor(() => expect(result.current.state).toBe("scanning"));
 
@@ -203,7 +203,7 @@ describe("useQrScanner", () => {
       },
     );
 
-    const { result } = renderHook(() => useQrScanner(mock()));
+    const { result } = renderHook(() => useQrScanner(vi.fn()));
     press(result);
     await waitFor(() => expect(result.current.state).toBe("scanning"));
 
@@ -243,7 +243,7 @@ describe("useQrScanner", () => {
       },
     );
 
-    const { result } = renderHook(() => useQrScanner(mock()));
+    const { result } = renderHook(() => useQrScanner(vi.fn()));
     press(result);
     await waitFor(() => expect(result.current.state).toBe("scanning"));
 
@@ -271,7 +271,7 @@ describe("useQrScanner", () => {
   it("can open the camera again after a failure", async () => {
     decodeFromVideoDevice.mockRejectedValueOnce(new Error("NotAllowedError"));
 
-    const { result } = renderHook(() => useQrScanner(mock()));
+    const { result } = renderHook(() => useQrScanner(vi.fn()));
     press(result);
     await waitFor(() => expect(result.current.state).toBe("failed"));
 
@@ -291,7 +291,7 @@ describe("useQrScanner", () => {
    * over a page that is working perfectly. The scan itself succeeded.
    */
   it("survives a stop() that rejects, as every Android rear camera's does", async () => {
-    const rejectingStop = mock(() =>
+    const rejectingStop = vi.fn(() =>
       Promise.reject(
         new DOMException("setPhotoOptions failed", "UnknownError"),
       ),
@@ -304,7 +304,7 @@ describe("useQrScanner", () => {
       },
     );
 
-    const onDecode = mock();
+    const onDecode = vi.fn();
     const { result, unmount } = renderHook(() => useQrScanner(onDecode));
     press(result);
     await waitFor(() => expect(result.current.state).toBe("scanning"));
@@ -326,7 +326,7 @@ describe("useQrScanner", () => {
    * frame, firing a burst of identical lookups at the API.
    */
   it("stops on the first decode rather than firing on every frame", async () => {
-    const onDecode = mock();
+    const onDecode = vi.fn();
     let emit: ((r: { getText: () => string }) => void) | undefined;
     decodeFromVideoDevice.mockImplementation(
       (_device: unknown, _video: unknown, cb: (r: unknown) => void) => {
@@ -357,7 +357,7 @@ describe("useQrScanner", () => {
    * its own controls as the callback's third argument for exactly this.
    */
   it("stops on a first decode that arrives before zxing returns its controls", async () => {
-    const onDecode = mock();
+    const onDecode = vi.fn();
     decodeFromVideoDevice.mockImplementation(
       (
         _device: unknown,
@@ -382,7 +382,7 @@ describe("useQrScanner", () => {
    * the stop would leave a dead camera behind a live-looking frame.
    */
   it("keeps scanning through a code the surface declines", async () => {
-    const onDecode = mock();
+    const onDecode = vi.fn();
     let emit: ((r: { getText: () => string }) => void) | undefined;
     decodeFromVideoDevice.mockImplementation(
       (_device: unknown, _video: unknown, cb: (r: unknown) => void) => {
@@ -414,7 +414,7 @@ describe("useQrScanner", () => {
   it("reads the CURRENT predicate, not the one it started with", async () => {
     // The predicate changes when the surface's refusal changes; restarting the
     // camera for that would be a flicker of its own.
-    const onDecode = mock();
+    const onDecode = vi.fn();
     let emit: ((r: { getText: () => string }) => void) | undefined;
     decodeFromVideoDevice.mockImplementation(
       (_device: unknown, _video: unknown, cb: (r: unknown) => void) => {
@@ -439,7 +439,7 @@ describe("useQrScanner", () => {
   });
 
   it("ignores a frame that decoded nothing", async () => {
-    const onDecode = mock();
+    const onDecode = vi.fn();
     let emit: ((r: unknown) => void) | undefined;
     decodeFromVideoDevice.mockImplementation(
       (_d: unknown, _v: unknown, cb: (r: unknown) => void) => {

@@ -1,21 +1,21 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { toast } from "sonner";
 
 import { Toaster } from "@/components/ui/sonner";
 import type { BoothScan } from "@/types/points/booth";
 
-const replace = mock();
-const refresh = mock();
-const awardPoints = mock();
+const replace = vi.hoisted(() => vi.fn());
+const refresh = vi.hoisted(() => vi.fn());
+const awardPoints = vi.hoisted(() => vi.fn());
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ replace, push: mock(), refresh }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace, push: vi.fn(), refresh }),
 }));
 
-mock.module("@/services/points/award-points", () => ({
+vi.mock("@/services/points/award-points", () => ({
   awardPoints: (...args: unknown[]) => awardPoints(...args),
 }));
 

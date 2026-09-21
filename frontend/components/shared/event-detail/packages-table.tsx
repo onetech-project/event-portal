@@ -12,6 +12,7 @@ import { statusColumnsFrom, unitsIn } from "@/lib/event-detail/status-columns";
 import { formatCurrency, formatDateTime } from "@/lib/format";
 import { useAdminEventPackages } from "@/hooks/admin/useAdminEventPackages";
 import type { PackageAdminView } from "@/types/ticket/package";
+import { useStaffWorkspace } from "@/hooks/useStaffWorkspace";
 
 /**
  * The event's packages (spec 027 FR-256, FR-257).
@@ -35,14 +36,12 @@ import type { PackageAdminView } from "@/types/ticket/package";
  */
 export function PackagesTable({
   eventId,
-  workspace,
   search,
   active,
   onEdit,
   onDelete,
 }: {
   eventId: string;
-  workspace: "admin" | "super-admin";
   /** From `?pkg_q=`. */
   search?: string;
   /** From `?pkg_active=`. */
@@ -50,6 +49,10 @@ export function PackagesTable({
   onEdit: (row: PackageAdminView) => void;
   onDelete: (row: PackageAdminView) => void;
 }) {
+  // Which workspace's API this calls, from the address it is rendered at
+  // (spec 030 FR-029). A prop threaded down from the page said the same thing,
+  // and a restatement can disagree.
+  const workspace = useStaffWorkspace();
   const { data: packages = [] } = useAdminEventPackages(eventId, workspace);
 
   const term = (search ?? "").trim().toLowerCase();

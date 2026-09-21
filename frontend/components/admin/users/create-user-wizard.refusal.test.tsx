@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as actualStaffService from "@/services/admin/staff";
 
@@ -16,16 +16,21 @@ import * as actualStaffService from "@/services/admin/staff";
   clipboard are stubbed because a unit test must touch neither.
   ─────────────────────────────────────────────────────────────────────────────
 */
-const createUser = mock(
-  async (): Promise<actualStaffService.NewUserResult> => ({
+const createUser = vi.hoisted(() =>
+  vi.fn(async (): Promise<actualStaffService.NewUserResult> => ({
     status: "success",
-  }),
+  })),
 );
-mock.module("@/services/admin/staff", () => ({
-  ...actualStaffService,
-  createUser,
-}));
-mock.module("sonner", () => ({ toast: { success: mock(), error: mock() } }));
+vi.mock("@/services/admin/staff", async () => {
+  const actual = await vi.importActual<typeof actualStaffService>(
+    "@/services/admin/staff",
+  );
+  return {
+    ...actual,
+    createUser,
+  };
+});
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const { CreateUserWizard } = await import("./create-user-wizard");
 

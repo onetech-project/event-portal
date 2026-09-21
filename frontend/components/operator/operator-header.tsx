@@ -2,10 +2,10 @@
 
 import { useRef } from "react";
 
-import { type WorkspacePrefix } from "@/lib/staff/workspace";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { SignOutButton } from "@/components/shared/sign-out-button";
 import { logout } from "@/services/login/logout";
+import { useStaffWorkspacePrefix } from "@/hooks/useStaffWorkspacePrefix";
 
 /**
  * The bar every operator workspace wears (spec 027 FR-149).
@@ -29,7 +29,6 @@ export function OperatorHeader({
   icon,
   organisation,
   role,
-  workspace,
 }: Readonly<{
   /**
    * The icon to the left of the name. Required, and different per workspace —
@@ -42,17 +41,18 @@ export function OperatorHeader({
   organisation: string | null;
   /** The small caps line beneath, e.g. "TENANT CASHIER AREA". */
   role: string;
-  /**
-   * Which workspace this bar belongs to, so signing out returns to the RIGHT
-   * sign-in screen.
-   *
-   * Passed rather than derived: this is a server component with no pathname,
-   * and the layout that renders it knows its own prefix as a literal. Reading
-   * the workspace cookie instead would mean racing `endSession`, which deletes
-   * it — see `logout`.
-   */
-  workspace: WorkspacePrefix;
 }>) {
+  /*
+    Which workspace this bar belongs to, so signing out returns to the RIGHT
+    sign-in screen.
+
+    From the ADDRESS since spec 030 (FR-036). It was a literal passed by each
+    layout, and the note here used to say deriving it was impossible — true of
+    the workspace COOKIE, which `logout` deletes through `endSession`, so
+    reading it would race our own teardown. The pathname has no such problem: it
+    is known before the action runs and nothing deletes it.
+  */
+  const workspace = useStaffWorkspacePrefix();
   /*
     THE FORM STAYS, and the dialog submits it: a server action invoked from a
     form is the POST the framework's origin check covers, which is what this

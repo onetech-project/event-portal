@@ -7,7 +7,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import type { FeeSurface } from "@/services/payment/save-event-fee";
 import type { FeeAdminView } from "@/types/payment/fee";
 
 /**
@@ -38,13 +37,11 @@ import type { FeeAdminView } from "@/types/payment/fee";
  */
 export function FeeFormDialog({
   fee,
-  surface,
   open,
   onClose,
 }: {
   /** ABSENT is create, PRESENT is edit. */
   fee?: FeeAdminView;
-  surface: FeeSurface;
   open: boolean;
   onClose: () => void;
 }) {
@@ -74,12 +71,7 @@ export function FeeFormDialog({
           Keyed on the selection so the form's defaults follow the row — the same
           reason every other dialog in this feature is keyed.
         */}
-        <FeeForm
-          key={fee?.id ?? "new"}
-          fee={fee ?? null}
-          surface={surface}
-          onDone={onClose}
-        />
+        <FeeForm key={fee?.id ?? "new"} fee={fee ?? null} onDone={onClose} />
       </DialogContent>
     </Dialog>
   );

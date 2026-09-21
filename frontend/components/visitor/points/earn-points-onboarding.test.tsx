@@ -5,7 +5,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { EarnPointsOnboarding } from "./earn-points-onboarding";
 
@@ -13,7 +13,7 @@ afterEach(cleanup);
 
 describe("EarnPointsOnboarding", () => {
   it("titles the screen", () => {
-    render(<EarnPointsOnboarding onContinue={mock()} />);
+    render(<EarnPointsOnboarding onContinue={vi.fn()} />);
 
     expect(
       screen.getByRole("heading", { name: "How to Earn Points" }),
@@ -21,7 +21,7 @@ describe("EarnPointsOnboarding", () => {
   });
 
   it("lists the three ways to earn, in the design's order", () => {
-    render(<EarnPointsOnboarding onContinue={mock()} />);
+    render(<EarnPointsOnboarding onContinue={vi.fn()} />);
 
     const ways = within(screen.getByRole("list")).getAllByRole("listitem");
 
@@ -36,7 +36,7 @@ describe("EarnPointsOnboarding", () => {
   });
 
   it("hands the visitor on to the board when asked", () => {
-    const onContinue = mock();
+    const onContinue = vi.fn();
     render(<EarnPointsOnboarding onContinue={onContinue} />);
 
     fireEvent.click(

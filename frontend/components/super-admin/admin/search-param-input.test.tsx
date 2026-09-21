@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it, vi } from "vitest";
 
 import { SearchParamInput } from "./search-param-input";
 
@@ -14,8 +14,8 @@ import { SearchParamInput } from "./search-param-input";
  * already a written description of what to type, so it is the better name.
  */
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ replace: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: vi.fn() }),
   usePathname: () => "/admin/tenants",
   useSearchParams: () => new URLSearchParams(""),
 }));

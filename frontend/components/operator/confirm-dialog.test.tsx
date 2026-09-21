@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { OperatorConfirmDialog } from "./confirm-dialog";
 
@@ -13,8 +13,8 @@ function renderDialog(
     open: true,
     title: "Admit Visitor?",
     description: "Admit Budi Santoso with Regular?",
-    onConfirm: mock(),
-    onCancel: mock(),
+    onConfirm: vi.fn(),
+    onCancel: vi.fn(),
     ...overrides,
   };
   render(<OperatorConfirmDialog {...props} />);

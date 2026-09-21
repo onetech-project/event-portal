@@ -5,32 +5,41 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Page } from "@/types/common/paging";
 import type { FeeAdminView } from "@/types/payment/fee";
 
-mock.module("next/navigation", () => ({
+// The ADDRESS the tab is rendered at, mutable so a test can say which one —
+// the surface it writes is read from here now.
+let pathname = "/admin/event";
+let params: Record<string, string> = {};
+vi.mock("next/navigation", () => ({
   // Every hook the tab's search controls read: the tab is imported AFTER this
   // stub now, so an export missing here fails the file at import.
   useRouter: () => ({ refresh: () => {}, push: () => {}, replace: () => {} }),
-  usePathname: () => "/admin/event",
+  usePathname: () => pathname,
+  useParams: () => params,
   useSearchParams: () => new URLSearchParams(),
 }));
-const deleteEventFee = mock(async () => ({ status: "success" }) as never);
+const deleteEventFee = vi.fn(async () => ({ status: "success" }) as never);
 // BOTH exports: the tab imports `trimPercent` from the fee form, which imports
 // `saveEventFee`, and a stub missing it fails the whole file at import.
-mock.module("@/services/payment/save-event-fee", () => ({
+vi.mock("@/services/payment/save-event-fee", () => ({
   deleteEventFee,
   saveEventFee: async () => ({ status: "success" }),
 }));
-mock.module("@/lib/client/apply-invalidations", () => ({
+vi.mock("@/lib/client/apply-invalidations", () => ({
   applyInvalidations: () => {},
 }));
 
 const { FeeTab } = await import("./fee-tab");
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  pathname = "/admin/event";
+  params = {};
+});
 
 function fee(over: Partial<FeeAdminView> = {}): FeeAdminView {
   return {
@@ -59,8 +68,6 @@ function page(items: FeeAdminView[]): Page<FeeAdminView> {
   };
 }
 
-const SURFACE = { workspace: "admin" } as const;
-
 /**
  * The Fee tab lists two kinds of row in one table and must keep them
  * distinguishable — one of them cannot be edited here and applies to every
@@ -79,7 +86,6 @@ describe("FeeTab", () => {
             editable: false,
           }),
         ])}
-        surface={SURFACE}
         onEdit={() => {}}
       />,
     );
@@ -91,7 +97,7 @@ describe("FeeTab", () => {
   });
 
   it("offers both controls on the event's own fee", () => {
-    render(<FeeTab fees={page([fee()])} surface={SURFACE} onEdit={() => {}} />);
+    render(<FeeTab fees={page([fee()])} onEdit={() => {}} />);
 
     const row = screen.getByText("Service fee").closest("tr")!;
     expect(
@@ -108,6 +114,9 @@ describe("FeeTab", () => {
    * because editing one here would reprice every other event.
    */
   it("hides the controls on a platform fee whatever the surface", () => {
+    // The Super Admin's address; the surface comes from there, not from a prop.
+    pathname = "/super-admin/events/event-1";
+    params = { id: "event-1" };
     render(
       <FeeTab
         fees={page([
@@ -119,7 +128,6 @@ describe("FeeTab", () => {
             editable: false,
           }),
         ])}
-        surface={{ workspace: "super-admin", eventId: "event-1" }}
         onEdit={() => {}}
       />,
     );
@@ -141,7 +149,6 @@ describe("FeeTab", () => {
           }),
           fee(),
         ])}
-        surface={SURFACE}
         onEdit={() => {}}
       />,
     );
@@ -174,7 +181,6 @@ describe("FeeTab", () => {
             editable: false,
           }),
         ])}
-        surface={SURFACE}
         onEdit={() => {}}
       />,
     );
@@ -183,7 +189,7 @@ describe("FeeTab", () => {
   });
 
   it("does not claim that when the event has its own fee", () => {
-    render(<FeeTab fees={page([fee()])} surface={SURFACE} onEdit={() => {}} />);
+    render(<FeeTab fees={page([fee()])} onEdit={() => {}} />);
 
     expect(screen.queryByText(/adds no fees of its own/i)).toBeNull();
   });
@@ -198,7 +204,7 @@ describe("FeeTab", () => {
       status: "error",
       fieldErrors: { id: "That fee has already been deleted." },
     } as never);
-    render(<FeeTab fees={page([fee()])} surface={SURFACE} onEdit={() => {}} />);
+    render(<FeeTab fees={page([fee()])} onEdit={() => {}} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Delete Service fee" }));
     fireEvent.click(screen.getByRole("button", { name: /yes, delete it/i }));

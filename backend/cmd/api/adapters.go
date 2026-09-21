@@ -165,6 +165,36 @@ func pointsActor(c echo.Context) (points.Acting, bool) {
 	return acting, true
 }
 
+// --- points.SessionCheck: a held-open stream re-asking about its sign-in ---
+
+// The session lives in `auth`, which `points` may not import (Principle II), so
+// the check arrives as a closure — the same shape as the actor resolver above.
+//
+// It runs on the stream's heartbeat, and its whole job is to notice that access
+// ENDED while the connection stayed open: a sign-out, a deactivation, an
+// organisation switched off. Sliding sessions make that gap worth closing more
+// rather than less — one connection can outlive many refreshes, so authorising
+// it once at connect would be authorising it for the shift.
+//
+// It re-reads the CREDENTIAL from the held-open request rather than the id the
+// middleware resolved, so this asks the same question every ordinary request
+// asks: is the thing this client is holding still good? Resolving by id would
+// answer a narrower one — does the row still exist — and would keep a stream
+// alive for a credential that had since stopped working.
+func streamSessionCheck(sessions *auth.Sessions) points.SessionCheck {
+	return func(c echo.Context) error {
+		credential, ok := auth.CredentialFrom(c)
+		if !ok {
+			// Unreachable behind Authenticate, which is what accepted this
+			// cookie in the first place. Refusing rather than allowing keeps
+			// the direction right if this is ever mounted without it.
+			return errors.New("stream has no session")
+		}
+		_, err := sessions.Resolve(c.Request().Context(), credential)
+		return err
+	}
+}
+
 // --- order.ActorResolver: the Fee tab learning which event it is on --------
 
 // The acting event lives on the `auth` actor, which `order` may not import.

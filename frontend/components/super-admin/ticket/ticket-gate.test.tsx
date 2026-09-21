@@ -1,10 +1,10 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const validateTicket = mock();
-const markTicketUsed = mock();
-mock.module("@/services/ticket/validate-ticket", () => ({
+const validateTicket = vi.hoisted(() => vi.fn());
+const markTicketUsed = vi.hoisted(() => vi.fn());
+vi.mock("@/services/ticket/validate-ticket", () => ({
   validateTicket: (...args: unknown[]) => validateTicket(...args),
   markTicketUsed: (...args: unknown[]) => markTicketUsed(...args),
 }));

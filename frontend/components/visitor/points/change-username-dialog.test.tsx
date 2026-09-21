@@ -6,18 +6,18 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const refresh = mock();
-const changeUsername = mock();
-const onIdentify = mock();
+const refresh = vi.hoisted(() => vi.fn());
+const changeUsername = vi.hoisted(() => vi.fn());
+const onIdentify = vi.hoisted(() => vi.fn());
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ refresh, push: mock(), replace: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh, push: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/events/jive-2026/leaderboard",
   useSearchParams: () => new URLSearchParams(),
 }));
-mock.module("@/services/points/visitor/change-username", () => ({
+vi.mock("@/services/points/visitor/change-username", () => ({
   changeUsername: (...args: unknown[]) => changeUsername(...args),
 }));
 
@@ -25,7 +25,7 @@ const { ChangeUsernameDialog } = await import("./change-username-dialog");
 
 let client: QueryClient;
 
-function open(onClose = mock()) {
+function open(onClose = vi.fn()) {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
@@ -79,7 +79,7 @@ describe("ChangeUsernameDialog", () => {
 
   it("saves the name and re-reads the standing the server stored", async () => {
     const { onClose } = open();
-    const invalidate = mock();
+    const invalidate = vi.fn();
     client.invalidateQueries =
       invalidate as unknown as QueryClient["invalidateQueries"];
 

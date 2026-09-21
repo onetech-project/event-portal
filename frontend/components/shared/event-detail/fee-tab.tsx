@@ -22,12 +22,10 @@ import { useFormErrors } from "@/hooks/useFormErrors";
 import { applyInvalidations } from "@/lib/client/apply-invalidations";
 import { type DataTableFeatures } from "@/lib/data-table/features";
 import { formatCurrency } from "@/lib/format";
-import {
-  type FeeSurface,
-  deleteEventFee,
-} from "@/services/payment/save-event-fee";
+import { deleteEventFee } from "@/services/payment/save-event-fee";
 import type { Page } from "@/types/common/paging";
 import type { FeeAdminView } from "@/types/payment/fee";
+import { useStaffEventSurface } from "@/hooks/useStaffEventSurface";
 
 /**
  * An event's Fee tab (spec 027 FR-228).
@@ -50,14 +48,12 @@ import type { FeeAdminView } from "@/types/payment/fee";
  */
 export function FeeTab({
   fees,
-  surface,
   search,
   scope,
   feeType,
   onEdit,
 }: {
   fees: Page<FeeAdminView>;
-  surface: FeeSurface;
   /** From `?fee_q=`. Prefixed, because the tab is already in the address. */
   search?: string;
   /** From `?fee_scope=`. */
@@ -67,6 +63,10 @@ export function FeeTab({
   /** Opens this event's fee form. Never called for a global row. */
   onEdit: (fee: FeeAdminView) => void;
 }) {
+  // The surface this writes, from the address it is rendered at (spec 030
+  // FR-029). It was threaded down as a prop until then; the URL already said
+  // it, and a restatement can disagree.
+  const surface = useStaffEventSurface();
   const router = useRouter();
   const [confirming, setConfirming] = useState<FeeAdminView | null>(null);
   // The delete's refusal. It renders no field, so every sentence is unplaced

@@ -6,8 +6,6 @@ import { ProofDialog } from "@/components/shared/proof-dialog";
 import { splitFormErrors } from "@/lib/form-errors";
 import type { StoryProofLink, StoryProofRole } from "@/types/points/visitor";
 
-import type { StoryWorkspace } from "@/services/points/story/reverse-submission";
-
 /**
  * The three proofs behind one story submission (spec 029 FR-066).
  *
@@ -28,16 +26,16 @@ import type { StoryWorkspace } from "@/services/points/story/reverse-submission"
  */
 export function ProofViewerDialog({
   submissionId,
-  workspace,
   open,
   onClose,
 }: Readonly<{
   /** Null while nothing is being viewed. */
   submissionId: string | null;
-  workspace: StoryWorkspace;
   open: boolean;
   onClose: () => void;
 }>) {
+  // Which console's proof route to read, from the address (spec 030 FR-029).
+  const workspace = useStaffWorkspace();
   /*
     ONE piece of state, carrying WHICH submission it describes.
 
@@ -104,6 +102,7 @@ export function ProofViewerDialog({
 
 /** The line for a failure that says nothing of its own — no answer, or no words. */
 const UNOPENED = "The proofs could not be opened. Please try again.";
+import { useStaffWorkspace } from "@/hooks/useStaffWorkspace";
 
 /**
  * What a refused read says, by the rule every refusal follows (FR-016b).

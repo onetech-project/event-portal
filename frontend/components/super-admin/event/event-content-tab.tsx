@@ -1,6 +1,5 @@
 import type { EventContent } from "@/components/super-admin/event/content-block-form";
 import { TermsEditorCard } from "@/components/super-admin/event/terms-editor-card";
-import type { EventWorkspace } from "@/services/event/save-event";
 
 /**
  * The Terms TAB (spec 027 FR-251): the terms and conditions, and nothing else.
@@ -17,20 +16,14 @@ import type { EventWorkspace } from "@/services/event/save-event";
  */
 export function EventContentTab({
   eventId,
-  workspace,
   content,
 }: {
   eventId: string;
-  workspace: EventWorkspace;
   content: EventContent;
 }) {
   return (
     <div className="space-y-6">
-      <TermsEditorCard
-        eventId={eventId}
-        workspace={workspace}
-        terms={content.terms}
-      />
+      <TermsEditorCard eventId={eventId} terms={content.terms} />
     </div>
   );
 }

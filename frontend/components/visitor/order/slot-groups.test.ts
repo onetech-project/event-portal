@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it } from "vitest";
 
 import { groupOrderSlots, isoToDob } from "./slot-groups";
 import type { TicketOrderSlot } from "@/types/order/order";

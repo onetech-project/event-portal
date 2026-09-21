@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SearchParamSelect } from "./search-param-select";
 
@@ -16,10 +16,10 @@ import { SearchParamSelect } from "./search-param-select";
  * implementation rather than two.
  */
 
-const replace = mock();
+const replace = vi.hoisted(() => vi.fn());
 let query = "";
 
-mock.module("next/navigation", () => ({
+vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace }),
   usePathname: () => "/super-admin/orders",
   useSearchParams: () => new URLSearchParams(query),

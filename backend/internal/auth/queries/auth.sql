@@ -16,10 +16,12 @@ WHERE username = $1 AND deleted_at IS NULL;
 UPDATE users SET last_login_at = now() WHERE id = $1;
 
 -- name: ResolveActor :one
--- ONE round trip per request. The middleware runs this before any business
--- logic, so a second query here would be a second round trip on every
--- authenticated request in the system -- which is why the granted routes come
--- back as an aggregated array rather than from a companion query.
+-- ONE round trip per request, and since spec 030 it also RENEWS. The middleware
+-- runs this before any business logic, so a second query here would be a second
+-- round trip on every authenticated request in the system -- which is why the
+-- granted routes come back as an aggregated array rather than from a companion
+-- query, and why sliding the session is folded in here rather than added beside
+-- it (research R2).
 --
 -- Everything the authorization decision needs is in this row: whether the user
 -- is active, whether their organisation is, what they are scoped to, and the
@@ -27,10 +29,49 @@ UPDATE users SET last_login_at = now() WHERE id = $1;
 -- cached (research.md decision 4): a revocation must take effect on the NEXT
 -- request, and a cached actor is precisely a revocation that did not.
 --
--- The session must be live AND unexpired. A JWT bearing this id grants nothing
--- on its own -- if this returns no row, the request is refused however valid
--- the signature was.
+-- IT IS KEYED ON THE HASH OF THE PRESENTED CREDENTIAL, never on the row id. The
+-- id is readable from anything that names the session, so resolving by it
+-- authenticated whoever could read it; the pre-image of `token_hash` is the
+-- only thing a client can present.
+--
+-- THE DATABASE'S CLOCK DECIDES BOTH COMPARISONS -- "is this session live" and
+-- "has the update age passed" are evaluated against the same `now()` in the
+-- same statement, so the frontend host, the API host and PostgreSQL cannot
+-- disagree about which side of a boundary a session is on.
+--
+-- THE UPDATE ONLY EVER TOUCHES A LIVE SESSION: its WHERE repeats
+-- `expires_at > now()`, so nothing here can resurrect an expired one, and it
+-- moves only the three columns a refresh is allowed to move. `created_at`,
+-- `ip_address` and `user_agent` say when and from where the PASSWORD was
+-- accepted and are never rewritten (FR-005).
+--
+-- Refresh is skipped entirely when `refresh_enabled` is false, and throttled to
+-- once per update age otherwise, which is what keeps a busy staff member to one
+-- write per interval rather than one per request. An update age of zero is
+-- legal and means every request refreshes.
+--
+-- THE SELECT READS THE PRE-UPDATE ROW, and that is PostgreSQL's rule rather
+-- than an oversight: a data-modifying CTE and the statement's main query run
+-- against the same snapshot, so `s.expires_at` here is the value as it stood
+-- BEFORE the refresh. `refreshed` is therefore LEFT JOINed back and its expiry
+-- preferred -- without that the caller is told an end the database has already
+-- moved past, and the console would write a cookie one lifetime short.
+WITH refreshed AS (
+    UPDATE sessions
+       SET expires_at      = now() + make_interval(secs => sqlc.arg(lifetime_seconds)::float8),
+           last_renewed_at = now(),
+           last_used_at    = now()
+     WHERE token_hash = sqlc.arg(token_hash)
+       AND expires_at > now()
+       AND sqlc.arg(refresh_enabled)::boolean
+       AND now() - last_renewed_at >= make_interval(secs => sqlc.arg(update_age_seconds)::float8)
+    RETURNING id, expires_at
+)
 SELECT
+    -- The row id, which the caller needs for the operations that NAME a session
+    -- -- signing this one out, and keeping this one while ending every other.
+    -- It arrives as an ANSWER now rather than as the question's parameter.
+    s.id            AS session_id,
     u.id            AS user_id,
     u.display_name,
     u.is_active     AS user_is_active,
@@ -57,7 +98,11 @@ SELECT
     -- is inferred nullable correctly, so the combining happens in Go.
     t.name AS tenant_name,
     b.name AS booth_name,
-    s.expires_at,
+    -- The session's end AS OF THIS REQUEST. `refreshed` is preferred when this
+    -- request slid the session, for the snapshot reason above; COALESCE is
+    -- inferred NOT NULL by sqlc and genuinely is, since `sessions.expires_at`
+    -- is NOT NULL and this is a LEFT JOIN's only nullable side.
+    COALESCE(refreshed.expires_at, s.expires_at) AS expires_at,
     -- The acting event's brand colour, so a workspace can be branded without a
     -- second round trip. NULL for a Super Admin, who acts on no single event and
     -- therefore has no colour to wear — the same NULL an unbranded event gives,
@@ -82,11 +127,25 @@ JOIN roles r ON r.id = ur.role_id
 LEFT JOIN tenants t ON t.id = ur.tenant_id
 LEFT JOIN booths b ON b.id = ur.booth_id
 LEFT JOIN events e ON e.id = ur.event_id
-WHERE s.id = $1 AND s.expires_at > now();
+-- Empty unless this request refreshed, which is exactly when the expiry above
+-- must come from it.
+LEFT JOIN refreshed ON refreshed.id = s.id
+WHERE s.token_hash = sqlc.arg(token_hash) AND s.expires_at > now();
 
 -- name: CreateSession :one
-INSERT INTO sessions (user_id, expires_at, ip_address, user_agent)
-VALUES ($1, $2, $3, $4)
+-- Opens a session against the HASH of a credential the caller has just minted.
+-- The credential itself never reaches this table: what is stored can be
+-- compared against a presentation and used for nothing else (FR-012).
+--
+-- `expires_at` arrives computed rather than derived here, because which
+-- lifetime applies depends on a setting -- the sliding TTL when refresh is on,
+-- the access TTL when it is off -- and that judgement belongs with the
+-- configuration rather than in SQL.
+--
+-- `last_renewed_at` takes its default of now(): a session has just been
+-- refreshed, in the sense the update age measures, at the moment it is created.
+INSERT INTO sessions (user_id, expires_at, token_hash, ip_address, user_agent)
+VALUES ($1, $2, $3, $4, $5)
 RETURNING id, user_id, expires_at, created_at;
 
 -- name: TouchSession :exec
@@ -195,3 +254,24 @@ JOIN roles r ON r.id = ur.role_id
 LEFT JOIN events e ON e.id = ur.event_id
 -- A deleted account has no profile, consistent with every other user read.
 WHERE u.id = $1 AND u.deleted_at IS NULL;
+
+-- name: ListRoleRoutes :many
+-- Every role's granted routes, read ONCE at startup for the stateless path
+-- (spec 030 US4, research R4).
+--
+-- The same projection ResolveActor makes per request — 'METHOD path', the exact
+-- shape the middleware compares against — but for every role rather than one,
+-- and with no session involved because on that path there is none.
+--
+-- SAFE TO READ ONCE BECAUSE `role_permissions` IS SEED DATA: it is written by
+-- migrations and by nothing else, which was checked rather than assumed. A
+-- permission added by a later migration therefore reaches this path at the next
+-- restart, and the cookie path — which re-reads on every request — is
+-- unaffected.
+--
+-- Folders are excluded here as they are in ResolveActor, so a grouping row can
+-- never authorise anything even if one somehow reached role_permissions.
+SELECT rp.role_id, (p.method || ' ' || p.path)::text AS route
+FROM role_permissions rp
+JOIN permissions p ON p.id = rp.permission_id
+WHERE p.method IS NOT NULL;

@@ -250,8 +250,8 @@ function EdgeControl({
       className={cn(
         "absolute inset-y-0 flex w-10 items-center",
         side === "left"
-          ? "left-0 justify-start bg-gradient-to-r from-background via-background/80 to-transparent"
-          : "right-0 justify-end bg-gradient-to-l from-background via-background/80 to-transparent",
+          ? "left-0 justify-start bg-linear-to-r from-background via-background/80 to-transparent"
+          : "right-0 justify-end bg-linear-to-l from-background via-background/80 to-transparent",
       )}
     >
       <Icon className="size-4 text-muted-foreground" />

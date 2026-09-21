@@ -1,15 +1,19 @@
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as actualLibServerApi from "@/lib/server/api";
 
 import { API_CODES, ApiError } from "@/lib/server/api";
 
-const apiRequest = mock();
+const apiRequest = vi.hoisted(() => vi.fn());
 
-mock.module("@/lib/server/api", () => ({
-  ...actualLibServerApi,
-  apiRequest: (...args: unknown[]) => apiRequest(...args),
-}));
+vi.mock("@/lib/server/api", async () => {
+  const actual =
+    await vi.importActual<typeof actualLibServerApi>("@/lib/server/api");
+  return {
+    ...actual,
+    apiRequest: (...args: unknown[]) => apiRequest(...args),
+  };
+});
 
 const { GET } = await import("./route");
 

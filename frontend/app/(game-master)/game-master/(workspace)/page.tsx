@@ -16,7 +16,6 @@ export default function GameMasterHomePage() {
     <ScanWorkspace
       title="Game Completion Required"
       instruction="Please ensure the visitor has completed the game before entering this data."
-      destination="/game-master"
     />
   );
 }

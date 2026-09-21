@@ -25,7 +25,7 @@ import {
   deleteContentBlock,
   updateContentBlock,
 } from "@/services/event/save-content-block";
-import type { EventWorkspace } from "@/services/event/save-event";
+import { useStaffWorkspace } from "@/hooks/useStaffWorkspace";
 import type { EventSocialLink, SocialPlatform } from "@/types/event/event";
 
 const PLATFORM_PLACEHOLDER = "Choose a platform…";
@@ -99,12 +99,10 @@ function hostWarning(platformName: string, url: string): string | null {
  */
 export function SocialLinksCard({
   eventId,
-  workspace,
   links,
   platforms,
 }: {
   eventId: string;
-  workspace: EventWorkspace;
   links: EventSocialLink[];
   /**
    * ACTIVE platforms only. A retired one must not be selectable for a new link
@@ -113,6 +111,10 @@ export function SocialLinksCard({
    */
   platforms: SocialPlatform[];
 }) {
+  // Which workspace's content endpoint this calls, from the address it is
+  // rendered at (spec 030 FR-029), rather than a literal threaded down from
+  // the page — a restatement of the URL can disagree with it.
+  const workspace = useStaffWorkspace();
   const [platformId, setPlatformId] = useState("");
   const [url, setUrl] = useState("");
   /*

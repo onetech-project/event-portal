@@ -1,28 +1,31 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { PackageAdminView } from "@/types/ticket/package";
 
 let packages: PackageAdminView[] = [];
 
-mock.module("next/navigation", () => ({
+// Mutable: the workspace is read from the ADDRESS, not handed down as a prop.
+let pathname = "/super-admin/events/e1";
+vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }),
-  usePathname: () => "/super-admin/events/e1",
+  usePathname: () => pathname,
+  useParams: () => ({ id: "e1" }),
   useSearchParams: () => new URLSearchParams(),
 }));
-mock.module("@/hooks/admin/useAdminEventPackages", () => ({
+vi.mock("@/hooks/admin/useAdminEventPackages", () => ({
   useAdminEventPackages: () => ({ data: packages }),
 }));
-mock.module("@/hooks/admin/useAdminEventTicketTypes", () => ({
+vi.mock("@/hooks/admin/useAdminEventTicketTypes", () => ({
   useAdminEventTicketTypes: () => ({ data: [] }),
 }));
-mock.module("@/components/shared/event-detail/package-form-dialog", () => ({
+vi.mock("@/components/shared/event-detail/package-form-dialog", () => ({
   PackageFormDialog: ({ open }: { open: boolean }) =>
     open ? <div>package form</div> : null,
 }));
-const deletePackage = mock(async () => ({ status: "success" }) as never);
-mock.module("@/services/ticket/save-package", () => ({ deletePackage }));
-mock.module("@/lib/client/apply-invalidations", () => ({
+const deletePackage = vi.fn(async () => ({ status: "success" }) as never);
+vi.mock("@/services/ticket/save-package", () => ({ deletePackage }));
+vi.mock("@/lib/client/apply-invalidations", () => ({
   applyInvalidations: () => {},
 }));
 
@@ -32,6 +35,7 @@ afterEach(() => {
   cleanup();
   packages = [];
   deletePackage.mockClear();
+  pathname = "/super-admin/events/e1";
 });
 
 function pkg(over: Partial<PackageAdminView> = {}) {
@@ -69,7 +73,7 @@ async function openDelete() {
 
 describe("PackagesPanel", () => {
   it("offers a create control", () => {
-    render(<PackagesPanel event={event} workspace="super-admin" />);
+    render(<PackagesPanel event={event} />);
     expect(
       screen.getByRole("button", { name: /new package/i }),
     ).toBeInTheDocument();
@@ -86,7 +90,7 @@ describe("PackagesPanel", () => {
    */
   it("shows neither of the tickets panel's warnings", () => {
     packages = [pkg()];
-    render(<PackagesPanel event={event} workspace="super-admin" />);
+    render(<PackagesPanel event={event} />);
 
     expect(screen.queryByText(/days the event no longer runs/i)).toBeNull();
     expect(screen.queryByText(/these figures changed/i)).toBeNull();
@@ -94,7 +98,7 @@ describe("PackagesPanel", () => {
 
   it("asks before deleting, naming the row", async () => {
     packages = [pkg()];
-    render(<PackagesPanel event={event} workspace="super-admin" />);
+    render(<PackagesPanel event={event} />);
 
     await openDelete();
 
@@ -109,7 +113,7 @@ describe("PackagesPanel", () => {
       message: "Orders reference this package.",
     } as never);
 
-    render(<PackagesPanel event={event} workspace="super-admin" />);
+    render(<PackagesPanel event={event} />);
     await openDelete();
     fireEvent.click(screen.getByRole("button", { name: /yes, delete it/i }));
 
@@ -129,7 +133,7 @@ describe("PackagesPanel", () => {
       fieldErrors: { id: "That package has already been deleted." },
     } as never);
 
-    render(<PackagesPanel event={event} workspace="super-admin" />);
+    render(<PackagesPanel event={event} />);
     await openDelete();
     fireEvent.click(screen.getByRole("button", { name: /yes, delete it/i }));
 
@@ -140,8 +144,10 @@ describe("PackagesPanel", () => {
   });
 
   it("passes its workspace to the delete", async () => {
+    // Displayed at an Admin address, so the delete goes to the Admin API.
+    pathname = "/admin/event";
     packages = [pkg()];
-    render(<PackagesPanel event={event} workspace="admin" />);
+    render(<PackagesPanel event={event} />);
 
     await openDelete();
     fireEvent.click(screen.getByRole("button", { name: /yes, delete it/i }));

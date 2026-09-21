@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubGlobal } from "@/lib/test/globals";
 
 import {
@@ -21,11 +21,11 @@ import type { TicketOrderDetail } from "@/types/order/order";
  * still live. Split at the 500-line ceiling (frontend-architecture-refactor FR-033b).
  */
 
-const replace = mock();
-const notFoundRaised = mock();
-const push = mock();
+const replace = vi.hoisted(() => vi.fn());
+const notFoundRaised = vi.hoisted(() => vi.fn());
+const push = vi.hoisted(() => vi.fn());
 
-mock.module("next/navigation", () => ({
+vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace, push }),
   // The real one throws so the route's `not-found.tsx` renders instead of this
   // screen (frontend-architecture-refactor FR-026c). A mock that returned would let the payment view
@@ -37,7 +37,7 @@ mock.module("next/navigation", () => ({
 }));
 
 beforeEach(() => {
-  mock.restore();
+  vi.restoreAllMocks();
   notFoundRaised.mockClear();
   replace.mockClear();
   push.mockClear();
@@ -45,7 +45,7 @@ beforeEach(() => {
 
 describe("checkout page — the dialog cannot be dismissed", () => {
   async function openedDialog() {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(EXPIRED)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(EXPIRED)));
     renderCheckout();
     return screen.findByRole("dialog");
   }
@@ -108,7 +108,7 @@ describe("checkout page — the countdown reaching zero", () => {
   };
 
   it("opens the dialog while the server still reports the order PENDING", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(COUNTDOWN_DONE)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(COUNTDOWN_DONE)));
 
     renderCheckout();
 
@@ -135,7 +135,7 @@ describe("checkout page — the countdown reaching zero", () => {
   });
 
   it("takes the QR code away rather than leaving something scannable behind it", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(COUNTDOWN_DONE)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(COUNTDOWN_DONE)));
 
     renderCheckout();
     await screen.findByRole("heading", { name: /time's up/i });
@@ -151,7 +151,7 @@ describe("checkout page — the countdown reaching zero", () => {
   // The inline StatusAlert that used to occupy this branch is deleted: it was
   // the second message for a single expiry, which is what FR-022 removes.
   it("shows no inline expired notice alongside the dialog", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(COUNTDOWN_DONE)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(COUNTDOWN_DONE)));
 
     renderCheckout();
     await screen.findByRole("heading", { name: /time's up/i });
@@ -163,7 +163,7 @@ describe("checkout page — the countdown reaching zero", () => {
 
   // The server's EXPIRED lands moments later. It must change nothing on screen.
   it("looks identical once the server's own EXPIRED arrives", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(EXPIRED)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(EXPIRED)));
 
     renderCheckout();
     await screen.findByRole("heading", { name: /time's up/i });
@@ -183,7 +183,7 @@ describe("checkout page — isolation and polling", () => {
   // Wrong-event isolation outranks every forward: forwarding would confirm the
   // order exists and hand over the event that owns it (spec 007 FR-013).
   it("refuses an order belonging to another event without forwarding", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(envelope(PAID)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(envelope(PAID)));
 
     renderCheckout("some-other-event");
 
@@ -196,7 +196,7 @@ describe("checkout page — isolation and polling", () => {
 
   // A settled page must place no further load on the API.
   it("stops polling once the status is final", async () => {
-    const fetchSpy = mock().mockResolvedValue(envelope(PAID));
+    const fetchSpy = vi.fn().mockResolvedValue(envelope(PAID));
     stubGlobal("fetch", fetchSpy);
 
     renderCheckout();
@@ -213,12 +213,14 @@ describe("checkout page — unknown order", () => {
   it("raises a dead end for an order number that matches nothing", async () => {
     stubGlobal(
       "fetch",
-      mock().mockResolvedValue(
-        jsonResponse(
-          { error_code: "ORDER_NOT_FOUND", message: "Order not found." },
-          404,
+      vi
+        .fn()
+        .mockResolvedValue(
+          jsonResponse(
+            { error_code: "ORDER_NOT_FOUND", message: "Order not found." },
+            404,
+          ),
         ),
-      ),
     );
 
     renderCheckout();
@@ -237,9 +239,11 @@ describe("checkout page — unknown order", () => {
   it("does not raise a dead end for a read that merely failed", async () => {
     stubGlobal(
       "fetch",
-      mock().mockResolvedValue(
-        jsonResponse({ code: 500000, message: "Upstream is down." }, 500),
-      ),
+      vi
+        .fn()
+        .mockResolvedValue(
+          jsonResponse({ code: 500000, message: "Upstream is down." }, 500),
+        ),
     );
 
     renderCheckout();

@@ -6,24 +6,24 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PointSettings } from "@/types/points/admin";
 
-const refresh = mock();
-const savePointSettings = mock();
+const refresh = vi.hoisted(() => vi.fn());
+const savePointSettings = vi.hoisted(() => vi.fn());
 
-mock.module("next/navigation", () => ({
+vi.mock("next/navigation", () => ({
   // BOTH hooks, always. `mock.module` replaces the module for the whole test
   // PROCESS, and Bun shares one across files — so a mock exporting only what
   // its own file needs breaks every neighbour that imports the other hook.
   // The failure surfaces as "Export named 'useRouter' not found", far from the
   // file that caused it.
-  useRouter: () => ({ refresh, push: mock(), replace: mock() }),
+  useRouter: () => ({ refresh, push: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/admin",
 }));
 
-mock.module("@/services/admin/point-settings", () => ({
+vi.mock("@/services/admin/point-settings", () => ({
   savePointSettings: (...args: unknown[]) => savePointSettings(...args),
 }));
 

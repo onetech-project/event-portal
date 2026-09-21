@@ -1,34 +1,30 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  jest,
-  mock,
-} from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const replace = mock();
-const push = mock();
+const replace = vi.hoisted(() => vi.fn());
+const push = vi.hoisted(() => vi.fn());
 let search = new URLSearchParams();
-mock.module("next/navigation", () => ({
+// Where a scanned code lands comes from the ADDRESS now (spec 030 FR-035).
+let pathname = "/tenant";
+vi.mock("next/navigation", () => ({
+  usePathname: () => pathname,
+  useParams: () => ({}),
   useRouter: () => ({ replace, push }),
   useSearchParams: () => search,
 }));
 
 let state: "idle" | "starting" | "scanning" | "failed" = "scanning";
 let fault: string | null = null;
-const start = mock();
-const stop = mock();
+const start = vi.fn();
+const stop = vi.fn();
 type ScannerOptions = {
   resumeWhenGranted?: boolean;
   accept?: (text: string) => boolean;
 };
 let decoded: ((code: string) => void) | undefined;
 let options: ScannerOptions | undefined;
-mock.module("@/hooks/scan/useQrScanner", () => ({
+vi.mock("@/hooks/scan/useQrScanner", () => ({
   useQrScanner: (onDecode: (code: string) => void, opts?: ScannerOptions) => {
     decoded = onDecode;
     options = opts;
@@ -58,7 +54,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
-  jest.useRealTimers();
+  vi.useRealTimers();
 });
 
 /**
@@ -272,9 +268,10 @@ describe("ScanWorkspace — when the camera will not open", () => {
  */
 describe("ScanWorkspace — which arrivals reopen the camera by themselves", () => {
   it("leaves every workspace closed on a clean arrival", () => {
-    for (const destination of ["/tenant", "/game-master", "/gate-keeper"]) {
+    for (const workspace of ["/tenant", "/game-master", "/gate-keeper"]) {
       state = "idle";
-      render(<ScanWorkspace {...props} destination={destination} />);
+      pathname = workspace;
+      render(<ScanWorkspace {...props} />);
 
       expect(options?.resumeWhenGranted).toBe(false);
       cleanup();
@@ -326,8 +323,8 @@ describe("ScanWorkspace — the code it just refused", () => {
   const T0 = new Date("2026-09-15T10:00:00.000Z");
 
   it("ignores the refused code for three seconds, then reads it again", () => {
-    jest.useFakeTimers();
-    jest.setSystemTime(T0);
+    vi.useFakeTimers();
+    vi.setSystemTime(T0);
     search = new URLSearchParams({
       refused: "not_found",
       code: "GHOST",
@@ -337,16 +334,16 @@ describe("ScanWorkspace — the code it just refused", () => {
 
     expect(options?.accept?.("GHOST")).toBe(false);
 
-    jest.setSystemTime(new Date(T0.getTime() + 2_999));
+    vi.setSystemTime(new Date(T0.getTime() + 2_999));
     expect(options?.accept?.("GHOST")).toBe(false);
 
-    jest.setSystemTime(new Date(T0.getTime() + 3_000));
+    vi.setSystemTime(new Date(T0.getTime() + 3_000));
     expect(options?.accept?.("GHOST")).toBe(true);
   });
 
   it("reads a different code at once", () => {
-    jest.useFakeTimers();
-    jest.setSystemTime(T0);
+    vi.useFakeTimers();
+    vi.setSystemTime(T0);
     search = new URLSearchParams({
       refused: "not_found",
       code: "GHOST",
@@ -370,8 +367,8 @@ describe("ScanWorkspace — the code it just refused", () => {
    * after the first.
    */
   it("re-arms when the same code is refused again, without being remounted", () => {
-    jest.useFakeTimers();
-    jest.setSystemTime(T0);
+    vi.useFakeTimers();
+    vi.setSystemTime(T0);
     search = new URLSearchParams({
       refused: "not_found",
       code: "GHOST",
@@ -383,7 +380,7 @@ describe("ScanWorkspace — the code it just refused", () => {
     expect(replace).toHaveBeenCalledTimes(1);
 
     // The interval has run out, and the same code comes back refused again.
-    jest.setSystemTime(new Date(T0.getTime() + 5_000));
+    vi.setSystemTime(new Date(T0.getTime() + 5_000));
     expect(options?.accept?.("GHOST")).toBe(true);
     search = new URLSearchParams({
       refused: "not_found",

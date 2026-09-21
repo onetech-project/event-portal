@@ -1,14 +1,20 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Page } from "@/types/common/paging";
 import type { FeeAdminView } from "@/types/payment/fee";
 
 // `ServerDataTable` inside the list reads the address for its paging state, so
-// the whole navigation surface has to exist before it renders.
-mock.module("next/navigation", () => ({
+// the whole navigation surface has to exist before it renders — and the surface
+// the list and the form write is read from that address too.
+// `const`, not `let`: no test here renders at a second address — `prefer-const`
+// refuses the mutable form until one does.
+const pathname = "/admin/event";
+const params: Record<string, string> = {};
+vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: () => {}, push: () => {}, replace: () => {} }),
-  usePathname: () => "/admin/event",
+  usePathname: () => pathname,
+  useParams: () => params,
   useSearchParams: () => new URLSearchParams(),
 }));
 
@@ -37,8 +43,6 @@ function page(items: FeeAdminView[]): Page<FeeAdminView> {
   return { items, page: 1, limit: 20, total: items.length, total_pages: 1 };
 }
 
-const surface = { workspace: "admin" } as const;
-
 /**
  * ═══════════════════════════════════════════════════════════════════════════════
  * THE FORM IS A DIALOG NOW (spec 027 FR-257), NOT A PERMANENT SECOND COLUMN.
@@ -51,14 +55,14 @@ const surface = { workspace: "admin" } as const;
  */
 describe("FeeTabPanel", () => {
   it("shows no form until one is asked for", () => {
-    render(<FeeTabPanel fees={page([fee()])} surface={surface} />);
+    render(<FeeTabPanel fees={page([fee()])} />);
 
     expect(screen.queryByText(/create fee/i)).toBeNull();
     expect(screen.queryByText(/edit service fee/i)).toBeNull();
   });
 
   it("opens a create dialog from the toolbar", () => {
-    render(<FeeTabPanel fees={page([fee()])} surface={surface} />);
+    render(<FeeTabPanel fees={page([fee()])} />);
 
     fireEvent.click(screen.getByRole("button", { name: /new fee/i }));
 
@@ -66,7 +70,7 @@ describe("FeeTabPanel", () => {
   });
 
   it("opens an edit dialog named for the row that was picked", () => {
-    render(<FeeTabPanel fees={page([fee()])} surface={surface} />);
+    render(<FeeTabPanel fees={page([fee()])} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Edit Service fee" }));
 
@@ -88,7 +92,6 @@ describe("FeeTabPanel", () => {
     render(
       <FeeTabPanel
         fees={page([fee({ scope: "GLOBAL", editable: false, name: "PPN" })])}
-        surface={surface}
       />,
     );
 
@@ -101,7 +104,6 @@ describe("FeeTabPanel", () => {
     render(
       <FeeTabPanel
         fees={page([fee(), fee({ id: "fee-2", name: "Booking fee" })])}
-        surface={surface}
         search="booking"
       />,
     );
@@ -117,7 +119,6 @@ describe("FeeTabPanel", () => {
           fee(),
           fee({ id: "fee-2", name: "PPN", scope: "GLOBAL", editable: false }),
         ])}
-        surface={surface}
         scope="GLOBAL"
       />,
     );

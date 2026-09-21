@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ProofDropZone } from "./proof-drop-zone";
 
@@ -11,7 +11,7 @@ const base = {
   attachedName: null,
   error: null,
   disabled: false,
-  onFile: mock(),
+  onFile: vi.fn(),
 };
 
 describe("ProofDropZone", () => {
@@ -70,7 +70,7 @@ describe("ProofDropZone", () => {
   });
 
   it("hands over a file chosen from the picker", async () => {
-    const onFile = mock();
+    const onFile = vi.fn();
     render(<ProofDropZone {...base} onFile={onFile} />);
 
     await userEvent.upload(

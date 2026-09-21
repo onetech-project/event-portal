@@ -1,5 +1,62 @@
 <!--
 Sync Impact Report
+Version change: 9.0.0 -> 10.0.0 (MAJOR - an existing NON-NEGOTIABLE principle's rule is
+redefined in a backward-incompatible direction. Principle XIII's "a valid, unexpired,
+correctly-signed token whose session was revoked MUST be refused" no longer holds without
+qualification: one carrier may now be accepted on its signature alone, so a revoked staff
+member keeps API access until it expires. Behaviour the previous version forbade outright is
+now permitted. Same shape as 8.1.0 -> 9.0.0, versioned the same way.)
+
+Trigger: 2026-09-18, specification 030's clarification session. The staff session model becomes
+Better Auth's — a sliding session with two carriers — and the second carrier is a stateless JWT
+for API consumers, accepted without a session read. Spec 030 records the amendment as BLOCKING:
+no implementation of its FR-009a may merge until this landed.
+
+Modified sections:
+- Principle XIII, third bullet - "a token that names a session" becomes "a credential that NAMES
+  a session", and the rule is stated for the session-resolved path, with every browser-facing
+  credential explicitly of that kind.
+- Principle XIII, NEW bullet - one stateless carrier admitted, fenced by seven MUSTs: never the
+  browser's credential; minted only against a live session; never self-renewing; a short
+  lifetime that MUST be deployment configuration and is the only bound; no wider authority than
+  its session; the window documented where the setting lives; no denylist. It also records what
+  is given up and the condition that voids the clause.
+- Principle XIII, Rationale - "a token trusted on its signature" moves from the list of ways the
+  guarantee is silently lost to a named, limited exception.
+
+Removed sections: none.
+
+Checked and deliberately UNCHANGED, so the amendment is not read wider than it is:
+- The single-mechanism rule. Ending access is still deleting the session row; no denylist,
+  epoch or version column is admitted to patch the new window.
+- Fails CLOSED. A resolver error is still 401 or 503, never an allow.
+- "Only the session's own existence and expiry may be cached." Roles, permissions and scope are
+  still read fresh on every SESSION-RESOLVED request. A stateless token carries a snapshot of
+  them, which is the exposure the fence bounds, not a licence to cache them elsewhere.
+- Principle VII (cache), Principle IX (throttling), Principle X (frontend boundary) need no
+  amendment. The console keeps the session-resolved cookie, so Principle X's credential rules
+  are untouched.
+- Principle XII (visitor identity) is untouched: it is not a session and gets no token.
+
+Governance propagation, per the Governance section's sync requirement:
+- PRD.md - §1.3's staff-session bullet rewritten for the sliding session and the two carriers,
+  naming the revocation window.
+- ARCHITECTURE.md - §3.8's admin flow rewritten: the sliding session, the cookie carrier, and
+  the stateless JWT with its window.
+- SCHEMA.md - deliberately NOT touched by this amendment, on the 6.10.0 precedent: an amendment
+  defines no table, and the repository rule is that SCHEMA.md moves with the migration that
+  realises a change. Spec 030's session columns land with that migration.
+
+Cost recorded rather than elided. Until now one sentence answered "can a revoked staff member
+still act?" — no, from the next request. It now has two answers depending on which carrier the
+client holds, and the second is "yes, for up to the configured JWT lifetime". Anyone reasoning
+about revocation must first ask which carrier is in play. That is a real loss of simplicity, and
+it was accepted for a client that does not exist yet (the planned mobile app); the fence exists
+so the loss stays where it was put.
+-->
+
+<!--
+Sync Impact Report
 Version change: 8.1.0 -> 9.0.0 (MAJOR - an existing NON-NEGOTIABLE principle's rule is
 redefined in a backward-incompatible direction. Principle XI's "no ranking may be presented
 that the ledger cannot reproduce" no longer holds: a ranking may now list a visitor who has no
@@ -2100,11 +2157,41 @@ can never become the thing it caches. Every rule below is a MUST.
   rest of the principle exists to protect. A cached session outliving its row would reopen the
   zero-window revocation guarantee — the request would be served by a copy of something that no
   longer exists — and that is the single failure mode this design must not have.
-* **A token that names a session grants nothing on its own.** Where a bearer token carries a
-  session identifier, the session MUST be live for the request to proceed. The token's own
-  expiry is a **ceiling on its usefulness, never a grant of access**: a valid, unexpired,
-  correctly-signed token whose session was revoked MUST be refused. Two expiries exist and only
-  one decides.
+* **A credential that NAMES a session grants nothing on its own.** Where a credential carries
+  or resolves to a session identifier, the session MUST be live for the request to proceed. Its
+  own expiry is a **ceiling on its usefulness, never a grant of access**: a valid, unexpired,
+  correctly-presented credential whose session was revoked MUST be refused. Two expiries exist
+  and only one decides. **Every browser-facing credential is of this kind**, without exception.
+* **One stateless carrier is admitted, and it is fenced** (amendment 10.0.0, spec 030). An API
+  consumer — a mobile app, a machine client — MAY present a signed token accepted on its
+  signature and expiry ALONE, with no session read. It is the single exception to the rule
+  above, and every clause here is a MUST:
+  * **It is never the browser's credential.** The console and every staff workspace keep the
+    session-resolved carrier, so a revocation still reaches a screen on the next request. A
+    deployment MUST NOT serve the console from the stateless path.
+  * **It is minted only against a LIVE session**, re-resolved at the moment of issue. A token
+    cannot be obtained after the session it names has ended.
+  * **It MUST NOT renew itself.** Presenting one buys no second one: a new token requires the
+    live session again. Otherwise a copied token rolls its own window forward for ever, which
+    is the zero-window guarantee lost silently instead of deliberately.
+  * **Its lifetime is the ONLY bound on the exposure, so it MUST be short and MUST be
+    deployment configuration** — settable from the environment, read at startup, never a
+    compiled-in constant. Shortening it is the only lever an operator has.
+  * **It carries no authority its session does not have** at the moment of issue, and no wider
+    scope than the session-resolved path would grant.
+  * **The window MUST be documented where the setting lives**, in the deployment's own
+    configuration documentation, stating plainly that a revoked, deactivated or signed-out
+    staff member keeps API access for up to that long.
+  * **No denylist.** The single-mechanism rule below is unchanged: time is the bound, and a
+    second revocation mechanism MUST NOT be introduced to patch this one.
+
+  **What this gives up, stated so nobody has to reconstruct it.** For this carrier alone,
+  revocation no longer takes effect on the next request. A staff member deactivated at the door
+  keeps API access until their token expires. That was weighed on 2026-09-18 against the
+  alternative — a session read on every machine request — and the exposure was accepted because
+  it is bounded by a short, operator-controlled lifetime and confined to clients that are not
+  the console. **If that lifetime is ever raised beyond minutes, or the stateless path is ever
+  pointed at a browser, this clause is void and MUST be reopened before that change ships.**
 * **Ending a credential is one mechanism, not several.** A password change, an administrative
   reset, a role revocation, a deactivation — each ends access by deleting sessions. No second
   mechanism (an epoch counter, a denylist, a version column) may be introduced to do the same
@@ -2119,9 +2206,15 @@ can never become the thing it caches. Every rule below is a MUST.
 
 Rationale: the whole point of putting sessions in PostgreSQL was that revocation takes effect on
 the next request with no window. Every rule above is a way that guarantee could be quietly lost —
-by a cache that outlives its row, by a token trusted on its signature, by a second revocation
-mechanism that one code path forgets, or by an error handler that lets a request through because
-the database was briefly unreachable. Naming them is cheaper than rediscovering them.
+by a cache that outlives its row, by a second revocation mechanism that one code path forgets, or
+by an error handler that lets a request through because the database was briefly unreachable.
+Naming them is cheaper than rediscovering them.
+
+"A token trusted on its signature" used to be on that list without qualification, and as of
+10.0.0 it is admitted once, for machine clients, under the fence above. The difference between
+an exception and an erosion is that an exception names its limit, its cost and the condition
+that voids it. This one does: minutes, never the browser, never self-renewing, and reopened the
+moment either of the first two stops being true.
 
 ## Technology Stack Requirements
 
@@ -2377,4 +2470,4 @@ Versioning policy (semantic versioning for governance):
 - MINOR: New principle or materially expanded guidance added.
 - PATCH: Wording clarifications and non-semantic fixes.
 
-**Version**: 9.0.0 | **Ratified**: 2026-07-31 | **Last Amended**: 2026-09-17
+**Version**: 10.0.0 | **Ratified**: 2026-07-31 | **Last Amended**: 2026-09-18

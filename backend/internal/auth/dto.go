@@ -61,6 +61,15 @@ type User struct {
 // revocation must take effect on the next request, and a cached Actor is
 // precisely a revocation that did not (research.md decision 4).
 type Actor struct {
+	// SessionID names the row this request resolved through, for the two
+	// operations that address a session: signing THIS one out, and keeping THIS
+	// one while ending every other (FR-050).
+	//
+	// It ARRIVES with the answer rather than being the question's parameter,
+	// because a request presents a credential now and the id is what the
+	// credential resolved to. It is unset on the stateless path (US4), where no
+	// row was read and there is no session to name.
+	SessionID   uuid.UUID
 	UserID      uuid.UUID
 	DisplayName string
 	RoleID      int16
@@ -129,9 +138,15 @@ func (a Actor) Grants() []string {
 // are. PostgreSQL holds it; Redis may cache it, but a cache miss falls through
 // and succeeds, and flushing the cache signs nobody out.
 type Session struct {
-	ID        uuid.UUID
-	UserID    uuid.UUID
+	ID     uuid.UUID
+	UserID uuid.UUID
+	// ExpiresAt is when the session ends IF IT IS NEVER USED AGAIN. It is not
+	// fixed: with refresh on, using the session pushes it forward (spec 030),
+	// so a value read here is true as of the moment it was read and no longer.
 	ExpiresAt time.Time
+	// CreatedAt is when the PASSWORD was accepted. Nothing derives an expiry
+	// from it — the sliding model has no absolute ceiling — and a refresh never
+	// rewrites it.
 	CreatedAt time.Time
 }
 
@@ -167,16 +182,47 @@ type ActingContext struct {
 	BrandPrimaryColor *string `json:"brand_primary_color"`
 }
 
-// SignInResponse carries the credential, when it expires, and the acting
+// SignInResponse carries the credential, when the session ends, and the acting
 // context.
 //
-// ExpiresAt is stated rather than left to be decoded from the token: a client
-// that learns to open the token learns to trust its contents, and the whole
-// point of this design is that the token asserts nothing.
+// THERE IS EXACTLY ONE CREDENTIAL (spec 030). The withdrawn design handed back
+// an access token and a refresh token to exchange for the next one; this one
+// hands back a single opaque secret that lasts as long as the session does,
+// which is Better Auth's model. Nothing is rotated and there is nothing to
+// exchange, so there is no second field and no refresh endpoint.
 type SignInResponse struct {
-	Token     string        `json:"token"`
+	// SessionToken is the credential itself: ~43 base64url characters of
+	// randomness, carrying no readable structure. It is presented in the
+	// `staff_session` cookie and nowhere else.
+	//
+	// It is deliberately NOT called `token`: the field it replaced held a JWT,
+	// and a client that kept reading `token` now reads nothing and fails at its
+	// next call rather than presenting an empty credential.
+	SessionToken string `json:"session_token"`
+	// ExpiresAt is the session's end AS OF THIS RESPONSE — using it moves it.
+	//
+	// With refresh on this is now + SESSION_TTL and every use past the
+	// update age pushes it forward; with refresh off it is now + SESSION_TTL and
+	// never moves. No other response reports it, so a client that needs the
+	// current end asks by using the session.
 	ExpiresAt time.Time     `json:"expires_at"`
 	Actor     ActingContext `json:"actor"`
+}
+
+// TokenResponse is what POST /api/v1/auth/token answers: a stateless bearer
+// token for an API consumer, minted against the live session that asked for it
+// (US4, constitution 10.0.0).
+//
+// It is a SNAPSHOT and it is the one credential in this system nothing can
+// revoke. Everything it asserts was true at the moment it was minted, and by
+// ExpiresAt it may be stale — a staff member signed out, deactivated or moved
+// in between keeps API access until then. JWT_TTL is the only bound on
+// that window, which is why it is short by default and why it is configuration.
+type TokenResponse struct {
+	Token string `json:"token"`
+	// ExpiresAt is iat + JWT_TTL, and it is FIXED: this token cannot
+	// refresh itself, and presenting it here is refused.
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 // ChangePasswordRequest is the body of POST /api/v1/auth/password.

@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render as rtlRender, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement, ReactNode } from "react";
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubGlobal } from "@/lib/test/globals";
 
 import { SelectionSummary } from "./selection-summary";
@@ -14,8 +14,8 @@ import type {
 
 // The nested TermsDialog reaches for the router and the query client; neither
 // affects what this suite asserts, so both are the thinnest possible stand-ins.
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ push: mock(), replace: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 
 function render(ui: ReactElement) {
@@ -59,11 +59,11 @@ const bundle: SelectionLine = {
 function stubAvailability(decision: {
   available: boolean;
   reasons: AvailabilityReason[];
-}): ReturnType<typeof mock> {
+}): ReturnType<typeof vi.fn> {
   // The check goes through this application's own endpoint now (frontend-architecture-refactor
   // FR-001), and that handler unwraps the API's envelope on the server — so the
   // browser receives the decision itself.
-  const fetchMock = mock(
+  const fetchMock = vi.fn(
     async () =>
       new Response(JSON.stringify(decision), {
         status: 200,
@@ -102,7 +102,7 @@ const pressBuyTicket = () =>
   userEvent.click(screen.getByRole("button", { name: /buy ticket/i }));
 
 beforeEach(() => {
-  mock.restore();
+  vi.restoreAllMocks();
 });
 
 describe("SelectionSummary", () => {
@@ -398,7 +398,7 @@ describe("SelectionSummary availability gate", () => {
 
   it("issues no second check while one is in flight", async () => {
     let release: (value: Response) => void = () => {};
-    const fetchMock = mock(
+    const fetchMock = vi.fn(
       () =>
         new Promise<Response>((resolve) => {
           release = resolve;
@@ -452,7 +452,7 @@ describe("SelectionSummary availability gate", () => {
   it("treats a check that never answered as unknown, not as permission", async () => {
     stubGlobal(
       "fetch",
-      mock(async () => {
+      vi.fn(async () => {
         throw new TypeError("network down");
       }),
     );

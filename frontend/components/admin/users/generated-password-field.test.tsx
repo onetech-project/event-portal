@@ -1,14 +1,14 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const toast = { success: mock(), error: mock() };
+const toast = { success: vi.fn(), error: vi.fn() };
 /*
   Sonner portals to <body> and is mounted by the workspace shell, not by this
   field — the real toast would render nowhere in a component test, so the CALL
   is the assertion.
 */
-mock.module("sonner", () => ({ toast }));
+vi.mock("sonner", () => ({ toast }));
 
 const { GeneratedPasswordField } = await import("./generated-password-field");
 
@@ -65,7 +65,7 @@ describe("GeneratedPasswordField", () => {
   });
 
   it("copies the password and says so", async () => {
-    const onTaken = mock();
+    const onTaken = vi.fn();
     withClipboard(() => {
       written.push("Ab3Cd4Ef5Gh6");
       return Promise.resolve();
@@ -85,7 +85,7 @@ describe("GeneratedPasswordField", () => {
    * screen that creates a staff account unusable. The refusal is said out loud.
    */
   it("still counts as taken when the clipboard refuses, and says why", async () => {
-    const onTaken = mock();
+    const onTaken = vi.fn();
     withClipboard(() => Promise.reject(new Error("denied")));
     renderField({ onTaken });
 
@@ -133,7 +133,7 @@ describe("GeneratedPasswordField", () => {
   });
 
   it("asks the caller to reroll", async () => {
-    const onReroll = mock();
+    const onReroll = vi.fn();
     renderField({ onReroll });
 
     await userEvent.click(

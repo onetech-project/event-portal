@@ -1,6 +1,6 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AsyncCombobox } from "./async-combobox";
 
@@ -38,7 +38,7 @@ describe("AsyncCombobox", () => {
   });
 
   it("reports the chosen id", async () => {
-    const onChange = mock();
+    const onChange = vi.fn();
     renderBox({ onChange });
 
     await userEvent.click(screen.getByRole("button"));
@@ -90,7 +90,7 @@ describe("AsyncCombobox", () => {
    * query cannot see an open it is not told about.
    */
   it("reports when the picker opens and closes", async () => {
-    const onOpenChange = mock();
+    const onOpenChange = vi.fn();
     renderBox({ onOpenChange });
 
     await userEvent.click(screen.getByRole("button"));
@@ -127,7 +127,7 @@ describe("AsyncCombobox", () => {
 
   /** Debounced: a request per keystroke is what this exists to prevent. */
   it("reports the search term only once the typist pauses", async () => {
-    const onSearch = mock();
+    const onSearch = vi.fn();
     renderBox({ onSearch });
 
     await userEvent.click(screen.getByRole("button"));

@@ -67,6 +67,7 @@ export default async function LeaderboardPage({
         query={query}
         eventStart={event?.start_date}
         eventEnd={event?.end_date}
+        eventSlug={event?.slug}
       />
     </div>
   );

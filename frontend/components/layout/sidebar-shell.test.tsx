@@ -1,11 +1,11 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it, vi } from "vitest";
 
 import { SidebarShell, type ShellLink } from "./sidebar-shell";
 
 // Mutable module-scope pathname, the shape the other chrome tests use.
 let pathname = "/super-admin/events";
-mock.module("next/navigation", () => ({
+vi.mock("next/navigation", () => ({
   usePathname: () => pathname,
 }));
 

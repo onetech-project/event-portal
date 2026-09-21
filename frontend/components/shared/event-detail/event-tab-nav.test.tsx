@@ -1,5 +1,5 @@
 import { cleanup, render, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { EVENT_TABS } from "@/lib/event-detail/tabs";
 

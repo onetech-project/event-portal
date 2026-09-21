@@ -2,13 +2,13 @@ import { useState } from "react";
 
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it, vi } from "vitest";
 
 import { IconField } from "@/components/super-admin/event/icon-field";
 
 // The real picker is virtualized and lazy-loaded (spec 009 R7); IconField's
 // own contract — activation, value display, clear — is tested against a stub.
-mock.module("@/components/icons/icon-picker", () => ({
+vi.mock("@/components/icons/icon-picker", () => ({
   IconPicker: ({
     onValueChange,
     children,

@@ -13,17 +13,20 @@ import {
   createContentBlock,
   deleteContentBlock,
 } from "@/services/event/save-content-block";
-import type { EventWorkspace } from "@/services/event/save-event";
+import { useStaffWorkspace } from "@/hooks/useStaffWorkspace";
 
 export function GuestStarsCard({
   eventId,
-  workspace,
   blocks,
 }: {
   eventId: string;
-  workspace: EventWorkspace;
   blocks: GuestStarBlock[];
 }) {
+  // Which workspace's content endpoint this calls, from the address it is
+  // rendered at (spec 030 FR-029). The parent stopped forwarding it: a
+  // literal threaded down the tree restates what the URL already says, and a
+  // restatement can disagree.
+  const workspace = useStaffWorkspace();
   const [name, setName] = useState("");
   const { run, pending, message } = useBlockAction();
   // FR-185: a content block is deleted by a `"use server"` action that persists

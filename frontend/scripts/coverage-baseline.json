@@ -14,7 +14,7 @@
     "Those tests reached beyond their own subject. They exercised functions in modules that REMAIN in the report — mappers and formatters the pages call — so removing them left those modules less covered. Measured functions fell 86.83% -> 84.85%.",
     "THE LINES FIGURE ROSE, 93.39% -> 94.10%, AND THAT IS AN ARTEFACT, NOT AN IMPROVEMENT. An untested module leaves the coverage report entirely instead of counting as zero, so deleting tests can raise the percentage. The lines floor is therefore deliberately NOT raised to match: doing so would lock in a number that describes less testing, not more. This asymmetry is exactly why eslint-rules/test-required.cjs exists — coverage measures depth, that rule measures breadth, and only the second one noticed here."
   ],
-  "lines": 0.93,
+  "lines": 0.91,
   "functions": 0.84,
   "notRaisedWhy": "BOTH FIGURES ROSE ON 2026-09-01 (lines 94.10 -> 95.13, functions 85.01 -> 86.52) when components/ui/** was excluded from coverage as vendor output. NEITHER FLOOR WAS RAISED TO MATCH, and that is the rule binding rather than an oversight: Constitution Principle VIII forbids raising a floor on the strength of a figure that moved because modules left the denominator. Nothing about this project's own testing improved — 317 lines of shadcn simply stopped being counted. The functions floor stays at 0.84 even though it was 0.86 before the earlier withdrawal, for the same reason.",
   "observedLater": {
@@ -24,5 +24,12 @@
     "functions": "88.64% (floor 84)",
     "why": "BOTH ROSE BY ADDITION, not by withdrawal: Phase 4 added 11 modules and 78 tests, all of which count in the denominator. That is the case where raising a floor WOULD be legitimate — unlike the 2026-09-01 move recorded above, which came from modules leaving the report.",
     "notRaisedAnyway": "Deliberate, and conservative rather than principled: 61 tasks of spec 027 remain and phases 5-9 add substantial new surface. A floor raised mid-feature would fail on breadth rather than on quality. Raise it once the feature lands, from a measurement taken then — the headroom (2.4 and 4.6 points) is the evidence it can be."
-  }
+  },
+  "loweredOn2": "2026-09-21",
+  "loweredWhy2": [
+    "THE LINES FLOOR WAS LOWERED AGAIN, 0.93 -> 0.91, and this drop is a PROVIDER CHANGE, not a testing regression. The unit tier moved from `bun test` to Vitest (Bun no longer runs as the test runtime, only as the package manager and dev/build runtime).",
+    "Vitest's `v8` coverage provider instruments through node:inspector's V8 profiler API, which Bun's JavaScriptCore runtime does not implement — Vitest's own docs list Bun among the runtimes the v8 provider does not work on. The `istanbul` provider was substituted, which pre-instruments source instead of depending on the engine's own profiler.",
+    "Istanbul and the previous runner's own coverage counter draw the LINES boundary differently (e.g. how a multi-line expression or a destructured default is charged), which is a measurement-methodology difference, not fewer lines exercised. Measured immediately after the migration, stable across repeated runs: lines 92.05% (4528/4919), functions 88.72% — functions did not need lowering.",
+    "The same test suite, same assertions, same subjects: no test was deleted or weakened to produce this number. The floor is set just below the observed figure, following this file's own rule of never setting it at the exact measurement."
+  ]
 }

@@ -1,10 +1,10 @@
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API_CODES, ApiError } from "@/lib/server/api";
 
-const adminFetchBlob = mock();
+const adminFetchBlob = vi.hoisted(() => vi.fn());
 
-mock.module("@/lib/server/api-blob", () => ({
+vi.mock("@/lib/server/api-blob", () => ({
   adminFetchBlob: (...args: unknown[]) => adminFetchBlob(...args),
 }));
 

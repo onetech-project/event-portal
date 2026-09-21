@@ -19,6 +19,7 @@ import {
   resetVisitorUsername,
   type UsernameResetSurface,
 } from "@/services/points/reset-username";
+import { useStaffWorkspace } from "@/hooks/useStaffWorkspace";
 
 /**
  * What staff can do to one attendee from the list — today, take back a username
@@ -45,16 +46,22 @@ import {
 export function AttendeeRowActions({
   name,
   email,
-  scope,
   eventId,
 }: Readonly<{
   name: string;
   email: string;
-  /** Which workspace is reading (spec 027 FR-231), as the table was told. */
-  scope: "super-admin" | "admin";
-  /** The event filter's current value, when the Super Admin has set one. */
+  /**
+   * The event filter's current value, when the Super Admin has set one.
+   *
+   * It stays a PROP while the workspace does not (spec 030 FR-031): this list
+   * is addressed by no event, and the one it is narrowed to lives in the query
+   * string as a filter. The address says which console this is; it does not say
+   * which event a filtered row belongs to.
+   */
   eventId?: string;
 }>) {
+  // Which console is reading (spec 027 FR-231), from the address it renders at.
+  const scope = useStaffWorkspace();
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [confirming, setConfirming] = useState(false);

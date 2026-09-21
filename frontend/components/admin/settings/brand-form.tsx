@@ -10,7 +10,8 @@ import { Field } from "@/components/ui/field";
 import { StatusAlert } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
 import { useFormErrors } from "@/hooks/useFormErrors";
-import { type BrandSurface, saveBrandColor } from "@/services/admin/brand";
+import { saveBrandColor } from "@/services/admin/brand";
+import { useStaffEventSurface } from "@/hooks/useStaffEventSurface";
 
 /**
  * The event's brand colour (FR-057, FR-058).
@@ -39,22 +40,19 @@ const RENDERED = ["brandPrimaryColor"] as const;
 
 export function BrandForm({
   color,
-  surface = { workspace: "admin" },
 }: Readonly<{
   color: string | null;
-  /**
-   * Which event this writes (spec 027 FR-230).
-   *
-   * Defaults to the caller's own event, taken from their session — which is
-   * what makes another event's branding unaddressable from `/admin/event`. The
-   * Super Admin's event detail passes its event explicitly, because a Super
-   * Admin administers none and would otherwise have no route to this form.
-   *
-   * Defaulted HERE rather than relying on the action's own default, so the call
-   * this component makes is always explicit about which event it is writing.
-   */
-  surface?: BrandSurface;
 }>) {
+  /*
+    Which event this writes (spec 027 FR-230), read from the address since
+    spec 030.
+
+    On `/admin/event` it is the caller's OWN event, taken from their session —
+    which is what makes another event's branding unaddressable from there. On a
+    Super Admin's event detail it is the event in the URL, because a Super Admin
+    administers none of their own.
+  */
+  const surface = useStaffEventSurface();
   const router = useRouter();
   const [value, setValue] = useState(color ?? "");
   const refusal = useFormErrors({ rendered: RENDERED });

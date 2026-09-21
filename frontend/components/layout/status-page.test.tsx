@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it } from "vitest";
 
 import { StatusPage } from "./status-page";
 import Link from "next/link";

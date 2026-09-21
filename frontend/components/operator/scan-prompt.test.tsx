@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ScanPrompt } from "./scan-prompt";
 
@@ -12,7 +12,7 @@ describe("ScanPrompt", () => {
       <ScanPrompt
         title="QRIS Manjo Required"
         instruction="Please ensure the visitor completes their payment first."
-        onScan={mock()}
+        onScan={vi.fn()}
       />,
     );
 
@@ -37,7 +37,7 @@ describe("ScanPrompt", () => {
    * A link here would restore that. The role test is what refuses it.
    */
   it("opens the camera from the press rather than navigating away", async () => {
-    const onScan = mock();
+    const onScan = vi.fn();
     render(
       <ScanPrompt
         title="Game Completion Required"

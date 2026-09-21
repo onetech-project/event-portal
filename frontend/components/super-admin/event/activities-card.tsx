@@ -17,17 +17,20 @@ import {
   updateContentBlock,
   type ContentBlockInput,
 } from "@/services/event/save-content-block";
-import type { EventWorkspace } from "@/services/event/save-event";
+import { useStaffWorkspace } from "@/hooks/useStaffWorkspace";
 
 export function ActivitiesCard({
   eventId,
-  workspace,
   blocks,
 }: {
   eventId: string;
-  workspace: EventWorkspace;
   blocks: ActivityBlock[];
 }) {
+  // Which workspace's content endpoint this calls, from the address it is
+  // rendered at (spec 030 FR-029). The parent stopped forwarding it: a
+  // literal threaded down the tree restates what the URL already says, and a
+  // restatement can disagree.
+  const workspace = useStaffWorkspace();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [icon, setIcon] = useState("");

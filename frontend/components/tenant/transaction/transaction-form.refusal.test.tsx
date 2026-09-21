@@ -6,7 +6,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 
 import { Toaster } from "@/components/ui/sonner";
@@ -18,23 +18,23 @@ import type { TicketScan } from "@/types/points/tenant";
   helper module imported by both would be a subject with no test of its own.
 */
 
-const recordSale = mock();
-const mintProofUpload = mock();
+const recordSale = vi.hoisted(() => vi.fn());
+const mintProofUpload = vi.hoisted(() => vi.fn());
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ replace: mock(), push: mock(), refresh: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }),
 }));
 
-mock.module("@/services/points/record-sale", () => ({
+vi.mock("@/services/points/record-sale", () => ({
   recordSale: (...args: unknown[]) => recordSale(...args),
 }));
 
-mock.module("@/services/points/mint-upload", () => ({
+vi.mock("@/services/points/mint-upload", () => ({
   mintProofUpload: (...args: unknown[]) => mintProofUpload(...args),
 }));
 
 // Happy-dom has no canvas; see the same stub in transaction-form.test.tsx.
-mock.module("@/lib/upload/compress-image", () => ({
+vi.mock("@/lib/upload/compress-image", () => ({
   compressForUpload: async (file: File) => file,
   ImageEncodeError: class ImageEncodeError extends Error {},
 }));
@@ -62,7 +62,7 @@ beforeEach(() => {
       max_bytes: 5 * 1024 * 1024,
     },
   });
-  globalThis.fetch = mock(() =>
+  globalThis.fetch = vi.fn(() =>
     Promise.resolve({ ok: true } as Response),
   ) as unknown as typeof fetch;
 });

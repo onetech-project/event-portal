@@ -1,9 +1,9 @@
 import { cleanup, render, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const useEventTerms = mock();
+const useEventTerms = vi.hoisted(() => vi.fn());
 
-mock.module("@/hooks/event/useEventTerms", () => ({
+vi.mock("@/hooks/event/useEventTerms", () => ({
   useEventTerms: (...args: unknown[]) => useEventTerms(...args),
 }));
 
@@ -98,7 +98,7 @@ describe("TermsViewer", () => {
    */
   it("does not tick when the end is visible but the reader is at the top", async () => {
     const restore = measureRegionAs(0, 475, 481);
-    const onReachedEnd = mock();
+    const onReachedEnd = vi.fn();
 
     render(
       <TermsViewer
@@ -125,7 +125,7 @@ describe("TermsViewer", () => {
    */
   it("ticks when the reader has actually reached the bottom", async () => {
     const restore = measureRegionAs(481 - 475, 475, 481);
-    const onReachedEnd = mock();
+    const onReachedEnd = vi.fn();
 
     render(
       <TermsViewer
@@ -148,7 +148,7 @@ describe("TermsViewer", () => {
    */
   it("never ticks for a document that does not overflow at all", async () => {
     const restore = measureRegionAs(0, 800, 400);
-    const onReachedEnd = mock();
+    const onReachedEnd = vi.fn();
 
     render(
       <TermsViewer
@@ -167,7 +167,7 @@ describe("TermsViewer", () => {
 
   it("fires at most once for one opening", async () => {
     const restore = measureRegionAs(6, 475, 481);
-    const onReachedEnd = mock();
+    const onReachedEnd = vi.fn();
 
     render(
       <TermsViewer

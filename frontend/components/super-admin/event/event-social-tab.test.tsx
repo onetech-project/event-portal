@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-mock.module("@/components/super-admin/event/social-links-card", () => ({
+vi.mock("@/components/super-admin/event/social-links-card", () => ({
   SocialLinksCard: () => <div>social card</div>,
 }));
 
@@ -15,7 +15,6 @@ describe("EventSocialTab", () => {
     render(
       <EventSocialTab
         eventId="e-1"
-        workspace="super-admin"
         content={{
           terms: null,
           activities: [],

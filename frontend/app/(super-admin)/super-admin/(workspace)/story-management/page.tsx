@@ -39,7 +39,6 @@ export default async function SuperAdminStoryManagementPage({
       <StorySubmissionsTable
         submissions={submissions}
         query={query}
-        workspace="super-admin"
         showEventFilter
         eventId={eventId}
       />

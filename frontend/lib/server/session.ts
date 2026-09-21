@@ -14,6 +14,8 @@
 
 import { cookies } from "next/headers";
 
+import type { LoginResponse } from "@/types/admin/session";
+
 /**
  * The session cookie's name.
  *
@@ -24,6 +26,19 @@ import { cookies } from "next/headers";
  * (FR-013), which a name-level prefix cannot express.
  */
 export const SESSION_COOKIE = "staff_session";
+
+/**
+ * The cookie the WITHDRAWN design's refresh token lived in (spec 030).
+ *
+ * There is no refresh token any more — one credential lasts as long as the
+ * session does — so nothing writes this. It is still named here because
+ * `startSession` DELETES it: a browser that signed in during the withdrawn
+ * design still has one in its jar, and a credential no deployment will ever
+ * accept again should not sit there being attached to every request.
+ *
+ * Delete this constant once no jar can plausibly still hold one.
+ */
+const LEGACY_REFRESH_COOKIE = "staff_refresh";
 
 /**
  * Records when the session was due to end, so an expiry can be explained after
@@ -44,6 +59,17 @@ export const SESSION_COOKIE = "staff_session";
  * a month so the explanation is still available to someone coming back from
  * leave. Deleted on an explicit sign-out, because that is not an expiry and
  * saying so would be wrong.
+ *
+ * IT HOLDS THE END AS LAST REPORTED, AND IT CAN LAG (spec 030). A sliding
+ * session's end moves on the API side with every request, and this application
+ * is never told: only the sign-in response carries the value. So the marker is
+ * a LOWER BOUND on the truth.
+ *
+ * That is the safe direction and the reason it is still useful. A marker in the
+ * past is reliable — the session has indeed run out by then — so "expired" is
+ * never claimed about a live session. A marker in the future says nothing, and
+ * the gatekeeper words the redirect without a reason. It is also what keeps a
+ * REVOCATION from being described as an expiry.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 export const SESSION_EXPIRY_COOKIE = "staff_session_expiry";
@@ -90,6 +116,21 @@ export const BRAND_COOKIE = "staff_brand";
 
 /** How long the expiry marker outlives the session it describes. */
 const EXPIRY_MARKER_GRACE_SECONDS = 30 * 24 * 60 * 60;
+
+/**
+ * Every cookie that belongs to a live sign-in: the credential and the labels
+ * rendered from it.
+ *
+ * The expiry marker is deliberately NOT here: it carries no credential, and it
+ * is the only thing left that can tell the sign-in screen whether the session
+ * expired or was revoked.
+ */
+export const SESSION_CREDENTIAL_COOKIES = [
+  SESSION_COOKIE,
+  WORKSPACE_COOKIE,
+  BRAND_COOKIE,
+  ORGANISATION_COOKIE,
+] as const;
 
 /**
  * The cookie's attributes.
@@ -159,68 +200,106 @@ export function sessionMaxAge(expiresAt: string, now = Date.now()): number {
   return Math.max(0, Math.floor((expiry - now) / 1000));
 }
 
+/** One cookie to write, with the lifetime it should carry. */
+export type SessionCookieWrite = {
+  name: string;
+  value: string;
+  maxAge: number;
+};
+
+/**
+ * Which cookies a sign-in produces — as DATA rather than as a sequence of
+ * writes, so what is stored can be asserted without a cookie store.
+ *
+ * ONE CREDENTIAL AND ONE LIFETIME (spec 030). The withdrawn design had two,
+ * expiring days apart, and this function existed partly to keep the access
+ * cookie and the label cookies from drifting to different ends. There is one
+ * end now: the session's, as reported by this response. Every cookie carries
+ * it, and the marker carries it plus a month.
+ */
+export function sessionCookieWrites(
+  session: LoginResponse,
+  workspace?: string | null,
+  now = Date.now(),
+): { set: SessionCookieWrite[]; remove: string[] } {
+  const maxAge = sessionMaxAge(session.expires_at, now);
+
+  const set: SessionCookieWrite[] = [
+    { name: SESSION_COOKIE, value: session.session_token, maxAge },
+  ];
+  // A jar from the withdrawn design still holds one, and no deployment will
+  // ever accept it again.
+  const remove: string[] = [LEGACY_REFRESH_COOKIE];
+
+  if (workspace) {
+    set.push({ name: WORKSPACE_COOKIE, value: workspace, maxAge });
+  }
+  if (session.actor?.brand_primary_color) {
+    set.push({
+      name: BRAND_COOKIE,
+      value: session.actor.brand_primary_color,
+      maxAge,
+    });
+  }
+  if (session.actor?.organisation_name) {
+    set.push({
+      name: ORGANISATION_COOKIE,
+      value: session.actor.organisation_name,
+      maxAge,
+    });
+  }
+
+  // Outlives the session by a month, so someone back from leave still gets an
+  // explanation rather than a bare sign-in screen.
+  set.push({
+    name: SESSION_EXPIRY_COOKIE,
+    value: session.expires_at,
+    maxAge: maxAge + EXPIRY_MARKER_GRACE_SECONDS,
+  });
+
+  return { set, remove };
+}
+
 /** Stores the credential. Callable only from a server action or route handler. */
 export async function startSession(
-  token: string,
-  expiresAt: string,
+  session: LoginResponse,
   workspace?: string | null,
-  brandColor?: string | null,
-  organisationName?: string | null,
 ): Promise<void> {
   const store = await cookies();
-  const maxAge = sessionMaxAge(expiresAt);
+  const { set, remove } = sessionCookieWrites(session, workspace);
 
-  store.set(SESSION_COOKIE, token, sessionCookieOptions(maxAge));
-  if (workspace) {
-    store.set(WORKSPACE_COOKIE, workspace, sessionCookieOptions(maxAge));
+  for (const cookie of set) {
+    store.set(cookie.name, cookie.value, sessionCookieOptions(cookie.maxAge));
   }
-  if (brandColor) {
-    store.set(BRAND_COOKIE, brandColor, sessionCookieOptions(maxAge));
+  for (const name of remove) {
+    store.delete(name);
   }
-  if (organisationName) {
-    store.set(
-      ORGANISATION_COOKIE,
-      organisationName,
-      sessionCookieOptions(maxAge),
-    );
-  }
-  store.set(
-    SESSION_EXPIRY_COOKIE,
-    expiresAt,
-    sessionCookieOptions(maxAge + EXPIRY_MARKER_GRACE_SECONDS),
-  );
 }
 
 /**
  * Deletes the cookies.
  *
- * It does NOT revoke the credential — and as of spec 027 that is a GAP rather
- * than a property. The previous note here said the token was "stateless until
- * it expires" and that nothing could be done about it; that stopped being true
- * when the session became the authority. The API can now end a session, and a
- * token whose session is gone is refused on the next request however valid its
- * signature. What is missing is only the endpoint and the call: there is no
- * `POST /api/v1/auth/logout` yet, so a copy of the token captured before
- * sign-out still works until it expires. Recorded plainly so nobody reads the
- * old sentence and concludes the design forbids fixing it.
+ * It does not revoke anything by itself, and it does not need to: `logout`
+ * calls `POST /api/v1/auth/logout` first, which deletes the session row. The
+ * credential IS the row, so once it is gone the cookie is refused on the very
+ * next request.
+ *
+ * That ordering is the whole of the guarantee, and it matters more with sliding
+ * sessions than it did: a session has no ceiling to run out against, so
+ * deleting these cookies without the call would leave a captured credential
+ * working indefinitely rather than merely until a token expired.
  */
 export async function endSession(): Promise<void> {
   const store = await cookies();
-  store.delete(WORKSPACE_COOKIE);
-  store.delete(BRAND_COOKIE);
-  store.delete(ORGANISATION_COOKIE);
-  store.delete(SESSION_COOKIE);
+  for (const name of SESSION_CREDENTIAL_COOKIES) {
+    store.delete(name);
+  }
+  store.delete(LEGACY_REFRESH_COOKIE);
   // Signing out is not expiring. Leaving the marker would have the login screen
   // announce an expiry to someone who deliberately signed out a second earlier.
   store.delete(SESSION_EXPIRY_COOKIE);
 }
 
-/**
- * The admin's bearer token, or null when there is no session.
- *
- * Returns null rather than throwing outside a request scope, so a module that
- * happens to import this at build time does not fail the build.
- */
 /**
  * The acting event's brand colour, or null.
  *
@@ -239,6 +318,14 @@ export async function readOrganisationName(): Promise<string | null> {
   return store.get(ORGANISATION_COOKIE)?.value ?? null;
 }
 
+/**
+ * The staff session credential, or null when there is no session.
+ *
+ * It keeps its name and every caller; what it returns is OPAQUE since spec 030
+ * — nothing may decode it, and there is nothing inside to decode. Returns null
+ * rather than throwing outside a request scope, so a module that happens to
+ * import this at build time does not fail the build.
+ */
 export async function readSessionToken(): Promise<string | null> {
   try {
     const store = await cookies();

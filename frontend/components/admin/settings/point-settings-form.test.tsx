@@ -1,23 +1,25 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { toast } from "sonner";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { Toaster } from "@/components/ui/sonner";
 import type { PointSettings } from "@/types/points/admin";
 
-const refresh = mock();
-const savePointSettings = mock();
+const refresh = vi.hoisted(() => vi.fn());
+const savePointSettings = vi.hoisted(() => vi.fn());
 
-mock.module("next/navigation", () => ({
+vi.mock("next/navigation", () => ({
   // BOTH hooks, always. `mock.module` replaces the module for the whole test
   // PROCESS, and Bun shares one across files — so a mock exporting only what
   // its own file needs breaks every neighbour that imports the other hook.
   // The failure surfaces as "Export named 'useRouter' not found", far from the
   // file that caused it.
-  useRouter: () => ({ refresh, push: mock(), replace: mock() }),
+  useRouter: () => ({ refresh, push: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/admin",
 }));
 
-mock.module("@/services/admin/point-settings", () => ({
+vi.mock("@/services/admin/point-settings", () => ({
   savePointSettings: (...args: unknown[]) => savePointSettings(...args),
 }));
 
@@ -43,6 +45,10 @@ beforeEach(() => {
   savePointSettings
     .mockReset()
     .mockResolvedValue({ status: "success", settings: SETTINGS });
+  // Sonner's toast queue is a module-level singleton, untouched by unmounting
+  // a Toaster — earlier tests' saves queue toasts even with no Toaster
+  // mounted to show them, and they otherwise pile up ahead of this test's.
+  toast.dismiss();
 });
 
 afterEach(cleanup);
@@ -252,7 +258,12 @@ describe("PointSettingsForm", () => {
   // FR-072: an admin changing this needs to know the past does not move.
   it("says the change is forward-only after saving", async () => {
     const user = userEvent.setup();
-    render(<PointSettingsForm settings={SETTINGS} />);
+    render(
+      <>
+        <PointSettingsForm settings={SETTINGS} />
+        <Toaster />
+      </>,
+    );
 
     await retype(user, /Multiply points/, "20");
     await user.click(screen.getByRole("button", APPLY));

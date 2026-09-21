@@ -1,19 +1,19 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-mock.module("@/components/super-admin/event/event-form", () => ({
+vi.mock("@/components/super-admin/event/event-form", () => ({
   EventForm: () => <div>event form</div>,
 }));
-mock.module("@/components/super-admin/event/activities-card", () => ({
+vi.mock("@/components/super-admin/event/activities-card", () => ({
   ActivitiesCard: () => <div>activities card</div>,
 }));
-mock.module("@/components/super-admin/event/guest-stars-card", () => ({
+vi.mock("@/components/super-admin/event/guest-stars-card", () => ({
   GuestStarsCard: () => <div>guest stars card</div>,
 }));
-mock.module("@/components/super-admin/event/guidelines-card", () => ({
+vi.mock("@/components/super-admin/event/guidelines-card", () => ({
   GuidelinesCard: () => <div>guidelines card</div>,
 }));
-mock.module("@/components/super-admin/event/terms-editor-card", () => ({
+vi.mock("@/components/super-admin/event/terms-editor-card", () => ({
   TermsEditorCard: () => <div>terms card</div>,
 }));
 
@@ -34,13 +34,7 @@ const content = {
 describe("EventDetailsTab", () => {
   /** FR-251: the three sections moved here, below the form. */
   it("carries the form and the three event page sections", () => {
-    render(
-      <EventDetailsTab
-        event={event}
-        workspace="super-admin"
-        content={content}
-      />,
-    );
+    render(<EventDetailsTab event={event} content={content} />);
 
     expect(screen.getByText("event form")).toBeInTheDocument();
     expect(screen.getByText("activities card")).toBeInTheDocument();
@@ -50,13 +44,7 @@ describe("EventDetailsTab", () => {
 
   /** The terms stayed behind on their own tab. */
   it("does not carry the terms", () => {
-    render(
-      <EventDetailsTab
-        event={event}
-        workspace="super-admin"
-        content={content}
-      />,
-    );
+    render(<EventDetailsTab event={event} content={content} />);
 
     expect(screen.queryAllByText("terms card").length).toBe(0);
   });
@@ -73,13 +61,7 @@ describe("EventDetailsTab", () => {
    * ═════════════════════════════════════════════════════════════════════════
    */
   it("says which group saves together and which saves per entry", () => {
-    render(
-      <EventDetailsTab
-        event={event}
-        workspace="super-admin"
-        content={content}
-      />,
-    );
+    render(<EventDetailsTab event={event} content={content} />);
 
     expect(
       screen.getByText(/saved together when you press Save changes/),

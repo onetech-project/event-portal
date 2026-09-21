@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it } from "vitest";
 
 import { isMissing } from "./api-error";
 import { ApiError as ClientApiError } from "./api-client";

@@ -1,17 +1,20 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const resetVisitorUsername = mock();
-const refresh = mock();
+const resetVisitorUsername = vi.hoisted(() => vi.fn());
+const refresh = vi.hoisted(() => vi.fn());
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ refresh, push: mock(), replace: mock() }),
-  usePathname: () => "/super-admin/attendees",
+// Which console is reading comes from the ADDRESS now (spec 030).
+let pathname = "/super-admin/attendees";
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh, push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => pathname,
+  useParams: () => ({}),
   useSearchParams: () => new URLSearchParams(),
 }));
 
-mock.module("@/services/points/reset-username", () => ({
+vi.mock("@/services/points/reset-username", () => ({
   resetVisitorUsername: (...args: unknown[]) => resetVisitorUsername(...args),
 }));
 
@@ -84,13 +87,7 @@ describe("AttendeeRowActions", () => {
       Enabled, it would reset SOME event's handle — whichever the API guessed —
       and nothing on screen would report which.
     */
-    render(
-      <AttendeeRowActions
-        name="Ada Lovelace"
-        email="ada@example.com"
-        scope="super-admin"
-      />,
-    );
+    render(<AttendeeRowActions name="Ada Lovelace" email="ada@example.com" />);
     const user = await openMenu();
 
     const item = screen.getByRole("menuitem", { name: /Reset username/ });
@@ -153,13 +150,7 @@ describe("AttendeeRowActions", () => {
   });
 
   it("names the attendee in the trigger, so a page of them is not one label", async () => {
-    render(
-      <AttendeeRowActions
-        name="Ada Lovelace"
-        email="ada@example.com"
-        scope="admin"
-      />,
-    );
+    render(<AttendeeRowActions name="Ada Lovelace" email="ada@example.com" />);
 
     expect(
       screen.getByRole("button", { name: "Actions for Ada Lovelace" }),
@@ -167,9 +158,8 @@ describe("AttendeeRowActions", () => {
   });
 
   it("falls back to the address when the attendee has no name", async () => {
-    render(
-      <AttendeeRowActions name="" email="ada@example.com" scope="admin" />,
-    );
+    pathname = "/admin/attendees";
+    render(<AttendeeRowActions name="" email="ada@example.com" />);
 
     expect(
       screen.getByRole("button", { name: "Actions for ada@example.com" }),
@@ -185,11 +175,13 @@ async function open(
   props: { scope?: "super-admin" | "admin"; eventId?: string } = {},
 ) {
   const scope = props.scope ?? "super-admin";
+  // The console is the ADDRESS now (spec 030 FR-029); only the event filter is
+  // still a prop, because this list is addressed by no event.
+  pathname = scope === "admin" ? "/admin/attendees" : "/super-admin/attendees";
   render(
     <AttendeeRowActions
       name="Ada Lovelace"
       email="ada@example.com"
-      scope={scope}
       eventId={scope === "admin" ? undefined : (props.eventId ?? "e-1")}
     />,
   );

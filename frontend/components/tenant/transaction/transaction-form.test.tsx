@@ -6,26 +6,26 @@ import {
   waitFor,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 
 import { Toaster } from "@/components/ui/sonner";
 import type { TicketScan } from "@/types/points/tenant";
 
-const replace = mock();
-const refresh = mock();
-const recordSale = mock();
-const mintProofUpload = mock();
+const replace = vi.hoisted(() => vi.fn());
+const refresh = vi.hoisted(() => vi.fn());
+const recordSale = vi.hoisted(() => vi.fn());
+const mintProofUpload = vi.hoisted(() => vi.fn());
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ replace, push: mock(), refresh }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace, push: vi.fn(), refresh }),
 }));
 
-mock.module("@/services/points/record-sale", () => ({
+vi.mock("@/services/points/record-sale", () => ({
   recordSale: (...args: unknown[]) => recordSale(...args),
 }));
 
-mock.module("@/services/points/mint-upload", () => ({
+vi.mock("@/services/points/mint-upload", () => ({
   mintProofUpload: (...args: unknown[]) => mintProofUpload(...args),
 }));
 
@@ -36,7 +36,7 @@ mock.module("@/services/points/mint-upload", () => ({
   acceptance suite proves it by reading JPEG bytes out of the store.
 */
 const COMPRESSED_BYTES = 700;
-mock.module("@/lib/upload/compress-image", () => ({
+vi.mock("@/lib/upload/compress-image", () => ({
   compressForUpload: async (file: File) => {
     const compressed = new File(["j"], file.name.replace(/\.[^.]+$/, ".jpg"), {
       type: "image/jpeg",
@@ -87,7 +87,7 @@ beforeEach(() => {
       max_bytes: 5 * 1024 * 1024,
     },
   });
-  globalThis.fetch = mock(() =>
+  globalThis.fetch = vi.fn(() =>
     Promise.resolve({ ok: true } as Response),
   ) as unknown as typeof fetch;
 });
@@ -438,7 +438,7 @@ describe("TransactionForm", () => {
    * evidence behind it.
    */
   it("does not record a sale whose proof did not upload", async () => {
-    globalThis.fetch = mock(() =>
+    globalThis.fetch = vi.fn(() =>
       Promise.resolve({ ok: false } as Response),
     ) as unknown as typeof fetch;
 

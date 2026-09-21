@@ -1,12 +1,12 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SignOutButton } from "./sign-out-button";
 
 afterEach(cleanup);
 
-function show(onConfirm = mock(), label = "Sign out") {
+function show(onConfirm = vi.fn(), label = "Sign out") {
   render(
     <SignOutButton
       onConfirm={onConfirm}
@@ -83,7 +83,7 @@ describe("SignOutButton", () => {
     */
     render(
       <SignOutButton
-        onConfirm={mock()}
+        onConfirm={vi.fn()}
         label="Forget this device"
         title="Forget this device?"
         description="The board will stop showing your points on this phone."

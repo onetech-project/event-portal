@@ -1,5 +1,5 @@
 import { screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubGlobal } from "@/lib/test/globals";
 
 import OrderPage from "./page";
@@ -22,11 +22,11 @@ import {
  * everything here renders and asserts, nothing here types.
  */
 
-const replace = mock();
-const notFoundRaised = mock();
-const push = mock();
+const replace = vi.hoisted(() => vi.fn());
+const notFoundRaised = vi.hoisted(() => vi.fn());
+const push = vi.hoisted(() => vi.fn());
 
-mock.module("next/navigation", () => ({
+vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace, push }),
   // The real one signals by throwing, and the page relies on that: nothing
   // after a redirect runs. A mock that merely records the call would let the
@@ -44,7 +44,7 @@ mock.module("next/navigation", () => ({
 }));
 
 beforeEach(() => {
-  mock.restore();
+  vi.restoreAllMocks();
   notFoundRaised.mockClear();
   replace.mockClear();
   push.mockClear();
@@ -58,7 +58,7 @@ beforeEach(() => {
 // visitor gets belongs to `not-found.tsx`, and this component renders nothing.
 describe("order page — wrong event", () => {
   it("raises a dead end for an order that belongs to another event", () => {
-    stubGlobal("fetch", mock().mockResolvedValue(unwrapped(PENDING)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(unwrapped(PENDING)));
 
     // The raise is the render's outcome: React surfaces the throw rather than
     // returning an element.
@@ -67,7 +67,7 @@ describe("order page — wrong event", () => {
   });
 
   it("shows none of the order's details", () => {
-    stubGlobal("fetch", mock().mockResolvedValue(unwrapped(PENDING)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(unwrapped(PENDING)));
 
     expect(() => renderOrder("some-other-event")).toThrow(/NEXT_NOT_FOUND/);
 
@@ -93,7 +93,7 @@ describe("order page — settled and started", () => {
   const CHECKOUT_PATH = `/events/${PENDING.event.slug}/orders/${PENDING.order_id}/checkout`;
 
   it("sends a paid order to the confirmation screen", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(unwrapped(PAID)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(unwrapped(PAID)));
 
     renderOrder(PENDING.event.slug, PAID);
 
@@ -103,7 +103,7 @@ describe("order page — settled and started", () => {
   // FR-020 / FR-022: an expired order is a dead end shown HERE, not a
   // confirmation — forwarding to /success would congratulate a failed purchase.
   it("shows the Time's Up dialog for an expired order instead of forwarding", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(unwrapped(EXPIRED)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(unwrapped(EXPIRED)));
 
     renderOrder(PENDING.event.slug, EXPIRED);
 
@@ -121,7 +121,7 @@ describe("order page — settled and started", () => {
   // also showed a "Time's Up" heading — it just destroyed everything else on
   // the way. The guest keeps the screen they were on.
   it("keeps the order's own screen rendered behind the dialog", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(unwrapped(EXPIRED)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(unwrapped(EXPIRED)));
 
     renderOrder(PENDING.event.slug, EXPIRED);
     await screen.findByRole("heading", { name: /time's up/i });
@@ -136,7 +136,7 @@ describe("order page — settled and started", () => {
   // control still reading "home page" while going somewhere else is the defect
   // FR-004 exists to prevent. It is still exactly one action (FR-009).
   it("offers exactly one action and no way to dismiss itself", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(unwrapped(EXPIRED)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(unwrapped(EXPIRED)));
 
     renderOrder(PENDING.event.slug, EXPIRED);
     const dialog = await screen.findByRole("dialog");
@@ -163,9 +163,11 @@ describe("order page — settled and started", () => {
   it("shows a cancelled order the same dialog, worded as cancelled", async () => {
     stubGlobal(
       "fetch",
-      mock().mockResolvedValue(
-        unwrapped({ ...PENDING, status: "CANCELLED", payment: null }),
-      ),
+      vi
+        .fn()
+        .mockResolvedValue(
+          unwrapped({ ...PENDING, status: "CANCELLED", payment: null }),
+        ),
     );
 
     renderOrder(PENDING.event.slug, {
@@ -190,7 +192,7 @@ describe("order page — settled and started", () => {
   });
 
   it("replaces rather than pushes, so back does not bounce off this screen", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(unwrapped(PAID)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(unwrapped(PAID)));
 
     renderOrder(PENDING.event.slug, PAID);
 
@@ -199,7 +201,7 @@ describe("order page — settled and started", () => {
   });
 
   it("shows no payment instructions on the way out", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(unwrapped(PAID)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(unwrapped(PAID)));
 
     renderOrder(PENDING.event.slug, PAID);
 
@@ -213,7 +215,7 @@ describe("order page — settled and started", () => {
   });
 
   it("does not forward an order belonging to another event", () => {
-    stubGlobal("fetch", mock().mockResolvedValue(unwrapped(PAID)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(unwrapped(PAID)));
 
     expect(() => renderOrder("some-other-event", PAID)).toThrow(
       /NEXT_NOT_FOUND/,
@@ -223,7 +225,7 @@ describe("order page — settled and started", () => {
   });
 
   it("sends an order whose payment already started to the QR screen", async () => {
-    stubGlobal("fetch", mock().mockResolvedValue(unwrapped(PENDING)));
+    stubGlobal("fetch", vi.fn().mockResolvedValue(unwrapped(PENDING)));
 
     renderOrder();
 
@@ -239,7 +241,7 @@ describe("order page — settled and started", () => {
 
   // A settled page must place no further load on the API.
   it("stops polling once the status is final", async () => {
-    const fetchSpy = mock().mockResolvedValue(unwrapped(PAID));
+    const fetchSpy = vi.fn().mockResolvedValue(unwrapped(PAID));
     stubGlobal("fetch", fetchSpy);
 
     renderOrder(PENDING.event.slug, PAID);
@@ -274,12 +276,14 @@ describe("order page — unknown order", () => {
   it("raises a dead end rather than rendering one", async () => {
     stubGlobal(
       "fetch",
-      mock().mockResolvedValue(
-        jsonResponse(
-          { error_code: "ORDER_NOT_FOUND", message: "Order not found." },
-          404,
+      vi
+        .fn()
+        .mockResolvedValue(
+          jsonResponse(
+            { error_code: "ORDER_NOT_FOUND", message: "Order not found." },
+            404,
+          ),
         ),
-      ),
     );
 
     await expect(
@@ -306,9 +310,11 @@ describe("order page — unknown order", () => {
   it("lets a failed read reach the error boundary, not the dead end", async () => {
     stubGlobal(
       "fetch",
-      mock().mockResolvedValue(
-        jsonResponse({ code: 500000, message: "Upstream is down." }, 500),
-      ),
+      vi
+        .fn()
+        .mockResolvedValue(
+          jsonResponse({ code: 500000, message: "Upstream is down." }, 500),
+        ),
     );
 
     await expect(

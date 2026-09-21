@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it, vi } from "vitest";
 
 import { ValidationResultCard } from "./validation-result-card";
 import type { ValidationResult } from "@/types/ticket/ticket";
@@ -31,7 +31,7 @@ describe("ValidationResultCard", () => {
     render(
       <ValidationResultCard
         result={valid}
-        onMarkUsed={mock()}
+        onMarkUsed={vi.fn()}
         isMarking={false}
       />,
     );
@@ -49,7 +49,7 @@ describe("ValidationResultCard", () => {
     const { rerender } = render(
       <ValidationResultCard
         result={valid}
-        onMarkUsed={mock()}
+        onMarkUsed={vi.fn()}
         isMarking={false}
       />,
     );
@@ -60,7 +60,7 @@ describe("ValidationResultCard", () => {
     rerender(
       <ValidationResultCard
         result={alreadyUsed}
-        onMarkUsed={mock()}
+        onMarkUsed={vi.fn()}
         isMarking={false}
       />,
     );
@@ -71,7 +71,7 @@ describe("ValidationResultCard", () => {
     rerender(
       <ValidationResultCard
         result={invalid}
-        onMarkUsed={mock()}
+        onMarkUsed={vi.fn()}
         isMarking={false}
       />,
     );
@@ -81,7 +81,7 @@ describe("ValidationResultCard", () => {
   });
 
   it("calls onMarkUsed with the ticket code", async () => {
-    const onMarkUsed = mock();
+    const onMarkUsed = vi.fn();
     const { default: userEvent } = await import("@testing-library/user-event");
     const user = userEvent.setup();
 
@@ -99,7 +99,7 @@ describe("ValidationResultCard", () => {
 
   it("disables the action while the request is in flight", () => {
     render(
-      <ValidationResultCard result={valid} onMarkUsed={mock()} isMarking />,
+      <ValidationResultCard result={valid} onMarkUsed={vi.fn()} isMarking />,
     );
 
     expect(screen.getByRole("button", { name: /admitting/i })).toBeDisabled();
@@ -109,7 +109,7 @@ describe("ValidationResultCard", () => {
     render(
       <ValidationResultCard
         result={alreadyUsed}
-        onMarkUsed={mock()}
+        onMarkUsed={vi.fn()}
         isMarking={false}
       />,
     );
@@ -123,7 +123,7 @@ describe("ValidationResultCard", () => {
     render(
       <ValidationResultCard
         result={invalid}
-        onMarkUsed={mock()}
+        onMarkUsed={vi.fn()}
         isMarking={false}
       />,
     );
@@ -142,7 +142,7 @@ describe("ValidationResultCard", () => {
     render(
       <ValidationResultCard
         result={notYet}
-        onMarkUsed={mock()}
+        onMarkUsed={vi.fn()}
         isMarking={false}
       />,
     );
@@ -161,7 +161,7 @@ describe("ValidationResultCard", () => {
     render(
       <ValidationResultCard
         result={expired}
-        onMarkUsed={mock()}
+        onMarkUsed={vi.fn()}
         isMarking={false}
       />,
     );
@@ -180,7 +180,7 @@ describe("ValidationResultCard", () => {
     render(
       <ValidationResultCard
         result={notYet}
-        onMarkUsed={mock()}
+        onMarkUsed={vi.fn()}
         isMarking={false}
       />,
     );
@@ -193,7 +193,7 @@ describe("ValidationResultCard", () => {
     render(
       <ValidationResultCard
         result={invalid}
-        onMarkUsed={mock()}
+        onMarkUsed={vi.fn()}
         isMarking={false}
       />,
     );

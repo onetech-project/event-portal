@@ -1,13 +1,13 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-mock.module("@/services/auth/change-password", () => ({
-  changePassword: mock().mockResolvedValue({ status: "success" }),
+vi.mock("@/services/auth/change-password", () => ({
+  changePassword: vi.fn().mockResolvedValue({ status: "success" }),
 }));
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ refresh: mock(), push: mock(), replace: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/admin/profile",
   useSearchParams: () => new URLSearchParams(),
 }));

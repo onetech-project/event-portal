@@ -1,10 +1,10 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { UsernameField } from "./username-field";
 
-const fetched = mock();
+const fetched = vi.fn();
 const original = globalThis.fetch;
 let answer: { username: string; available: boolean } | "error" = {
   username: "",
@@ -28,7 +28,7 @@ afterEach(() => {
 });
 
 function renderField(over: Record<string, unknown> = {}) {
-  const onChange = mock();
+  const onChange = vi.fn();
   const view = render(
     <UsernameField value="" onChange={onChange} superAdmin={false} {...over} />,
   );

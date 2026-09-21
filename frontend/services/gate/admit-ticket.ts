@@ -33,7 +33,7 @@ export async function admitTicket(code: string): Promise<AdmitResult> {
   try {
     await requireAdminSession();
     const admitted = await adminFetch<TicketAdmitted>(
-      `/gate/tickets/${encodeURIComponent(code.trim())}/use`,
+      `/gate-keeper/tickets/${encodeURIComponent(code.trim())}/use`,
       { method: "POST" },
     );
     return { status: "success", admitted };

@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { type ActionResult } from "@/lib/action-state";
 import { actionFailure, requireAdminSession } from "@/lib/server/action-result";
 import { adminFetch } from "@/lib/server/api";
+import type { StaffEventSurface } from "@/lib/staff/workspace";
 
 /**
  * The visitor handle prefix (spec 028 FR-037), set from the event detail's
@@ -28,8 +29,7 @@ import { adminFetch } from "@/lib/server/api";
  * that form saves name, dates, venue and status together, and a careless save
  * there must not change every future visitor's display name.
  */
-export type PrefixSurface =
-  { workspace: "admin" } | { workspace: "super-admin"; eventId: string };
+export type PrefixSurface = StaffEventSurface;
 
 export type PrefixResult = ActionResult<{ username_prefix: string }>;
 

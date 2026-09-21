@@ -38,14 +38,25 @@ const actorContextKey = "auth.actor"
 // THIS session and end every other one, and the actor does not name it.
 const sessionContextKey = "auth.session"
 
+// bearerPrefix is compared case-insensitively: the scheme in an Authorization
+// header is not case-sensitive, and a client sending "bearer" is not wrong.
 const bearerPrefix = "bearer "
+
+// SessionCookie is the name of the cookie carrying the session credential. The
+// frontend writes it; this middleware reads it; nothing in between opens it,
+// because there is nothing inside to open.
+const SessionCookie = "staff_session"
 
 // Resolver is what Authenticate needs. An interface rather than *Sessions so a
 // test can supply a failing one and prove the middleware refuses rather than
 // allows — the case that matters most and the one a real database makes
 // awkward to produce on demand.
+//
+// It takes the credential AS PRESENTED. Hashing it is the implementation's job,
+// so no caller — and no test double — is in a position to compare the wrong
+// thing.
 type Resolver interface {
-	Resolve(ctx context.Context, sessionID uuid.UUID) (Actor, error)
+	Resolve(ctx context.Context, credential string) (Actor, error)
 }
 
 // Authenticate resolves the request's session into an actor, before any
@@ -60,26 +71,62 @@ type Resolver interface {
 // authorization bypass. So: no session is 401, a broken resolver is 503, and
 // neither is ever an allow.
 //
-// # Two carriers, one authority
+// # One carrier: the cookie, and what it carries is a secret
 //
-// A browser presents the session cookie; a bearer token presents the same
-// session id in a JWT payload, for a planned mobile app. Both end at the same
-// database read, so the JWT grants nothing the cookie would not — its holder
-// gains no path around revocation.
-func Authenticate(sessions Resolver, tokens *TokenIssuer, log *logger.Logger) echo.MiddlewareFunc {
+// A session reaches this middleware as the `staff_session` cookie, holding the
+// opaque credential sign-in handed out. The application server attaches it
+// upstream; a browser never addresses this API directly.
+//
+// A `staff_session` cookie holding the session's ROW ID used to be accepted,
+// and spec 030 deleted that path before rebuilding this one. The difference is
+// the whole of why this is safe and that was not: the row id is in the payload
+// of every token naming the session, so anyone holding a token could read it
+// and authenticate as that session, bypassing the token's own expiry. What the
+// cookie holds now exists in exactly two places — the browser, and, hashed, one
+// row — and cannot be derived from anything else.
+//
+// # Resolving refreshes
+//
+// The resolver slides the session forward as it answers, throttled by the
+// update age (spec 030). That is invisible here on purpose: this middleware
+// asks who the caller is, and the refresh is a property of having asked.
+//
+// # The second carrier, and its fence
+//
+// A BEARER JWT is accepted on its SIGNATURE AND EXPIRY ALONE — no row is read,
+// nothing is refreshed, and the actor is built from the claims (US4, amendment
+// 10.0.0). A revoked, deactivated or signed-out staff member therefore keeps
+// API access until it expires, which JWT_TTL bounds and nothing else
+// does.
+//
+// THE COOKIE WINS WHEN BOTH ARE PRESENT, and the JWT is not examined at all. A
+// request carrying a cookie is a browser, and the amendment says the stateless
+// carrier is "never the browser's credential" — a browser must keep
+// next-request revocation. It also means a stale bearer in a console's headers
+// can never quietly downgrade a session that would otherwise have been refused.
+func Authenticate(sessions Resolver, tokens *StaffTokens, routes *RouteMap, log *logger.Logger) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
 			ctx := c.Request().Context()
 
-			sessionID, ok := sessionIDFrom(c, tokens)
+			credential, ok := CredentialFrom(c)
 			if !ok {
-				log.WarnContext(ctx, "authorization refused",
-					"method", c.Request().Method, "route", c.Path(),
-					"outcome", "no_credential")
-				return apperr.Unauthorized(apperr.CodeUnauthorized, "Sign in to continue.")
+				// No cookie. The stateless carrier is the only other way in,
+				// and it is decided without touching the database.
+				actor, verified := statelessActor(c, tokens, routes)
+				if !verified {
+					log.WarnContext(ctx, "authorization refused",
+						"method", c.Request().Method, "route", c.Path(),
+						"outcome", "no_credential")
+					return apperr.Unauthorized(apperr.CodeUnauthorized, "Sign in to continue.")
+				}
+				c.Set(actorContextKey, actor)
+				// No session context key: there is no session to name, so the
+				// routes that address one refuse rather than guess.
+				return next(c)
 			}
 
-			actor, err := sessions.Resolve(ctx, sessionID)
+			actor, err := sessions.Resolve(ctx, credential)
 			switch {
 			case err == nil:
 				// Fall through.
@@ -105,7 +152,9 @@ func Authenticate(sessions Resolver, tokens *TokenIssuer, log *logger.Logger) ec
 			}
 
 			c.Set(actorContextKey, actor)
-			c.Set(sessionContextKey, sessionID)
+			// The id comes from the ANSWER now: the request presented a
+			// credential, and this is the session it resolved to.
+			c.Set(sessionContextKey, actor.SessionID)
 			return next(c)
 		}
 	}
@@ -195,33 +244,52 @@ func ActorFrom(c echo.Context) (Actor, bool) {
 	return actor, ok
 }
 
-// sessionIDFrom reads the session id from the cookie, or failing that from a
-// bearer token.
+// statelessActor builds an actor from a bearer token, or reports that there was
+// no usable one.
 //
-// The cookie is tried FIRST. A browser that holds both should be governed by
-// the credential it cannot read from script, not by one that script could have
-// planted in a header.
-func sessionIDFrom(c echo.Context, tokens *TokenIssuer) (uuid.UUID, bool) {
-	if cookie, err := c.Cookie(SessionCookieName); err == nil && cookie.Value != "" {
-		if id, err := uuid.Parse(cookie.Value); err == nil {
-			return id, true
-		}
-		// A malformed cookie is not a reason to fall through to a header: it is
-		// a browser presenting a broken credential, and pretending it presented
-		// none would make the failure harder to explain than it needs to be.
-		return uuid.Nil, false
+// EVERY FAILURE IS THE SAME "no": missing, malformed, wrongly signed, expired,
+// wrong `typ`. A caller told which learns what this server accepts.
+//
+// It reads NO ROW, which is the whole of this path. The grants come from the
+// startup route map (research R4) rather than from the token, because a role
+// holds dozens of routes and freezing them into a credential would refuse
+// routes added afterwards.
+func statelessActor(c echo.Context, tokens *StaffTokens, routes *RouteMap) (Actor, bool) {
+	if tokens == nil || routes == nil {
+		// Not configured. Refusing rather than improvising keeps a
+		// half-assembled deployment closed.
+		return Actor{}, false
 	}
 
-	if tokens == nil {
-		return uuid.Nil, false
-	}
 	header := c.Request().Header.Get(echo.HeaderAuthorization)
-	if len(header) < len(bearerPrefix) || !strings.EqualFold(header[:len(bearerPrefix)], bearerPrefix) {
-		return uuid.Nil, false
+	if len(header) < len(bearerPrefix) ||
+		!strings.EqualFold(header[:len(bearerPrefix)], bearerPrefix) {
+		return Actor{}, false
 	}
-	id, err := tokens.Verify(strings.TrimSpace(header[len(bearerPrefix):]))
+
+	claims, err := tokens.Verify(strings.TrimSpace(header[len(bearerPrefix):]))
 	if err != nil {
-		return uuid.Nil, false
+		return Actor{}, false
 	}
-	return id, true
+	return ActorFromClaims(claims, routes), true
+}
+
+// CredentialFrom reads the presented credential out of the session cookie.
+//
+// Exported because the leaderboard stream re-asks whether its session is still
+// live on every heartbeat, and it lives in a package that may not import this
+// one — so the check arrives as a closure and needs the same reader.
+//
+// It does not validate its shape, and that is deliberate: a credential is
+// opaque, so there is nothing to check but whether it matches a row, and
+// refusing a malformed one early would let a caller tell "malformed" from
+// "unknown" by how fast it was refused. An empty cookie is the one case
+// distinguished, as "no credential" rather than a failed lookup, because a
+// request carrying nothing is not a failed authentication attempt.
+func CredentialFrom(c echo.Context) (string, bool) {
+	cookie, err := c.Request().Cookie(SessionCookie)
+	if err != nil || strings.TrimSpace(cookie.Value) == "" {
+		return "", false
+	}
+	return cookie.Value, true
 }

@@ -1,12 +1,12 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const refresh = mock();
-const setLeaderboardWindow = mock();
+const refresh = vi.hoisted(() => vi.fn());
+const setLeaderboardWindow = vi.hoisted(() => vi.fn());
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ refresh, push: mock(), replace: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh, push: vi.fn(), replace: vi.fn() }),
   // The full surface, not just `useRouter`. `mock.module` replaces a module for
   // the whole test PROCESS, so a partial mock here surfaces as
   // "Export named 'usePathname' not found" in a NEIGHBOURING file — a failure
@@ -16,7 +16,7 @@ mock.module("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
-mock.module("@/services/admin/leaderboard", () => ({
+vi.mock("@/services/admin/leaderboard", () => ({
   setLeaderboardWindow: (...args: unknown[]) => setLeaderboardWindow(...args),
 }));
 

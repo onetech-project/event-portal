@@ -1,5 +1,5 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LeaderboardPodium, type PodiumEntry } from "./leaderboard-podium";
 
@@ -78,7 +78,7 @@ describe("LeaderboardPodium", () => {
   });
 
   it("renders the console's action against each place", () => {
-    const action = mock((row: PodiumEntry) => (
+    const action = vi.fn((row: PodiumEntry) => (
       <button type="button">Adjust {row.username}</button>
     ));
     render(

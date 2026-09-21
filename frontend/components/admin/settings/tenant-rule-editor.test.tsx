@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { TenantRule } from "@/types/points/admin";
 
@@ -31,7 +31,7 @@ describe("TenantRuleEditor", () => {
       <TenantRuleEditor
         rule={MULTIPLY}
         problem={noProblem}
-        onChange={mock()}
+        onChange={vi.fn()}
       />,
     );
     expect(screen.getByLabelText(/Multiply amount/)).toBeInTheDocument();
@@ -42,7 +42,7 @@ describe("TenantRuleEditor", () => {
       <TenantRuleEditor
         rule={CONDITIONS}
         problem={noProblem}
-        onChange={mock()}
+        onChange={vi.fn()}
       />,
     );
     expect(screen.queryByLabelText(/Multiply amount/)).toBeNull();
@@ -60,7 +60,7 @@ describe("TenantRuleEditor", () => {
       <TenantRuleEditor
         rule={MULTIPLY}
         problem={noProblem}
-        onChange={mock()}
+        onChange={vi.fn()}
       />,
     );
 
@@ -85,7 +85,7 @@ describe("TenantRuleEditor", () => {
 
   it("edits the multiply values through the callback", async () => {
     const user = userEvent.setup();
-    const onChange = mock();
+    const onChange = vi.fn();
     render(
       <TenantRuleEditor
         rule={MULTIPLY}
@@ -126,7 +126,7 @@ describe("TenantRuleEditor", () => {
       <TenantRuleEditor
         rule={{ ...CONDITIONS, conditions: [] }}
         problem={noProblem}
-        onChange={mock()}
+        onChange={vi.fn()}
       />,
     );
 
@@ -163,7 +163,7 @@ describe("TenantRuleEditor", () => {
       <TenantRuleEditor
         rule={CONDITIONS}
         problem={noProblem}
-        onChange={mock()}
+        onChange={vi.fn()}
       />,
     );
 
@@ -197,7 +197,7 @@ describe("TenantRuleEditor", () => {
    */
   it("offers the closed operator set with ASCII values", async () => {
     const user = userEvent.setup();
-    const onChange = mock();
+    const onChange = vi.fn();
     render(
       <TenantRuleEditor
         rule={CONDITIONS}
@@ -249,7 +249,7 @@ describe("TenantRuleEditor", () => {
       <TenantRuleEditor
         rule={CONDITIONS}
         problem={noProblem}
-        onChange={mock()}
+        onChange={vi.fn()}
       />,
     );
 
@@ -274,7 +274,7 @@ describe("TenantRuleEditor", () => {
       <TenantRuleEditor
         rule={CONDITIONS}
         problem={noProblem}
-        onChange={mock()}
+        onChange={vi.fn()}
       />,
     );
 
@@ -285,7 +285,7 @@ describe("TenantRuleEditor", () => {
 
   it("reports a typed threshold back as plain digits", async () => {
     const user = userEvent.setup();
-    const onChange = mock();
+    const onChange = vi.fn();
     render(
       <TenantRuleEditor
         rule={{
@@ -316,7 +316,7 @@ describe("TenantRuleEditor", () => {
       <TenantRuleEditor
         rule={CONDITIONS}
         problem={noProblem}
-        onChange={mock()}
+        onChange={vi.fn()}
       />,
     );
 
@@ -329,7 +329,7 @@ describe("TenantRuleEditor", () => {
 
   it("adds a rule with a usable starting value", async () => {
     const user = userEvent.setup();
-    const onChange = mock();
+    const onChange = vi.fn();
     render(
       <TenantRuleEditor
         rule={{ ...CONDITIONS, conditions: [] }}
@@ -347,7 +347,7 @@ describe("TenantRuleEditor", () => {
 
   it("removes the row that was pressed, not the last one", async () => {
     const user = userEvent.setup();
-    const onChange = mock();
+    const onChange = vi.fn();
     render(
       <TenantRuleEditor
         rule={CONDITIONS}
@@ -375,7 +375,7 @@ describe("TenantRuleEditor", () => {
             ? "Enter the reward points."
             : undefined
         }
-        onChange={mock()}
+        onChange={vi.fn()}
       />,
     );
 

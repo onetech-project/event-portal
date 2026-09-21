@@ -7,26 +7,30 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 
 import type { Page } from "@/types/common/paging";
 import type { StorySubmissionRow } from "@/types/points/visitor";
 
-const reverseStorySubmission = mock();
-const copy = mock();
+const reverseStorySubmission = vi.hoisted(() => vi.fn());
+const copy = vi.hoisted(() => vi.fn());
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ replace: mock(), push: mock(), refresh: mock() }),
-  usePathname: () => "/admin/story-management",
+// Which console the table is shown in now comes from the ADDRESS (spec 030),
+// so the pathname is what a test sets to choose one.
+let pathname = "/admin/story-management";
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => pathname,
+  useParams: () => ({}),
   useSearchParams: () => new URLSearchParams(),
 }));
-mock.module("@/services/points/story/reverse-submission", () => ({
+vi.mock("@/services/points/story/reverse-submission", () => ({
   reverseStorySubmission: (...args: unknown[]) =>
     reverseStorySubmission(...args),
 }));
-mock.module("@/hooks/useCopyToClipboard", () => ({
-  useCopyToClipboard: () => ({ copied: false, copy, reset: mock() }),
+vi.mock("@/hooks/useCopyToClipboard", () => ({
+  useCopyToClipboard: () => ({ copied: false, copy, reset: vi.fn() }),
 }));
 
 const { StorySubmissionsTable } = await import("./story-submissions-table");
@@ -72,13 +76,7 @@ afterEach(cleanup);
 
 describe("StorySubmissionsTable", () => {
   it("names the visitor, what the claim was worth, and how many proofs", () => {
-    render(
-      <StorySubmissionsTable
-        submissions={page([row()])}
-        query=""
-        workspace="admin"
-      />,
-    );
+    render(<StorySubmissionsTable submissions={page([row()])} query="" />);
 
     expect(screen.getByText("Jivester_23")).toBeInTheDocument();
     expect(screen.getByText("ahmad@example.com")).toBeInTheDocument();
@@ -99,13 +97,7 @@ describe("StorySubmissionsTable", () => {
       (FR-174): what a column shows and what a query matches are different
       questions.
     */
-    render(
-      <StorySubmissionsTable
-        submissions={page([row()])}
-        query=""
-        workspace="admin"
-      />,
-    );
+    render(<StorySubmissionsTable submissions={page([row()])} query="" />);
 
     const headers = screen
       .getAllByRole("columnheader")
@@ -128,7 +120,6 @@ describe("StorySubmissionsTable", () => {
       <StorySubmissionsTable
         submissions={page([row({ story_link: null })])}
         query=""
-        workspace="admin"
       />,
     );
 
@@ -139,13 +130,7 @@ describe("StorySubmissionsTable", () => {
   });
 
   it("copies the story link", async () => {
-    render(
-      <StorySubmissionsTable
-        submissions={page([row()])}
-        query=""
-        workspace="admin"
-      />,
-    );
+    render(<StorySubmissionsTable submissions={page([row()])} query="" />);
 
     fireEvent.click(
       screen.getByRole("button", { name: "Copy the story link" }),
@@ -164,13 +149,7 @@ describe("StorySubmissionsTable", () => {
     in the ledger.
   */
   it("asks before removing, naming the points and the visitor", async () => {
-    render(
-      <StorySubmissionsTable
-        submissions={page([row()])}
-        query=""
-        workspace="admin"
-      />,
-    );
+    render(<StorySubmissionsTable submissions={page([row()])} query="" />);
 
     fireEvent.click(
       screen.getByRole("button", {
@@ -194,11 +173,11 @@ describe("StorySubmissionsTable", () => {
   });
 
   it("removes through the console it is shown in", async () => {
+    pathname = "/super-admin/story-management";
     show(
       <StorySubmissionsTable
         submissions={page([row()])}
         query=""
-        workspace="super-admin"
         showEventFilter
       />,
     );
@@ -228,13 +207,7 @@ describe("StorySubmissionsTable", () => {
       message:
         "That submission has already been removed. Its points were deducted then.",
     });
-    render(
-      <StorySubmissionsTable
-        submissions={page([row()])}
-        query=""
-        workspace="admin"
-      />,
-    );
+    render(<StorySubmissionsTable submissions={page([row()])} query="" />);
 
     fireEvent.click(
       screen.getByRole("button", {
@@ -259,13 +232,7 @@ describe("StorySubmissionsTable", () => {
       status: "error",
       fieldErrors: { submission_id: "That submission is not in this event." },
     });
-    render(
-      <StorySubmissionsTable
-        submissions={page([row()])}
-        query=""
-        workspace="admin"
-      />,
-    );
+    render(<StorySubmissionsTable submissions={page([row()])} query="" />);
 
     fireEvent.click(
       screen.getByRole("button", {

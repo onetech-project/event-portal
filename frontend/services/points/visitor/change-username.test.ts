@@ -1,16 +1,20 @@
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as actualLibServerApi from "@/lib/server/api";
 
-const apiFetch = mock();
-const readVisitorToken = mock();
-const clearVisitorToken = mock();
+const apiFetch = vi.hoisted(() => vi.fn());
+const readVisitorToken = vi.hoisted(() => vi.fn());
+const clearVisitorToken = vi.hoisted(() => vi.fn());
 
-mock.module("@/lib/server/api", () => ({
-  ...actualLibServerApi,
-  apiFetch: (...args: unknown[]) => apiFetch(...args),
-}));
-mock.module("@/lib/server/visitor", () => ({
+vi.mock("@/lib/server/api", async () => {
+  const actual =
+    await vi.importActual<typeof actualLibServerApi>("@/lib/server/api");
+  return {
+    ...actual,
+    apiFetch: (...args: unknown[]) => apiFetch(...args),
+  };
+});
+vi.mock("@/lib/server/visitor", () => ({
   readVisitorToken: (...args: unknown[]) => readVisitorToken(...args),
   clearVisitorToken: (...args: unknown[]) => clearVisitorToken(...args),
 }));

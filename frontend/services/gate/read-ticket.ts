@@ -15,6 +15,6 @@ import type { GateTicket } from "@/types/gate/admission";
  */
 export async function readGateTicket(code: string): Promise<GateTicket> {
   return adminFetch<GateTicket>(
-    `/gate/tickets/${encodeURIComponent(code.trim())}`,
+    `/gate-keeper/tickets/${encodeURIComponent(code.trim())}`,
   );
 }

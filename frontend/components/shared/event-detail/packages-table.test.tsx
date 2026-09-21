@@ -1,16 +1,20 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { PackageAdminView } from "@/types/ticket/package";
 
 let packages: PackageAdminView[] = [];
 
-mock.module("next/navigation", () => ({
+// The workspace is read from the ADDRESS, not handed down as a prop, so the
+// path this table is displayed at is what picks the API route it reads through.
+const pathname = "/super-admin/events/e1";
+vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }),
-  usePathname: () => "/super-admin/events/e1",
+  usePathname: () => pathname,
+  useParams: () => ({ id: "e1" }),
   useSearchParams: () => new URLSearchParams(),
 }));
-mock.module("@/hooks/admin/useAdminEventPackages", () => ({
+vi.mock("@/hooks/admin/useAdminEventPackages", () => ({
   useAdminEventPackages: () => ({ data: packages }),
 }));
 
@@ -42,7 +46,6 @@ function table(props: Record<string, unknown> = {}) {
   render(
     <PackagesTable
       eventId="e1"
-      workspace="super-admin"
       onEdit={() => {}}
       onDelete={() => {}}
       {...props}
@@ -119,8 +122,8 @@ describe("PackagesTable", () => {
    */
   it("offers edit and delete inside a menu named for its row", async () => {
     packages = [pkg()];
-    const onEdit = mock(() => {});
-    const onDelete = mock(() => {});
+    const onEdit = vi.fn(() => {});
+    const onDelete = vi.fn(() => {});
     table({ onEdit, onDelete });
 
     fireEvent.click(

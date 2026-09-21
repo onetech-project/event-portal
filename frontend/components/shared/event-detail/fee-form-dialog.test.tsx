@@ -1,11 +1,18 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { FeeAdminView } from "@/types/payment/fee";
 
-mock.module("next/navigation", () => ({
+// The address the dialog is rendered at: the form inside it reads the surface
+// it writes from there rather than from a prop.
+// `const`, not `let`: no test here renders at a second address — `prefer-const`
+// refuses the mutable form until one does.
+const pathname = "/admin/event";
+const params: Record<string, string> = {};
+vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: () => {}, push: () => {}, replace: () => {} }),
-  usePathname: () => "/admin/event",
+  usePathname: () => pathname,
+  useParams: () => params,
   useSearchParams: () => new URLSearchParams(),
 }));
 
@@ -30,8 +37,6 @@ function fee(over: Partial<FeeAdminView> = {}): FeeAdminView {
   };
 }
 
-const surface = { workspace: "admin" } as const;
-
 /**
  * One dialog for both modes, decided by whether a record was passed — the same
  * contract as `TicketFormDialog` and `PackageFormDialog` (FR-246, FR-248,
@@ -39,15 +44,13 @@ const surface = { workspace: "admin" } as const;
  */
 describe("FeeFormDialog", () => {
   it("creates when given no record", () => {
-    render(<FeeFormDialog surface={surface} open onClose={() => {}} />);
+    render(<FeeFormDialog open onClose={() => {}} />);
 
     expect(screen.getByText("Create fee")).toBeInTheDocument();
   });
 
   it("edits when given one, titled for it", () => {
-    render(
-      <FeeFormDialog fee={fee()} surface={surface} open onClose={() => {}} />,
-    );
+    render(<FeeFormDialog fee={fee()} open onClose={() => {}} />);
 
     // By the dialog's ACCESSIBLE NAME, not by text: the heading appears twice
     // in the DOM on purpose — once visually from `FeeForm`'s own card, once
@@ -59,7 +62,7 @@ describe("FeeFormDialog", () => {
 
   it("renders nothing when closed", () => {
     const { container } = render(
-      <FeeFormDialog surface={surface} open={false} onClose={() => {}} />,
+      <FeeFormDialog open={false} onClose={() => {}} />,
     );
 
     expect(container.textContent).toBe("");
@@ -71,9 +74,7 @@ describe("FeeFormDialog", () => {
    * whether it sits in a dialog or on the platform-fees page.
    */
   it("renders the shared fee form's fields", () => {
-    render(
-      <FeeFormDialog fee={fee()} surface={surface} open onClose={() => {}} />,
-    );
+    render(<FeeFormDialog fee={fee()} open onClose={() => {}} />);
 
     expect(screen.getByLabelText(/name/i)).toHaveValue("Service fee");
   });

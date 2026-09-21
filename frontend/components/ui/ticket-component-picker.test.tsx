@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   TicketComponentPicker,
@@ -15,7 +15,7 @@ const OPTIONS = [
 ];
 
 function picker(value: TicketComponent[] = []) {
-  const onChange = mock(() => {});
+  const onChange = vi.fn(() => {});
   render(
     <TicketComponentPicker
       options={OPTIONS}
@@ -78,56 +78,13 @@ describe("TicketComponentPicker", () => {
     expect(onChange).toHaveBeenCalledWith([{ ticketTypeId: "a", quantity: 1 }]);
   });
 
-  /**
-   * ═══════════════════════════════════════════════════════════════════════════
-   * THE QUANTITY IS EDITABLE, AND ONLY FOR A SELECTED TICKET.
-   *
-   * A stepper on something the package does not contain is a number with nothing
-   * to mean. More importantly, the quantity must exist at all: the console used
-   * to send 1 for every component, so a two-adult package could not survive an
-   * edit.
-   * ═══════════════════════════════════════════════════════════════════════════
-   */
-  it("offers a quantity only for the tickets that are selected", () => {
-    picker([{ ticketTypeId: "a", quantity: 2 }]);
+  it("offers no quantity control — every component is one of its type", () => {
+    picker([{ ticketTypeId: "a", quantity: 1 }]);
     openDropdown();
 
     expect(
-      screen.getByRole("spinbutton", { name: /quantity of adult/i }),
-    ).toHaveValue(2);
-    expect(
-      screen.queryByRole("spinbutton", { name: /quantity of child/i }),
+      screen.queryByRole("spinbutton", { name: /quantity of adult/i }),
     ).toBeNull();
-  });
-
-  it("changes one component's quantity and leaves the others alone", () => {
-    const onChange = picker([
-      { ticketTypeId: "a", quantity: 1 },
-      { ticketTypeId: "b", quantity: 3 },
-    ]);
-    openDropdown();
-
-    fireEvent.change(
-      screen.getByRole("spinbutton", { name: /quantity of adult/i }),
-      { target: { value: "4" } },
-    );
-
-    expect(onChange).toHaveBeenCalledWith([
-      { ticketTypeId: "a", quantity: 4 },
-      { ticketTypeId: "b", quantity: 3 },
-    ]);
-  });
-
-  it("clamps a quantity below one rather than sending it", () => {
-    const onChange = picker([{ ticketTypeId: "a", quantity: 2 }]);
-    openDropdown();
-
-    fireEvent.change(
-      screen.getByRole("spinbutton", { name: /quantity of adult/i }),
-      { target: { value: "0" } },
-    );
-
-    expect(onChange).toHaveBeenCalledWith([{ ticketTypeId: "a", quantity: 1 }]);
   });
 
   it("shows what limits the bundle beside each option", () => {

@@ -1,12 +1,4 @@
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  mock,
-  spyOn,
-} from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   logApiCall,
@@ -17,7 +9,7 @@ import {
 
 function captureLines(): () => Record<string, unknown>[] {
   const written: string[] = [];
-  spyOn(console, "log").mockImplementation((chunk: string) => {
+  vi.spyOn(console, "log").mockImplementation((chunk: string) => {
     written.push(chunk);
   });
   return () =>
@@ -101,7 +93,7 @@ describe("records", () => {
   });
 
   afterEach(() => {
-    mock.restore();
+    vi.restoreAllMocks();
   });
 
   it("writes one JSON object per line, on the API's field names", () => {

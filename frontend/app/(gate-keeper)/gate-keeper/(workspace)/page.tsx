@@ -31,7 +31,6 @@ export default function GateKeeperHomePage() {
     <ScanWorkspace
       title="Ticket Required"
       instruction="Scan the visitor's ticket to check it and admit them. A ticket can only be admitted once."
-      destination="/gate-keeper"
     />
   );
 }

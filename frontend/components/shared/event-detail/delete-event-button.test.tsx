@@ -5,7 +5,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 // Typed at the action's own shape, not inferred from the first mock: a mock
 // inferred as `{status:"success"}` cannot then return a refusal, and the
@@ -17,16 +17,18 @@ type DeleteResult =
       message?: string;
       fieldErrors?: Record<string, string>;
     };
-const deleteEvent = mock<() => Promise<DeleteResult>>(async () => ({
-  status: "success",
-}));
-const push = mock(() => {});
+const deleteEvent = vi.hoisted(() =>
+  vi.fn<() => Promise<DeleteResult>>(async () => ({
+    status: "success",
+  })),
+);
+const push = vi.hoisted(() => vi.fn(() => {}));
 
-mock.module("next/navigation", () => ({
+vi.mock("next/navigation", () => ({
   useRouter: () => ({ push, refresh: () => {} }),
 }));
-mock.module("@/services/event/delete-event", () => ({ deleteEvent }));
-mock.module("@/lib/client/apply-invalidations", () => ({
+vi.mock("@/services/event/delete-event", () => ({ deleteEvent }));
+vi.mock("@/lib/client/apply-invalidations", () => ({
   applyInvalidations: () => {},
 }));
 

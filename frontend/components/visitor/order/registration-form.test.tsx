@@ -1,22 +1,22 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubGlobal } from "@/lib/test/globals";
 
 import { API_CODES } from "@/lib/api-client";
 import { THROTTLED } from "@/lib/ticket/availability";
 import type { RegistrationPrereqs } from "@/types/ticket/registration";
 
-const push = mock();
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ push, replace: mock(), refresh: mock() }),
+const push = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push, replace: vi.fn(), refresh: vi.fn() }),
   usePathname: () => "/events/jive-2026/register/tt-1",
   useSearchParams: () => new URLSearchParams(),
 }));
 
-const submitRegistration = mock();
-mock.module("@/services/ticket/register", () => ({
+const submitRegistration = vi.fn();
+vi.mock("@/services/ticket/register", () => ({
   submitRegistration: (...args: unknown[]) => submitRegistration(...args),
 }));
 
@@ -97,7 +97,7 @@ beforeEach(() => {
   submitRegistration.mockReset();
   stubGlobal(
     "fetch",
-    mock().mockResolvedValue(
+    vi.fn().mockResolvedValue(
       new Response(
         JSON.stringify({
           id: "terms-1",

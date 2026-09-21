@@ -453,8 +453,14 @@ func TestAMoveEndsEverySessionTheAccountHeld(t *testing.T) {
 	created, err := l.create(t, name)
 	require.NoError(t, err)
 
+	// A throwaway credential: this case is about the session ROW surviving a
+	// role move, and nothing presents it. `token_hash` is NOT NULL since spec
+	// 030, so a credential-less row cannot be created even in a fixture.
+	_, hash, err := auth.NewSessionCredential()
+	require.NoError(t, err)
 	_, err = l.pool.Exec(context.Background(), `
-		INSERT INTO sessions (user_id, expires_at) VALUES ($1, now() + interval '1 hour')`, created.ID)
+		INSERT INTO sessions (user_id, expires_at, token_hash)
+		VALUES ($1, now() + interval '1 hour', $2)`, created.ID, hash)
 	require.NoError(t, err)
 
 	var booth uuid.UUID

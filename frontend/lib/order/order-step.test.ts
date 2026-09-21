@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it } from "vitest";
 
 import { currentOrderStep, orderStepRedirect } from "./order-step";
 import type { TicketOrderDetail } from "@/types/order/order";

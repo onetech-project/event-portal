@@ -1,23 +1,25 @@
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const endSession = mock();
-const adminFetch = mock();
-const redirect = mock((to: string) => {
-  // The real one throws to unwind the request, and code after it never runs.
-  // Modelling that is the point: a test where `redirect` returns normally would
-  // pass even if the sign-out continued doing work afterwards.
-  throw new Error(`NEXT_REDIRECT:${to}`);
-});
+const endSession = vi.hoisted(() => vi.fn());
+const adminFetch = vi.hoisted(() => vi.fn());
+const redirect = vi.hoisted(() =>
+  vi.fn((to: string) => {
+    // The real one throws to unwind the request, and code after it never runs.
+    // Modelling that is the point: a test where `redirect` returns normally would
+    // pass even if the sign-out continued doing work afterwards.
+    throw new Error(`NEXT_REDIRECT:${to}`);
+  }),
+);
 
-mock.module("@/lib/server/session", () => ({
+vi.mock("@/lib/server/session", () => ({
   endSession: () => endSession(),
 }));
 
-mock.module("@/lib/server/api", () => ({
+vi.mock("@/lib/server/api", () => ({
   adminFetch: (...args: unknown[]) => adminFetch(...args),
 }));
 
-mock.module("next/navigation", () => ({
+vi.mock("next/navigation", () => ({
   redirect: (to: string) => redirect(to),
 }));
 

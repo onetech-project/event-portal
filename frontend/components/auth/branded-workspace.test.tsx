@@ -1,8 +1,8 @@
 import { cleanup, render } from "@testing-library/react";
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it, vi } from "vitest";
 
 let brand: string | null = null;
-mock.module("@/lib/server/session", () => ({
+vi.mock("@/lib/server/session", () => ({
   readBrandColor: () => Promise.resolve(brand),
 }));
 

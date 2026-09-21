@@ -19,6 +19,22 @@ import { ApiError, openAdminStream } from "@/lib/server/api";
  * It does NOT use `proxyRead` like the other admin routes: that helper awaits a
  * JSON body, which for a stream means waiting for it to end. The upstream body
  * is piped through untouched instead.
+ *
+ * NOTHING IS RENEWED HERE, AND NOTHING NEEDS TO BE (spec 030). An earlier draft
+ * of that feature put `/api/admin/*` inside the gatekeeper's matcher so a spent
+ * access credential could be exchanged before this ran. There is no second
+ * credential now: the session's own credential lasts as long as the session,
+ * and the API slides that end forward in the same statement that resolves it —
+ * so simply reading here refreshes.
+ *
+ * This route is OUTSIDE the matcher again, and deliberately: its caller is
+ * `EventSource`, which takes a redirect as a stream to reconnect to forever.
+ * The 401 below is the only answer it can act on.
+ *
+ * The API closes the stream when the sign-in itself ends — re-asked on every
+ * heartbeat, which matters more with a sliding session than it did, since one
+ * connection can now outlive many refreshes and nothing expires on a schedule.
+ * `EventSource` then reconnects through here and takes that 401.
  */
 export async function GET(request: NextRequest) {
   let upstream: Response;

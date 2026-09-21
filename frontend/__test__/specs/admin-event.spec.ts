@@ -1780,8 +1780,22 @@ test.describe("Event Admin: event management", () => {
     await page.goto(`/super-admin/events/${event.id}?tab=others`);
 
     const chosen = Buffer.from(PNG_64, "base64");
-    await page.getByLabel(/logo/i).setInputFiles(pngFixture("logo.png"));
-    await page.getByRole("button", { name: /save logo/i }).click();
+    const save = page.getByRole("button", { name: /save logo/i });
+
+    // UNTIL IT STICKS, for the same reason the slug fill above needs it. A file
+    // chosen before the dropzone hydrates lands on the server-rendered input and
+    // is discarded when the client tree takes over, so "Save logo" stays
+    // disabled and nothing is ever uploaded — the click then times out on a
+    // control that is never going to enable itself.
+    //
+    // Retrying the CHOICE is what fixes it; waiting for the button first does
+    // not, because the button is in the server markup too.
+    await expect(async () => {
+      await page.getByLabel(/logo/i).setInputFiles(pngFixture("logo.png"));
+      await expect(save).toBeEnabled({ timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
+
+    await save.click();
 
     await expect
       .poll(
@@ -1990,15 +2004,36 @@ test.describe("Event Admin: event management", () => {
     await signInAs(page, admin, "/admin", /\/admin\/leaderboard/);
     await page.goto("/admin/event?tab=tickets");
 
-    // The PURCHASABLE ticket this fixture seeds offers no Copy link. Its name
-    // comes from the fixture rather than being guessed.
+    /*
+      The PURCHASABLE ticket this fixture seeds offers no Copy link. Its name
+      comes from the fixture rather than being guessed.
+
+      ─────────────────────────────────────────────────────────────────────────
+      WAIT FOR THE MENU TO OPEN BEFORE ASSERTING WHAT IS NOT IN IT.
+
+      `toHaveCount(0)` is satisfied by a menu that has not rendered yet, so this
+      proved nothing on a slow render — and worse, it let the Escape below fire
+      while there was still nothing to close. The menu then opened behind the
+      test, and its portal sat over the next row's trigger intercepting every
+      click until the timeout:
+
+          <div role="menuitem" … data-base-ui-portal> intercepts pointer events
+
+      Opening it first makes the absence real, and waiting for it to go makes
+      the next click reachable.
+      ─────────────────────────────────────────────────────────────────────────
+    */
+    const purchasableMenu = page.getByRole("menu");
     await page
       .getByRole("button", { name: `Actions for ${ticketType.name}` })
       .click();
+    await expect(purchasableMenu).toBeVisible();
     await expect(
-      page.getByRole("menuitem", { name: /Copy link/ }),
+      purchasableMenu.getByRole("menuitem", { name: /Copy link/ }),
     ).toHaveCount(0);
+
     await page.keyboard.press("Escape");
+    await expect(purchasableMenu).toHaveCount(0);
 
     await page.getByRole("button", { name: "Actions for Invite Only" }).click();
     await page.getByRole("menuitem", { name: /Copy link/ }).click();

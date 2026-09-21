@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EventCombobox } from "./event-combobox";
 
@@ -13,7 +13,7 @@ import { EventCombobox } from "./event-combobox";
  * ten after, and the next page on scroll. Mocking the hook would replace exactly
  * that with an assumption about it.
  */
-const fetched = mock();
+const fetched = vi.fn();
 const original = globalThis.fetch;
 
 /** Enough events to fill two pages and leave a short third. */
@@ -161,7 +161,7 @@ describe("EventCombobox", () => {
 
   /** The caller needs the NAME: the wizard shows the event on its summary. */
   it("reports the chosen event's id and name", async () => {
-    const onChange = mock();
+    const onChange = vi.fn();
     renderBox({ onChange });
     await openIt();
     await userEvent.click(await screen.findByText("Event 02"));

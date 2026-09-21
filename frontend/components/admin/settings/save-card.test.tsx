@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SaveCard } from "./save-card";
 
@@ -8,7 +8,7 @@ afterEach(cleanup);
 
 describe("SaveCard", () => {
   it("says what it is and what it will do", () => {
-    render(<SaveCard visible onDiscard={mock()} pending={false} ready />);
+    render(<SaveCard visible onDiscard={vi.fn()} pending={false} ready />);
 
     expect(screen.getByText("Save Changes")).toBeInTheDocument();
     expect(
@@ -35,7 +35,7 @@ describe("SaveCard", () => {
    */
   it("is unreachable while it is away", () => {
     render(
-      <SaveCard visible={false} onDiscard={mock()} pending={false} ready />,
+      <SaveCard visible={false} onDiscard={vi.fn()} pending={false} ready />,
     );
 
     expect(screen.queryByRole("button", { name: "Apply Changes" })).toBeNull();
@@ -44,8 +44,8 @@ describe("SaveCard", () => {
 
   it("cannot be clicked on its way out", async () => {
     const user = userEvent.setup();
-    const onDiscard = mock();
-    const onSubmit = mock((event: { preventDefault: () => void }) =>
+    const onDiscard = vi.fn();
+    const onSubmit = vi.fn((event: { preventDefault: () => void }) =>
       event.preventDefault(),
     );
 
@@ -79,7 +79,7 @@ describe("SaveCard", () => {
    */
   it("is one card, whatever visible does", () => {
     const { container, rerender } = render(
-      <SaveCard visible onDiscard={mock()} pending={false} ready />,
+      <SaveCard visible onDiscard={vi.fn()} pending={false} ready />,
     );
 
     const count = () => container.querySelectorAll("[aria-hidden]").length;
@@ -89,12 +89,12 @@ describe("SaveCard", () => {
     expect(cards()).toBe(1);
 
     rerender(
-      <SaveCard visible={false} onDiscard={mock()} pending={false} ready />,
+      <SaveCard visible={false} onDiscard={vi.fn()} pending={false} ready />,
     );
     expect(cards()).toBe(1);
 
     // Dirty again before the exit could have finished.
-    rerender(<SaveCard visible onDiscard={mock()} pending={false} ready />);
+    rerender(<SaveCard visible onDiscard={vi.fn()} pending={false} ready />);
     expect(cards()).toBe(1);
     expect(count()).toBeGreaterThan(0);
     expect(
@@ -111,10 +111,10 @@ describe("SaveCard", () => {
    */
   it("does not submit when Discard is pressed", async () => {
     const user = userEvent.setup();
-    const onSubmit = mock((event: { preventDefault: () => void }) =>
+    const onSubmit = vi.fn((event: { preventDefault: () => void }) =>
       event.preventDefault(),
     );
-    const onDiscard = mock();
+    const onDiscard = vi.fn();
 
     render(
       <form onSubmit={onSubmit}>
@@ -130,13 +130,13 @@ describe("SaveCard", () => {
 
   it("submits the form it sits in when Apply is pressed", async () => {
     const user = userEvent.setup();
-    const onSubmit = mock((event: { preventDefault: () => void }) =>
+    const onSubmit = vi.fn((event: { preventDefault: () => void }) =>
       event.preventDefault(),
     );
 
     render(
       <form onSubmit={onSubmit}>
-        <SaveCard visible onDiscard={mock()} pending={false} ready />
+        <SaveCard visible onDiscard={vi.fn()} pending={false} ready />
       </form>,
     );
 
@@ -149,7 +149,7 @@ describe("SaveCard", () => {
   // backing out of an invalid edit is exactly when it is most needed.
   it("refuses to apply an invalid form but still lets it be discarded", () => {
     render(
-      <SaveCard visible onDiscard={mock()} pending={false} ready={false} />,
+      <SaveCard visible onDiscard={vi.fn()} pending={false} ready={false} />,
     );
 
     expect(
@@ -159,7 +159,7 @@ describe("SaveCard", () => {
   });
 
   it("says it is working, and blocks both controls, while saving", () => {
-    render(<SaveCard visible onDiscard={mock()} pending ready />);
+    render(<SaveCard visible onDiscard={vi.fn()} pending ready />);
 
     expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Discard" })).toBeDisabled();
@@ -171,14 +171,14 @@ describe("SaveCard", () => {
   */
   it("shows a refusal inside the card, and nothing when there is none", () => {
     const { rerender } = render(
-      <SaveCard visible onDiscard={mock()} pending={false} ready />,
+      <SaveCard visible onDiscard={vi.fn()} pending={false} ready />,
     );
     expect(screen.queryByRole("alert")).toBeNull();
 
     rerender(
       <SaveCard
         visible
-        onDiscard={mock()}
+        onDiscard={vi.fn()}
         pending={false}
         ready
         errors={["The request body could not be parsed."]}

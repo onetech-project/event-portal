@@ -4,7 +4,6 @@ import { EventForm } from "@/components/super-admin/event/event-form";
 import { GuestStarsCard } from "@/components/super-admin/event/guest-stars-card";
 import { GuidelinesCard } from "@/components/super-admin/event/guidelines-card";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import type { EventWorkspace } from "@/services/event/save-event";
 import type { EventAdminView } from "@/types/event/event";
 
 /**
@@ -32,11 +31,9 @@ import type { EventAdminView } from "@/types/event/event";
  */
 export function EventDetailsTab({
   event,
-  workspace,
   content,
 }: Readonly<{
   event: EventAdminView;
-  workspace: EventWorkspace;
   content: EventContent;
 }>) {
   return (
@@ -54,7 +51,7 @@ export function EventDetailsTab({
           <p className="mb-4 text-xs text-muted-foreground">
             These fields are saved together when you press Save changes.
           </p>
-          <EventForm event={event} workspace={workspace} />
+          <EventForm event={event} />
         </CardContent>
       </Card>
 
@@ -65,21 +62,9 @@ export function EventDetailsTab({
           remove it — there is no Save button for this group.
         </p>
         <div className="space-y-6">
-          <ActivitiesCard
-            eventId={event.id}
-            workspace={workspace}
-            blocks={content.activities}
-          />
-          <GuestStarsCard
-            eventId={event.id}
-            workspace={workspace}
-            blocks={content.guestStars}
-          />
-          <GuidelinesCard
-            eventId={event.id}
-            workspace={workspace}
-            blocks={content.guidelines}
-          />
+          <ActivitiesCard eventId={event.id} blocks={content.activities} />
+          <GuestStarsCard eventId={event.id} blocks={content.guestStars} />
+          <GuidelinesCard eventId={event.id} blocks={content.guidelines} />
         </div>
       </div>
     </div>

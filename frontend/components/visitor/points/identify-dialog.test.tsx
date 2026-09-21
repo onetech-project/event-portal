@@ -5,11 +5,11 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const onIdentified = mock();
-const identifyVisitor = mock();
-mock.module("@/services/points/visitor/identify-visitor", () => ({
+const onIdentified = vi.hoisted(() => vi.fn());
+const identifyVisitor = vi.hoisted(() => vi.fn());
+vi.mock("@/services/points/visitor/identify-visitor", () => ({
   identifyVisitor: (...args: unknown[]) => identifyVisitor(...args),
 }));
 
@@ -23,7 +23,7 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-function open(onClose = mock()) {
+function open(onClose = vi.fn()) {
   render(
     <IdentifyDialog
       eventId="ev-1"

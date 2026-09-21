@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type ReactNode } from "react";
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubGlobal } from "@/lib/test/globals";
 
 import { TermsDialog } from "./terms-dialog";
@@ -14,10 +14,10 @@ import {
 } from "@/lib/ticket/availability";
 import type { SelectionLine } from "@/types/ticket/selection";
 
-const push = mock();
+const push = vi.hoisted(() => vi.fn());
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ push, replace: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push, replace: vi.fn() }),
 }));
 
 const EVENT_ID = "11111111-1111-1111-1111-111111111111";
@@ -71,7 +71,7 @@ function unwrapped(data: unknown, status = 200) {
  * The dialog's three calls, routed by URL. Overrides let a test fail one leg.
  */
 function stubApi(overrides: { book?: Response; agreement?: Response } = {}) {
-  const spy = mock().mockImplementation((rawUrl: string | URL) => {
+  const spy = vi.fn().mockImplementation((rawUrl: string | URL) => {
     const url = String(rawUrl);
     if (url.includes("/ticket/book")) {
       return Promise.resolve(
@@ -180,7 +180,7 @@ async function agree(user: ReturnType<typeof userEvent.setup>) {
 }
 
 beforeEach(() => {
-  mock.restore();
+  vi.restoreAllMocks();
   push.mockClear();
 });
 
@@ -214,7 +214,7 @@ describe("TermsDialog — booking refuses at Agree", () => {
     "closes and reports the general message upward for %s",
     async (_label, code, serverSentence) => {
       stubApi({ book: apiError(400, code, serverSentence) });
-      const onAvailabilityRefusal = mock();
+      const onAvailabilityRefusal = vi.fn();
       const user = userEvent.setup();
       setup({ onAvailabilityRefusal });
 
@@ -289,7 +289,7 @@ describe("TermsDialog — booking refuses at Agree", () => {
     "keeps its own in-dialog alert for %s",
     async (_label, status, code, serverSentence, expected) => {
       stubApi({ book: apiError(status, code, serverSentence) });
-      const onAvailabilityRefusal = mock();
+      const onAvailabilityRefusal = vi.fn();
       const user = userEvent.setup();
       setup({ onAvailabilityRefusal });
 

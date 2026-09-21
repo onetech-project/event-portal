@@ -1,24 +1,28 @@
-import { beforeEach, describe, expect, it, mock } from "bun:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as actualLibServerApi from "@/lib/server/api";
 import { queryFamilies, queryKeys } from "@/lib/query-key";
 
 import { API_CODES, ApiError } from "@/lib/server/api";
 
-const adminFetch = mock();
-const readSessionToken = mock();
-const revalidatePath = mock();
+const adminFetch = vi.hoisted(() => vi.fn());
+const readSessionToken = vi.hoisted(() => vi.fn());
+const revalidatePath = vi.hoisted(() => vi.fn());
 
-mock.module("@/lib/server/api", () => ({
-  ...actualLibServerApi,
-  adminFetch: (...args: unknown[]) => adminFetch(...args),
-}));
+vi.mock("@/lib/server/api", async () => {
+  const actual =
+    await vi.importActual<typeof actualLibServerApi>("@/lib/server/api");
+  return {
+    ...actual,
+    adminFetch: (...args: unknown[]) => adminFetch(...args),
+  };
+});
 
-mock.module("@/lib/server/session", () => ({
+vi.mock("@/lib/server/session", () => ({
   readSessionToken: () => readSessionToken(),
 }));
 
-mock.module("next/cache", () => ({
+vi.mock("next/cache", () => ({
   revalidatePath: (...args: unknown[]) => revalidatePath(...args),
 }));
 

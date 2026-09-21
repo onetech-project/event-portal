@@ -41,7 +41,56 @@ type Config struct {
 	AppTimezone string
 
 	JWTSecret string
-	JWTTTL    time.Duration
+	// JWTTTL is how long a STATELESS BEARER TOKEN lasts (spec 030 US4).
+	//
+	// IT IS A REVOCATION WINDOW, NOT A CONVENIENCE. Such a token is accepted on
+	// its signature and expiry alone, with no session lookup, so a revoked,
+	// deactivated or signed-out staff member keeps API access until it expires.
+	// Constitution 10.0.0 admits that exposure on condition this bound exists,
+	// is short, and is configuration — lowering it is the only way to shorten
+	// the window. The console is unaffected: it presents the cookie, which is
+	// refused on the very next request.
+	//
+	// IT USED TO MEAN SOMETHING ELSE. Until the rename it set the SESSION's
+	// lifetime while refresh was off, and named no JWT at all — a leftover from
+	// before spec 030, when sign-in minted one. That job belongs to SessionTTL
+	// now, and this name finally describes what it does.
+	JWTTTL time.Duration
+
+	// SessionRefreshEnabled decides whether a staff session SLIDES: whether
+	// using it pushes its end forward (spec 030, Better Auth's model).
+	//
+	// OFF unless configured, so a deployment that sets nothing behaves exactly as
+	// it did before this existed: a session lasts SessionTTL from sign-in and
+	// never moves. Turning it on is a deliberate act, and so is turning it off
+	// again — after which existing sessions simply stop being extended and run
+	// out.
+	SessionRefreshEnabled bool
+	// SessionTTL is how long a session lasts. ONE VALUE FOR BOTH MODES, and
+	// which end it is counted from is what the switch above decides:
+	//
+	//   refresh ON  — from its LAST USE, pushed forward as it is used. Better
+	//                 Auth's `session.expiresIn`. A rolling window with no
+	//                 absolute ceiling, so an account used once a week is never
+	//                 asked for its password again; ending such a session is a
+	//                 revocation, not a wait, which is the trade this model
+	//                 makes and the reason US2 exists.
+	//   refresh OFF — from SIGN-IN, and it never moves.
+	//
+	// There used to be a second setting for the off mode, called JWT_TTL, which
+	// named no JWT and defaulted to 12h. Folding it away removed a name that
+	// lied and a number nobody could find; the cost is that an unconfigured
+	// deployment with refresh off now gets this default rather than 12 hours.
+	SessionTTL time.Duration
+	// SessionUpdateAge is the minimum interval between two writes of a session's
+	// expiry. Better Auth's `session.updateAge`.
+	//
+	// ZERO IS LEGAL and means renew on every request, at the cost of a write per
+	// request. It is an operator's explicit choice (FR-004) and the acceptance
+	// rig's, so nothing here may read a zero as "unset".
+	//
+	// It governs nothing while refresh is off, because nothing is written then.
+	SessionUpdateAge time.Duration
 
 	// PGBaseURL is the payment gateway's address. Required, with no compiled-in
 	// default and no environment selector (FR-026, FR-026a): the deployment says
@@ -349,7 +398,21 @@ func Load() (*Config, error) {
 		AppTimezone: l.str(timezone.EnvVar, timezone.DefaultName),
 
 		JWTSecret: l.required("JWT_SECRET"),
-		JWTTTL:    l.duration("JWT_TTL", 12*time.Hour),
+		// The STATELESS token's lifetime, and short on purpose — it is the only
+		// bound on the window in which a revoked staff member keeps API access.
+		JWTTTL: l.duration("JWT_TTL", 15*time.Minute),
+
+		SessionRefreshEnabled: l.boolean("SESSION_REFRESH_ENABLED", false),
+		// REAL defaults — Better Auth's own — rather than a zero standing for
+		// "unset". The withdrawn design had no default lifetime and refused to
+		// start without one; a sliding window has a sensible answer, and a
+		// deployment that turns refresh on without tuning it gets a week.
+		//
+		// A malformed value is still reported by the loader whether or not
+		// refresh is on, because a typo an operator cannot see is a typo that
+		// surfaces on the day they finally turn it on.
+		SessionTTL:       l.duration("SESSION_TTL", 168*time.Hour),
+		SessionUpdateAge: l.duration("SESSION_UPDATE_AGE", 24*time.Hour),
 
 		PGBaseURL:       l.required("PG_BASE_URL"),
 		PGServerKey:     l.str("PG_SERVER_KEY", ""),
@@ -445,6 +508,62 @@ func Load() (*Config, error) {
 	if cfg.SessionSweepInterval <= 0 {
 		l.errs = append(l.errs, fmt.Errorf(
 			"SESSION_SWEEP_INTERVAL must be positive, got %s", cfg.SessionSweepInterval))
+	}
+	// Spec 030, the session settings.
+	//
+	// A MALFORMED value is reported by the loader alone. It falls back to a
+	// DEFAULT that is always valid, so no range check below can fire on it — a
+	// second message would describe the fallback rather than what the operator
+	// typed, and send them looking for a value they never wrote.
+	//
+	// Each message names a value that WOULD work (FR-020). "168h" rather than
+	// "7d" because a Go duration has no day unit, and `7d` is the first thing
+	// anyone types — the loader refuses it with the format, which is correct
+	// and does not say what a week looks like.
+
+	// CHECKED WHATEVER THE SWITCH SAYS, because SESSION_TTL now governs both
+	// modes: from the last use with refresh on, from sign-in with it off. It
+	// was conditional while a separate JWT_TTL covered the off mode, and
+	// folding that away is what makes this unconditional.
+	if cfg.SessionTTL <= 0 {
+		l.errs = append(l.errs, fmt.Errorf(
+			"SESSION_TTL must be positive, got %s; "+
+				"set a duration such as 168h (7 days)", cfg.SessionTTL))
+	}
+	// NEGATIVE is refused whether or not refresh is on, because it is
+	// meaningless rather than merely unused, and zero is NOT: `0s` means renew
+	// on every request (Better Auth's `updateAge: 0`) and is a legal choice.
+	if cfg.SessionUpdateAge < 0 {
+		l.errs = append(l.errs, fmt.Errorf(
+			"SESSION_UPDATE_AGE must not be negative, got %s; "+
+				"set 0s to refresh on every request, or a duration such as 24h",
+			cfg.SessionUpdateAge))
+	}
+	// The comparison is checked only when refresh is ON: with it off the update
+	// age governs nothing — nothing is written — and refusing to start over a
+	// value nobody is using is a refusal an operator cannot act on.
+	//
+	// Guarded on a sane lifetime too; comparing against a non-positive one
+	// would add a second message about the same mistake.
+	if cfg.SessionRefreshEnabled && cfg.SessionTTL > 0 &&
+		cfg.SessionUpdateAge > cfg.SessionTTL {
+		l.errs = append(l.errs, fmt.Errorf(
+			"SESSION_UPDATE_AGE (%s) must not exceed SESSION_TTL (%s); "+
+				"a session would expire before it could ever be refreshed",
+			cfg.SessionUpdateAge, cfg.SessionTTL))
+	}
+	// The stateless token is minted whatever the switch says, and its lifetime
+	// is the ONLY bound on the window in which a revoked staff member keeps API
+	// access (constitution 10.0.0).
+	//
+	// DELIBERATELY NOT CHECKED against the session lifetime. A stateless token
+	// outliving its session is exactly what the amendment admits; refusing it
+	// here would refuse the feature. The exposure is documented where the
+	// setting lives instead, which is what the amendment requires.
+	if cfg.JWTTTL <= 0 {
+		l.errs = append(l.errs, fmt.Errorf(
+			"JWT_TTL must be positive, got %s; "+
+				"set a short duration such as 15m", cfg.JWTTTL))
 	}
 	if cfg.UploadSweepInterval <= 0 {
 		l.errs = append(l.errs, fmt.Errorf(

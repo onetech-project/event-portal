@@ -13,6 +13,7 @@ import { statusColumnsFrom, unitsIn } from "@/lib/event-detail/status-columns";
 import { formatCurrency, formatDateTime } from "@/lib/format";
 import { useAdminEventTicketTypes } from "@/hooks/admin/useAdminEventTicketTypes";
 import type { TicketTypeAdminView } from "@/types/ticket/ticket-type";
+import { useStaffWorkspace } from "@/hooks/useStaffWorkspace";
 
 /**
  * The event's ticket types (spec 027 FR-256, FR-257).
@@ -43,7 +44,6 @@ import type { TicketTypeAdminView } from "@/types/ticket/ticket-type";
 export function TicketTypesTable({
   eventId,
   eventSlug,
-  workspace,
   search,
   offered,
   onEdit,
@@ -52,7 +52,6 @@ export function TicketTypesTable({
   eventId: string;
   /** The event's public slug, for the registration link a row can copy. */
   eventSlug: string;
-  workspace: "admin" | "super-admin";
   /** From `?tkt_q=`. */
   search?: string;
   /** From `?tkt_offered=`. */
@@ -60,6 +59,8 @@ export function TicketTypesTable({
   onEdit: (row: TicketTypeAdminView) => void;
   onDelete: (row: TicketTypeAdminView) => void;
 }) {
+  // From the address, not from a prop (spec 030 FR-029).
+  const workspace = useStaffWorkspace();
   const { data: ticketTypes = [] } = useAdminEventTicketTypes(
     eventId,
     workspace,

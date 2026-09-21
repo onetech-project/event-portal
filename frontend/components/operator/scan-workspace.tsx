@@ -13,6 +13,7 @@ import {
   type RefusalReason,
   refusalCopy,
 } from "@/lib/ticket/scan-refusal";
+import { useStaffWorkspacePrefix } from "@/hooks/useStaffWorkspacePrefix";
 
 /**
  * What each way of failing actually means, and the one thing that fixes it.
@@ -110,15 +111,22 @@ const IGNORE_REFUSED_MS = 3000;
 export function ScanWorkspace({
   title,
   instruction,
-  destination,
 }: Readonly<{
   /** The precondition the idle card states, e.g. "QRIS Manjo Required". */
   title: string;
   /** The sentences under it. A node, because the till bolds a product name. */
   instruction: React.ReactNode;
-  /** Path prefix a decoded code is appended to, e.g. `/tenant`. */
-  destination: string;
 }>) {
+  /*
+    Where a decoded code lands: this workspace's own prefix, read from the
+    address (spec 030 FR-035). Each of the three operator pages passed its own
+    literal until then — `/tenant`, `/game-master`, `/gate-keeper` — which is
+    the same string the page is already displayed at.
+
+    A ROUTE, not an API path. The Gate Keeper's screens are `/gate-keeper` and
+    its API is `/gate`, so this value is for `router.replace` alone (FR-037).
+  */
+  const destination = useStaffWorkspacePrefix();
   const router = useRouter();
   const params = useSearchParams();
 

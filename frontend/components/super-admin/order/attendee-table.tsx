@@ -109,7 +109,7 @@ export function AttendeeTable({
     <Card className="bg-background">
       <CardContent>
         <ServerDataTable
-          columns={columns({ scope, eventId })}
+          columns={columns({ eventId })}
           page={data}
           header={
             <div className="flex flex-wrap items-center gap-3">
@@ -201,13 +201,11 @@ const column = createColumnHelper<DataTableFeatures, AttendeeSummary>();
  * REMOVED with the redesign: Order, Origin, Ticket type (as a NAME), Purchase
  * date and Phone. The first two went with FR-261; the rest with FR-267.
  */
-const columns = ({
-  scope,
-  eventId,
-}: {
-  scope: "super-admin" | "admin";
-  eventId?: string;
-}) =>
+// `scope` used to be a parameter here and is not any more: no column's
+// rendering depends on which console is asking. The surface above still needs
+// it — for the query and for the event filter — so it stays there rather than
+// being threaded down to a function that ignores it.
+const columns = ({ eventId }: { eventId?: string }) =>
   column.columns([
     column.accessor("name", {
       header: "Attendee",
@@ -324,7 +322,6 @@ const columns = ({
           <AttendeeRowActions
             name={row.original.name}
             email={row.original.email}
-            scope={scope}
             eventId={eventId}
           />
         ) : null,

@@ -5,24 +5,28 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { toast } from "sonner";
 
 import { Toaster } from "@/components/ui/sonner";
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ replace: mock(), push: mock() }),
+// Where a scanned code lands comes from the ADDRESS now (spec 030 FR-035).
+const pathname = "/tenant";
+vi.mock("next/navigation", () => ({
+  usePathname: () => pathname,
+  useParams: () => ({}),
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
   useSearchParams: () => search,
 }));
 
-mock.module("@/hooks/scan/useQrScanner", () => ({
+vi.mock("@/hooks/scan/useQrScanner", () => ({
   useQrScanner: () => ({
-    videoRef: mock(),
+    videoRef: vi.fn(),
     state: scanner.state,
     fault: scanner.fault,
-    start: mock(),
-    stop: mock(),
+    start: vi.fn(),
+    stop: vi.fn(),
   }),
 }));
 

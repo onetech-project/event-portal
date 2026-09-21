@@ -1,29 +1,30 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it } from "vitest";
 
 import baseline from "./untested-baseline.json";
 
 /**
  * The two exemption lists must not drift apart.
  *
- * `untested-baseline.json` says what needs no unit test; `bunfig.toml`'s
- * `coveragePathIgnorePatterns` says what coverage does not measure. FR-057 and
- * FR-058 intend them to be one list, and bunfig's own comment claims they are:
- * "two copies of one list is two lists that drift".
+ * `untested-baseline.json` says what needs no unit test; `vitest.config.ts`'s
+ * `test.coverage.exclude` says what coverage does not measure. FR-057 and
+ * FR-058 intend them to be one list, and the config's own comment claims they
+ * are: "two copies of one list is two lists that drift".
  *
  * They had ALREADY drifted when this test was written, which is the whole
  * argument for it. The claim lived in a comment, and a comment cannot fail.
  */
 
 const coverageIgnorePatterns = (() => {
-  const toml = fs.readFileSync(
-    path.join(import.meta.dir, "..", "bunfig.toml"),
+  const config = fs.readFileSync(
+    path.join(import.meta.dirname, "..", "vitest.config.ts"),
     "utf8",
   );
-  const start = toml.indexOf("coveragePathIgnorePatterns = [");
-  const block = toml.slice(start, toml.indexOf("\n]", start));
+  const coverageSection = config.indexOf("coverage: {");
+  const start = config.indexOf("exclude: [", coverageSection);
+  const block = config.slice(start, config.indexOf("\n      ],", start));
   return [...block.matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
 })();
 

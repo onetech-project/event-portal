@@ -41,6 +41,18 @@ func (h *Handler) RegisterAuthenticatedRoutes(g *echo.Group) {
 	// three workspaces that have no page yet — the capability is every role's
 	// even where the screen is not.
 	g.GET("/auth/me", h.profile)
+	// A stateless bearer token for an API consumer (spec 030 US4).
+	//
+	// ON THE AUTHENTICATED GROUP, NEVER THE PUBLIC ONE, and that placement is
+	// the constitution's "never self-renewing" made structural: only a cookie
+	// authenticates this group, so a bearer presented here is refused before
+	// this handler runs. A check inside the handler would do the same thing and
+	// could be deleted by someone who did not know why it was there.
+	//
+	// It is a seeded permission like every other authenticated route, held by
+	// all five roles — see migration 000059, and note that folder 9's original
+	// grant was a one-time SELECT, so a route added later needs its own.
+	g.POST("/auth/token", h.issueToken)
 }
 
 func (h *Handler) signIn(c echo.Context) error {
@@ -56,6 +68,33 @@ func (h *Handler) signIn(c echo.Context) error {
 	ip, _ := netip.ParseAddr(c.RealIP())
 
 	resp, err := h.svc.SignIn(c.Request().Context(), req, ip, c.Request().UserAgent())
+	if err != nil {
+		return err
+	}
+	return httpx.Respond(c, http.StatusOK, resp)
+}
+
+// issueToken mints a stateless bearer token against the session that
+// authenticated this request.
+//
+// It reads the CREDENTIAL rather than the actor the middleware already
+// resolved, because the service re-resolves: "minted only against a live
+// session" has to be true now, not when the request arrived.
+func (h *Handler) issueToken(c echo.Context) error {
+	// Set before anything can fail, so a refusal is no more cacheable than a
+	// success — and a token is the last thing that should sit in a cache.
+	c.Response().Header().Set(echo.HeaderCacheControl, "no-store")
+
+	credential, ok := CredentialFrom(c)
+	if !ok {
+		// Reachable by a BEARER-authenticated caller, which is the case this
+		// route exists to refuse: the constitution's fence says a stateless
+		// token must not renew itself, and here that reads as "it cannot mint
+		// its successor".
+		return apperr.Unauthorized(apperr.CodeUnauthorized, "Sign in to continue.")
+	}
+
+	resp, err := h.svc.IssueToken(c.Request().Context(), credential)
 	if err != nil {
 		return err
 	}

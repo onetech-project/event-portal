@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { RoleCount, StaffPage, StaffRow } from "@/types/points/admin";
 
@@ -9,8 +9,8 @@ import type { RoleCount, StaffPage, StaffRow } from "@/types/points/admin";
   address. jsdom has no app router, so without this every render throws
   "invariant expected app router to be mounted".
 */
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ replace: mock(), push: mock(), refresh: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }),
   usePathname: () => "/admin/user-management",
   useSearchParams: () => new URLSearchParams(),
 }));

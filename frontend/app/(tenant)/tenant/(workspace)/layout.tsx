@@ -28,7 +28,6 @@ export default async function TenantWorkspaceLayout({
         <div className="flex min-h-dvh flex-col">
           <OperatorHeader
             icon={<FaStore aria-hidden className="size-4" />}
-            workspace="/tenant"
             organisation={await readOrganisationName()}
             role="Tenant Cashier Area"
           />

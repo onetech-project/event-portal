@@ -82,8 +82,7 @@ func TestASelfServiceChangeStampsWhenThePasswordChanged(t *testing.T) {
 	resp, err := signInAs(t, svc, auth.SignInRequest{
 		Username: testsupport.UsernameFor(email), Password: password})
 	require.NoError(t, err)
-	sessionID, err := auth.NewTokenIssuer(testSecret, time.Hour).Verify(resp.Token)
-	require.NoError(t, err)
+	sessionID := sessionIDOf(t, pool, resp.SessionToken)
 
 	before := time.Now()
 	require.NoError(t, svc.ChangePassword(context.Background(),
@@ -150,8 +149,7 @@ func TestASessionOlderThanThePasswordStampStillAuthenticates(t *testing.T) {
 	resp, err := signInAs(t, svc, auth.SignInRequest{
 		Username: testsupport.UsernameFor(email), Password: password})
 	require.NoError(t, err)
-	sessionID, err := auth.NewTokenIssuer(testSecret, time.Hour).Verify(resp.Token)
-	require.NoError(t, err)
+	sessionID := sessionIDOf(t, pool, resp.SessionToken)
 
 	require.NoError(t, svc.ChangePassword(context.Background(),
 		resp.Actor.UserID, sessionID, password, "a-brand-new-password"))
@@ -162,7 +160,7 @@ func TestASessionOlderThanThePasswordStampStillAuthenticates(t *testing.T) {
 
 	repo := auth.NewRepository(pool)
 	sessions := auth.NewSessions(repo, time.Hour)
-	_, err = sessions.Resolve(context.Background(), sessionID)
+	_, err = sessions.Resolve(context.Background(), resp.SessionToken)
 	assert.NoError(t, err,
 		"a session older than password_changed_at was refused — Principle XIII admits "+
 			"exactly one revocation mechanism, and this column is not one")

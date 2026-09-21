@@ -1,12 +1,12 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Page } from "@/types/common/paging";
 import type { TenantRow } from "@/types/points/admin";
 
-mock.module("next/navigation", () => ({
-  useRouter: () => ({ refresh: mock(), push: mock(), replace: mock() }),
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
   // The table's search and pager read the address too (FR-183). Mocking only
   // `useRouter` throws "Export named 'usePathname' not found" as an UNHANDLED
   // error between tests rather than a test failure, which is why it does not
@@ -14,7 +14,7 @@ mock.module("next/navigation", () => ({
   usePathname: () => "/admin/tenants",
   useSearchParams: () => new URLSearchParams(),
 }));
-mock.module("@/services/admin/organisation", () => ({ saveTenant: mock() }));
+vi.mock("@/services/admin/organisation", () => ({ saveTenant: vi.fn() }));
 
 /** One page, as the API serves it — the shape `ServerDataTable` takes (FR-183). */
 function page(items: TenantRow[]): Page<TenantRow> {
