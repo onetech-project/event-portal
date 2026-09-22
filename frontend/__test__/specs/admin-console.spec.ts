@@ -1516,6 +1516,41 @@ test.describe("Admin sold-count breakdown", () => {
 });
 
 /**
+ * The event each visible row belongs to, as the path its "Manage" control points
+ * at — `/super-admin/events/<id>`.
+ *
+ * An attribute rather than rendered text, so this says which RECORDS are on
+ * screen without depending on layout, hydration timing or whitespace. The
+ * link's `?from=` query is deliberately discarded; see the caller.
+ */
+async function rowEventPaths(page: Page): Promise<string[]> {
+  /*
+    BY ATTRIBUTE, NOT BY ROLE.
+
+    The "Manage" control is a `Button` rendering a `Link`, so once the page has
+    hydrated it answers to `getByRole("button", { name: "Manage" })` — which is
+    how `admin-event.spec.ts` reaches it. It is not hydrated yet when this runs.
+    A row exists as soon as the server's half of the stream arrives, and at that
+    moment the document still holds TWO `<main>` elements — the `loading.tsx`
+    shell and the content that will replace it — and the anchor is a plain `<a>`
+    carrying none of the role Base UI will give it. Asked for a button here, the
+    locator matched nothing, returned `[]`, and `[]` compares equal to the other
+    page's `[]`: the scenario went green having looked at nothing. Measured:
+    `rows=1 manage=0 anchors=1 mains=2`.
+
+    The `href` is in the server's HTML from the first byte, so match on that.
+    The detail route's prefix also tells this control apart from the row's other
+    link, which points at the event's PUBLIC page under `/event/<slug>`.
+  */
+  const hrefs = await page
+    .locator('tbody tr a[href^="/super-admin/events/"]')
+    .evaluateAll((links) =>
+      links.map((link) => link.getAttribute("href") ?? ""),
+    );
+  return hrefs.map((href) => href.split("?")[0]);
+}
+
+/**
  * Hydrating an admin list must not become a way to read admin data without a
  * session (frontend-architecture-refactor FR-005r-i), and a list's cache entry must carry its own
  * page (research R15).
@@ -1557,16 +1592,67 @@ test.describe("Admin list refetch paths", () => {
     const admin = new AdminConsole(page);
     await admin.signIn(config.admin.username, config.admin.password);
 
+    /*
+      ───────────────────────────────────────────────────────────────────────
+      THE ROWS, NOT THE WHOLE SCREEN — AND ONLY ONCE THE ROWS ARE THERE.
+
+      This used to read `<main>`'s text straight after `goto` and compare the
+      two blobs. That was wrong twice over, and the two faults hid each other.
+
+      RACY. `textContent()` resolves the locator and returns; it waits for
+      nothing to settle. Both reads landed on `(super-admin)/loading.tsx`,
+      whose shell is ALSO a `<main>` and reads "Loading…" — two equal
+      skeletons, and a failure that names the comparison rather than the wait
+      that was missing.
+
+      AND TOO BROAD TO MEAN WHAT IT SAID. `<main>` contains the pager as well as
+      the rows, and "Showing 2 to 2 of 3 entries" over "page 2 of 3" is written
+      from the ADDRESS — so it differs between the two reads whatever rows sit
+      above it. A mis-keyed cache entry serving page 1's row as the answer to
+      page 2 is exactly the fault named below, and it would have left the pager
+      saying page 2 while the row underneath stayed put: two unequal strings,
+      and a pass. The comparison could report a difference that was never about
+      the rows.
+
+      Waiting for the row count fixes the first: it is an auto-retrying
+      assertion, so it outlasts the skeleton, and `limit=1` makes the expected
+      count exactly known rather than merely "not zero". Comparing the rows by
+      the EVENT THEY LINK TO fixes the second.
+
+      NOT BY THEIR TEXT, which was the first attempt at this and was vacuous in
+      a way worth recording. `visibleRowKeys()` reads `innerText`, and
+      `innerText` is a LAYOUT read: the name cell is a `<span>` over a `<p>`, so
+      once the row is laid out the paragraph contributes a line break, and read
+      early enough it does not. Driven against a build with paging deliberately
+      broken — every page serving page one — the two reads came back
+      "Paging Event 2/uat-paging-2 · UAT Arena" and "Paging Event 2\n\n/uat-paging-2
+      · UAT Arena": the SAME row, twice, compared unequal on whitespace alone,
+      and the scenario passed against the very fault it exists to catch.
+
+      The `Manage` link's path is an attribute holding the event's id. No layout,
+      no hydration timing, no whitespace — and it is the row's identity rather
+      than a rendering of it. Its `?from=` is dropped on purpose: that carries
+      the list's own query so the detail page can come back (FR-250), so it
+      differs between page 1 and page 2 BY DESIGN and would re-introduce exactly
+      the vacuity this is avoiding.
+      ───────────────────────────────────────────────────────────────────────
+    */
     await page.goto("/super-admin/events?page=1&limit=1");
-    const first = await page.getByRole("main").textContent();
+    await expect(page.locator("tbody tr")).toHaveCount(1);
+    const first = await rowEventPaths(page);
+    // One row, one event — and never zero, which would make the comparison
+    // below true of nothing at all.
+    expect(first, "page 1 names the event its row links to").toHaveLength(1);
 
     await page.goto("/super-admin/events?page=2&limit=1");
-    const second = await page.getByRole("main").textContent();
+    await expect(page.locator("tbody tr")).toHaveCount(1);
+    const second = await rowEventPaths(page);
+    expect(second, "page 2 names the event its row links to").toHaveLength(1);
 
     // The key carries the query string, so page 2 is a different cache entry.
     // A key that dropped the paging would answer this with page 1's row — a
     // cache hit that reads as a working list (research R15).
-    expect(second).not.toBe(first);
+    expect(second).not.toEqual(first);
   });
 });
 

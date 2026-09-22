@@ -72,7 +72,11 @@ type StoryProof struct {
 
 // SubmitStoryRequest is a visitor's claim.
 type SubmitStoryRequest struct {
-	// Link is optional (FR-045): a visitor may claim without one.
+	// Link is REQUIRED (FR-045, tightened 2026-09-22): every claim names the
+	// story it is made of. It was optional until then, and what that cost is
+	// the duplicate rule — the unique index in section G can only stop a story
+	// being claimed twice if the claim says which story it is, so a visitor who
+	// left the box empty could spend their whole daily allowance on one post.
 	Link   string
 	Proofs []StoryProof
 }
@@ -138,8 +142,37 @@ func errStoryLinkInvalid() error {
 		WithData(map[string]string{"story_link": invalidStoryLink})
 }
 
+func errStoryLinkMissing() error {
+	return apperr.BadRequest(apperr.CodeValidation, missingStoryLink).
+		WithData(map[string]string{"story_link": missingStoryLink})
+}
+
 // invalidStoryLink is the one sentence a link this cannot read produces.
 const invalidStoryLink = "Please enter a valid link."
+
+// missingStoryLink is what a claim naming no story at all is told. A SEPARATE
+// sentence from the one above, because the two are different mistakes: an empty
+// box has nothing to correct, and "Please enter a valid link." aimed at it reads
+// as a complaint about something the visitor never typed.
+const missingStoryLink = "Please enter your story link."
+
+// storyLink reads the address a claim names, or refuses the claim.
+//
+// Both returns are pointers because the COLUMNS stay nullable: submissions
+// stored while the link was optional still hold NULL, and history is not
+// rewritten by a rule that arrived after it. What changed is what a new claim
+// may be, not what an old one was.
+func storyLink(raw string) (link, key *string, err error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil, errStoryLinkMissing()
+	}
+	normalised, err := normaliseStoryLink(trimmed)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &trimmed, &normalised, nil
+}
 
 // --- Minting the three proofs (research R14) --------------------------------
 
@@ -235,14 +268,12 @@ func requireStoryRoles(roles []StoryProofRole) error {
 func (s *Service) SubmitStory(ctx context.Context, eventID uuid.UUID, email string, req SubmitStoryRequest) (StorySubmissionResult, error) {
 	email = CanonicalEmail(email)
 
-	var link, linkKey *string
-	if strings.TrimSpace(req.Link) != "" {
-		key, err := normaliseStoryLink(req.Link)
-		if err != nil {
-			return StorySubmissionResult{}, err
-		}
-		raw := strings.TrimSpace(req.Link)
-		link, linkKey = &raw, &key
+	// BEFORE anything is read or spent. A claim that names no story, or names
+	// something that is not an address, is malformed rather than unlucky — there
+	// is no state to consult and nothing to roll back.
+	link, linkKey, err := storyLink(req.Link)
+	if err != nil {
+		return StorySubmissionResult{}, err
 	}
 
 	// Outside the transaction: it asks the ticket domain, which is a different

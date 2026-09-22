@@ -1889,6 +1889,42 @@ func (q *Queries) ListTicketTypeNamesByIDs(ctx context.Context, ids []uuid.UUID)
 	return items, nil
 }
 
+const listTicketTypePurchasabilityByEventID = `-- name: ListTicketTypePurchasabilityByEventID :many
+SELECT id, name, is_visible FROM ticket_types WHERE event_id = $1
+`
+
+type ListTicketTypePurchasabilityByEventIDRow struct {
+	ID        uuid.UUID
+	Name      string
+	IsVisible bool
+}
+
+// The single read behind a package composition's validation, carrying what BOTH
+// of its checks need: the id set for containment, and is_visible plus the name
+// for purchasability (spec 022 FR-007), whose refusal names the offending type.
+// It replaced a list of ids followed by one GetTicketTypeByID PER COMPONENT —
+// an event's ticket types are few and already being listed, so the extra two
+// columns are free where the per-component round trips were not.
+func (q *Queries) ListTicketTypePurchasabilityByEventID(ctx context.Context, eventID uuid.UUID) ([]ListTicketTypePurchasabilityByEventIDRow, error) {
+	rows, err := q.db.Query(ctx, listTicketTypePurchasabilityByEventID, eventID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTicketTypePurchasabilityByEventIDRow{}
+	for rows.Next() {
+		var i ListTicketTypePurchasabilityByEventIDRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.IsVisible); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTicketTypeQuotasByIDs = `-- name: ListTicketTypeQuotasByIDs :many
 SELECT id, name, quota FROM ticket_types WHERE id = ANY($1::uuid[])
 `

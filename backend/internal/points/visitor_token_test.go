@@ -101,10 +101,24 @@ func TestAnEntryIDIsStableOpaqueAndPerEvent(t *testing.T) {
 	eventID := uuid.New()
 
 	id := tokens.EntryID(eventID, "ada@example.com")
-	assert.Len(t, id, 32)
+
+	// OPACITY, STATED AS A SHAPE RATHER THAN AS A SUBSTRING SEARCH.
+	//
+	// This asserted `Len(id, 32)` and `NotContains(id, "ada")` — the local part
+	// of the address. But "ada" is three HEX DIGITS, and the id is a hex digest
+	// of an event id freshly generated each run, so the digest is fresh too: it
+	// contained "ada" by coincidence about once every 140 runs (30 positions ×
+	// 16⁻³). Measured 2026-09-22, on a full-suite run:
+	// `0b01bada589bf130e9a5a41a13c3394c`.
+	//
+	// The shape is the stronger claim in any case. A pure-hex id cannot hold an
+	// `@`, a `.`, or any letter past `f`, so no address can survive into it at
+	// all — which is what "names nobody" has to mean. And it cannot flake,
+	// because it is not asking whether three characters happened to line up.
+	assert.Regexp(t, `^[0-9a-f]{32}$`, id)
+
 	assert.Equal(t, id, points.NewVisitorTokens(testVisitorSecret).EntryID(eventID, "ada@example.com"),
 		"the same secret must give the same id across processes")
-	assert.NotContains(t, id, "ada")
 	assert.NotEqual(t, id, tokens.EntryID(uuid.New(), "ada@example.com"), "ids are per event")
 	assert.NotEqual(t, id, tokens.EntryID(eventID, "bob@example.com"))
 }

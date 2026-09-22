@@ -80,6 +80,15 @@ export async function identifyVisitor(page: Page, email: string): Promise<void> 
  * each upload belongs to this visitor at this event, so a shortcut here would
  * arrange a state the product cannot actually reach.
  */
+/**
+ * Claims the story mission through the real API.
+ *
+ * The link DEFAULTS TO A FRESH ONE rather than to nothing (FR-045, tightened
+ * 2026-09-22). It used to default to `""`, which the API accepted; it is
+ * required now, and a shared default would be worse than none — one story may
+ * be claimed once (FR-062), so two calls naming the same address would fail as
+ * a duplicate in every scenario that arranges two submissions.
+ */
 export async function submitStoryViaApi(
   visitorToken: string,
   eventId: string,
@@ -130,7 +139,8 @@ export async function submitStoryViaApi(
     method: "POST",
     headers: { "X-Visitor-Token": visitorToken },
     body: JSON.stringify({
-      story_link: options.link ?? "",
+      story_link:
+        options.link ?? `https://instagram.com/stories/uat/${crypto.randomUUID()}`,
       proofs: minted.data.credentials.map((credential) => ({
         role: credential.role,
         upload_id: credential.upload_id,

@@ -167,11 +167,11 @@ func TestAClaimedMissionCreditsTheConfiguredAwardWithNoStaffAuthor(t *testing.T)
 func TestTheAwardIsTheSettingAtSubmissionAndDoesNotFollowLaterChanges(t *testing.T) {
 	f := newFixture(t, &noRanking{}).withPublishedEvent().withStore(t, false)
 	f.storySettings(t, "100", 5)
-	first, err := f.submitStory(t, "")
+	first, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/award-first")
 	require.NoError(t, err)
 
 	f.storySettings(t, "250", 5)
-	second, err := f.submitStory(t, "")
+	second, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/award-second")
 	require.NoError(t, err)
 
 	assert.True(t, first.PointsAwarded.Equal(decimal.RequireFromString("100")))
@@ -202,13 +202,15 @@ func TestTheDailyLimitRefusesTheClaimAfterIt(t *testing.T) {
 	// minting the third afterwards would never reach the submission this test
 	// is about.
 	third := f.mintProofs(t, f.email)
-	_, err := f.submitStory(t, "")
+	_, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/limit-1")
 	require.NoError(t, err)
-	_, err = f.submitStory(t, "")
+	_, err = f.submitStory(t, "https://instagram.com/stories/jive.expo/limit-2")
 	require.NoError(t, err)
 
 	_, err = f.svc.SubmitStory(context.Background(), f.eventID, f.email, points.SubmitStoryRequest{
-		Proofs: proofsOf(third),
+		// A link of its own, so what refuses this third claim is the ALLOWANCE
+		// and not the duplicate rule or a missing address.
+		Link: "https://instagram.com/stories/jive.expo/limit-3", Proofs: proofsOf(third),
 	})
 
 	requireStoryRefusal(t, err, apperr.CodeStoryDailyLimitReached)
@@ -222,7 +224,7 @@ func TestSubmissionsSwitchedOffRefuseBeforeAnythingIsSpent(t *testing.T) {
 	f.storySettings(t, "100", 0)
 
 	_, err := f.svc.SubmitStory(context.Background(), f.eventID, f.email, points.SubmitStoryRequest{
-		Proofs: proofsOf(credentials),
+		Link: "https://instagram.com/stories/jive.expo/switched-off", Proofs: proofsOf(credentials),
 	})
 
 	requireStoryRefusal(t, err, apperr.CodeStorySubmissionsOff)
@@ -246,6 +248,44 @@ func TestADuplicateStoryIsRefusedAndCostsNoAllowance(t *testing.T) {
 	assert.Equal(t, 1, f.storyEntries(t))
 }
 
+func TestAClaimNamingNoStoryIsRefusedBeforeAnythingIsWritten(t *testing.T) {
+	// ───────────────────────────────────────────────────────────────────────
+	// THE LINK IS REQUIRED (FR-045, tightened 2026-09-22).
+	//
+	// It was optional, and that is what made the duplicate rule skippable: the
+	// unique index in section G compares a link key, so a claim carrying no
+	// link has no key and collides with nothing. A visitor could post one story
+	// and spend their whole daily allowance on it by leaving the box empty.
+	//
+	// Asserted with the ALLOWANCE and the ledger, not only the code: this
+	// refusal happens before the transaction opens, so "nothing was written"
+	// is the property that keeps it there. A version that checked the link
+	// inside the transaction would still return this code while having already
+	// spent the allowance.
+	// ───────────────────────────────────────────────────────────────────────
+	f := newFixture(t, &noRanking{}).withPublishedEvent().withStore(t, false)
+	f.storySettings(t, "100", 5)
+
+	_, err := f.submitStory(t, "")
+
+	requireStoryRefusal(t, err, apperr.CodeValidation)
+	assert.Contains(t, err.Error(), "Please enter your story link.")
+	assert.Equal(t, 0, f.allowanceUsed(t))
+	assert.Equal(t, 0, f.storyEntries(t))
+}
+
+// Whitespace is not a link either — a box holding a space is an empty box.
+func TestAClaimNamingOnlySpaceIsRefusedAsMissing(t *testing.T) {
+	f := newFixture(t, &noRanking{}).withPublishedEvent().withStore(t, false)
+	f.storySettings(t, "100", 5)
+
+	_, err := f.submitStory(t, "   ")
+
+	requireStoryRefusal(t, err, apperr.CodeValidation)
+	assert.Contains(t, err.Error(), "Please enter your story link.")
+	assert.Equal(t, 0, f.storyEntries(t))
+}
+
 func TestAnInvalidLinkIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 	// TEXT, not another host: since 2026-09-16 a link on any host is accepted
 	// (FR-045), so the refusal this pins is "that is not an address at all" —
@@ -267,7 +307,10 @@ func TestProofsBelongingToSomebodyElseCannotBeClaimed(t *testing.T) {
 	credentials := f.mintProofs(t, f.email)
 
 	_, err := f.svc.SubmitStory(context.Background(), f.eventID, "someone.else@example.com",
-		points.SubmitStoryRequest{Proofs: proofsOf(credentials)})
+		points.SubmitStoryRequest{
+			Link:   "https://instagram.com/stories/jive.expo/someone-else",
+			Proofs: proofsOf(credentials),
+		})
 
 	// The other address holds no ticket here, so it never reaches the proofs —
 	// which is the first true thing about them.
@@ -281,7 +324,7 @@ func TestAClaimWithTooFewProofsIsRefusedWhole(t *testing.T) {
 	credentials := f.mintProofs(t, f.email)
 
 	_, err := f.svc.SubmitStory(context.Background(), f.eventID, f.email, points.SubmitStoryRequest{
-		Proofs: proofsOf(credentials)[:2],
+		Link: "https://instagram.com/stories/jive.expo/too-few", Proofs: proofsOf(credentials)[:2],
 	})
 
 	requireStoryRefusal(t, err, apperr.CodeStoryProofMissing)
@@ -294,12 +337,14 @@ func TestAProofCannotBeClaimedTwice(t *testing.T) {
 	f.storySettings(t, "100", 5)
 	credentials := f.mintProofs(t, f.email)
 	_, err := f.svc.SubmitStory(context.Background(), f.eventID, f.email, points.SubmitStoryRequest{
-		Proofs: proofsOf(credentials),
+		Link: "https://instagram.com/stories/jive.expo/reclaim-first", Proofs: proofsOf(credentials),
 	})
 	require.NoError(t, err)
 
+	// A DIFFERENT link, so the second claim is refused for reusing the PROOFS
+	// rather than for naming a story that has already been submitted.
 	_, err = f.svc.SubmitStory(context.Background(), f.eventID, f.email, points.SubmitStoryRequest{
-		Proofs: proofsOf(credentials),
+		Link: "https://instagram.com/stories/jive.expo/reclaim-second", Proofs: proofsOf(credentials),
 	})
 
 	requireStoryRefusal(t, err, apperr.CodeStoryProofMissing)
@@ -330,7 +375,7 @@ func TestMintingRefusesAVisitorWhoCannotClaimBeforeTheyUpload(t *testing.T) {
 	// refusal, is the outcome this pre-check exists to prevent.
 	f := newFixture(t, &noRanking{}).withPublishedEvent().withStore(t, false)
 	f.storySettings(t, "100", 1)
-	_, err := f.submitStory(t, "")
+	_, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/store-off")
 	require.NoError(t, err)
 
 	_, err = f.svc.MintStoryUploads(context.Background(), f.eventID, f.email,
@@ -361,7 +406,7 @@ func TestTheStoryCreditIsCountedByTheBoardAndTheStanding(t *testing.T) {
 	f := newFixture(t, &noRanking{}).withPublishedEvent().withStore(t, false)
 	f.storySettings(t, "100", 5)
 
-	_, err := f.submitStory(t, "")
+	_, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/counted")
 	require.NoError(t, err)
 
 	standing := f.standing(t, f.email)

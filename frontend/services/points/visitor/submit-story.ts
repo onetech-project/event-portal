@@ -18,7 +18,7 @@ import type { StorySubmissionResult } from "@/types/points/visitor";
  *
  * By the time this runs the three images are already in the object store, put
  * there by the browser under credentials minted for them. What travels here is
- * three ids and an optional link — and the API re-checks, inside its
+ * three ids and the story's link — and the API re-checks, inside its
  * transaction, that each id belongs to THIS visitor at THIS event.
  * ─────────────────────────────────────────────────────────────────────────────
  *

@@ -103,7 +103,10 @@ func TestEveryRefusedSubmissionLogsItsCodeAndNoIdentifier(t *testing.T) {
 
 	// The limit, and then a duplicate link under a fresh allowance.
 	_, err = f.svc.SubmitStory(context.Background(), f.eventID, pryingEmail,
-		points.SubmitStoryRequest{Proofs: spare})
+		points.SubmitStoryRequest{
+			Link:   "https://instagram.com/stories/prying/limit",
+			Proofs: spare,
+		})
 	require.Error(t, err)
 
 	f.storySettings(t, "100", 5)

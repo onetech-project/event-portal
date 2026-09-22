@@ -1649,6 +1649,73 @@ board, a newly admitted holder appears in the staff table and nowhere on the pub
 
 ---
 
+## Phase 11: The standing counts points again, and a known device skips the onboarding (2026-09-21)
+
+Node `933-3173` draws the standing pill with the POINTS gap, withdrawing node `1680-9964`'s
+participant count that T179/T180 adopted. Frontend only — `standingOf` has always sent
+`GapFirst.Points`, so no Go change and no migration.
+
+- [X] T202 [US2] **Both sentences count points, in one shape** (FR-025, FR-026, node 933-3173):
+  - `standing-card.test.tsx` first: the four participant assertions become
+    `Need {X} points more to claim 1st place!` and the two Top-20 ones
+    `Need {X} points more to reach Top 20!`, with the bold part `{X} points`. Seen RED — five
+    failures, each on the bold text still reading `{X} more points`.
+  - `standing-card.tsx` `progressCopy` drops the `ahead` parameter and the participant branch; both
+    non-`defend` kinds render `Need <Figure>{X} points</Figure> more to …`. The empty-board special
+    case goes with it: `gapTo` already floors at 1, so nothing else needs to know.
+  - `leaderboard-experience.tsx` stops passing `ahead`.
+- [X] T203 [US2] **Remove the count nothing reads** (refactor, green throughout): `ahead` off
+  `DerivedStanding` and off both `deriveStanding` returns, plus its assertions in `standing.test.ts`.
+  FR-026 is still enforced by `rank` being absent, which is what the chip reads.
+- [X] T204 [US2] **A recognised device skips the onboarding** (FR-003, changed 2026-09-21):
+  - `leaderboard-experience.arrival.test.tsx` first — a NEW file, which also takes the three arrival
+    tests (the hold, intro → onboarding → board, reduced motion) out of
+    `leaderboard-experience.test.tsx`, where they were the only ones that drive the stage machine:
+    with `initialStanding`, advancing the hold lands on `LEADERBOARD` and never renders
+    `How to Earn Points`. Seen RED.
+  - The hold's effect hands over to `recognised ? "board" : "onboarding"`, with `recognised` in the
+    dependencies. Nothing can flip it mid-intro: the controls that do live on the board, and
+    `?identify=1` never arrives without `?view=board`.
+- [X] T207 [US2] **The gap and the total come from the LIVE entry, not the read** (defect found in
+  review, 2026-09-21):
+  - `standing.test.ts` first: `deriveStanding(TWENTY, "entry-8", "300")` — a board that has the
+    visitor on 1300 and a `/me` read that still says 300 — must answer 2000 − 1300, and must report
+    1300 as the total. Seen RED at `points: '1700'`, which is the leader's 2000 less the stale 300.
+  - `leaderboard-experience.test.tsx`: a frame that moves the visitor's OWN total is an
+    INVALIDATION, so the entries land a round trip before the fresh `/me` does. The card and the
+    pill must follow the frame, not wait for the refetch. Seen RED.
+  - `deriveStanding` resolves `own` first and derives everything from `own?.points ?? ownPoints`;
+    `DerivedStanding` gains `points`, which the experience writes into `live` beside `rank` and
+    `gap`. Off the board the read is still the only source — the twenty rows cannot carry a total
+    for somebody absent from them (FR-007), which is why `/me` is re-read there at all.
+  - The `still owes one point when level with the leader` fixture was corrected in the same step: it
+    passed `TWENTY`, where second holds 1900, with an `ownPoints` of "2000", and was level with the
+    leader only because the distance was measured from the argument.
+  - **No acceptance scenario.** The defect is a one-round-trip window; an e2e assertion with FR-011's
+    five-second bound passes against the unfixed code because the refetch lands in ~100 ms, and the
+    only way to hold the window open is to intercept the app's own `/me` route — substituting the
+    real API, which this suite does not do for anything but the payment provider. A regression test
+    that cannot be seen red proves nothing (Notes, above), so it is pinned at the tier that can hold
+    the world still.
+- [X] T205 **Acceptance** in `frontend/__test__/specs/visitor-leaderboard.spec.ts`:
+  - the seven copy assertions take the new sentences, computed from each fixture's own totals;
+  - the reload scenario asserts the standing arrives with NO press and no `How to Earn Points`;
+  - the overtake scenario is re-aimed: the sentence no longer moves when #9 goes past — neither total
+    moved — and a new step moves it by having the LEADER earn 300, which is what FR-025's liveness
+    now means.
+- [X] T206 [P] **Docs**: `spec.md` FR-003, FR-025, FR-026, FR-027, the design-deviation table, edge
+  cases, acceptance scenarios 7/8/10/11/12 and a 2026-09-21 clarification session;
+  `contracts/frontend.md` §7; `data-model.md` §3.3; `quickstart.md` steps 3 and 4.
+  - *(Completed 2026-09-21, second pass.)* Three statements of the OLD rule survived the first pass
+    and contradicted the FR-003 they were amended alongside: **FR-002** and **acceptance scenario 1**
+    both still required the onboarding of every viewer, and **assumption A-10** still asserted the
+    two stages were shown "for recognised and unrecognised viewers alike" — the precise proposition
+    FR-003 forbids. `frontend/AGENTS.md`'s client-component census still described the stage machine
+    as "intro → onboarding → board" for everybody; the census check verifies the FILES, not the
+    reasons, so nothing caught it.
+
+---
+
 ## Phase 10: Polish & Cross-Cutting Concerns
 
 **Purpose**: documents that must change with the code, the final quality gates, and the maintainer

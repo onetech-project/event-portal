@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { ServerDataTable } from "@/components/ui/data-table/server-data-table";
 import { useFormErrors } from "@/hooks/useFormErrors";
 import { type DataTableFeatures } from "@/lib/data-table/features";
-import { initialsOf } from "@/lib/points/visitor-name";
+import { identityColumns } from "@/lib/data-table/identity-columns";
 import { reverseBoothAward } from "@/services/points/reverse-booth-award";
 import type { Page } from "@/types/common/paging";
 import type { BoothAward } from "@/types/points/admin";
@@ -167,30 +167,7 @@ const columns = ({
   pending: boolean;
 }) =>
   column.columns([
-    column.accessor("username", {
-      header: "Username",
-      enableSorting: false,
-      cell: ({ row }) => (
-        <span className="flex items-center gap-3">
-          <span
-            aria-hidden
-            className="flex size-8 shrink-0 items-center justify-center rounded-full border border-primary/20 bg-primary/10 text-xs font-bold text-primary"
-          >
-            {initialsOf(row.original.username || row.original.email)}
-          </span>
-          <span className="truncate font-medium">{row.original.username}</span>
-        </span>
-      ),
-    }),
-    column.accessor("email", {
-      header: "Email",
-      enableSorting: false,
-      cell: ({ row }) => (
-        <span className="truncate text-muted-foreground">
-          {row.original.email}
-        </span>
-      ),
-    }),
+    ...identityColumns(column),
     column.accessor("points", {
       header: "Points",
       enableSorting: false,

@@ -171,16 +171,17 @@ describe("TicketFormDialog", () => {
 
   /**
    * ═════════════════════════════════════════════════════════════════════════
-   * A FREE ITEM OPENS AT 0,00, NOT BLANK (FR-246, FR-249).
+   * A FREE ITEM OPENS AT 0, NOT BLANK (FR-246, FR-249).
    *
    * Free registration is shipped and its ticket type is priced `0.00`. The
    * till's formatter strips every leading zero so an operator can clear a
    * mis-key, which renders `0.00` as an EMPTY box — and an empty price is then
    * refused on save, so the item could not be edited at all until someone
-   * invented a price for it. `formatPriceEntry` is what makes zero expressible.
+   * invented a price for it. `priceEntryFromApi` is what makes zero
+   * expressible — as a bare `0`, which one backspace clears again.
    * ═════════════════════════════════════════════════════════════════════════
    */
-  it("opens a FREE ticket at 0,00 rather than an empty box", () => {
+  it("opens a FREE ticket at 0 rather than an empty box", () => {
     render(
       <TicketFormDialog
         event={event}
@@ -191,7 +192,7 @@ describe("TicketFormDialog", () => {
     );
 
     expect((screen.getByLabelText("Price") as HTMLInputElement).value).toBe(
-      "0,00",
+      "0",
     );
   });
 
@@ -343,7 +344,7 @@ describe("TicketFormDialog", () => {
     );
 
     expect((screen.getByLabelText("Price") as HTMLInputElement).value).toBe(
-      "150.000,00",
+      "150.000",
     );
   });
 });

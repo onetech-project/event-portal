@@ -166,9 +166,28 @@ describe("EditUserDialog", () => {
     expect(sentEdits()[0]?.[0]?.password).toBeUndefined();
     updateUser.mockClear();
 
-    await userEvent.click(
-      screen.getByRole("button", { name: /Generate new password/ }),
-    );
+    /*
+      ═══════════════════════════════════════════════════════════════════════
+      WAIT FOR THE FIRST SAVE TO SETTLE BEFORE PRESSING Generate.
+
+      The save runs inside `startTransition`, and `Generate new password` is
+      `disabled={pending}` for as long as that transition is in flight.
+      `userEvent.click` resolving does NOT mean the transition has committed,
+      so on a loaded machine the press landed on a disabled button, nothing
+      was proposed, and the run died on the NEXT line — "Copy password" not
+      existing, which names a control that was never going to be there rather
+      than the press that quietly did nothing.
+
+      It failed roughly one run in a few, and only ever inside a full suite:
+      exactly the profile of a race that a fast machine hides. Reproduced on
+      demand by holding `updateUser` open for 50ms.
+      ═══════════════════════════════════════════════════════════════════════
+    */
+    const generate = () =>
+      screen.getByRole("button", { name: /Generate new password/ });
+    await waitFor(() => expect(isDisabled(generate())).toBe(false));
+
+    await userEvent.click(generate());
     await userEvent.click(
       screen.getByRole("button", { name: "Copy password" }),
     );

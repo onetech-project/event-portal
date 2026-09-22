@@ -18,23 +18,10 @@ import type { StandingGap } from "@/types/points/visitor";
 export function StandingCard({
   points,
   gap,
-  ahead,
   countdown,
 }: Readonly<{
   points: string;
   gap: StandingGap;
-  /**
-   * How many people stand between the visitor and first place, LIVE — what the
-   * "…more participants" figure is made of. Undefined below a full board, where
-   * the count would be the rank FR-026 withholds.
-   *
-   * A count rather than a rank, because a visitor not yet on a board with room
-   * left has people ahead of them and no place of their own (FR-027). It comes
-   * from `deriveStanding`, which recomputes it from every frame the board
-   * pushes, so the sentence moves within the FR-011 bound without a reload,
-   * exactly as the chip beside it does.
-   */
-  ahead?: number;
   countdown?: ReactNode;
 }>) {
   return (
@@ -63,7 +50,7 @@ export function StandingCard({
             </span>
           </p>
           <p className="flex items-center gap-1.5 rounded-full border border-highlight/20 bg-highlight/10 px-3 py-1.5 text-[11px] text-highlight">
-            {/* The design's arrow (node 1680-9964). Not on "defend": there is
+            {/* The design's arrow (node 933-3173). Not on "defend": there is
                 nowhere above first place to point. */}
             {gap.kind === "defend" ? null : (
               <ArrowUp aria-hidden className="size-3 shrink-0" />
@@ -72,10 +59,10 @@ export function StandingCard({
               THE SENTENCE IS ONE FLEX ITEM, deliberately. This row is a flex
               container, so each text run inside it would become its own
               anonymous item and take the `gap` — putting six pixels between
-              "Need" and the figure and again before "to claim". Wrapped, the
+              "Need" and the figure and again before "more to". Wrapped, the
               words lay out as words.
             */}
-            <span>{progressCopy(gap, ahead)}</span>
+            <span>{progressCopy(gap)}</span>
           </p>
         </div>
       </div>
@@ -86,78 +73,54 @@ export function StandingCard({
 }
 
 /**
- * What the visitor is told about the distance, by which distance it is
- * (contracts/frontend.md §7).
+ * What the visitor is told about the distance (contracts/frontend.md §7).
  *
  * ─────────────────────────────────────────────────────────────────────────────
- * THE RACE COUNTS PARTICIPANTS; THE CLIMB COUNTS POINTS (reversed 2026-09-16).
+ * BOTH SENTENCES COUNT POINTS, IN ONE SHAPE (node 933-3173, 2026-09-21).
  *
- * "Need 19 more participants to claim 1st place!" is node 1680-9964's own
- * sentence, and FR-025 now says it too. This file used to argue the opposite —
- * that overtaking nineteen people is not a number anybody can earn — and that
- * reading was overruled: for somebody already ON the board, the people between
- * them and the top are what they are racing.
+ * "Need {X} points more to claim 1st place!" and "Need {X} points more to reach
+ * Top 20!" differ by their last three words and nothing else, which is what
+ * node 933-3173 draws and what FR-025 and FR-026 now say.
  *
- * The race is also what a visitor NOT YET on a board with room left is told
- * (FR-027, changed 2026-09-17): everyone on it is ahead of them, and joining it
- * costs a single point, which is not a goal worth a sentence.
+ * Between 2026-09-16 and 2026-09-21 the first of these counted PARTICIPANTS —
+ * the people between the visitor and the top — on the strength of node
+ * 1680-9964. That reading is withdrawn: node 933-3173 is the same pill drawn
+ * with the points gap, and a distance the visitor can close by earning beats a
+ * count of people they can only outrank. The participant count is gone from the
+ * page, not merely unused, so nothing computes it any more.
  *
- * The other sentence still counts POINTS, and must: below a FULL board the
- * number of people ahead is the rank FR-026 withholds, so there is nothing to
- * count for them — only the score that would put them on the board.
+ * THERE IS NO SPECIAL CASE LEFT. `gapTo` floors the distance at 1 in the API
+ * and again in `deriveStanding`, so an empty board and a tie-broken second
+ * place both arrive here as one point, and the singular handles them.
  *
- * BOTH MOVE LIVE. The count comes from `deriveStanding`, recomputed from every
- * frame the public stream pushes, so being overtaken changes this sentence
- * within the FR-011 bound and without a reload.
+ * IT MOVES LIVE, BUT NOT ON AN OVERTAKE. The gap comes from `deriveStanding`,
+ * recomputed from every frame the public stream pushes, so the LEADER pulling
+ * away changes this sentence within the FR-011 bound and without a reload.
+ * Somebody going past the visitor does not: neither total moved. The chip
+ * beside it still moves, in that same frame — which is the tell that the two
+ * now answer different questions.
  * ─────────────────────────────────────────────────────────────────────────────
- *
- * The singular matters at exactly the moment it is most read — one place short.
  */
-function progressCopy(gap: StandingGap, ahead?: number): ReactNode {
+function progressCopy(gap: StandingGap): ReactNode {
   if (gap.kind === "defend") {
     // Node 1524-30067's words since 2026-09-17 (FR-024).
     return "🏆 You're in 1st place! Keep it up!";
   }
 
-  if (gap.kind === "first") {
-    /*
-      NOBODY TO COUNT. On an empty board nobody is ahead, and "Need 0 more
-      participants" is not a sentence — while one point is exactly what first
-      place costs (FR-027). A missing count lands here too, rather than putting
-      "Need NaN more participants" on somebody's screen.
-    */
-    if (ahead === undefined || ahead < 1) {
-      return (
-        <>
-          Need{" "}
-          <Figure>{`${formatPoints(gap.points)} more ${pointUnit(gap.points)}`}</Figure>{" "}
-          to claim 1st place!
-        </>
-      );
-    }
-    return (
-      <>
-        Need{" "}
-        <Figure>
-          {`${ahead.toLocaleString("en-US")} more ${ahead === 1 ? "participant" : "participants"}`}
-        </Figure>{" "}
-        to claim 1st place!
-      </>
-    );
-  }
-
+  const target = gap.kind === "first" ? "claim 1st place!" : "reach Top 20!";
   return (
     <>
-      <Figure>{`${formatPoints(gap.points)} more ${pointUnit(gap.points)}`}</Figure>{" "}
-      to reach Top 20!
+      Need{" "}
+      <Figure>{`${formatPoints(gap.points)} ${pointUnit(gap.points)}`}</Figure>{" "}
+      {`more to ${target}`}
     </>
   );
 }
 
 /**
- * The part of the sentence the design sets apart (node 1680-9964): the count
- * and what it counts, bold and in the foreground colour while the words around
- * them stay in the pill's cyan.
+ * The part of the sentence the design sets apart (node 933-3173): the figure
+ * and its noun, bold and in the foreground colour while the words around them
+ * stay in the pill's cyan.
  *
  * It is the only part that MOVES — the rest of the sentence is the same on
  * every board — so emphasising it is what lets a visitor read the number

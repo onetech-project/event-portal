@@ -120,21 +120,16 @@ describe("TransactionForm", () => {
    * REPLACED (FR-068, FR-079 withdrawn). This typed Rp5.000 and asserted the
    * till refused it as below the event's floor. There is no floor.
    *
-   * WHAT REPLACED IT IS NOT "the till refuses zero", and the reason is worth
-   * recording. `formatAmountEntry` strips every leading zero — that is what lets
-   * a mis-keyed amount be cleared — so typing `0` leaves the box EMPTY. A zero
-   * amount is structurally unreachable through this field, and a test asserting
-   * the till refuses one would be asserting against a state no operator can
-   * produce.
+   * WHAT REPLACED IT IS NOT "the till refuses zero", although a typed zero IS
+   * now reachable — whole-rupiah entry shows it as a bare `0` where the deleted
+   * cents formatter emptied the box. That refusal is asserted where it is
+   * decided, in amount-field.test.tsx and in `amountProblem` directly, and
+   * enforced by the API, which is the enforcement because a till is a device
+   * other people can reach.
    *
-   * The zero refusal still exists, in the two places it can actually be reached:
-   * `amountProblem` (unit-tested directly, for any caller that supplies a value)
-   * and the API, which is the enforcement because a till is a device other
-   * people can reach.
-   *
-   * So what this asserts is the reachable half: an EMPTY amount holds the sale,
-   * and says nothing — scolding an untouched box is how a form teaches an
-   * operator to ignore it.
+   * What this asserts is the other half, which no amount of typing can produce:
+   * an EMPTY amount holds the sale, and says nothing — scolding an untouched
+   * box is how a form teaches an operator to ignore it.
    */
   it("holds the sale while no amount has been entered, without scolding", async () => {
     const user = userEvent.setup();
@@ -179,7 +174,7 @@ describe("TransactionForm", () => {
     const user = userEvent.setup();
     render(<TransactionForm scan={SCAN} />);
 
-    await fillIn(user, "5000000");
+    await fillIn(user, "50000");
     await user.click(
       screen.getByRole("button", { name: "SEND & GIVE POINTS" }),
     );
@@ -191,8 +186,10 @@ describe("TransactionForm", () => {
       expect(recordSale).toHaveBeenCalledWith({
         ticketCode: "ABC234DEFG",
         // The dot grouping an operator types is normalised to the API's
-        // decimal form, never sent as a JavaScript number.
-        amount: "50000.00",
+        // decimal form, never sent as a JavaScript number. No `.00` on the end
+        // any more: entry is whole rupiah, so there are no cents to carry, and
+        // the server owns the conversion to `NUMERIC(12, 2)` either way.
+        amount: "50000",
         proofUploads: ["upload-1"],
         // The COMPRESSED size, not the 2 KB chosen: the store holds the
         // re-encoded bytes, and the row must describe what is there (FR-076).
@@ -214,7 +211,7 @@ describe("TransactionForm", () => {
     const user = userEvent.setup();
     render(<TransactionForm scan={SCAN} />);
 
-    await fillIn(user, "5000000");
+    await fillIn(user, "50000");
     await user.click(
       screen.getByRole("button", { name: "SEND & GIVE POINTS" }),
     );
@@ -246,7 +243,7 @@ describe("TransactionForm", () => {
     const user = userEvent.setup();
     render(<TransactionForm scan={SCAN} />);
 
-    await fillIn(user, "12345600");
+    await fillIn(user, "123456");
     await user.click(
       screen.getByRole("button", { name: "SEND & GIVE POINTS" }),
     );
@@ -256,7 +253,7 @@ describe("TransactionForm", () => {
     await screen.findByText(/has been saved/);
 
     expect(document.body.textContent).not.toContain("123456");
-    expect(document.body.textContent).not.toContain("123.456,00");
+    expect(document.body.textContent).not.toContain("123.456");
   });
 
   // The server saw the submission; this browser only saw a scan. If an admin
@@ -279,7 +276,7 @@ describe("TransactionForm", () => {
       </>,
     );
 
-    await fillIn(user, "2000000");
+    await fillIn(user, "20000");
     await user.click(
       screen.getByRole("button", { name: "SEND & GIVE POINTS" }),
     );
@@ -311,7 +308,7 @@ describe("TransactionForm", () => {
     });
     render(<TransactionForm scan={SCAN} />);
 
-    await fillIn(user, "2000000");
+    await fillIn(user, "20000");
     await user.click(
       screen.getByRole("button", { name: "SEND & GIVE POINTS" }),
     );
@@ -332,7 +329,7 @@ describe("TransactionForm", () => {
     });
     render(<TransactionForm scan={SCAN} />);
 
-    await fillIn(user, "2000000");
+    await fillIn(user, "20000");
     await user.click(
       screen.getByRole("button", { name: "SEND & GIVE POINTS" }),
     );
@@ -369,7 +366,7 @@ describe("TransactionForm", () => {
     const user = userEvent.setup();
     render(<TransactionForm scan={SCAN} />);
 
-    await fillIn(user, "5000000");
+    await fillIn(user, "50000");
     await user.click(
       screen.getByRole("button", { name: "SEND & GIVE POINTS" }),
     );
@@ -378,7 +375,7 @@ describe("TransactionForm", () => {
     );
 
     expect(recordSale).not.toHaveBeenCalled();
-    expect(screen.getByLabelText(/Amount/)).toHaveValue("50.000,00");
+    expect(screen.getByLabelText(/Amount/)).toHaveValue("50.000");
     expect(screen.getByText(/^Attached:/)).toBeInTheDocument();
   });
 
@@ -415,7 +412,7 @@ describe("TransactionForm", () => {
 
     const user = userEvent.setup();
     render(<TransactionForm scan={SCAN} />);
-    await fillIn(user, "2000000");
+    await fillIn(user, "20000");
 
     // Attaching alone must not have touched the store.
     expect(mintProofUpload).not.toHaveBeenCalled();
@@ -444,7 +441,7 @@ describe("TransactionForm", () => {
 
     const user = userEvent.setup();
     render(<TransactionForm scan={SCAN} />);
-    await fillIn(user, "2000000");
+    await fillIn(user, "20000");
     await user.click(
       screen.getByRole("button", { name: "SEND & GIVE POINTS" }),
     );

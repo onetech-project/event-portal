@@ -61,6 +61,7 @@ async function cashierAtTheScanner(token: string, slug: string) {
   const tenant = await createTenant(adminToken);
   return {
     ticketCode,
+    adminToken,
     cashier: await createTenantUser(adminToken, tenant.id),
   };
 }
@@ -515,5 +516,95 @@ test.describe("A payment proof is compressed before it reaches the store", () =>
       [...stored.subarray(0, 3)],
       "the proof reached the store un-re-encoded",
     ).toEqual([0xff, 0xd8, 0xff]);
+  });
+});
+
+
+test.describe("The till enters whole rupiah", () => {
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════
+   * THE REGRESSION THIS EXISTS FOR: A `,00` NOBODY TYPED.
+   *
+   * The amount box used to format cents-first, card-terminal style — every
+   * digit shifted in from the right, so a cashier typing `10000` was looking at
+   * `100,00` and submitting ONE HUNDRED RUPIAH. The confirmation dialog agreed
+   * with the box rather than with the operator, so the last chance to catch it
+   * said `Rp100` and read as correct. Nothing else in the product entered money
+   * that way: `formatCurrency` has displayed amounts without cents since spec
+   * 015 and the price boxes since spec 027.
+   *
+   * Three assertions, because each one is a different way the old behaviour
+   * could survive a partial fix: what the BOX shows, what the DIALOG says, and
+   * what the sale is actually WORTH. Under the old formatter the box reads
+   * `100,00`, the dialog reads `Rp100`, and a hundred rupiah over a ten-thousand
+   * step is zero points — a sale recorded, a visitor credited nothing.
+   *
+   * It drives the real camera like everything else in this file: the till is
+   * only reachable through a scan, and a scenario that navigated straight to
+   * the ticket page would be testing a route no operator uses.
+   * ═══════════════════════════════════════════════════════════════════════════
+   */
+  test("submits the figure as typed, not shifted in as cents", async () => {
+    await resetDatabase();
+    await seedAdmin();
+    const token = await adminLogin();
+    const { ticketCode, adminToken, cashier } = await cashierAtTheScanner(
+      token,
+      "uat-whole-rupiah",
+    );
+
+    const { browser, page } = await browserSeeing(ticketCode, "operator-scan");
+    try {
+      await signInAs(page, cashier, "/tenant", /\/tenant$/);
+      await page.getByRole("button", { name: /scan ticket now/i }).click();
+      await page.waitForURL(new RegExp(`/tenant/${ticketCode}`), {
+        timeout: 30_000,
+      });
+
+      // Typed a keystroke at a time, the way a cashier produces it. A single
+      // `fill` would not exercise the reformat-on-every-keystroke path, which
+      // is where the cents were being invented.
+      const amount = page.getByLabel("Amount");
+      await amount.pressSequentially("10000", { delay: 20 });
+
+      await expect(
+        amount,
+        "the amount box invented cents the cashier did not type",
+      ).toHaveValue("10.000");
+
+      await page
+        .getByLabel("Select Document")
+        .setInputFiles(pngFixture("receipt.png"));
+      await page.getByRole("button", { name: "SEND & GIVE POINTS" }).click();
+
+      // The last place a mistyped figure can be caught has to name the figure
+      // the operator believes they entered.
+      await expect(page.getByText(/Confirm sale of/)).toContainText("Rp10.000");
+
+      await page.getByRole("button", { name: "Sure, let's go!" }).click();
+      await expect(page.getByText("Success!")).toBeVisible({ timeout: 30_000 });
+    } finally {
+      await closeBrowser(browser);
+    }
+
+    /*
+     * What the sale was WORTH, which is the half no amount of on-screen text
+     * can stand in for. The settings are 10.000 per step at 10 points, so a
+     * Rp10.000 sale is exactly one step. Cents-first entry would have sent
+     * Rp100 — zero whole steps, zero points, and a success screen either way.
+     */
+    const entries = await request<{
+      items: Array<{ delta: string; balance_after: string }>;
+    }>("/admin/ledger?page=1&limit=10", { token: adminToken });
+    expect(entries.status, JSON.stringify(entries.data)).toBe(200);
+    expect(
+      entries.data.items,
+      "the sale left no ledger entry to read the award from",
+    ).toHaveLength(1);
+    expect(
+      Number(entries.data.items[0].delta),
+      "the sale was recorded at a hundredth of the amount typed",
+    ).toBe(10);
+    expect(Number(entries.data.items[0].balance_after)).toBe(10);
   });
 });

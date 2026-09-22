@@ -422,11 +422,22 @@ test.describe("US2: a ticket holder checks where they stand", () => {
 
     await page.reload();
 
-    // A reload is opening the board afresh, so the arrival plays again (FR-002)
-    // — for a recognised visitor too. Through it, and the board still knows them:
-    // the assertion is held in a cookie, not in the page.
-    await page.getByRole("button", { name: "View the Leaderboard" }).click();
-    await expect(page.getByText("YOUR TOTAL POINTS")).toBeVisible();
+    /*
+      A reload is opening the board afresh, so the INTRO plays again (FR-002) —
+      but a device that already has a visitor is not taught how to earn points
+      a second time (FR-003, changed 2026-09-21). Nothing is pressed here: no
+      "View the Leaderboard" exists to press, and the standing arrives on the
+      far side of the hold by itself.
+
+      And the board still knows them through it: the assertion is held in a
+      cookie, not in the page.
+    */
+    await expect(page.getByText("YOUR TOTAL POINTS")).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(
+      page.getByRole("heading", { name: "How to Earn Points" }),
+    ).toHaveCount(0);
     await expect(page.getByRole("button", { name: "COME JOIN US!" })).toHaveCount(0);
     await expect(page.getByText("Rank 1")).toBeVisible();
   });
@@ -476,10 +487,11 @@ test.describe("US2: a ticket holder checks where they stand", () => {
     await identifyVisitor(page, board.emails[7]);
 
     await expect(page.getByText("Rank 8")).toBeVisible();
-    // PEOPLE, not points, since 2026-09-16 (node 1680-9964, FR-025): seven of
-    // them stand between eighth place and the top.
+    // POINTS again since 2026-09-21 (node 933-3173, FR-025): first holds 1000,
+    // the eighth 300. It counted the seven PEOPLE in between from 2026-09-16
+    // until then.
     await expect(
-      page.getByText("Need 7 more participants to claim 1st place!"),
+      page.getByText("Need 700 points more to claim 1st place!"),
     ).toBeVisible();
     await expect(page.getByText("YOU", { exact: true })).toBeVisible();
   });
@@ -534,13 +546,14 @@ test.describe("US2: a ticket holder checks where they stand", () => {
     await expect(card.getByText(/^0\s*POINTS$/)).toBeVisible();
     /*
       FR-027, changed 2026-09-17. Three scorers and room for seventeen more: the
-      Top 20 is not the race on a board with room left, first place is — and
-      all three people on it are ahead of somebody who is not. This read "1 more
-      point to reach Top 20!" until then, while everybody ON the board was
-      counting people.
+      Top 20 is not the race on a board with room left, first place is. This
+      read "1 more point to reach Top 20!" until then.
+
+      The distance is POINTS since 2026-09-21 (FR-025) — first holds 300 and
+      the visitor nothing — rather than the three people on the board.
     */
     await expect(
-      page.getByText("Need 3 more participants to claim 1st place!"),
+      page.getByText("Need 300 points more to claim 1st place!"),
     ).toBeVisible();
     // FR-026: no number, and no "YOU" on a board they are not on.
     await expect(page.getByText(/^Rank \d+$/)).toHaveCount(0);
@@ -573,8 +586,9 @@ test.describe("US2: a ticket holder checks where they stand", () => {
 
     await expect(page.getByText("Rank 4")).toBeVisible();
     await expect(page.getByText("YOU", { exact: true })).toBeVisible();
+    // First holds 300; the gate moved no points, so they owe all of it.
     await expect(
-      page.getByText("Need 3 more participants to claim 1st place!"),
+      page.getByText("Need 300 points more to claim 1st place!"),
     ).toBeVisible();
     await expect(standings(page)).toHaveCount(1);
     // Their own row, on nothing: the gate moved no points (Principle XI).
@@ -650,7 +664,9 @@ test.describe("US2: a ticket holder checks where they stand", () => {
     await page.goto(`/events/${board.event.slug}/leaderboard?view=board`);
     await identifyVisitor(page, board.emails[24]);
 
-    await expect(page.getByText("500 more points to reach Top 20!")).toBeVisible();
+    await expect(
+      page.getByText("Need 500 points more to reach Top 20!"),
+    ).toBeVisible();
     // FR-026: no rank anywhere on the screen, and none in the answer either.
     await expect(page.getByText(/^Rank \d+$/)).toHaveCount(0);
     await expect(page.getByText("YOU", { exact: true })).toHaveCount(0);
@@ -682,16 +698,29 @@ test.describe("US2: a ticket holder checks where they stand", () => {
     // FR-011: within five seconds, from the board's own frame.
     await expect(page.getByText("Rank 9")).toBeVisible({ timeout: 5_000 });
     /*
-      AND THE SENTENCE MOVES WITH IT (FR-025, FR-028). The count is the people
-      ahead, derived from the live rank rather than from the `/me` read — eight
-      of them now that somebody has gone past. A sentence computed once on
-      arrival would still read "7" here, with the chip beside it saying 9.
+      AND THE SENTENCE DOES NOT MOVE WITH IT (FR-025, changed 2026-09-21). It
+      counts POINTS to first place, and #9 going past changes neither the
+      visitor's total nor the leader's — so 1000 − 300 is still the distance.
+      The participant count this asserted until 2026-09-21 DID move here, from
+      seven to eight; that is precisely the reading node 933-3173 withdrew.
     */
     await expect(
-      page.getByText("Need 8 more participants to claim 1st place!"),
-    ).toBeVisible({ timeout: 5_000 });
+      page.getByText("Need 700 points more to claim 1st place!"),
+    ).toBeVisible();
     // Their OWN total did not move; only the place did.
     await expect(page.getByLabel("Your standing").getByText("300")).toBeVisible();
+
+    /*
+      WHAT DOES MOVE IT IS THE LEADER PULLING AWAY (FR-025, FR-028). The gap is
+      derived from the live board rather than from the `/me` read, so this
+      arrives within FR-011's bound and without a reload: 1000 + 300 against
+      the visitor's unchanged 300. A sentence computed once on arrival would
+      still read 700.
+    */
+    await adjustPoints(board.adminToken, board.emails[0], "300");
+    await expect(
+      page.getByText("Need 1,000 points more to claim 1st place!"),
+    ).toBeVisible({ timeout: 5_000 });
     expect(
       await page.evaluate(
         () => (window as unknown as { __notReloaded?: boolean }).__notReloaded,
@@ -708,7 +737,9 @@ test.describe("US2: a ticket holder checks where they stand", () => {
     await page.goto(`/events/${board.event.slug}/leaderboard?view=board`);
     await identifyVisitor(page, board.emails[20]);
 
-    await expect(page.getByText("100 more points to reach Top 20!")).toBeVisible();
+    await expect(
+      page.getByText("Need 100 points more to reach Top 20!"),
+    ).toBeVisible();
     await expect(page.getByText("YOU", { exact: true })).toHaveCount(0);
 
     // Into the board: 100 + 150 = 250, past twentieth's 200.
@@ -723,7 +754,7 @@ test.describe("US2: a ticket holder checks where they stand", () => {
 
     await expect(page.getByText("YOU", { exact: true })).toHaveCount(0, { timeout: 5_000 });
     await expect(page.getByText(/^Rank \d+$/)).toHaveCount(0);
-    await expect(page.getByText(/more points to reach Top 20!$/)).toBeVisible();
+    await expect(page.getByText(/points more to reach Top 20!$/)).toBeVisible();
   });
 });
 

@@ -139,7 +139,7 @@ run log contains `[api-throttle]` lines.
   - empty → Continue disabled;
   - unregistered → the copy, dialog still open, retry succeeds;
   - Cancel leaves the board unchanged (FR-014–FR-018).
-- **Standing** for #1, #8 and #127. #127 sees "3,250 more points to reach Top 20!" and no rank in the
+- **Standing** for #1, #8 and #127. #127 sees "Need 3,250 points more to reach Top 20!" and no rank in the
   chip, the card or the `/me` response (FR-024–FR-026, SC-003).
 - #21 credited past #20 → "YOU", "Rank 20" and the "claim 1st place" copy appear live, and the reverse
   when pushed out (FR-028).
@@ -206,11 +206,13 @@ cd frontend && bun run dev
    address):
    - the intro fades into the onboarding within 3 s;
    - "View the Leaderboard" shows the board.
+   On a RELOAD, once step 4 has recognised this device, the onboarding is skipped: the intro hands
+   straight to the standing and nothing has to be pressed (FR-003, 2026-09-21).
 4. "COME JOIN US!" → `visitor@example.com` → the chip shows `JAVER_########`. They were admitted in
    step 2, so they are ON the board at 0 (FR-008): the chip shows their rank and the card reads
-   "🏆 You're in 1st place! Keep it up!" when nobody else is on it, or "Need {N} more participants to
-   claim 1st place!" with N = rank − 1. A holder NOT yet admitted reads the same sentence with N = how
-   many are on the board, and has no rank.
+   "🏆 You're in 1st place! Keep it up!" when nobody else is on it, or "Need {X} points more to
+   claim 1st place!" with X = first place's total − theirs. A holder NOT yet admitted reads the same
+   sentence, measured the same way, and has no rank.
 5. Open the banner → the mission. Attach three phone photos, **one PNG**, and submit:
    - the success dialog closes by itself;
    - you are back on the board, with no intro and 100 points.

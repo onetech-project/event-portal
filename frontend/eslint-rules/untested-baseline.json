@@ -157,7 +157,6 @@
     "hooks/ticket/usePackages.ts",
     "hooks/ticket/useTicketTypes.ts",
     "hooks/useIconsData.ts",
-    "hooks/useIsTruncated.ts",
     "hooks/useListParams.ts",
     "instrumentation.ts",
     "lib/holder-fields.ts",

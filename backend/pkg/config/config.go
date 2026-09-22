@@ -482,33 +482,39 @@ func Load() (*Config, error) {
 	// every other configuration problem in one pass — the contract Load() already
 	// keeps for everything else.
 	validateThrottle(cfg.Throttle, &l.errs)
+	// Each validator APPENDS rather than returns, the contract validateThrottle
+	// above already keeps: Load reports every problem in one pass, so an
+	// operator fixing a bad lifetime does not restart to discover the sweep
+	// interval is wrong too. Grouping changed the ORDER problems are listed in
+	// and nothing else — no check was added, removed or loosened.
+	validateSessions(cfg, &l.errs)
+	validateSweeps(cfg, &l.errs)
+	validateHolds(cfg, &l.errs)
+	validateBackends(cfg, &l.errs)
 
-	// Checked after loading rather than inside the duration helper: a bad value
-	// must be reported alongside every other configuration problem, not instead of
-	// them.
-	//
-	// The QR_REFRESH_AFTER < PAYMENT_WINDOW < PAYMENT_EXPIRY interdependency that
-	// used to live here is deliberately DELETED rather than loosened (FR-030).
-	// None of the three still means what it did: the first is no longer sent, the
-	// second is no longer ours to decide, and the third has nothing to drive. A
-	// check comparing values that have lost their old meaning is worse than no
-	// check, because it still looks like it is protecting something.
-	// A typo here would move every award boundary and every printed date by
-	// hours, and nothing downstream could report it as a configuration problem —
-	// the awards would simply reset on the wrong day. So it is resolved HERE,
-	// once, and a name that will not load stops the process.
-	if _, err := timezone.Resolve(cfg.AppTimezone); err != nil {
-		l.errs = append(l.errs, err)
+	if len(l.errs) > 0 {
+		msg := "invalid configuration:"
+		for _, e := range l.errs {
+			msg += "\n  - " + e.Error()
+		}
+		return nil, fmt.Errorf("%s", msg)
 	}
+	return cfg, nil
+}
 
-	if cfg.PaymentSweepInterval <= 0 {
-		l.errs = append(l.errs, fmt.Errorf(
-			"PAYMENT_SWEEP_INTERVAL must be positive, got %s", cfg.PaymentSweepInterval))
-	}
-	if cfg.SessionSweepInterval <= 0 {
-		l.errs = append(l.errs, fmt.Errorf(
-			"SESSION_SWEEP_INTERVAL must be positive, got %s", cfg.SessionSweepInterval))
-	}
+// validateSessions checks the staff-session and stateless-token lifetimes
+// (spec 030).
+//
+// A MALFORMED value is reported by the loader alone. It falls back to a DEFAULT
+// that is always valid, so no range check here can fire on it — a second message
+// would describe the fallback rather than what the operator typed, and send them
+// looking for a value they never wrote.
+//
+// Each message names a value that WOULD work (FR-020). "168h" rather than "7d"
+// because a Go duration has no day unit, and `7d` is the first thing anyone
+// types — the loader refuses it with the format, which is correct and does not
+// say what a week looks like.
+func validateSessions(cfg *Config, errs *[]error) {
 	// Spec 030, the session settings.
 	//
 	// A MALFORMED value is reported by the loader alone. It falls back to a
@@ -526,7 +532,7 @@ func Load() (*Config, error) {
 	// was conditional while a separate JWT_TTL covered the off mode, and
 	// folding that away is what makes this unconditional.
 	if cfg.SessionTTL <= 0 {
-		l.errs = append(l.errs, fmt.Errorf(
+		*errs = append(*errs, fmt.Errorf(
 			"SESSION_TTL must be positive, got %s; "+
 				"set a duration such as 168h (7 days)", cfg.SessionTTL))
 	}
@@ -534,7 +540,7 @@ func Load() (*Config, error) {
 	// meaningless rather than merely unused, and zero is NOT: `0s` means renew
 	// on every request (Better Auth's `updateAge: 0`) and is a legal choice.
 	if cfg.SessionUpdateAge < 0 {
-		l.errs = append(l.errs, fmt.Errorf(
+		*errs = append(*errs, fmt.Errorf(
 			"SESSION_UPDATE_AGE must not be negative, got %s; "+
 				"set 0s to refresh on every request, or a duration such as 24h",
 			cfg.SessionUpdateAge))
@@ -547,7 +553,7 @@ func Load() (*Config, error) {
 	// would add a second message about the same mistake.
 	if cfg.SessionRefreshEnabled && cfg.SessionTTL > 0 &&
 		cfg.SessionUpdateAge > cfg.SessionTTL {
-		l.errs = append(l.errs, fmt.Errorf(
+		*errs = append(*errs, fmt.Errorf(
 			"SESSION_UPDATE_AGE (%s) must not exceed SESSION_TTL (%s); "+
 				"a session would expire before it could ever be refreshed",
 			cfg.SessionUpdateAge, cfg.SessionTTL))
@@ -561,13 +567,75 @@ func Load() (*Config, error) {
 	// here would refuse the feature. The exposure is documented where the
 	// setting lives instead, which is what the amendment requires.
 	if cfg.JWTTTL <= 0 {
-		l.errs = append(l.errs, fmt.Errorf(
+		*errs = append(*errs, fmt.Errorf(
 			"JWT_TTL must be positive, got %s; "+
 				"set a short duration such as 15m", cfg.JWTTTL))
 	}
+}
+
+// validateSweeps checks the background sweep cadences and the orphan window.
+//
+// These are all "must be positive" except UPLOAD_ORPHAN_AGE, whose floor is the
+// upload credential's lifetime rather than zero — see the comment on it.
+func validateSweeps(cfg *Config, errs *[]error) {
+	if cfg.PaymentSweepInterval <= 0 {
+		*errs = append(*errs, fmt.Errorf(
+			"PAYMENT_SWEEP_INTERVAL must be positive, got %s", cfg.PaymentSweepInterval))
+	}
+	if cfg.SessionSweepInterval <= 0 {
+		*errs = append(*errs, fmt.Errorf(
+			"SESSION_SWEEP_INTERVAL must be positive, got %s", cfg.SessionSweepInterval))
+	}
 	if cfg.UploadSweepInterval <= 0 {
-		l.errs = append(l.errs, fmt.Errorf(
+		*errs = append(*errs, fmt.Errorf(
 			"UPLOAD_SWEEP_INTERVAL must be positive, got %s", cfg.UploadSweepInterval))
+	}
+	if cfg.UploadScanInterval <= 0 {
+		*errs = append(*errs, fmt.Errorf(
+			"UPLOAD_SCAN_INTERVAL must be positive, got %s", cfg.UploadScanInterval))
+	}
+	// Floored at the credential TTL rather than at zero. A positive-but-tiny
+	// value is the dangerous setting, not an absent one: it passes a `> 0` check
+	// and then deletes rows whose objects are still being uploaded.
+	if cfg.UploadOrphanAge < 10*time.Minute {
+		*errs = append(*errs, fmt.Errorf(
+			"UPLOAD_ORPHAN_AGE must be at least 10m (the upload credential lifetime), got %s",
+			cfg.UploadOrphanAge))
+	}
+}
+
+// validateHolds checks the two windows a guest's order lives inside.
+func validateHolds(cfg *Config, errs *[]error) {
+	if cfg.BookingHold <= 0 {
+		*errs = append(*errs, fmt.Errorf(
+			"BOOKING_HOLD must be positive, got %s", cfg.BookingHold))
+	}
+	if cfg.PaymentWindow <= 0 {
+		*errs = append(*errs, fmt.Errorf(
+			"PAYMENT_WINDOW must be positive, got %s", cfg.PaymentWindow))
+	}
+}
+
+// validateBackends checks the settings that name or govern something outside
+// this process: the timezone, the two Redis databases, the read cache, the
+// visitor token secret and the payment gateway's address.
+func validateBackends(cfg *Config, errs *[]error) {
+	// Checked after loading rather than inside the duration helper: a bad value
+	// must be reported alongside every other configuration problem, not instead of
+	// them.
+	//
+	// The QR_REFRESH_AFTER < PAYMENT_WINDOW < PAYMENT_EXPIRY interdependency that
+	// used to live here is deliberately DELETED rather than loosened (FR-030).
+	// None of the three still means what it did: the first is no longer sent, the
+	// second is no longer ours to decide, and the third has nothing to drive. A
+	// check comparing values that have lost their old meaning is worse than no
+	// check, because it still looks like it is protecting something.
+	// A typo here would move every award boundary and every printed date by
+	// hours, and nothing downstream could report it as a configuration problem —
+	// the awards would simply reset on the wrong day. So it is resolved HERE,
+	// once, and a name that will not load stops the process.
+	if _, err := timezone.Resolve(cfg.AppTimezone); err != nil {
+		*errs = append(*errs, err)
 	}
 	// The separation is the whole point, so a configuration that undoes it is
 	// refused rather than warned about: sharing one database would make a
@@ -577,44 +645,24 @@ func Load() (*Config, error) {
 	// "use the default", so neither of these can be "" and a `!= ""` clause here
 	// would be a branch no configuration can reach.
 	if cfg.RedisURL == cfg.RedisRankingURL {
-		l.errs = append(l.errs, fmt.Errorf(
+		*errs = append(*errs, fmt.Errorf(
 			"REDIS_RANKING_URL must not equal REDIS_URL (%s): the read cache is "+
 				"disposable and the leaderboard is not, so they must not share a database",
 			cfg.RedisURL))
-	}
-	if cfg.UploadScanInterval <= 0 {
-		l.errs = append(l.errs, fmt.Errorf(
-			"UPLOAD_SCAN_INTERVAL must be positive, got %s", cfg.UploadScanInterval))
-	}
-	// Floored at the credential TTL rather than at zero. A positive-but-tiny
-	// value is the dangerous setting, not an absent one: it passes a `> 0` check
-	// and then deletes rows whose objects are still being uploaded.
-	if cfg.UploadOrphanAge < 10*time.Minute {
-		l.errs = append(l.errs, fmt.Errorf(
-			"UPLOAD_ORPHAN_AGE must be at least 10m (the upload credential lifetime), got %s",
-			cfg.UploadOrphanAge))
-	}
-	if cfg.BookingHold <= 0 {
-		l.errs = append(l.errs, fmt.Errorf(
-			"BOOKING_HOLD must be positive, got %s", cfg.BookingHold))
 	}
 	// A non-positive TTL would write entries that expire immediately or never —
 	// the first silently disables the cache, the second removes the backstop that
 	// bounds a missed invalidation. Only checked when the cache is actually on.
 	if cfg.CacheActive() && cfg.CacheTTL <= 0 {
-		l.errs = append(l.errs, fmt.Errorf(
+		*errs = append(*errs, fmt.Errorf(
 			"CACHE_TTL must be positive, got %s", cfg.CacheTTL))
 	}
 	// HS256 with a short key is forgeable offline, and a forged visitor token
 	// would skip the identification throttle and ticket check it exists to prove.
 	if cfg.VisitorSurfaceEnabled() && len(cfg.VisitorTokenSecret) < MinVisitorTokenSecretBytes {
-		l.errs = append(l.errs, fmt.Errorf(
+		*errs = append(*errs, fmt.Errorf(
 			"VISITOR_TOKEN_SECRET must be at least %d bytes when set, got %d",
 			MinVisitorTokenSecretBytes, len(cfg.VisitorTokenSecret)))
-	}
-	if cfg.PaymentWindow <= 0 {
-		l.errs = append(l.errs, fmt.Errorf(
-			"PAYMENT_WINDOW must be positive, got %s", cfg.PaymentWindow))
 	}
 	// A present-but-unusable address must stop the deployment too (FR-027).
 	// Configuration is read only at startup, so there is no last-known-good to
@@ -622,18 +670,9 @@ func Load() (*Config, error) {
 	// on the first guest's checkout.
 	if cfg.PGBaseURL != "" {
 		if err := validateBaseURL(cfg.PGBaseURL); err != nil {
-			l.errs = append(l.errs, fmt.Errorf("PG_BASE_URL %w", err))
+			*errs = append(*errs, fmt.Errorf("PG_BASE_URL %w", err))
 		}
 	}
-
-	if len(l.errs) > 0 {
-		msg := "invalid configuration:"
-		for _, e := range l.errs {
-			msg += "\n  - " + e.Error()
-		}
-		return nil, fmt.Errorf("%s", msg)
-	}
-	return cfg, nil
 }
 
 // validateBaseURL reports why an address cannot be used as a gateway endpoint.

@@ -69,18 +69,22 @@ function megabytes(bytes: number): string {
  */
 /*
  * ═════════════════════════════════════════════════════════════════════════════
- * `formatAmountEntry` AND `parseRupiah` NOW LIVE IN `lib/format/rupiah.ts`.
+ * THE ENTRY FORMATTING NOW LIVES IN `lib/format/rupiah.ts`.
  *
- * They moved so the ticket and package price fields could share the till's
- * formatting without the event detail importing from the tenant surface. They
- * are re-exported here because every existing caller names this module, and the
- * till's behaviour is unchanged.
+ * It moved so the ticket and package price fields could share the till's
+ * formatting without the event detail importing from the tenant surface.
+ * `parseRupiah` is re-exported here because existing callers name this module.
+ *
+ * `formatAmountEntry` is NOT among them any more: it is deleted. It rendered a
+ * till amount cents-first — `10.000,00` — and the till now enters whole rupiah
+ * through `formatPriceEntry`, like every other money box. See that file's
+ * header for why the cents went.
  *
  * `amountProblem` below did NOT move, and must not: it refuses ZERO, which is
  * right for a sale and wrong for a price.
  * ═════════════════════════════════════════════════════════════════════════════
  */
-export { formatAmountEntry, parseRupiah } from "@/lib/format/rupiah";
+export { parseRupiah } from "@/lib/format/rupiah";
 
 // Also imported, not only re-exported: `amountProblem` below reads it.
 import { parseRupiah } from "@/lib/format/rupiah";

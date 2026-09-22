@@ -237,13 +237,20 @@ func (s *Service) bookOnce(ctx context.Context, req BookRequest) (OrderRecord, e
 			}
 		}
 
+		// Empty slots, one per constituent unit, bound to the concrete ticket
+		// type each will open (and the package origin for bundle lines). The
+		// sorted iteration keeps slot order deterministic.
+		//
+		// COLLECTED HERE, WRITTEN ONCE BELOW. This loop runs inside the quota
+		// row lock, and a slot sent on its own is a round trip every concurrent
+		// buyer of the same ticket types queues behind — the same argument the
+		// fee read above makes for itself, applied to the writes. A ten-unit
+		// bundle over three ticket types was sixty of them.
+		slots := make([]AttendeeRef, 0, len(expanded))
 		for _, item := range expanded {
 			if err := s.repo.CreateOrderItem(ctx, tx, created.ID, item.Ref, item.Quantity, item.UnitPrice); err != nil {
 				return err
 			}
-			// Empty slots, one per constituent unit, bound to the concrete ticket
-			// type each will open (and the package origin for bundle lines). The
-			// sorted iteration keeps slot order deterministic.
 			if item.Ref.IsPackage() {
 				// Unit by unit (spec 010): each purchased bundle unit gets its
 				// per-unit composition of slots stamped with the unit ordinal,
@@ -257,9 +264,7 @@ func (s *Service) bookOnce(ctx context.Context, req BookRequest) (OrderRecord, e
 							PackageUnit:  &u,
 						}
 						for range item.PerUnitDemand[ttID] {
-							if _, err := s.repo.CreateAttendeeSlot(ctx, tx, created.ID, ref); err != nil {
-								return err
-							}
+							slots = append(slots, ref)
 						}
 					}
 				}
@@ -268,11 +273,12 @@ func (s *Service) bookOnce(ctx context.Context, req BookRequest) (OrderRecord, e
 			for _, ttID := range sortedTicketTypeIDs(item.Demand) {
 				ref := AttendeeRef{TicketTypeID: ttID}
 				for range item.Demand[ttID] {
-					if _, err := s.repo.CreateAttendeeSlot(ctx, tx, created.ID, ref); err != nil {
-						return err
-					}
+					slots = append(slots, ref)
 				}
 			}
+		}
+		if err := s.repo.CreateAttendeeSlots(ctx, tx, created.ID, slots); err != nil {
+			return err
 		}
 
 		// The highest-frequency invalidation in the system, and the one that most

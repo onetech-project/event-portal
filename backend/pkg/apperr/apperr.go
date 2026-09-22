@@ -205,33 +205,55 @@ const (
 	CodeInternal = "INTERNAL_ERROR"
 )
 
-// Numeric maps a (status, string code) pair onto the numeric registry the 008
-// contract promises: HTTP status × 1000 + sub-code. Codes outside the registry
-// fall back to status × 1000, which stays inside the scheme without inventing
-// unregistered sub-codes. TERMS_MISSING is status-dependent by design: 404002
-// when reading absent terms, 409001 when booking is refused over them.
-func Numeric(status int, code string) int {
-	switch code {
-	case CodeValidation, CodeAttendeeCountMismatch, CodeInvalidDateRange, CodeTicketTypeNotOnSale,
-		CodePackageNotOnSale, CodePackageUnavailable:
-		return 400001
-	case CodeInsufficientQuota:
-		return 400002
-	case CodeTermsNotAccepted:
-		return 400003
-	case CodeUnknownIcon:
-		return 400004
-	case CodeInvalidSocialURL:
-		return 400005
-	case CodeUnknownSocialPlatform:
-		return 400006
-	// 400007, not 400004: that number belongs to CodeUnknownIcon above.
-	case CodeRegistrationHasNoReceipt:
-		return 400007
-	// 400009, not 400008: that number is shared by the two HasOrders codes below.
-	case CodeStoryProofMissing:
-		return 400009
-	// ─────────────────────────────────────────────────────────────────────────
+// numericGroups is the numeric registry: NUMBER first, then every code that
+// renders as it.
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// KEYED BY NUMBER, NOT BY CODE, AND THAT IS THE POINT.
+//
+// This was a ~185-line switch, and its comments were a running record of one
+// failure mode: numbers assigned by hand, next to the code that needed one,
+// with no way to see what was already taken. "400007, not 400004: that number
+// belongs to CodeUnknownIcon above" and "400009, not 400008: that number is
+// shared by the two HasOrders codes below" are both notes someone had to write
+// after reading the whole switch to avoid a collision.
+//
+// Keyed this way, a number appears EXACTLY ONCE. Codes that deliberately share
+// one — and several do — sit together under it, so sharing is a visible
+// decision rather than something to reconstruct by scanning. A code listed
+// under two numbers is now impossible to miss: `numericByCode` panics at
+// package initialisation rather than silently honouring whichever came first.
+//
+// It is NOT a map[string]int for that reason. Code-keyed, duplicate NUMBERS are
+// legal to the compiler and invisible to a reader, which is the exact hazard
+// the old comments were hand-managing.
+// ─────────────────────────────────────────────────────────────────────────────
+var numericGroups = map[int][]string{
+	// --- 200: outcomes that must not be retried ---------------------------
+	//
+	// Registering each is load-bearing rather than tidy. The fallback below is
+	// status*1000, so an unregistered code on a 200 renders 200000 —
+	// byte-identical to httpx.SuccessCode. It would then announce itself as a
+	// success, and no test asserting on the status line would catch it, because
+	// 200 is correct in every one of these cases by design (FR-019e, FR-012g).
+	200001: {CodeTicketsUnavailable},
+	200002: {CodeNotificationOrderUnknown},
+	200003: {CodeNotificationNotDeposit},
+	200004: {CodeNotificationStatusUnknown},
+	200005: {CodeNotificationContradiction},
+	200006: {CodeNotificationOrderCancelled},
+
+	// --- 400 ---------------------------------------------------------------
+	400001: {
+		CodeValidation, CodeAttendeeCountMismatch, CodeInvalidDateRange,
+		CodeTicketTypeNotOnSale, CodePackageNotOnSale, CodePackageUnavailable,
+	},
+	400002: {CodeInsufficientQuota},
+	400003: {CodeTermsNotAccepted},
+	400004: {CodeUnknownIcon},
+	400005: {CodeInvalidSocialURL},
+	400006: {CodeUnknownSocialPlatform},
+	400007: {CodeRegistrationHasNoReceipt},
 	// "SOMETHING ALREADY DEPENDS ON THIS", AND THE MESSAGE IS WORTH READING.
 	//
 	// These fell back to 400000 until 2026-09-12, and that number is not on the
@@ -242,158 +264,136 @@ func Numeric(status int, code string) int {
 	// difference between an organiser understanding they are being protected and
 	// concluding the button is broken.
 	//
-	// `CodeEventHasOrders` joined on 2026-09-17 (spec 026 FR-019a). This comment
-	// used to exclude it as "raised as a 409", which was never true: both raise
+	// `CodeEventHasOrders` joined on 2026-09-17 (spec 026 FR-019a). An earlier
+	// comment excluded it as "raised as a 409", which was never true: both raise
 	// sites are BadRequests (event/admin_service.go), and the admin handler test
 	// and the acceptance suite pin the 400. Believing the comment, nobody
-	// registered it, so it rendered 400000 and the refusal an event delete
-	// exists to explain reached the operator as "Something went wrong".
-	// ─────────────────────────────────────────────────────────────────────────
-	case CodeTicketTypeHasOrders, CodePackageHasOrders, CodeEventHasOrders:
-		return 400008
+	// registered it, so it rendered 400000.
+	400008: {CodeTicketTypeHasOrders, CodePackageHasOrders, CodeEventHasOrders},
+	400009: {CodeStoryProofMissing},
 	// 400010 and 400011 (spec 026 FR-019a). Both were declared and never
-	// registered, so both rendered 400000 — the fall-through
-	// TestEveryDeclaredCodeIsRegistered now refuses.
-	case CodeSlugNotUnique:
-		return 400010
-	case CodeOrderNotPaid:
-		return 400011
-	case CodeUnauthorized, CodeInvalidSignature:
-		return 401001
-	// 401003, OUT of the 401001 group (spec 026 FR-019b). A wrong password and
-	// an ended session shared a number, so the change-password form could not
-	// tell them apart and told an admin whose session had been ended elsewhere
-	// that the password they typed correctly was wrong. The status stays 401,
-	// so the sign-in lockout, which counts 401s, is unaffected.
-	case CodeInvalidCredentials:
-		return 401003
-	case CodeVisitorTokenInvalid:
-		return 401002
-	case CodeNotFound, CodeEventNotFound, CodeTicketTypeNotFound, CodeTicketNotFound,
-		CodeOrderNotFound, CodePackageNotFound:
-		return 404001
-	case CodeTermsMissing:
-		if status == http.StatusNotFound {
-			return 404002
-		}
-		return 409001
-	// 404003, not 404002: that number is TERMS_MISSING's on a read.
-	case CodeVisitorNotRegistered:
-		return 404003
-	case CodeTermsChanged:
-		return 409002
-	case CodeTermsNotRecorded:
-		return 409003
-	case CodePaymentAlreadyStarted:
-		return 409004
-	case CodePaymentNotStarted:
-		return 409005
-	case CodeOrderExpired:
-		return 410001
-	case CodeRateLimited:
-		return 429001
-	case CodeForbidden:
-		return 403001
-	case CodeInternal:
-		return 500000
-	case CodeAuthUnavailable:
-		return 503001
-	case CodeVisitorSurfaceUnavailable:
-		return 503002
-	case CodeObjectStoreUnavailable:
-		return 503003
-	case CodePaymentInitiationFailed:
-		return 502001
+	// registered, so both rendered 400000 — TestEveryDeclaredCodeIsRegistered
+	// now refuses that.
+	400010: {CodeSlugNotUnique},
+	400011: {CodeOrderNotPaid},
+
+	// --- 401 ---------------------------------------------------------------
+	401001: {CodeUnauthorized, CodeInvalidSignature},
+	401002: {CodeVisitorTokenInvalid},
+	// OUT of the 401001 group (spec 026 FR-019b). A wrong password and an ended
+	// session shared a number, so the change-password form could not tell them
+	// apart and told an admin whose session had been ended elsewhere that the
+	// password they typed correctly was wrong. The status stays 401, so the
+	// sign-in lockout, which counts 401s, is unaffected.
+	401003: {CodeInvalidCredentials},
+
+	// --- 403 / 404 ---------------------------------------------------------
+	403001: {CodeForbidden},
+	404001: {
+		CodeNotFound, CodeEventNotFound, CodeTicketTypeNotFound,
+		CodeTicketNotFound, CodeOrderNotFound, CodePackageNotFound,
+	},
+	// 404002 is NOT here: it is TERMS_MISSING's answer on a read, and
+	// TERMS_MISSING is the one status-dependent code. `Numeric` overrides it.
+	404003: {CodeVisitorNotRegistered},
+
+	// --- 409 ---------------------------------------------------------------
+	//
+	// The through-line for most of these: the refusal's whole value is the
+	// SENTENCE it carries, and the frontend renders an API message only for a
+	// code it knows. Unregistered, each would render 409000 and the operator
+	// would be told "Something went wrong" instead of what to do next.
+	409001: {CodeTermsMissing}, // 404002 on a read — see Numeric.
+	409002: {CodeTermsChanged},
+	409003: {CodeTermsNotRecorded},
+	409004: {CodePaymentAlreadyStarted},
+	409005: {CodePaymentNotStarted},
 	// A duplicate reference is a conflict, not a gateway fault: the gateway
 	// answered correctly and the answer is final.
-	case CodePaymentSessionDuplicate:
-		return 409006
-	// 409008, not 409007: that number is retired above and must stay unclaimed.
-	case CodeSocialPlatformLinked:
-		return 409008
-	case CodeSocialPlatformNameTaken:
-		return 409009
-	// 409022 (spec 026 FR-019a): declared and never registered, so the refusal
-	// naming the package that holds a ticket type rendered 409000.
-	case CodePackageCompositionLocked:
-		return 409022
-	// 409023 (spec 026 FR-019b). The leaderboard-account refusal borrowed
+	409006: {CodePaymentSessionDuplicate},
+	// 409007 is retired and must stay unclaimed.
+	409008: {CodeSocialPlatformLinked},
+	409009: {CodeSocialPlatformNameTaken},
+	// The ticket is fine and the operator is fine; only this booth's allowance
+	// for this ticket is spent, which is a conflict and nothing else.
+	409010: {CodeAwardLimitReached},
+	// Spec 027 FR-143 gives this refusal a MESSAGE the gate keeper has to read
+	// ("already used, at <time>").
+	409011: {CodeAlreadyUsed},
+	// "this ticket has not been scanned at the entrance yet" — unregistered, the
+	// cashier would be told "Something went wrong", which does not tell them to
+	// send the visitor to the gate.
+	409012: {CodeTicketNotAdmitted},
+	// "already voided, its points were reversed then" — otherwise an admin is
+	// left unsure whether the first void landed.
+	409013: {CodeSaleAlreadyVoided},
+	// "already removed, its points were deducted then" — otherwise an admin is
+	// left unsure whether the first removal landed, and tempted to press again.
+	409014: {CodeAwardAlreadyReversed},
+	// Spec 028 FR-275: the frontend maps each to its own refusal on the scanner;
+	// unregistered, a till outside the window would read as an unknown conflict.
+	409015: {CodeLeaderboardNotOpen},
+	409016: {CodeLeaderboardClosed},
+	// Spec 029. Each refusal's sentence is what the visitor or the admin acts on.
+	409017: {CodeUsernameTaken},
+	409018: {CodeStorySubmissionsOff},
+	409019: {CodeStoryDailyLimitReached},
+	409020: {CodeStoryAlreadySubmitted},
+	409021: {CodeSubmissionAlreadyReversed},
+	// Spec 026 FR-019a: declared and never registered, so the refusal naming the
+	// package that holds a ticket type rendered 409000.
+	409022: {CodePackageCompositionLocked},
+	// Spec 026 FR-019b. The leaderboard-account refusal borrowed
 	// CodeSocialPlatformLinked, and the console maps that number to "already has
 	// a link for that platform" — naming the wrong reason.
-	case CodeLeaderboardAccountTaken:
-		return 409023
-	// 409010. The ticket is fine and the operator is fine; only this booth's
-	// allowance for this ticket is spent, which is a conflict and nothing else.
-	case CodeAwardLimitReached:
-		return 409010
-	// 409011. Registered rather than left to the status*1000 default, which
-	// rendered it 409000 — the "unregistered code" value this file warns about
-	// twice. Spec 027 FR-143 gives the refusal a MESSAGE the gate keeper has to
-	// read ("already used, at <time>"), and the frontend only shows an API
-	// message when its code is one it knows. Unregistered, that sentence was
-	// replaced by "Something went wrong" and the gate learned nothing.
-	case CodeAlreadyUsed:
-		return 409011
-	// 409012. Registered for the same reason CodeAlreadyUsed above is: the
-	// refusal's whole value is the SENTENCE it carries ("this ticket has not
-	// been scanned at the entrance yet"), and the frontend renders an API
-	// message only for a code it knows. Unregistered this would render 409000
-	// and the cashier would be told "Something went wrong", which does not tell
-	// them to send the visitor to the gate.
-	case CodeTicketNotAdmitted:
-		return 409012
-	// 409013. Same reasoning again: the value of this refusal is its sentence
-	// ("already voided, its points were reversed then"), and an unregistered
-	// code renders as "Something went wrong" -- which would leave an admin
-	// unsure whether the first void landed.
-	case CodeSaleAlreadyVoided:
-		return 409013
-	// 409014. As above: the sentence is the point ("already removed, its points
-	// were deducted then"), and an unregistered code renders as "Something went
-	// wrong", which would leave an admin unsure whether the first removal landed
-	// and tempt them to press again.
-	case CodeAwardAlreadyReversed:
-		return 409014
-	// 409015 and 409016 (spec 028 FR-275). Registered because the frontend maps
-	// each to its own refusal on the scanner; unregistered, both would render
-	// 409000 and a till outside the window would read as an unknown conflict.
-	case CodeLeaderboardNotOpen:
-		return 409015
-	case CodeLeaderboardClosed:
-		return 409016
-	// 409017 to 409021 (spec 029). Each refusal's sentence is what the visitor
-	// or the admin acts on, so each is registered rather than left at 409000.
-	case CodeUsernameTaken:
-		return 409017
-	case CodeStorySubmissionsOff:
-		return 409018
-	case CodeStoryDailyLimitReached:
-		return 409019
-	case CodeStoryAlreadySubmitted:
-		return 409020
-	case CodeSubmissionAlreadyReversed:
-		return 409021
-	// The 200 band: outcomes that must not be retried and so cannot use a failing
-	// status line. Registering each is load-bearing rather than tidy — the default
-	// below is status*1000, so an unregistered code on a 200 renders 200000,
-	// byte-identical to httpx.SuccessCode. It would then announce itself as a
-	// success, and no test asserting on the status line would catch it, because
-	// 200 is correct in every one of these cases by design (FR-019e, FR-012g).
-	case CodeTicketsUnavailable:
-		return 200001
-	case CodeNotificationOrderUnknown:
-		return 200002
-	case CodeNotificationNotDeposit:
-		return 200003
-	case CodeNotificationStatusUnknown:
-		return 200004
-	case CodeNotificationContradiction:
-		return 200005
-	case CodeNotificationOrderCancelled:
-		return 200006
-	default:
-		return status * 1000
+	409023: {CodeLeaderboardAccountTaken},
+
+	// --- 410 / 429 / 5xx ---------------------------------------------------
+	410001: {CodeOrderExpired},
+	429001: {CodeRateLimited},
+	500000: {CodeInternal},
+	502001: {CodePaymentInitiationFailed},
+	503001: {CodeAuthUnavailable},
+	503002: {CodeVisitorSurfaceUnavailable},
+	503003: {CodeObjectStoreUnavailable},
+}
+
+// numericByCode inverts numericGroups once, at package initialisation.
+//
+// The panic is deliberate and is the whole reason the registry is number-keyed.
+// A code listed under two numbers is a contradiction with no correct answer, and
+// a map build that quietly kept the last one would render refusals under a
+// number the contract does not promise — invisibly, and only for that code.
+// Failing to start is the legible outcome.
+var numericByCode = func() map[string]int {
+	out := make(map[string]int, 64)
+	for number, codes := range numericGroups {
+		for _, code := range codes {
+			if existing, duplicate := out[code]; duplicate {
+				panic(fmt.Sprintf(
+					"apperr: code %q is registered under both %d and %d", code, existing, number))
+			}
+			out[code] = number
+		}
 	}
+	return out
+}()
+
+// Numeric maps a (status, string code) pair onto the numeric registry the 008
+// contract promises: HTTP status × 1000 + sub-code. Codes outside the registry
+// fall back to status × 1000, which stays inside the scheme without inventing
+// unregistered sub-codes.
+func Numeric(status int, code string) int {
+	// TERMS_MISSING is the ONE status-dependent code, by design: 404002 when
+	// reading absent terms, 409001 (its registry entry) when a booking is
+	// refused over them.
+	if code == CodeTermsMissing && status == http.StatusNotFound {
+		return 404002
+	}
+	if number, ok := numericByCode[code]; ok {
+		return number
+	}
+	return status * 1000
 }
 
 // Error is a domain error carrying everything the HTTP layer needs to render a

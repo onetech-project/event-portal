@@ -21,7 +21,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { TicketComponentPicker } from "@/components/ui/ticket-component-picker";
 import { useFormErrors } from "@/hooks/useFormErrors";
 import { applyInvalidations } from "@/lib/client/apply-invalidations";
-import { formatPriceEntry } from "@/lib/format/rupiah";
+import { priceEntryFromApi } from "@/lib/format/rupiah";
 import { toDateTimeLocal } from "@/lib/format";
 import {
   packageFormSchema,
@@ -119,7 +119,7 @@ export function PackageFormDialog({
     defaultValues: {
       name: pkg?.name ?? "",
       description: pkg?.description ?? "",
-      price: formatPriceEntry(pkg?.price ?? ""),
+      price: priceEntryFromApi(pkg?.price ?? ""),
       salesStart: toDateTimeLocal(pkg?.sales_start),
       salesEnd: toDateTimeLocal(pkg?.sales_end),
       isActive: pkg?.is_active ?? true,

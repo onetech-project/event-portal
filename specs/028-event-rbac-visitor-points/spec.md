@@ -445,30 +445,60 @@
 
 
 - **Q: How should the price box show and accept a free (zero-price) ticket or package?**
-  → **A: SHOW `0,00` AND ACCEPT IT.** The box keeps the till's Rupiah formatting and can express
-  zero.
+  → **A: SHOW ZERO AND ACCEPT IT.** The box can express zero, and *(revised 2026-09-22)* it shows
+  it as a bare **`0`**, not `0,00`.
 
-  **THE TICKET AND PACKAGE PRICE FIELDS REUSE THE TILL'S AMOUNT INPUT** — the one that reformats on
-  every keystroke, digits shifting in from the right, so `1000000` reads as `10.000,00` as it is
-  typed. The 100× slip a stray decimal key produces cannot happen, which is the whole reason that
-  input exists.
+  **ENTRY IS WHOLE RUPIAH** *(revised 2026-09-22)*. Digits go in left to right, so `150000` reads
+  as `150.000` as it is typed. There is no decimal key and no cents, so the 100× slip a stray
+  decimal key produces still cannot happen — that property came from having no decimal key, and
+  removing the cents does not give one back.
+
+  It was **cents-first** until 2026-09-22, shifting digits in from the right so `1000000` read as
+  `10.000,00`. That is the till's formatting, and it was reused wholesale. Two reasons it stopped
+  being right for a price:
+
+  - **`formatCurrency` has rendered prices without a `,00` since spec 015**, on the grounds that
+    prices are whole rupiah in practice. The entry box was the only surface in the product that
+    disagreed with every display of the same number.
+  - **THE BOX COULD NOT BE CLEARED once it had shown zero.** One backspace on `0,00` left `0,0`,
+    whose digits are `00`, which the formatter padded straight back to `0,00`. Selecting all and
+    deleting worked, so the defect only appeared on the keystroke a person actually reaches for —
+    and an operator who opened the wrong dialog was pinned to a price. A lone `0` has one digit,
+    and deleting it leaves none. Reported from use; this is the fix.
 
   **WHAT IS REUSED IS THE INPUT, NOT THE FIELD.** The till's `AmountField` hard-codes the label
   "Amount", the required marker and a till-specific hint about matching the money paid. The shared
   piece is the formatting input; it moves out of the tenant surface, because an event-detail dialog
   reaching into `components/tenant/transaction/` would be a dependency neither surface intends.
 
-  **ZERO IS WHY THIS NEEDED ASKING.** The till's formatter strips ALL leading zeros so an operator
-  can clear a mis-key, which turns `0.00` into an EMPTY box. Measured on the real helpers:
-  `"150000.00"` ⇄ `"150.000,00"` and `"99.50"` ⇄ `"99,50"` round-trip cleanly, but `"0.00"` becomes
-  `""` and parses back to `null`. **Free registration is a shipped feature and its ticket type is
-  priced `0.00`**, so reusing the till input unchanged would open every free ticket with a blank
-  price and then refuse to save it — the ticket would become uneditable until someone invented a
-  price for it.
+  **THE TILL KEEPS CENTS-FIRST ENTRY** (FR-153, unchanged). It reads an amount off a card terminal,
+  where the cents are part of what was paid, and its formatter was never the one that got stuck —
+  it refuses zero outright, which is what made it clearable all along.
 
-  **An empty box and a free ticket must stay distinguishable.** `0,00` is a price; an empty box is
-  a field not yet filled in. Reading empty as zero was offered and declined, because it makes those
-  two the same thing at exactly the moment the difference matters.
+  **ZERO IS WHY THIS NEEDED ASKING.** The till's formatter strips ALL leading zeros so an operator
+  can clear a mis-key, which turns `0.00` into an EMPTY box. **Free registration is a shipped
+  feature and its ticket type is priced `0.00`**, so reusing the till input unchanged would open
+  every free ticket with a blank price and then refuse to save it — the ticket would become
+  uneditable until someone invented a price for it.
+
+  **SEEDING A DIALOG IS ITS OWN FUNCTION** *(added 2026-09-22)*, and dropping the cents is what
+  forced them apart. A dot means CENTS in the API's decimal and THOUSANDS GROUPING to someone
+  typing id-ID. One formatter served both only by coincidence: shifting the eight digits of
+  `"150000.00"` in from the right happened to land on `150.000,00`. Read left to right the same
+  digits are `15.000.000`, so every edit dialog would have opened at 100×.
+
+  The round trip is therefore by VALUE, not by spelling: `"150000.00"` displays as `150.000` and
+  returns as `"150000"`. A stored price that genuinely has cents keeps them on display —
+  `"99.50"` ⇄ `"99,50"` — because `NUMERIC(12, 2)` still stores them and opening a dialog is not
+  allowed to round someone else's price off. Retyping the field drops them, which is a deliberate
+  keystroke rather than a side effect of looking. **Cents are no longer reachable from the UI**;
+  that is a restriction on entry, not on the column or the API.
+
+  **An empty box and a free ticket must stay distinguishable.** `0` is a price; an empty box is a
+  field not yet filled in, and `priceString` still refuses it with "Enter a price." Reading empty
+  as zero was offered and declined — twice, the second time on 2026-09-22 when the box became
+  clearable — because it makes those two the same thing at exactly the moment the difference
+  matters.
 
   `priceString` is used by the ticket and package forms and NOTHING else, so the representation
   change is contained to the two surfaces this asks about.

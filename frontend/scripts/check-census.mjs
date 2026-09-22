@@ -48,8 +48,12 @@ function clientComponents() {
         walk(full);
       } else if (/\.(ts|tsx|js|jsx)$/.test(name)) {
         const first = readFileSync(full, "utf8").split("\n", 1)[0].trim();
-        if (first === '"use client";' || first === "'use client';" ||
-            first === '"use client"' || first === "'use client'") {
+        if (
+          first === '"use client";' ||
+          first === "'use client';" ||
+          first === '"use client"' ||
+          first === "'use client'"
+        ) {
           found.push(relative(ROOT, full));
         }
       }
@@ -98,7 +102,7 @@ if (!process.argv.includes("--write")) {
   for (const f of missing) console.error(`  UNLISTED  ${f}`);
   for (const f of extra) console.error(`  GONE      ${f}`);
   console.error(
-    "\n  A file gaining `\"use client\"` pushes its whole subtree into the bundle,\n" +
+    '\n  A file gaining `"use client"` pushes its whole subtree into the bundle,\n' +
       "  which is why each one is supposed to name the capability that earns it.\n" +
       "\n  Reseed with:  bun run census --write\n" +
       "  then WRITE THE REASON for each new entry — the script leaves a TODO,\n" +
@@ -138,7 +142,10 @@ function capabilitiesOf(file) {
     // be a server component, because its column definitions carry render
     // functions. (The example used to be `booth-staff.tsx`, which was deleted
     // on 2026-09-07 with the console's last staff-creation screen.)
-    [/\bon[A-Z]\w*=\{(?:\(|\w+\b(?!\s*[?:]))/, "a callback passed to a client child"],
+    [
+      /\bon[A-Z]\w*=\{(?:\(|\w+\b(?!\s*[?:]))/,
+      "a callback passed to a client child",
+    ],
   ]
     .filter(([re]) => re.test(src))
     .map(([, label]) => label);
@@ -174,5 +181,8 @@ for (const d of [...byDir.keys()].sort()) {
 }
 
 const head = section.slice(0, section.indexOf("**`"));
-writeFileSync(AGENTS, doc.slice(0, from) + head + out.join("\n") + "\n" + doc.slice(to));
+writeFileSync(
+  AGENTS,
+  doc.slice(0, from) + head + out.join("\n") + "\n" + doc.slice(to),
+);
 console.log(`✓ census: wrote ${onDisk.length} client components to AGENTS.md`);

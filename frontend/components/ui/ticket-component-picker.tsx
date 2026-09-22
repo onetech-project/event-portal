@@ -185,6 +185,7 @@ export function TicketComponentPicker({
                     <Checkbox
                       checked={component !== undefined}
                       aria-hidden
+                      tabIndex={-1}
                       className="size-4 shrink-0 rounded border"
                     />
                     <span className="flex-1">{option.name}</span>

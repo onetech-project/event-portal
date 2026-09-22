@@ -46,6 +46,15 @@ WHERE id = $1;
 -- name: ListTicketTypeIDsByEventID :many
 SELECT id FROM ticket_types WHERE event_id = $1;
 
+-- The single read behind a package composition's validation, carrying what BOTH
+-- of its checks need: the id set for containment, and is_visible plus the name
+-- for purchasability (spec 022 FR-007), whose refusal names the offending type.
+-- It replaced a list of ids followed by one GetTicketTypeByID PER COMPONENT —
+-- an event's ticket types are few and already being listed, so the extra two
+-- columns are free where the per-component round trips were not.
+-- name: ListTicketTypePurchasabilityByEventID :many
+SELECT id, name, is_visible FROM ticket_types WHERE event_id = $1;
+
 -- name: ListTicketTypeNamesByIDs :many
 SELECT id, name FROM ticket_types WHERE id = ANY(sqlc.arg(ids)::uuid[]);
 

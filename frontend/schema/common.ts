@@ -45,22 +45,3 @@ export const priceString = z
   .trim()
   .min(1, "Enter a price.")
   .refine((value) => parseRupiah(value) !== null, "Enter a valid amount.");
-
-/**
- * `end` must not precede `start`, reported against the `end` field.
- *
- * Both windows in this system — sales and admission — are validated this way,
- * and a same-instant window is legitimate rather than an edge case: a ticket
- * type may open and close sales at one moment.
- */
-export function refineOrderedWindow<T>(
-  ctx: z.RefinementCtx,
-  start: string,
-  end: string,
-  endPath: keyof T & string,
-  message: string,
-) {
-  if (new Date(end) < new Date(start)) {
-    ctx.addIssue({ code: "custom", path: [endPath], message });
-  }
-}

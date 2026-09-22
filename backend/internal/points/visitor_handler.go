@@ -301,7 +301,7 @@ type StoryCredentialResponse struct {
 
 // SubmitStoryRequestBody is the claim itself.
 type SubmitStoryRequestBody struct {
-	// StoryLink is optional (FR-045).
+	// StoryLink is required (FR-045, tightened 2026-09-22).
 	StoryLink string              `json:"story_link"`
 	Proofs    []StoryProofRequest `json:"proofs"`
 }

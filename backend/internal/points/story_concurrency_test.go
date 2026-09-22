@@ -2,6 +2,7 @@ package points_test
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -27,7 +28,11 @@ import (
 
 // submitConcurrently fires one submission per pre-minted proof set, all at once,
 // and returns how many were credited.
-func submitConcurrently(t *testing.T, f fixture, sets [][]points.StoryProof, link string) int {
+// ONE LINK PER SET, not one for all of them: the link is required (FR-045), so
+// whether the claims name the SAME story is now a property each caller has to
+// choose. The allowance test wants ten different stories; the duplicate test
+// wants one story twice. A single shared argument could only express the second.
+func submitConcurrently(t *testing.T, f fixture, sets [][]points.StoryProof, links []string) int {
 	t.Helper()
 	var start sync.WaitGroup
 	var done sync.WaitGroup
@@ -40,7 +45,7 @@ func submitConcurrently(t *testing.T, f fixture, sets [][]points.StoryProof, lin
 			defer done.Done()
 			start.Wait()
 			_, err := f.svc.SubmitStory(context.Background(), f.eventID, f.email,
-				points.SubmitStoryRequest{Link: link, Proofs: proofs})
+				points.SubmitStoryRequest{Link: links[i], Proofs: proofs})
 			credited[i] = err == nil
 		}(i, proofs)
 	}
@@ -70,8 +75,15 @@ func TestTenSimultaneousClaimsAgainstOneRemainingAllowanceCreditOne(t *testing.T
 	f := newFixture(t, &noRanking{}).withPublishedEvent().withStore(t, false)
 	f.storySettings(t, "100", 1)
 	sets := f.mintSets(t, 10)
+	// TEN DIFFERENT STORIES, so what refuses the other nine is the ALLOWANCE.
+	// Ten claims naming one story would be refused by the unique index whatever
+	// the allowance said, and this test would pass while proving nothing.
+	links := make([]string, len(sets))
+	for i := range links {
+		links[i] = fmt.Sprintf("https://instagram.com/stories/jive.expo/rush-%d", i)
+	}
 
-	credited := submitConcurrently(t, f, sets, "")
+	credited := submitConcurrently(t, f, sets, links)
 
 	assert.Equal(t, 1, credited, "the daily allowance admitted more than one claim at once")
 	assert.Equal(t, 1, f.storyEntries(t))
@@ -85,7 +97,8 @@ func TestTwoSimultaneousClaimsOfOneStoryCreditOne(t *testing.T) {
 	f.storySettings(t, "100", 5)
 	sets := f.mintSets(t, 2)
 
-	credited := submitConcurrently(t, f, sets, "https://instagram.com/stories/jive.expo/324")
+	one := "https://instagram.com/stories/jive.expo/324"
+	credited := submitConcurrently(t, f, sets, []string{one, one})
 
 	assert.Equal(t, 1, credited, "one story was claimed twice")
 	assert.Equal(t, 1, f.storyEntries(t))

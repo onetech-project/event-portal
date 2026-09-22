@@ -5,9 +5,19 @@ import { isLink } from "@/lib/url";
 /**
  * What the mission form may submit (spec 029 FR-045, FR-051, FR-061).
  *
- * The link is OPTIONAL and the three proofs are not, which is the mission's
- * shape: a visitor may claim without pasting an address, but never without the
- * three images the claim is made of.
+ * The link and the three proofs are ALL required, which is the mission's shape:
+ * a claim says which story it is made of and shows the three images behind it.
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * THE LINK WAS OPTIONAL UNTIL 2026-09-22, AND THAT IS WHAT THE DUPLICATE RULE
+ * COULD NOT SURVIVE.
+ *
+ * One story may be claimed once (FR-062), and the rule compares a key derived
+ * from the link. A claim carrying no link has no key and therefore collides
+ * with nothing — so a visitor could post one story and spend a whole day's
+ * allowance on it by leaving the box empty. Requiring the link is what gives
+ * that rule something to compare on every claim.
+ * ─────────────────────────────────────────────────────────────────────────────
  *
  * ─────────────────────────────────────────────────────────────────────────────
  * ANY VALID LINK, NOT ONLY AN INSTAGRAM STORY (clarified 2026-09-16).
@@ -30,11 +40,22 @@ import { isLink } from "@/lib/url";
 /** The one sentence a bad link produces, fixed by contracts/frontend.md §7. */
 export const INVALID_STORY_LINK = "Please enter a valid link.";
 
-/** Empty is fine — the link is optional (FR-045). Anything else must be one. */
+/**
+ * What an EMPTY box is told, and a separate sentence on purpose.
+ *
+ * "Please enter a valid link." aimed at a box nobody typed in reads as a
+ * complaint about something that was never entered. The two are different
+ * mistakes and the visitor can act on only one of them at a time. Mirrors
+ * `missingStoryLink` in `internal/points/story.go`.
+ */
+export const MISSING_STORY_LINK = "Please enter your story link.";
+
+/** Required, and when given it must be a link (FR-045). */
 export const storyLinkSchema = z
   .string()
   .trim()
-  .refine((value) => value === "" || isLink(value), INVALID_STORY_LINK);
+  .min(1, MISSING_STORY_LINK)
+  .refine(isLink, INVALID_STORY_LINK);
 
 /** The three proofs, by the upload id each credential returned. */
 export const storySubmissionSchema = z.object({

@@ -24,7 +24,7 @@ import {
   windowRefusalSentence,
 } from "@/lib/ticket/ticket-window";
 import { applyInvalidations } from "@/lib/client/apply-invalidations";
-import { formatPriceEntry } from "@/lib/format/rupiah";
+import { priceEntryFromApi } from "@/lib/format/rupiah";
 import { toDateTimeLocal } from "@/lib/format";
 import {
   ticketTypeFormSchema,
@@ -131,7 +131,7 @@ export function TicketFormDialog({
     defaultValues: {
       name: ticketType?.name ?? "",
       description: ticketType?.description ?? "",
-      price: formatPriceEntry(ticketType?.price ?? ""),
+      price: priceEntryFromApi(ticketType?.price ?? ""),
       quota: ticketType?.quota ?? 0,
       salesStart: toDateTimeLocal(ticketType?.sales_start),
       salesEnd: toDateTimeLocal(ticketType?.sales_end),

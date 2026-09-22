@@ -25,9 +25,15 @@ import (
 // question a dispute asks, and an erasure cannot answer it.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// creditedSubmission claims the mission once and returns the submission's id.
+//
+// A DISTINCT story each call. The link is required and one story may be claimed
+// once (FR-045, FR-062), so a helper handing out a fixed address would refuse
+// the second call in any test that needs two submissions — for a reason no such
+// test is about.
 func (f fixture) creditedSubmission(t *testing.T) uuid.UUID {
 	t.Helper()
-	result, err := f.submitStory(t, "")
+	result, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/"+uuid.NewString())
 	require.NoError(t, err)
 	return result.SubmissionID
 }

@@ -165,6 +165,63 @@ func TestBookBundleCreatesSlotsPerConstituentWithPackageOrigin(t *testing.T) {
 	assert.Equal(t, int32(3), quotaOf(t, f, day2.ID))
 }
 
+// EVERY slot of a booking gets its OWN handle, on the event's own prefix.
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// This covers the BATCH write, which is what booking uses.
+//
+// The handle is stamped by the INSERT (spec 027), and the repository's handle
+// tests all drive the single-row `CreateAttendeeSlot` — the path free
+// registration takes. Booking stopped using it when the slot writes were
+// batched into one round trip, so nothing asserted the handles a BOOKING
+// produces.
+//
+// The distinctness assertion is the load-bearing half. `random()` is volatile
+// and evaluated per row, so N statements give N suffixes; a set-based rewrite
+// that hoisted it — the obvious next optimisation — would give every slot of an
+// order the SAME handle, and every per-slot assertion above would still pass.
+// Collisions are possible in principle (eight digits, no unique constraint, and
+// deliberately so), but four draws colliding is about one in twenty-five
+// million.
+// ─────────────────────────────────────────────────────────────────────────────
+func TestBookStampsEverySlotWithItsOwnHandleOnTheEventPrefix(t *testing.T) {
+	f := newCheckoutFixture(t)
+	ev, _, _, pkg := f.seedBundleEvent(t, 5, 5)
+	testsupport.SeedEventTerms(t, f.pool, ev.ID, "<p>terms</p>")
+
+	ctx := context.Background()
+	_, err := f.pool.Exec(ctx,
+		`UPDATE events SET username_prefix = 'jive' WHERE id = $1`, ev.ID)
+	require.NoError(t, err)
+
+	pkgID := pkg.ID
+	resp, err := f.svc.Book(ctx, order.BookRequest{
+		EventID: ev.ID,
+		Items:   []order.CheckoutItem{{PackageID: &pkgID, Quantity: 2}},
+	})
+	require.NoError(t, err)
+
+	stored, err := f.repo.GetOrderByNumber(ctx, resp.OrderID)
+	require.NoError(t, err)
+
+	rows, err := f.pool.Query(ctx,
+		`SELECT username FROM attendees WHERE order_id = $1`, stored.ID)
+	require.NoError(t, err)
+	defer rows.Close()
+
+	seen := map[string]bool{}
+	for rows.Next() {
+		var handle string
+		require.NoError(t, rows.Scan(&handle))
+		assert.Regexp(t, `^jive_\d{8}$`, handle,
+			"the handle carries the event's own prefix, stamped by the insert")
+		seen[handle] = true
+	}
+	require.NoError(t, rows.Err())
+
+	assert.Len(t, seen, 4, "2 units × 2 constituents, each with its own handle")
+}
+
 // Spec 010 T010: a single purchased bundle unit stamps package_unit = 1 on all
 // of its constituent slots.
 func TestBookSingleBundleUnitStampsUnitOne(t *testing.T) {

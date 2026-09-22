@@ -23,7 +23,7 @@ const nextConfig: NextConfig = {
    */
   reactCompiler: true,
 
-  allowedDevOrigins: ["0fd1-103-122-32-139.ngrok-free.app"],
+  allowedDevOrigins: ["c0ec-103-122-32-139.ngrok-free.app"],
 
   /**
    * Where the build output goes (frontend-architecture-refactor FR-038g-iii).

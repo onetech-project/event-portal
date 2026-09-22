@@ -293,10 +293,10 @@ describe("ungroupRupiah", () => {
   /*
    * ZERO SURVIVES, and this is the assertion that keeps it reachable.
    *
-   * The till's `formatAmountEntry` strips leading zeros, which is right there
-   * and wrong here: `Add Rule` seeds a threshold of `0`, so a strip that also
-   * dropped zeros would make the seeded value impossible to type back once it
-   * had been changed.
+   * The entry formatters strip leading zeros, which is right in a box an
+   * operator clears and wrong here: `Add Rule` seeds a threshold of `0`, so a
+   * strip that also dropped zeros would make the seeded value impossible to
+   * type back once it had been changed.
    */
   it("does not touch digits, so a zero threshold survives", () => {
     expect(ungroupRupiah("0")).toBe("0");

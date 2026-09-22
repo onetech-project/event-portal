@@ -7,7 +7,7 @@ afterEach(cleanup);
 
 /**
  * The pill's sentence, reached through the part the design sets in BOLD (node
- * 1680-9964).
+ * 933-3173).
  *
  * `getByText` cannot match the whole sentence any more: it joins only an
  * element's own text nodes, and the figure lives in a `<strong>` of its own. So
@@ -39,71 +39,36 @@ describe("StandingCard", () => {
   });
 
   /*
-    ─────────────────────────────────────────────────────────────────────────
-    THE RACE COUNTS PARTICIPANTS (node 1680-9964, reversed 2026-09-16).
+    ───────────────────────────────────────────────────────────────────────────
+    BOTH SENTENCES COUNT POINTS (node 933-3173, reversed back 2026-09-21).
 
-    This asserted the OPPOSITE until today — "never participants" — because
-    FR-025 had resolved it in favour of points. The resolution changed: for
-    somebody already on the board, the people between them and the top are what
-    they are racing, and that is what the design says.
-    ─────────────────────────────────────────────────────────────────────────
+    This asserted a count of PARTICIPANTS between 2026-09-16 and today. Node
+    933-3173 draws the points gap — "Need 9,360 Points more to claim 1st
+    Place!" — and FR-025 now says it too: a number the visitor can earn beats a
+    number of people they can only outrank.
+    ───────────────────────────────────────────────────────────────────────────
   */
-  it("counts the PEOPLE ahead on the way to first place", () => {
-    render(
-      <StandingCard
-        points="18120"
-        gap={{ kind: "first", points: "6060" }}
-        ahead={7}
-      />,
-    );
-
-    expect(pill("7 more participants")).toBe(
-      "Need 7 more participants to claim 1st place!",
-    );
-    // The points gap is no longer the sentence, even though the payload still
-    // carries it.
-    expect(screen.queryByText(/6,060/)).toBeNull();
-  });
-
-  it("says one participant, singular, for the runner-up", () => {
-    // Rank 2 is one place short, which is when the sentence is read hardest.
-    render(
-      <StandingCard
-        points="24000"
-        gap={{ kind: "first", points: "180" }}
-        ahead={1}
-      />,
-    );
-
-    expect(pill("1 more participant")).toBe(
-      "Need 1 more participant to claim 1st place!",
-    );
-  });
-
-  it("falls back to points when there is no count to give", () => {
-    // Rendering "Need NaN more participants" on somebody's screen is not an
-    // acceptable way to find out a count went missing.
+  it("counts the POINTS to first place", () => {
     render(
       <StandingCard points="18120" gap={{ kind: "first", points: "6060" }} />,
     );
 
-    expect(pill("6,060 more points")).toBe(
-      "Need 6,060 more points to claim 1st place!",
+    expect(pill("6,060 points")).toBe(
+      "Need 6,060 points more to claim 1st place!",
     );
   });
 
-  it("names the one point to first on a board nobody is on yet", () => {
-    // FR-027: nobody to count, so "Need 0 more participants" would be a lie —
-    // and one point is exactly what first place costs.
+  it("says one point, singular, one point short of first", () => {
+    /*
+      FR-027, and the two ways to arrive at it: tied with the leader but placed
+      second by the tie-break, and an EMPTY board where one point is exactly
+      what first place costs. Both floor at 1, and both read "point".
+    */
     render(
-      <StandingCard
-        points="0"
-        gap={{ kind: "first", points: "1" }}
-        ahead={0}
-      />,
+      <StandingCard points="24000" gap={{ kind: "first", points: "1" }} />,
     );
 
-    expect(pill("1 more point")).toBe("Need 1 more point to claim 1st place!");
+    expect(pill("1 point")).toBe("Need 1 point more to claim 1st place!");
   });
 
   it("counts points to the Top 20 for somebody outside it", () => {
@@ -111,39 +76,33 @@ describe("StandingCard", () => {
       <StandingCard points="15250" gap={{ kind: "top20", points: "3250" }} />,
     );
 
-    expect(pill("3,250 more points")).toBe(
-      "3,250 more points to reach Top 20!",
+    expect(pill("3,250 points")).toBe(
+      "Need 3,250 points more to reach Top 20!",
     );
   });
 
-  // One point short is exactly when the sentence is read most carefully. The
-  // Top-20 sentence still counts POINTS and must: below a FULL board the number
-  // of people ahead is the rank FR-026 withholds, so there is none to count.
+  // One point short is exactly when the sentence is read most carefully.
   it("says one point, singular, on the way to the Top 20", () => {
     render(<StandingCard points="100" gap={{ kind: "top20", points: "1" }} />);
 
-    expect(pill("1 more point")).toBe("1 more point to reach Top 20!");
+    expect(pill("1 point")).toBe("Need 1 point more to reach Top 20!");
   });
 
   it("sets the figure apart, and nothing else", () => {
     /*
-      Node 1680-9964 bolds "19 More Participants" and leaves the words around it
-      in the pill's cyan. The figure is the only part that MOVES — the rest of
-      the sentence is the same on every board — so the emphasis is what lets a
+      Node 933-3173 bolds "9,360 Points" and leaves the words around it in the
+      pill's cyan. The figure is the only part that MOVES — the rest of the
+      sentence is the same on every board — so the emphasis is what lets a
       visitor read the number without reading the sentence again.
     */
     render(
-      <StandingCard
-        points="18120"
-        gap={{ kind: "first", points: "6060" }}
-        ahead={7}
-      />,
+      <StandingCard points="18120" gap={{ kind: "first", points: "6060" }} />,
     );
 
-    const figure = screen.getByText("7 more participants");
+    const figure = screen.getByText("6,060 points");
     expect(figure.tagName).toBe("STRONG");
-    // "Need" and "to claim 1st place!" are NOT in it.
-    expect(figure.textContent).toBe("7 more participants");
+    // "Need" and "more to claim 1st place!" are NOT in it.
+    expect(figure.textContent).toBe("6,060 points");
   });
 
   it("renders the countdown it is given", () => {

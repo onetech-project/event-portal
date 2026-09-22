@@ -152,14 +152,18 @@ if (write) {
       "Regenerate with: bun run build:check -- --write",
       "Do not regenerate to silence a failure. The diff is the point.",
     ],
-    routes: Object.fromEntries([...actual].sort(([a], [b]) => a.localeCompare(b))),
+    routes: Object.fromEntries(
+      [...actual].sort(([a], [b]) => a.localeCompare(b)),
+    ),
   };
   writeFileSync(LIST, JSON.stringify(seeded, null, 2) + "\n");
   console.log(`\n✓ route-modes: wrote ${actual.size} routes to ${LIST}`);
   process.exit(0);
 }
 
-const expected = new Map(Object.entries(JSON.parse(readFileSync(LIST, "utf8")).routes));
+const expected = new Map(
+  Object.entries(JSON.parse(readFileSync(LIST, "utf8")).routes),
+);
 
 const changed = [];
 const added = [];
@@ -175,11 +179,15 @@ for (const route of expected.keys()) {
 }
 
 if (changed.length === 0 && added.length === 0 && removed.length === 0) {
-  console.log(`\n✓ route-modes: ${actual.size} routes match the committed list.`);
+  console.log(
+    `\n✓ route-modes: ${actual.size} routes match the committed list.`,
+  );
   process.exit(0);
 }
 
-console.error("\n✗ route-modes: the build disagrees with scripts/route-modes.json\n");
+console.error(
+  "\n✗ route-modes: the build disagrees with scripts/route-modes.json\n",
+);
 for (const line of changed) console.error(`  CHANGED  ${line}`);
 for (const line of added) console.error(`  NEW      ${line}`);
 for (const line of removed) console.error(`  MISSING  ${line}`);

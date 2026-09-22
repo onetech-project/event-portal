@@ -37,7 +37,9 @@ let failed = false;
 for (const metric of ["lines", "functions"]) {
   // A denominator of zero means the artifact is not what we think it is.
   if (found[metric] === 0) {
-    console.error(`coverage: no ${metric} recorded — is coverage/lcov.info stale?`);
+    console.error(
+      `coverage: no ${metric} recorded — is coverage/lcov.info stale?`,
+    );
     failed = true;
     continue;
   }

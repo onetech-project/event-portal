@@ -1,8 +1,8 @@
 "use client";
 
+import { CurrencyInput } from "@/components/ui/currency-input";
 import { Field } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { amountProblem, formatAmountEntry } from "@/schema/points/transaction";
+import { amountProblem } from "@/schema/points/transaction";
 
 /**
  * The Rupiah amount, and the reason it is not yet acceptable (FR-079).
@@ -49,23 +49,27 @@ export function AmountField({
       error={message ?? undefined}
       hint="*Make sure the amount matches the money paid."
     >
-      <Input
+      {/*
+       * WHOLE RUPIAH, the same entry every other money box in the product uses.
+       *
+       * This was cents-first for a card terminal: digits shifted in from the
+       * right, so `1000000` read as `10.000,00` and the last two places were
+       * always a `,00` nobody typed. Nothing on this counter has cents —
+       * `formatCurrency` has rendered amounts without them since spec 015, the
+       * ticket and package price boxes dropped them in spec 027, and the
+       * confirmation dialog beside this field already says `Rp50.000`. The till
+       * was the last surface spelling the same number a different way.
+       *
+       * What made the cents defensible is kept: digits still go in one at a
+       * time under the formatter, so there is no decimal key to mis-key and the
+       * 100x slip a stray comma produces still cannot be made. Sales in cents
+       * were never enterable here anyway — every keystroke landed on `,00`.
+       */}
+      <CurrencyInput
         value={value}
-        // Reformatted on EVERY keystroke, card-terminal style: digits shift in
-        // from the right and the separators are placed for the operator, so
-        // `1000000` reads as `10.000,00` as they go. There is no decimal key,
-        // and therefore no decimal to mis-key — the 100× slip that a stray
-        // comma produces cannot happen.
-        onChange={(event) => onChange(formatAmountEntry(event.target.value))}
+        onChange={onChange}
         disabled={disabled}
-        // `inputMode` and not `type="number"`: a numeric input would strip the
-        // grouping this field inserts, and its spinner is a hazard on a
-        // counter device. `decimal` rather than `numeric` so the phone keypad
-        // is the one with the separator on it.
-        inputMode="decimal"
-        autoComplete="off"
-        placeholder="0,00"
-        className="text-lg tabular-nums"
+        className="text-lg"
       />
     </Field>
   );

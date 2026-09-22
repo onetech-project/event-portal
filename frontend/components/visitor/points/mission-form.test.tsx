@@ -74,6 +74,19 @@ function attachAll() {
   });
 }
 
+/**
+ * The link every claim now needs (FR-045, tightened 2026-09-22).
+ *
+ * It used to be optional, so most of the tests below reached a submittable form
+ * with three proofs and nothing else. They call this as well now — a claim that
+ * names no story is refused before any of them gets to the thing it is about.
+ */
+function fillLink(value = "https://instagram.com/stories/jive.expo/1") {
+  fireEvent.change(screen.getByPlaceholderText(/instagram.com\/stories/), {
+    target: { value },
+  });
+}
+
 const submitButton = () =>
   screen.getByRole("button", { name: "SUBMIT YOUR DATA" });
 
@@ -201,11 +214,61 @@ describe("MissionForm", () => {
 
   it("will not submit until all three proofs are attached", () => {
     show();
+    fillLink();
     expect(submitButton()).toBeDisabled();
 
     attachAll();
 
     expect(submitButton()).not.toBeDisabled();
+  });
+
+  /**
+   * ═════════════════════════════════════════════════════════════════════════
+   * THE LINK IS REQUIRED (FR-045, tightened 2026-09-22).
+   *
+   * It was optional, and the duplicate rule is what could not survive that: one
+   * story may be claimed once (FR-062), and the rule compares a key derived
+   * from the link — so a claim naming no story collided with nothing, and a
+   * visitor could spend a whole day's allowance on a single post by leaving
+   * this box empty.
+   *
+   * Three proofs and no link must therefore NOT be submittable, which is the
+   * exact state this asserts: it is the one a visitor reaches by following the
+   * screen top to bottom and stopping at the last field.
+   * ═════════════════════════════════════════════════════════════════════════
+   */
+  it("will not submit until the story link is given", () => {
+    show();
+    attachAll();
+
+    expect(submitButton()).toBeDisabled();
+
+    fillLink();
+
+    expect(submitButton()).not.toBeDisabled();
+  });
+
+  /**
+   * A box TYPED IN AND THEN CLEARED says why, rather than only going dead.
+   *
+   * A visitor with three proofs attached and an unpressable button has no way
+   * to learn that the field below is the reason. An UNTOUCHED box still says
+   * nothing — scolding a field nobody has reached is how a form teaches
+   * somebody to ignore what it says.
+   */
+  it("names an emptied link box, and stays quiet about an untouched one", () => {
+    show();
+    attachAll();
+
+    expect(screen.queryByText("Please enter your story link.")).toBeNull();
+
+    fillLink();
+    fillLink("");
+
+    expect(
+      screen.getByText("Please enter your story link."),
+    ).toBeInTheDocument();
+    expect(submitButton()).toBeDisabled();
   });
 
   it("refuses text that is not a link before anything is uploaded", async () => {
@@ -243,6 +306,7 @@ describe("MissionForm", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     show();
     attachAll();
+    fillLink();
 
     fireEvent.click(submitButton());
 
@@ -274,6 +338,7 @@ describe("MissionForm", () => {
     });
     show();
     attachAll();
+    fillLink();
 
     fireEvent.click(submitButton());
 
@@ -299,6 +364,7 @@ describe("MissionForm", () => {
     });
     show();
     attachAll();
+    fillLink();
 
     fireEvent.click(submitButton());
 
@@ -321,6 +387,7 @@ describe("MissionForm", () => {
     });
     show();
     attachAll();
+    fillLink();
 
     fireEvent.click(submitButton());
 
@@ -336,6 +403,7 @@ describe("MissionForm", () => {
     uploadStoryProofs.mockResolvedValue({ error: "x", identify: true });
     show();
     attachAll();
+    fillLink();
 
     fireEvent.click(submitButton());
 

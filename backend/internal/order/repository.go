@@ -452,6 +452,45 @@ func (r *Repository) CreateAttendeeSlot(ctx context.Context, tx pgx.Tx, orderID 
 	return row.ID, nil
 }
 
+// CreateAttendeeSlots inserts EVERY slot of a booking in one round trip.
+//
+// The single-row form above still exists and is still right for the callers that
+// need the new slot's id back — free registration writes exactly one. Booking
+// does not: it writes one slot per attendee, nested per item, per bundle unit
+// and per ticket type, and discards every id. Doing that one statement at a time
+// put N sequential round trips inside the quota row lock, where the cost is paid
+// by every other buyer of the same ticket types (Principle: no avoidable round
+// trip inside an order-writing transaction).
+//
+// Errors are reported for the FIRST failing statement. pgx aborts the whole
+// batch on the first error anyway, and the transaction is rolled back by the
+// caller, so later entries carry nothing a caller could act on.
+func (r *Repository) CreateAttendeeSlots(ctx context.Context, tx pgx.Tx, orderID uuid.UUID, refs []AttendeeRef) error {
+	if len(refs) == 0 {
+		return nil
+	}
+	params := make([]ordersql.CreateAttendeeSlotsParams, 0, len(refs))
+	for _, ref := range refs {
+		params = append(params, ordersql.CreateAttendeeSlotsParams{
+			OrderID:      orderID,
+			TicketTypeID: ref.TicketTypeID,
+			PackageID:    ref.PackageID,
+			PackageUnit:  ref.PackageUnit,
+		})
+	}
+
+	var firstErr error
+	r.queries.WithTx(tx).CreateAttendeeSlots(ctx, params).Exec(func(_ int, err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	})
+	if firstErr != nil {
+		return fmt.Errorf("create attendee slots: %w", firstErr)
+	}
+	return nil
+}
+
 // RecordTermsAgreement stamps terms_agreed_at + event_terms_id on a PENDING
 // order. Returns false when no row matched — the order moved on (expired,
 // cancelled, paid) between the caller's guard and this write.

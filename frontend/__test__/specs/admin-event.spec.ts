@@ -1899,11 +1899,14 @@ test.describe("Event Admin: event management", () => {
   });
 
   /**
-   * US4 §60, FR-246. A free ticket opens at `0,00` rather than blank, and saves
+   * US4 §60, FR-246. A free ticket opens at `0` rather than blank, and saves
    * unchanged. Blank would be refused, so before this the ticket could not be
    * edited at all without inventing a price.
+   *
+   * It opened at `0,00` until prices became whole-rupiah entry — the amount is
+   * the same one, spelled the way every other surface already spells it.
    */
-  test("a free ticket type opens at 0,00 and saves unchanged", async ({
+  test("a free ticket type opens at 0 and saves unchanged", async ({
     page,
   }) => {
     const { event, admin } = await eventWithAdmin("uat-free-price");
@@ -1925,7 +1928,7 @@ test.describe("Event Admin: event management", () => {
     await page.getByRole("menuitem", { name: /Edit/ }).click();
 
     const dialog = page.getByRole("dialog");
-    await expect(dialog.getByLabel("Price")).toHaveValue("0,00");
+    await expect(dialog.getByLabel("Price")).toHaveValue("0");
 
     await dialog.getByRole("button", { name: /save/i }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0, { timeout: 20_000 });
@@ -1944,6 +1947,57 @@ test.describe("Event Admin: event management", () => {
         return row?.price ?? null;
       }, { timeout: 20_000 })
       .toBe("0.00");
+  });
+
+  /**
+   * ═════════════════════════════════════════════════════════════════════════
+   * A PRICE BOX SHOWING ZERO CAN BE BACKSPACED EMPTY, AND EMPTY IS REFUSED.
+   *
+   * Reported from use: the box was stuck. While zero rendered `0,00`, one
+   * backspace left `0,0` — whose digits are `00`, which the formatter padded
+   * straight back to `0,00`. Selecting all and deleting cleared it, so the
+   * defect only showed on the keystroke a person actually reaches for.
+   *
+   * Both halves matter. The box has to reach empty, because an operator who
+   * opened the wrong dialog must be able to start again — and empty has to stay
+   * REFUSED, because "not filled in" and "free" are different answers and
+   * reading a blank box as zero is what would erase the difference.
+   * ═════════════════════════════════════════════════════════════════════════
+   */
+  test("a price showing zero backspaces to empty, which is then refused", async ({
+    page,
+  }) => {
+    const { event, admin } = await eventWithAdmin("uat-price-clear");
+    await createTicketType(token, {
+      eventId: event.id,
+      name: "Complimentary",
+      price: "0.00",
+      quota: 5,
+      isVisible: false,
+    });
+
+    await signInAs(page, admin, "/admin", /\/admin\/leaderboard/);
+    await page.goto("/admin/event?tab=tickets");
+
+    await page.getByRole("button", { name: "Actions for Complimentary" }).click();
+    await page.getByRole("menuitem", { name: /Edit/ }).click();
+
+    const dialog = page.getByRole("dialog");
+    const price = dialog.getByLabel("Price");
+    await expect(price).toHaveValue("0");
+
+    // ONE backspace with the caret at the end — the keystroke that used to pad
+    // straight back. `End` rather than a bare `press`, because a programmatic
+    // focus does not put the caret where a click would.
+    await price.click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Backspace");
+    await expect(price).toHaveValue("");
+
+    // And the blank it now reaches is a refusal, not a silent zero.
+    await dialog.getByRole("button", { name: /save/i }).click();
+    await expect(dialog.getByText("Enter a price.")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(1);
   });
 
   /**
