@@ -235,19 +235,20 @@ describe("PackageFormDialog", () => {
 
   /**
    * ═════════════════════════════════════════════════════════════════════════
-   * A FREE PACKAGE OPENS AT 0,00, NOT BLANK (FR-249).
+   * A FREE PACKAGE OPENS AT 0, NOT BLANK (FR-249).
    *
    * The till's formatter strips every leading zero so an operator can clear a
    * mis-key, which renders `0.00` as an EMPTY box — and an empty price is then
    * refused on save, so the package could not be edited at all until someone
-   * invented a price for it. `formatPriceEntry` is what makes zero expressible.
+   * invented a price for it. `priceEntryFromApi` is what makes zero
+   * expressible — as a bare `0`, which one backspace clears again.
    * ═════════════════════════════════════════════════════════════════════════
    */
-  it("opens a FREE package at 0,00 rather than an empty box", () => {
+  it("opens a FREE package at 0 rather than an empty box", () => {
     open({ pkg: { ...(pkg as object), price: "0.00" } as never });
 
     expect((screen.getByLabelText("Price") as HTMLInputElement).value).toBe(
-      "0,00",
+      "0",
     );
   });
 
@@ -255,7 +256,7 @@ describe("PackageFormDialog", () => {
     open({ pkg });
 
     expect((screen.getByLabelText("Price") as HTMLInputElement).value).toBe(
-      "500.000,00",
+      "500.000",
     );
   });
 });

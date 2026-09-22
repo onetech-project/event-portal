@@ -1507,7 +1507,7 @@ CREATE TABLE story_submissions (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     event_id UUID NOT NULL REFERENCES events(id) ON DELETE RESTRICT,
     email VARCHAR(255) NOT NULL, -- canonical
-    story_link TEXT, -- as typed; NULL when not given (FR-045)
+    story_link TEXT, -- as typed; required since 2026-09-22, so NULL only on rows stored while FR-045 made it optional
     story_link_key TEXT, -- normalised: https instagram.com + /stories/ path, host case, www., query, fragment and trailing slash ignored
     points_awarded NUMERIC(20, 2) NOT NULL CHECK (points_awarded >= 0), -- Points per Upload AT submission (FR-049)
     jakarta_day DATE NOT NULL, -- the Asia/Jakarta calendar day it counted against (FR-057)

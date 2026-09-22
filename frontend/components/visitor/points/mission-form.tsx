@@ -19,7 +19,7 @@ import { hasFieldErrors } from "@/lib/form-errors";
 import { formatPoints } from "@/lib/points/format-points";
 import { uploadStoryProofs } from "@/lib/points/upload-story-proofs";
 import { isLink } from "@/lib/url";
-import { INVALID_STORY_LINK } from "@/schema/points/story";
+import { INVALID_STORY_LINK, MISSING_STORY_LINK } from "@/schema/points/story";
 import { submitStory } from "@/services/points/visitor/submit-story";
 import type {
   MissionAccounts,
@@ -107,7 +107,20 @@ export function MissionForm({
     files.follow_event !== undefined &&
     files.follow_platform !== undefined &&
     files.story !== undefined;
-  const linkValid = link.trim() === "" || isLink(link);
+  /*
+    THE LINK IS REQUIRED (FR-045, tightened 2026-09-22).
+
+    It was optional, and the duplicate rule is what could not survive that: one
+    story may be claimed once (FR-062), and the rule compares a key derived from
+    the link — so a claim carrying none collided with nothing, and a visitor
+    could spend a whole day's allowance on one post by leaving the box empty.
+
+    Two separate states, because they are two different mistakes and only one of
+    them names something the visitor has done: an EMPTY box has nothing to
+    correct, and a filled one that is not an address does.
+  */
+  const linkGiven = link.trim() !== "";
+  const linkValid = linkGiven && isLink(link);
 
   function attach(role: StoryProofRole, file: File | null) {
     setFiles((current) => ({ ...current, [role]: file ?? undefined }));
@@ -116,7 +129,7 @@ export function MissionForm({
   function submit() {
     if (!complete) return;
     if (!linkValid) {
-      setLinkError(INVALID_STORY_LINK);
+      setLinkError(linkGiven ? INVALID_STORY_LINK : MISSING_STORY_LINK);
       return;
     }
     refusal.clear();
@@ -224,8 +237,9 @@ export function MissionForm({
             disabled={!open || pending}
           />
 
-          {/* OPTIONAL (FR-045). The claim stands without it; what it buys is the
-              duplicate check, which is what stops one story being claimed twice. */}
+          {/* REQUIRED (FR-045, tightened 2026-09-22). What it buys is the
+              duplicate check — the rule that stops one story being claimed
+              twice has nothing to compare on a claim that names no story. */}
           <div className="flex flex-col gap-3">
             <div className="flex flex-wrap items-baseline gap-2">
               <label
@@ -233,6 +247,14 @@ export function MissionForm({
                 className="text-sm font-bold text-foreground"
               >
                 4. Your Story Link
+                {/* The marker the rest of the product uses for a mandatory
+                    field, with the screen-reader half beside it — a visitor who
+                    cannot see the asterisk still has to be told this is not
+                    something they may skip. */}
+                <span aria-hidden className="ml-0.5 text-primary">
+                  *
+                </span>
+                <span className="sr-only"> (required)</span>
               </label>
               <span className="text-xs font-medium text-primary">
                 ({tagging})
@@ -254,12 +276,25 @@ export function MissionForm({
                 inputMode="url"
                 placeholder="https://instagram.com/stories/..."
                 value={link}
+                required
                 disabled={!open || pending}
                 aria-invalid={linkError !== null}
                 className="h-13 rounded-xl bg-black/30 pl-11"
                 onChange={(event) => {
-                  setLink(event.target.value);
-                  setLinkError(null);
+                  const next = event.target.value;
+                  setLink(next);
+                  /*
+                    TYPED AND THEN CLEARED is a state the visitor produced and
+                    can act on, so it is named rather than left as a dead
+                    button — a visitor with three proofs attached and nothing
+                    to press has no way to learn that the box below is the
+                    reason.
+
+                    An UNTOUCHED box still says nothing. Scolding a field
+                    nobody has reached yet is how a form teaches somebody to
+                    ignore what it says.
+                  */
+                  setLinkError(next.trim() === "" ? MISSING_STORY_LINK : null);
                 }}
               />
             </div>
@@ -281,8 +316,10 @@ export function MissionForm({
         <Button
           type="button"
           onClick={submit}
-          // Three proofs and a link that parses, or nothing to press: a visitor
+          // Three proofs AND a link that parses, or nothing to press: a visitor
           // must not spend a venue's signal on a submission that cannot succeed.
+          // `linkValid` is false for an empty box now, so the button stays
+          // unavailable until the story is named.
           disabled={!open || !complete || !linkValid || pending}
           className="h-auto w-full rounded-xl border border-[#ea3268] bg-primary/20 py-[18px] text-base font-extrabold text-primary shadow-[0_4px_25px_rgba(203,28,79,0.4),inset_0_4px_12px_rgba(203,28,79,0.4)] hover:bg-primary/30 disabled:opacity-50"
         >

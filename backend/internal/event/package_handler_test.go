@@ -377,6 +377,36 @@ func TestPackageCreateRejectsARegistrationOnlyComponent(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "Free entry")
 }
 
+// CONTAINMENT IS CHECKED BEFORE PURCHASABILITY, and the order is the contract.
+//
+// A body carrying both faults — a registration-only type of this event FIRST,
+// a foreign type after it — must be refused for the FOREIGN one. Containment is
+// the coarser failure and the one the composite FK would raise anyway; telling
+// an admin their own free ticket is the problem, while a component from someone
+// else's event sits in the same request, sends them to fix the wrong row.
+//
+// The two checks used to be separate passes over the components, so the order
+// was a property of the code's shape rather than a decision anybody wrote down.
+// Collapsing them into one pass — the obvious move when the per-component query
+// behind the second one is batched away — silently reverses it. Hence this.
+func TestPackageCreateRefusesForeignComponentsBeforeUnpurchasableOnes(t *testing.T) {
+	e, pool := newPackageAPI(t)
+	mine := testsupport.SeedEvent(t, pool, "pkg-http-order-mine", "PUBLISHED")
+	theirs := testsupport.SeedEvent(t, pool, "pkg-http-order-theirs", "PUBLISHED")
+	regOnly := testsupport.SeedRegistrationTicketType(t, pool, mine.ID, "Free entry", 10)
+	foreign := testsupport.SeedTicketType(t, pool, theirs.ID, "Their Day 1", "30000.00", 10)
+
+	rec := do(t, e, http.MethodPost, "/api/v1/super-admin/packages",
+		packageJSON(t, mine.ID,
+			componentOf(regOnly.ID, 1), componentOf(foreign.ID, 1)))
+
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), foreign.ID.String(),
+		"the foreign component is named, not the registration-only one listed before it")
+	assert.NotContains(t, rec.Body.String(), "Free entry",
+		"purchasability must not pre-empt containment")
+}
+
 // event_id in an update body is ignored: a package never moves between events.
 // Sending another event's id must leave the package where it is rather than
 // reparenting it.

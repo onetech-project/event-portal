@@ -196,6 +196,31 @@ func (r *Repository) ListTicketTypeIDsByEventID(ctx context.Context, tx pgx.Tx, 
 	return ids, nil
 }
 
+// TicketTypePurchasability is one of an event's ticket types, reduced to what
+// validating a package composition asks of it: whether it belongs to the event
+// (by being in the result at all), whether it may be sold, and the name a
+// refusal has to quote.
+type TicketTypePurchasability struct {
+	ID        uuid.UUID
+	Name      string
+	IsVisible bool
+}
+
+// ListTicketTypePurchasabilityByEventID returns an event's ticket types with the
+// two facts a composition check needs. ONE query where there used to be a list
+// of ids plus a GetTicketTypeByID for every component in the request.
+func (r *Repository) ListTicketTypePurchasabilityByEventID(ctx context.Context, tx pgx.Tx, eventID uuid.UUID) ([]TicketTypePurchasability, error) {
+	rows, err := r.withTx(tx).ListTicketTypePurchasabilityByEventID(ctx, eventID)
+	if err != nil {
+		return nil, fmt.Errorf("list ticket type purchasability: %w", err)
+	}
+	out := make([]TicketTypePurchasability, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, TicketTypePurchasability{ID: row.ID, Name: row.Name, IsVisible: row.IsVisible})
+	}
+	return out, nil
+}
+
 // EventIDsByTicketTypeIDs is the inverse of ListTicketTypeIDsByEventID: it
 // resolves ticket types back to the events that own them, deduplicated.
 //

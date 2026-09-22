@@ -49,6 +49,9 @@ const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
  * mission page returns with `?view=board`, which starts here on the board —
  * and the parameter is stripped at once, so a reload of that address is a
  * fresh arrival again rather than a bookmark that skips the intro forever.
+ *
+ * A device that already has a visitor skips the ONBOARDING stage outright and
+ * goes intro → board (FR-003, changed 2026-09-21); see the hold's effect.
  * ─────────────────────────────────────────────────────────────────────────────
  *
  * ─────────────────────────────────────────────────────────────────────────────
@@ -211,20 +214,34 @@ export function LeaderboardExperience({
     });
   }, [ownChanges, queryClient, eventId]);
 
-  // The intro's hold. A device asking for reduced motion gets the change at
-  // once instead of a held, faded card (FR-003). Scheduled rather than set
-  // synchronously: a setState in an effect body cascades a render.
+  /*
+    The intro's hold. A device asking for reduced motion gets the change at
+    once instead of a held, faded card (FR-003). Scheduled rather than set
+    synchronously: a setState in an effect body cascades a render.
+
+    WHERE IT HANDS OVER TO DEPENDS ON WHETHER THIS DEVICE HAS A VISITOR
+    (FR-003, changed 2026-09-21). "How to Earn Points" is the one stage that
+    teaches something, and a recognised visitor has been past it — at the
+    venue, on every reload, between every mission. They get the branding and
+    then their standing.
+
+    `recognised` is seeded from the SERVER's read of `/me`, so the choice is
+    made on the first render: no onboarding is painted and then withdrawn. It
+    is in the dependencies because the rule reads it, and nothing can flip it
+    while the intro holds — the only controls that do live on the board, and
+    `?identify=1` never arrives without `?view=board`.
+  */
   useEffect(() => {
     if (stage !== "intro") return;
     const reduced =
       typeof window.matchMedia === "function" &&
       window.matchMedia(REDUCED_MOTION).matches;
     const timer = setTimeout(
-      () => setStage("onboarding"),
+      () => setStage(recognised ? "board" : "onboarding"),
       reduced ? 0 : INTRO_HOLD_MS,
     );
     return () => clearTimeout(timer);
-  }, [stage]);
+  }, [stage, recognised]);
 
   /*
     Both parameters have done their job the moment they are applied, so they
@@ -286,11 +303,27 @@ export function LeaderboardExperience({
     standing?.entry_id,
     standing?.points ?? "0",
   );
-  // The LIVE place, not the one `/me` was read with: the board has moved since.
+  /*
+    The LIVE place, not the one `/me` was read with: the board has moved since.
+
+    THE TOTAL COMES FROM THE BOARD TOO, wherever the board can see the visitor
+    (fixed 2026-09-21). The frame that moves their own total only INVALIDATES
+    this query, so the entries arrive a round trip before the fresh read does
+    and the previous standing is what `useQuery` holds meanwhile. Spreading
+    `standing` and overriding only the rank and the gap left the card reading
+    the total the visitor had before they earned, under a row already showing
+    the new one — and the pill measuring from it. `deriveStanding` falls back to
+    the read for somebody the twenty rows cannot carry.
+  */
   const live: VisitorStanding | undefined =
     standing === undefined
       ? undefined
-      : { ...standing, rank: derived.rank, gap: derived.gap };
+      : {
+          ...standing,
+          points: derived.points,
+          rank: derived.rank,
+          gap: derived.gap,
+        };
 
   return (
     <main className="mx-auto flex w-full max-w-250 flex-col gap-10 px-4 py-8 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-500 sm:gap-14 sm:px-6 sm:py-10">
@@ -346,11 +379,10 @@ export function LeaderboardExperience({
         <div className="flex flex-col gap-6">
           <StandingCard
             points={live.points}
+            // The LIVE gap, from `deriveStanding` — not the one `/me` was read
+            // with. It is what both sentences count, so they move with the
+            // board rather than with a reload (FR-025, FR-026, FR-028).
             gap={live.gap}
-            // The LIVE count, from `deriveStanding` — not the place `/me` was
-            // read with. It is what "…more participants" counts, so the sentence
-            // moves with the board rather than with a reload (FR-025, FR-028).
-            ahead={derived.ahead}
             countdown={<EventEndCountdown endsAt={live.ends_at} />}
           />
           <MissionBanner

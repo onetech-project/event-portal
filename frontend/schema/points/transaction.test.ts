@@ -7,7 +7,6 @@ import {
   compareDecimal,
   formatRupiah,
   parseRupiah,
-  formatAmountEntry,
   proofRejection,
 } from "./transaction";
 
@@ -146,77 +145,5 @@ describe("amountProblem", () => {
 
   it("explains an entry it cannot read", () => {
     expect(amountProblem("fifty thousand")).toMatch(/like 50\.000/);
-  });
-});
-
-describe("formatAmountEntry", () => {
-  /**
-   * The cents-first contract: digits shift in from the right, exactly as a card
-   * terminal does. There is no decimal key, so there is no decimal to mis-key.
-   */
-  it("shifts digits in from the right", () => {
-    expect(formatAmountEntry("1")).toBe("0,01");
-    expect(formatAmountEntry("12")).toBe("0,12");
-    expect(formatAmountEntry("123")).toBe("1,23");
-    expect(formatAmountEntry("1000000")).toBe("10.000,00");
-  });
-
-  it("groups thousands the Indonesian way", () => {
-    expect(formatAmountEntry("500000")).toBe("5.000,00");
-    expect(formatAmountEntry("123456789")).toBe("1.234.567,89");
-  });
-
-  it("ignores everything that is not a digit, so a paste behaves", () => {
-    expect(formatAmountEntry("Rp 50.000,00")).toBe("50.000,00");
-    expect(formatAmountEntry("50a0b0c0")).toBe("500,00");
-  });
-
-  it("stays empty rather than becoming 0,00", () => {
-    // Otherwise the field can never show its placeholder, and an operator who
-    // clears it to start again is looking at a value they did not enter.
-    expect(formatAmountEntry("")).toBe("");
-    expect(formatAmountEntry("abc")).toBe("");
-  });
-
-  it("drops leading zeros a backspace would otherwise strand", () => {
-    expect(formatAmountEntry("0001000")).toBe("10,00");
-  });
-
-  /**
-   * The field has to be clearable.
-   *
-   * Backspacing `0,05` leaves `0,0`, whose digits are `00`. Padding that back
-   * up produced `0,00` and the box could never be emptied once anything had
-   * been typed — an operator who mis-keyed an amount was stuck with a zero they
-   * could not remove. Required is enforced by `amountProblem`, not by refusing
-   * to let the field go empty.
-   */
-  it("empties as the last digits are deleted", () => {
-    expect(formatAmountEntry("0,0")).toBe("");
-    expect(formatAmountEntry("0,00")).toBe("");
-    expect(formatAmountEntry("0")).toBe("");
-    expect(formatAmountEntry("000")).toBe("");
-  });
-
-  it("still reaches every value on the way back up", () => {
-    expect(formatAmountEntry("5")).toBe("0,05");
-    expect(formatAmountEntry("0,05")).toBe("0,05");
-    expect(formatAmountEntry("0,051")).toBe("0,51");
-  });
-
-  /**
-   * The round trip that matters: whatever this produces must be something
-   * `parseRupiah` accepts, or the field would format an amount the form then
-   * refuses to submit.
-   */
-  it("produces only what parseRupiah accepts", () => {
-    for (const raw of ["1", "123", "1000000", "999999999"]) {
-      const shown = formatAmountEntry(raw);
-      expect(
-        parseRupiah(shown),
-        `parseRupiah rejected ${shown}`,
-      ).not.toBeNull();
-    }
-    expect(parseRupiah(formatAmountEntry("1000000"))).toBe("10000.00");
   });
 });

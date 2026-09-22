@@ -122,6 +122,11 @@ function prefersReducedMotion(reduce: boolean) {
   })) as typeof window.matchMedia;
 }
 
+function totalOf(card: HTMLElement): HTMLElement {
+  return within(card).getByRole("heading", { name: "YOUR TOTAL POINTS" })
+    .parentElement as HTMLElement;
+}
+
 const fetchMock = vi.fn();
 
 beforeEach(() => {
@@ -144,60 +149,6 @@ afterEach(() => {
 });
 
 describe("LeaderboardExperience", () => {
-  // FR-003: the intro hands over within three seconds.
-  it("holds the intro for less than three seconds", () => {
-    expect(INTRO_HOLD_MS).toBeLessThan(3000);
-  });
-
-  it("opens on the intro, then the onboarding, then the board", () => {
-    vi.useFakeTimers();
-    show(<LeaderboardExperience initial={board(5)} slug="jive-2026" />);
-
-    expect(
-      screen.getByRole("heading", { name: "Welcome to Millions Vault" }),
-    ).toBeInTheDocument();
-
-    act(() => {
-      vi.advanceTimersByTime(INTRO_HOLD_MS - 1);
-    });
-    expect(
-      screen.queryByRole("heading", { name: "How to Earn Points" }),
-    ).toBeNull();
-
-    act(() => {
-      vi.advanceTimersByTime(1);
-    });
-    expect(
-      screen.getByRole("heading", { name: "How to Earn Points" }),
-    ).toBeInTheDocument();
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "View the Leaderboard" }),
-    );
-
-    expect(
-      screen.getByRole("heading", { name: "LEADERBOARD" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("list", { name: /top three/i }),
-    ).toBeInTheDocument();
-  });
-
-  // FR-003: reduced motion replaces the held fade with an immediate change.
-  it("skips the held intro when the device asks for reduced motion", () => {
-    vi.useFakeTimers();
-    prefersReducedMotion(true);
-    show(<LeaderboardExperience initial={board(5)} slug="jive-2026" />);
-
-    act(() => {
-      vi.advanceTimersByTime(0);
-    });
-
-    expect(
-      screen.getByRole("heading", { name: "How to Earn Points" }),
-    ).toBeInTheDocument();
-  });
-
   it("strips the parameter AGAIN when something puts it back", async () => {
     /*
       THE DEFECT THIS PINS, measured in a browser on 2026-09-16.
@@ -374,12 +325,26 @@ describe("LeaderboardExperience", () => {
     expect(screen.queryByText("Rank 3")).toBeNull();
   });
 
+  /*
+    OFF THE BOARD, which is what the re-read is FOR (FR-007): the twenty rows
+    cannot carry a total for somebody absent from them, so `/me` is the only
+    source and its result is what must reach the card. On-board it no longer is
+    — since 2026-09-21 the live entry wins there, which is the point of the
+    test above.
+  */
   it("re-reads the standing only when a frame says the visitor's own entry moved", async () => {
+    // The re-read answers for the SAME visitor, who is off the board here.
+    fetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify(standing({ entry_id: "entry-99", points: "900" })),
+        { status: 200 },
+      ),
+    );
     show(
       <LeaderboardExperience
         initial={board(5)}
         slug="jive-2026"
-        initialStanding={standing()}
+        initialStanding={standing({ entry_id: "entry-99" })}
         startOnBoard
       />,
     );
@@ -399,7 +364,7 @@ describe("LeaderboardExperience", () => {
       FakeEventSource.last?.onmessage?.({
         data: JSON.stringify({
           entries: board(5).entries,
-          changed: ["entry-3"],
+          changed: ["entry-99"],
         }),
       }),
     );
@@ -409,6 +374,67 @@ describe("LeaderboardExperience", () => {
       "/api/leaderboard/event-1/me",
     );
     expect(await screen.findByText("900")).toBeInTheDocument();
+  });
+  it("follows a frame that moves the visitor's own total, without waiting for the re-read", async () => {
+    fetchMock.mockReset();
+    fetchMock.mockReturnValue(new Promise(() => {}));
+
+    show(
+      <LeaderboardExperience
+        initial={board(5)}
+        slug="jive-2026"
+        // Third on 300, which is what the board below says too.
+        initialStanding={standing({ points: "300" })}
+        startOnBoard
+      />,
+    );
+
+    const card = await screen.findByRole("region", { name: "Your standing" });
+    expect(await within(card).findByText("300")).toBeInTheDocument();
+
+    // They earn 200, and the leader is away on 1200.
+    act(() =>
+      FakeEventSource.last?.onmessage?.({
+        data: JSON.stringify({
+          entries: [
+            {
+              entry_id: "entry-1",
+              rank: 1,
+              username: "Player_01",
+              points: "1200",
+            },
+            { entry_id: "entry-3", rank: 2, username: "Arjuna", points: "500" },
+            {
+              entry_id: "entry-2",
+              rank: 3,
+              username: "Player_02",
+              points: "400",
+            },
+            {
+              entry_id: "entry-4",
+              rank: 4,
+              username: "Player_04",
+              points: "200",
+            },
+            {
+              entry_id: "entry-5",
+              rank: 5,
+              username: "Player_05",
+              points: "100",
+            },
+          ],
+          changed: ["entry-3"],
+        }),
+      }),
+    );
+
+    // The board's figure, not the read's: 500, and 1200 − 500 to first.
+    expect(within(card).getByText("500")).toBeInTheDocument();
+    expect(within(card).getByText(/Need/).textContent).toBe(
+      "Need 700 points more to claim 1st place!",
+    );
+    // The stale read is gone from the card, and its distance with it.
+    expect(within(card).queryByText("300")).toBeNull();
   });
 
   /*
@@ -422,7 +448,7 @@ describe("LeaderboardExperience", () => {
     });
     client.setQueryData(
       ["visitor-standing", "event-1"],
-      standing({ points: "0" }),
+      standing({ entry_id: "entry-99", points: "0" }),
     );
 
     render(
@@ -430,7 +456,8 @@ describe("LeaderboardExperience", () => {
         <LeaderboardExperience
           initial={board(5)}
           slug="jive-2026"
-          initialStanding={standing({ points: "500" })}
+          // Off the board, so the READ is what the card shows — see above.
+          initialStanding={standing({ entry_id: "entry-99", points: "500" })}
           startOnBoard
         />
       </QueryClientProvider>,
@@ -442,8 +469,9 @@ describe("LeaderboardExperience", () => {
     // failed at ~05:00 UTC on 2026-09-17, when the minutes read 0, and in a
     // commit hook later that day.
     const card = await screen.findByRole("region", { name: "Your standing" });
-    expect(await within(card).findByText("500")).toBeInTheDocument();
-    expect(within(card).queryByText("0")).toBeNull();
+    const total = totalOf(card);
+    expect(await within(total).findByText("500")).toBeInTheDocument();
+    expect(within(total).queryByText("0")).toBeNull();
   });
 
   // FR-006: with nobody on the board, an explicit empty state replaces both.

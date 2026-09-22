@@ -227,7 +227,7 @@ census with the browser capability that earns it:
 | Where | String |
 |-------|--------|
 | Intro | `Welcome to Millions Vault` |
-| Onboarding title / action | `How to Earn Points` / `View the Leaderboard` |
+| Onboarding title / action | `How to Earn Points` / `View the Leaderboard` — shown only to a device with NO recognised visitor; the intro hands straight to the board for one that has one (FR-003, 2026-09-21) |
 | Board heading / subtitle | `LEADERBOARD` / `Earn the most points to win the grand prize!` |
 | Entry point | `COME JOIN US!` |
 | Dialog | `Welcome to the JIVE Challenge!` · `Enter the email address associated with your e-ticket` · placeholder `name@email.com` · `Continue` · `Cancel` |
@@ -235,9 +235,9 @@ census with the browser capability that earns it:
 | Not registered | `Email address not registered. Please contact the organizing committee if you're already registered.` |
 | Standing label | `YOUR TOTAL POINTS` |
 | Rank 1 | `🏆 You're in 1st place! Keep it up!` — node 1524-30067, changed 2026-09-17. No arrow, no figure |
-| Ranks 2–20 | `Need {N} more participants to claim 1st place!` where N = rank − 1, from the LIVE rank (singular `participant` at rank 2) — reversed 2026-09-16. The figure and its noun are BOLD against the pill's cyan, led by an up arrow (node 1680-9964) |
-| Not on a board with room left | `Need {N} more participants to claim 1st place!` where N = the number of people on the board, all ahead — changed 2026-09-17. On an EMPTY board, `Need 1 more point to claim 1st place!` |
-| Below a full board | `{X} more points to reach Top 20!` (singular `point` when X = 1) |
+| Ranks 2–20 | `Need {X} points more to claim 1st place!` where X = first place's total − the visitor's, from the LIVE board (singular `point` when X = 1) — reversed back to points 2026-09-21. The figure and its unit are BOLD against the pill's cyan, led by an up arrow (node 933-3173) |
+| Not on a board with room left | `Need {X} points more to claim 1st place!` — the race is for first, not the Top 20 (changed 2026-09-17). On an EMPTY board the floor makes it `Need 1 point more to claim 1st place!` |
+| Below a full board | `Need {X} points more to reach Top 20!` where X = twentieth's total − the visitor's (singular `point` when X = 1). It differs from the sentence above only in its last three words |
 | Marker / chip rank | `YOU` / `Rank {N}` |
 | Countdown | `EVENT ENDS IN` · `DAYS` `HOURS` `MINUTES` `SECONDS` |
 | Banner | `UPLOAD YOUR EXCITING INSTAGRAM STORY!` · `Share your thrilling moments & earn +{award} Points` |
@@ -246,7 +246,7 @@ census with the browser capability that earns it:
 | Objectives | `OBJECTIVE 01: FOLLOW ACCOUNTS` · `1. Proof of Following @jive.expo` · `2. Proof of Following @manjoindonesia` · `OBJECTIVE 02: UPLOAD STORY` · `3. Proof of Uploading Story` · `4. Your Story Link` · `Must tag Jive and Manjo` |
 | Proof state | `[ PENDING ]` / `[ UPLOADED ]` |
 | Submit | `SUBMIT YOUR DATA` |
-| Refusals | `Please upload the required proof.` · `Please enter a valid link.` · `Daily submission limit reached. You can submit again tomorrow.` · `This Instagram Story has already been submitted.` · `The challenge hasn't started yet.` · `The challenge has ended. Submissions are closed.` · `This mission opens once your ticket has been scanned at the entrance.` |
+| Refusals | `Please upload the required proof.` · `Please enter your story link.` · `Please enter a valid link.` · `Daily submission limit reached. You can submit again tomorrow.` · `This Instagram Story has already been submitted.` · `The challenge hasn't started yet.` · `The challenge has ended. Submissions are closed.` · `This mission opens once your ticket has been scanned at the entrance.` |
 | Store unavailable | `Uploads are unavailable right now. Please try again in a few minutes.` |
 | Success | `Mission Completed!` / `+{award} Points` (3 s, no controls, then the board) |
 | Story Management | `Visitor Submissions` · `Manage Instagram story proofs and validate visitor points.` · `Delete Point?` · `This will deduct {points} points from {username} total score and cannot be undone.` · `Cancel` · `Delete` |

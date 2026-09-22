@@ -2,15 +2,33 @@ import { describe, expect, it } from "vitest";
 
 import {
   INVALID_STORY_LINK,
+  MISSING_STORY_LINK,
   storyLinkSchema,
   storySubmissionSchema,
 } from "./story";
 
 describe("storyLinkSchema", () => {
-  // FR-045: a visitor may claim the mission without pasting an address.
-  it("accepts an empty box", () => {
-    expect(storyLinkSchema.safeParse("").success).toBe(true);
-    expect(storyLinkSchema.safeParse("   ").success).toBe(true);
+  /*
+    ═════════════════════════════════════════════════════════════════════════
+    INVERTED (FR-045, tightened 2026-09-22). This asserted that an empty box
+    PARSED, because the link was optional.
+
+    It is required now, and the duplicate rule is why: one story may be claimed
+    once (FR-062), and the rule compares a key derived from the link — so a
+    claim naming no story collided with nothing, and a visitor could spend a
+    whole day's allowance on one post by leaving the box empty.
+
+    A box holding only spaces is an empty box: the schema trims first, so the
+    two cases produce the same sentence rather than one of them slipping
+    through as a link made of whitespace.
+    ═════════════════════════════════════════════════════════════════════════
+  */
+  it("refuses an empty box, and names what is missing rather than what is wrong", () => {
+    for (const empty of ["", "   "]) {
+      const result = storyLinkSchema.safeParse(empty);
+      expect(result.success).toBe(false);
+      expect(result.error?.issues[0]?.message).toBe(MISSING_STORY_LINK);
+    }
   });
 
   it("accepts a link however it was shared", () => {
@@ -63,10 +81,24 @@ describe("storyLinkSchema", () => {
 describe("storySubmissionSchema", () => {
   const proofs = { follow_event: "u1", follow_platform: "u2", story: "u3" };
 
-  it("takes the three proofs and an optional link", () => {
+  it("takes the three proofs and a link", () => {
     expect(
-      storySubmissionSchema.safeParse({ story_link: "", ...proofs }).success,
+      storySubmissionSchema.safeParse({
+        story_link: "https://instagram.com/stories/jive.expo/1",
+        ...proofs,
+      }).success,
     ).toBe(true);
+  });
+
+  // The link is one of the four things a claim is made of, not a garnish on it.
+  it("refuses a claim naming no story", () => {
+    const result = storySubmissionSchema.safeParse({
+      story_link: "",
+      ...proofs,
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.message).toBe(MISSING_STORY_LINK);
   });
 
   // FR-051: the mission is all three proofs, never a subset.
@@ -76,7 +108,10 @@ describe("storySubmissionSchema", () => {
       "follow_platform",
       "story",
     ] as const) {
-      const claim: Record<string, string> = { story_link: "", ...proofs };
+      const claim: Record<string, string> = {
+        story_link: "https://instagram.com/stories/jive.expo/1",
+        ...proofs,
+      };
       claim[missing] = "";
       expect(storySubmissionSchema.safeParse(claim).success, missing).toBe(
         false,

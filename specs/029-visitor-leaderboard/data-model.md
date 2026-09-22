@@ -231,14 +231,17 @@ R9).
 | visitor is `top[0]` | 1 | `defend` | — | FR-024 |
 | visitor in `top[1..19]` | its position | `first` | `max(top[0].points − mine, 1)` | FR-025 |
 | visitor not in `top`, `len(top) = 20` | **omitted** | `top20` | `max(top[19].points − mine, 1)` | FR-026 |
-| visitor not in `top`, `0 < len(top) < 20` | **omitted** | `first` | `max(top[0].points − mine, 1)` | FR-027 — the copy counts `len(top)` participants, all ahead |
-| visitor not in `top`, `len(top) = 0` | **omitted** | `first` | `1` | FR-027 — nobody to count, so the copy names the point |
+| visitor not in `top`, `0 < len(top) < 20` | **omitted** | `first` | `max(top[0].points − mine, 1)` | FR-027 — the race is for first, not the Top 20 |
+| visitor not in `top`, `len(top) = 0` | **omitted** | `first` | `1` | FR-027 — no total to measure against, so the floor names the point |
 
 **Changed 2026-09-17.** A visitor not on a board with room left used to get `top20` with a gap of 1,
-and read "1 more point to reach Top 20!" while everybody on the board read a count of people. Joining
-a board with room is not the race; first place is. `deriveStanding` also returns `ahead` — the number
-of people between the visitor and first: `rank − 1` on the board, `len(top)` off a board with room,
-and absent below a full one, where that count would be the rank FR-026 withholds.
+and read "1 more point to reach Top 20!". Joining a board with room is not the race; first place is.
+
+**Changed 2026-09-21.** The `gap` above is now the whole story: every non-`defend` kind is rendered as
+"Need {X} points more to …", so the table's last column is what the visitor reads. `deriveStanding`
+used to return `ahead` as well — the people between the visitor and first — for a sentence that
+counted participants between 2026-09-16 and 2026-09-21 (node 1680-9964). Node 933-3173 draws the
+points gap instead, so `ahead` is gone: nothing reads it, so nothing computes it (FR-025, FR-026).
 
 Points are displayed as integers with thousands separators. `NUMERIC(20,2)` totals with no fractional
 part are the norm; a fractional gap rounds **up**, so "need X more" is never an understatement.

@@ -244,23 +244,23 @@ boundary should sit as low in the tree as it can.
 
 **`app/(game-master)/game-master/(workspace)/`**
 
-- `error.tsx` — an effect. Added by spec 026 FR-019b so a failed ticket read can be rethrown rather than called "Ticket not recognised": without a boundary a rethrow put the framework's default error page in front of an operator mid-queue, which is why every failure used to become an unknown ticket
+- `error.tsx` — renders a client-only component (`layout/workspace-error.tsx`, which holds the effect). Added by spec 026 FR-019b so a failed ticket read can be rethrown rather than called "Ticket not recognised": without a boundary a rethrow put the framework's default error page in front of an operator mid-queue, which is why every failure used to become an unknown ticket
 
 **`app/(gate-keeper)/gate-keeper/(workspace)/`**
 
-- `error.tsx` — an effect. Added by spec 026 FR-019b so a failed ticket read can be rethrown rather than called "Ticket not recognised": without a boundary a rethrow put the framework's default error page in front of an operator mid-queue, which is why every failure used to become an unknown ticket
+- `error.tsx` — renders a client-only component (`layout/workspace-error.tsx`, which holds the effect). Added by spec 026 FR-019b so a failed ticket read can be rethrown rather than called "Ticket not recognised": without a boundary a rethrow put the framework's default error page in front of an operator mid-queue, which is why every failure used to become an unknown ticket
 
 **`app/(super-admin)/`**
 
-- `error.tsx` — an effect
+- `error.tsx` — renders a client-only component (`layout/workspace-error.tsx`, which holds the effect)
 
 **`app/(tenant)/tenant/(workspace)/`**
 
-- `error.tsx` — an effect. Added by spec 026 FR-019b so a failed ticket read can be rethrown rather than called "Ticket not recognised": without a boundary a rethrow put the framework's default error page in front of an operator mid-queue, which is why every failure used to become an unknown ticket
+- `error.tsx` — renders a client-only component (`layout/workspace-error.tsx`, which holds the effect). Added by spec 026 FR-019b so a failed ticket read can be rethrown rather than called "Ticket not recognised": without a boundary a rethrow put the framework's default error page in front of an operator mid-queue, which is why every failure used to become an unknown ticket
 
 **`app/(visitor)/`**
 
-- `error.tsx` — an effect
+- `error.tsx` — renders a client-only component (`layout/workspace-error.tsx`, which holds the effect)
 
 **`app/(visitor)/events/(journey)/[slug]/orders/[orderNumber]/`**
 
@@ -363,6 +363,7 @@ boundary should sit as low in the tree as it can.
 - `social-row.tsx` — REVIEW: no browser API used directly — check whether a client-only primitive earns it
 - `theme-provider.tsx` — REVIEW: no browser API used directly — check whether a client-only primitive earns it
 - `theme-toggle.tsx` — state, an effect, an event handler, a callback passed to a client child
+- `workspace-error.tsx` — an effect (the browser's copy of the error, for a developer with the console open) and the retry handler. THE body of all five route groups' `error.tsx`, which used to be five copies differing only in the words and the way out; the copies drifted once already. Holding it here also puts it under test — `**/error.tsx` is pattern-exempt on the untested baseline as a framework shell, which those five were not, since a retry handler and a console report are logic
 
 **`components/operator/`**
 
@@ -524,7 +525,7 @@ boundary should sit as low in the tree as it can.
 - `earn-points-onboarding.tsx` — an event handler ("View the Leaderboard"). Stateless: `LeaderboardExperience` owns which stage is showing and hands down `onContinue`. The directive is explicit so importing it from a server component fails with a clear message rather than at runtime
 - `event-end-countdown.tsx` — state and an effect (a 1 s interval). NULL until mounted, `sales-countdown.tsx`'s pattern: a countdown computed during render is computed twice — server, then hydration — and a second of drift makes React discard the tree along with whatever the visitor was doing. It counts to the board's `ends_at`, the moment earning stops (spec 029 FR-029), and shows zeros at the end rather than vanishing
 - `identify-dialog.tsx` — state (the typed address and the refusal), a transition, and a client-only primitive (Base UI's `Dialog`). ONE field: no password and no code, because the visitor identity is an assertion rather than an account (Constitution Principle XII). A refusal keeps it open with the address intact — the commonest one is a typo in an address that does hold a ticket. Success calls `onIdentified` rather than `router.refresh()`: a refresh re-enters the route, and the remount throws the visitor who just identified themselves back to the onboarding
-- `leaderboard-experience.tsx` — state (the arrival stage: intro → onboarding → board), an effect (the intro's 2.4 s hold, skipped at once when `matchMedia` reports reduced motion — spec 029 FR-003), the ADDRESS (`?view=board` and `?identify=1` are stripped with a shallow `history.replaceState` once applied — `router.replace` is a navigation, and the remount it causes replays the intro a beat after the visitor reaches the board), and the live board through `useVisitorLeaderboard`. One address for all three stages: separate routes would make the back button replay the intro. A rename that finds no visitor opens identification IN PLACE (closes the rename, drops the standing as forgetting does, opens the dialog) — `identifying` is seeded from `?identify=1` once, so a same-route `router.replace` would open nothing
+- `leaderboard-experience.tsx` — state (the arrival stage: intro → onboarding → board, and intro → board where the SERVER's read already recognised a visitor — they have met the onboarding at the gate, on every reload and between every mission, so it is skipped rather than painted and withdrawn; spec 029 FR-003, changed 2026-09-21), an effect (the intro's 2.4 s hold, skipped at once when `matchMedia` reports reduced motion — spec 029 FR-003), the ADDRESS (`?view=board` and `?identify=1` are stripped with a shallow `history.replaceState` once applied — `router.replace` is a navigation, and the remount it causes replays the intro a beat after the visitor reaches the board), and the live board through `useVisitorLeaderboard`. One address for every stage: separate routes would make the back button replay the intro. A rename that finds no visitor opens identification IN PLACE (closes the rename, drops the standing as forgetting does, opens the dialog) — `identifying` is seeded from `?identify=1` once, so a same-route `router.replace` would open nothing
 - `mission-form.tsx` — state (three chosen files, the link, the refusal and the award just granted), a transition, the router, event handlers. The three photographs are uploaded on SUBMIT, never on pick: uploading at pick time leaves three objects and three unclaimed `uploads` rows behind every visitor who opened the page and wandered off. A visitor who cannot claim is told which of research R25's reasons applies and cannot press
 - `proof-slot.tsx` — state (the pick-time refusal), a ref (the hidden file input it clicks) and the File API. NO `capture` attribute, deliberately: two of the three proofs are screenshots that live in the gallery, and `capture` opens the camera and nothing else. The type and 5 MB checks run here on the ORIGINAL file, through the till's own `proofRejection` — a visitor must be told at the gallery, not after three uploads
 - `public-standings-list.tsx` — state and an effect, by way of `useRankTransition`: places 4–20 animate a climb or a fall between live frames, keyed on the opaque `entry_id` rather than the username, which two visitors may share. It also filters to ranks ≤ 20 itself, a second line behind the API's FR-007. The PODIUM beside it carries no directive and must not gain one — it only renders props
@@ -547,7 +548,6 @@ boundary should sit as low in the tree as it can.
 - `useDebounce.ts` — state, an effect (a timer)
 - `useFormErrors.ts` — state (the last refusal). A form's refusal, split against the names the form says it renders: what lands on an input is handed to the form's own error mechanism, and everything else is returned for a `FormErrorAlert` inside the form (spec 026 FR-016b, FR-016c). It calls no action — forms take their submission from the form library (FR-015b) — and it re-splits on every render, so a wizard passing the current step's names sees an earlier step's error move into its alert and back
 - `useIconsData.ts` — state, an effect
-- `useIsTruncated.ts` — state, an effect, the DOM
 - `useListParams.ts` — the router, the URL
 - `useLiveLeaderboard.ts` — state, a ref, an effect, the router
 - `useRankTransition.ts` — state, an effect (a timer). The diff itself is computed during RENDER, not in an effect: a synchronous setState in an effect cascades a second render, which this project refuses

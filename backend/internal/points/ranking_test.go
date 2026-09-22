@@ -75,11 +75,23 @@ func (f fixture) setWindow(t *testing.T, from, to *time.Time) {
 		event actually running this duration looks like, and the rule itself is
 		asserted directly in `leaderboard_window_test.go` rather than through
 		this helper.
+
+		EACH BOUND FALLS BACK TO THE OTHER, not to the column. `COALESCE($2,
+		$3, start_date)` rather than `COALESCE($2, start_date)`.
+
+		With only an END set, the old form widened the start relative to the
+		START — `start_date - 1 day`, still 29 days out — so the event did not
+		reach back to a window ending in an hour, and `SetLeaderboardWindow`
+		refused with "must end inside the event's own dates". It only ever
+		passed when a SIBLING subtest had already pulled the start back, and the
+		three cases in `TestAnUnsetBoundNeverRefuses` share one fixture and are
+		iterated from a MAP — so whether it passed depended on Go's randomised
+		map order. Measured 2026-09-22: 3 failures in 15 runs.
 	*/
 	_, err := f.pool.Exec(context.Background(), `
 		UPDATE events
-		   SET start_date = LEAST(start_date, COALESCE($2, start_date) - interval '1 day'),
-		       end_date   = GREATEST(end_date, COALESCE($3, end_date) + interval '1 day')
+		   SET start_date = LEAST(start_date, COALESCE($2, $3, start_date) - interval '1 day'),
+		       end_date   = GREATEST(end_date, COALESCE($3, $2, end_date) + interval '1 day')
 		 WHERE id = $1`, f.eventID, from, to)
 	require.NoError(t, err)
 

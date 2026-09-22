@@ -110,10 +110,12 @@ export const OPERATOR_LABELS: Record<
  * invisible in a diff and in a log.
  * ─────────────────────────────────────────────────────────────────────────────
  *
- * NOT `formatAmountEntry` from `schema/points/transaction.ts`. That renders a
- * TILL amount, which takes cents — `20.000,00`. A rule threshold is whole
- * rupiah and the design shows no decimals, so reusing it would put a decimal
- * mark on a field with no use for one.
+ * NOT `formatPriceEntry` from `lib/format/rupiah.ts`, although the two now
+ * agree on the display form — the till stopped entering cents and joined it.
+ * They are kept apart because this one is paired with `ungroupRupiah` and must
+ * not touch digits at all: `Add Rule` seeds a threshold of `0`, and the price
+ * formatter's leading-zero handling is tuned for a box an operator clears
+ * rather than for a value a form seeds.
  */
 export function groupRupiah(digits: string): string {
   // Only a well-formed run of digits is grouped. Anything else — an empty box,

@@ -1,5 +1,21 @@
 import type { PublicEntry, StandingGap } from "@/types/points/visitor";
 
+/** The public board never carries anyone below twentieth (FR-007). */
+export const PUBLIC_BOARD_SIZE = 20;
+
+export type DerivedStanding = {
+  /** Present only when the visitor is among the entries. */
+  rank?: number;
+  /** True when one of the entries is the visitor's own — what "YOU" marks. */
+  onBoard: boolean;
+  /**
+   * The visitor's total AS THE LIVE BOARD HOLDS IT, falling back to the read
+   * when the board cannot see them. See the note on staleness below.
+   */
+  points: string;
+  gap: StandingGap;
+};
+
 /**
  * The visitor's place, derived from the LIVE board rather than re-read
  * (spec 029 data-model §3.3, research R8, R9).
@@ -18,48 +34,51 @@ import type { PublicEntry, StandingGap } from "@/types/points/visitor";
  * rows cannot tell them when they are not among them.
  * ─────────────────────────────────────────────────────────────────────────────
  *
+ * WHICH IS WHY `ownPoints` IS THE FALLBACK AND NOT THE SOURCE (fixed
+ * 2026-09-21). That re-read is an INVALIDATION: the frame's entries land now
+ * and the fresh `/me` lands a round trip later, so for one render the visitor's
+ * own row says 500 while the read still says 300. Anything measured from the
+ * read in that window is wrong by exactly what they just earned — the card read
+ * their old total and the pill overstated the climb. Whenever the board can see
+ * the visitor at all it is the fresher of the two, so when it can, it wins; the
+ * read is what answers for somebody the twenty rows cannot carry.
+ *
  * IT NEVER YIELDS A RANK FOR SOMEBODY ABSENT FROM THE TWENTY. The rank comes
  * from the matched entry and from nowhere else, so the client cannot invent the
  * number the API refuses to compute (FR-026).
+ *
+ * It no longer yields a COUNT OF THE PEOPLE AHEAD either (2026-09-21). That
+ * count existed for one sentence — "Need {N} more participants to claim 1st
+ * place!" — and node 933-3173 replaced it with the points gap, which the
+ * `first` kind has always carried. Nothing reads it, so nothing computes it.
  */
-export const PUBLIC_BOARD_SIZE = 20;
-
-export type DerivedStanding = {
-  /** Present only when the visitor is among the entries. */
-  rank?: number;
-  /**
-   * How many people stand between the visitor and first place — what "…more
-   * participants" counts (FR-025, FR-027). `rank - 1` on the board; every entry
-   * when the visitor is not on a board with room left, because all of them are
-   * ahead. ABSENT below a full board: there, that count would be the rank
-   * FR-026 withholds.
-   */
-  ahead?: number;
-  /** True when one of the entries is the visitor's own — what "YOU" marks. */
-  onBoard: boolean;
-  gap: StandingGap;
-};
-
 export function deriveStanding(
   entries: readonly PublicEntry[],
   ownEntryId: string | undefined,
   ownPoints: string,
 ): DerivedStanding {
-  const mine = Number(ownPoints);
   const own =
     ownEntryId === undefined
       ? undefined
       : entries.find((entry) => entry.entry_id === ownEntryId);
+  const points = own?.points ?? ownPoints;
+  const mine = Number(points);
+
+  /*
+    ONE RULE, WRITTEN ONCE. Both the visitor inside the twenty and the visitor
+    on a board with room left are racing the same leader over the same
+    distance; only their rank differs. Computing it twice would let a later
+    change to the rule reach one of them and not the other.
+  */
+  const toFirst: StandingGap = {
+    kind: "first",
+    points: gapTo(entries[0]?.points, mine),
+  };
 
   if (own !== undefined) {
     return own.rank === 1
-      ? { rank: 1, onBoard: true, gap: { kind: "defend" } }
-      : {
-          rank: own.rank,
-          ahead: own.rank - 1,
-          onBoard: true,
-          gap: { kind: "first", points: gapTo(entries[0]?.points, mine) },
-        };
+      ? { rank: 1, onBoard: true, points, gap: { kind: "defend" } }
+      : { rank: own.rank, onBoard: true, points, gap: toFirst };
   }
 
   /*
@@ -70,14 +89,11 @@ export function deriveStanding(
     On an empty board `entries[0]` is absent, and the floor makes it one point.
   */
   if (entries.length < PUBLIC_BOARD_SIZE) {
-    return {
-      ahead: entries.length,
-      onBoard: false,
-      gap: { kind: "first", points: gapTo(entries[0]?.points, mine) },
-    };
+    return { onBoard: false, points, gap: toFirst };
   }
   return {
     onBoard: false,
+    points,
     gap: {
       kind: "top20",
       points: gapTo(entries[PUBLIC_BOARD_SIZE - 1]?.points, mine),

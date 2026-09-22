@@ -246,6 +246,33 @@ async function chooseOperator(
 }
 
 /**
+ * The live confirmation toast. Dismissed ones linger in the DOM, hence the
+ * `data-removed` exclusion — the same locator `gate-keeper.spec.ts` uses.
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * THE CONFIRMATION IS A TOAST, AND ITS TWO HALVES ARE SEPARATE ELEMENTS.
+ *
+ * It used to be an in-page `StatusAlert` reading "Saved. New awards follow
+ * these values; awards already granted are unchanged." — one text node, with
+ * the full stop in it — and this file matched that sentence as a person reads
+ * it. The console then moved its confirmations to toasts, and
+ * `toast.success("Saved", { description: … })` renders the title and the
+ * description as SIBLINGS: the toast's own text is "SavedNew awards follow
+ * these values…", with nothing between them. No element on the page contains
+ * the sentence any more, so the old `getByText` could not match however long it
+ * waited — and it timed out on a save that had already succeeded, which is the
+ * confusing part: the Apply card was gone from the failure snapshot.
+ *
+ * Match the toast, and assert the two halves AGAINST it rather than against
+ * each other.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+const confirmationToast = (page: Page) =>
+  page
+    .locator('[data-sonner-toast]:not([data-removed="true"])')
+    .filter({ hasText: /New awards follow these values/ });
+
+/**
  * Commits the form and waits until the save has actually landed.
  *
  * Both waits matter. The confirmation says the server answered; the card
@@ -254,12 +281,45 @@ async function chooseOperator(
  * save it is meant to be testing.
  */
 async function applyChanges(page: Page) {
+  /*
+    A PREVIOUS SAVE'S TOAST WOULD ANSWER FOR THIS ONE.
+
+    Sonner holds a toast for four seconds, and the scenario that applies twice
+    does an award, a switch and a fill between the two — well inside that. Left
+    on screen, the older toast either resolves alongside the new one and fails
+    strict mode on a correct page, or is matched INSTEAD of it and reports a
+    save that has not happened yet. Clear the screen first, so what this waits
+    for can only be the toast this click raised.
+  */
+  await dismissToasts(page);
+
   await applyButton(page).click();
 
-  await expect(
-    page.getByText(/Saved\. New awards follow these values/),
-  ).toBeVisible();
+  const confirmation = confirmationToast(page);
+  // EXACTLY one. Two would mean the dismissal above missed something, and the
+  // assertions below could then be answered by the PREVIOUS save's toast — the
+  // failure mode this helper exists to rule out. It also fails loudly instead
+  // of resolving two elements and dying of a strict-mode violation.
+  await expect(confirmation).toHaveCount(1);
+  await expect(confirmation).toBeVisible();
+  await expect(confirmation).toContainText("Saved");
   await expect(applyButton(page)).toHaveCount(0);
+}
+
+/**
+ * Closes whatever toasts are on screen and waits until they are gone.
+ *
+ * Best-effort per button — a toast that dismisses itself mid-loop takes its
+ * close button with it, and that race is not a failure. The count assertion
+ * afterwards is what actually decides, and it costs nothing when there was
+ * nothing to close.
+ */
+async function dismissToasts(page: Page) {
+  const toasts = page.locator('[data-sonner-toast]:not([data-removed="true"])');
+  for (const close of await toasts.getByLabel("Close toast").all()) {
+    await close.click({ timeout: 2_000 }).catch(() => undefined);
+  }
+  await expect(toasts).toHaveCount(0);
 }
 
 test.describe("The booth award an admin types is the one a game master grants", () => {

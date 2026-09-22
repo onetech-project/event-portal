@@ -150,6 +150,12 @@ test.describe("US3: a visitor claims the Instagram Story mission", () => {
 
     await openMission(page, at);
     await attachProofs(page);
+    // The link is one of the four things a claim is made of (FR-045, tightened
+    // 2026-09-22). This scenario submitted three proofs and nothing else while
+    // it was optional.
+    await page
+      .getByPlaceholder("https://instagram.com/stories/...")
+      .fill("https://instagram.com/stories/jive.expo/credited");
     await page.getByRole("button", { name: "SUBMIT YOUR DATA" }).click();
 
     // FR-048: a confirmation with nothing to press, then the board.
@@ -268,6 +274,66 @@ test.describe("US3: a visitor claims the Instagram Story mission", () => {
 
     await field.fill("https://example.com/stories/jive/1");
     await expect(submit).toBeEnabled();
+  });
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════
+   * THE LINK IS REQUIRED (FR-045, tightened 2026-09-22).
+   *
+   * It was optional until then, and the duplicate rule is what could not
+   * survive that: one story may be claimed once (FR-062), and the rule compares
+   * a key derived from the link — so a claim naming no story collided with
+   * nothing. A visitor could post once and spend a whole day's allowance on it
+   * by leaving this box empty, which is the hole the scenario below closes.
+   *
+   * BOTH HALVES, because either alone would pass over the bug. The form's dead
+   * button proves nothing about a request sent around it, and the API's refusal
+   * proves nothing about what a visitor sees — and a browser that let three
+   * photographs upload before the refusal has already spent a venue's signal on
+   * a claim that could not succeed.
+   * ═══════════════════════════════════════════════════════════════════════════
+   */
+  test("refuses a claim that names no story, at the field and at the API", async ({
+    page,
+  }) => {
+    const at = await mission("sm-link-required");
+    const submit = page.getByRole("button", { name: "SUBMIT YOUR DATA" });
+    const field = page.getByPlaceholder("https://instagram.com/stories/...");
+
+    await openMission(page, at);
+    await attachProofs(page);
+
+    // Three proofs attached and the link box untouched: the state a visitor
+    // reaches by working down the screen and stopping at the last field.
+    await expect(
+      submit,
+      "a claim naming no story could be submitted",
+    ).toBeDisabled();
+
+    // Typed and then cleared SAYS WHY, rather than only going dead — a visitor
+    // facing an unpressable button has no other way to learn what is missing.
+    await field.fill("https://instagram.com/stories/jive.expo/7");
+    await field.fill("");
+    await expect(page.getByText("Please enter your story link.")).toBeVisible();
+    await expect(submit).toBeDisabled();
+
+    // And the API refuses it on its own, which is the enforcement: the button
+    // is a courtesy, and a claim can reach the server without pressing it.
+    const token = await visitorApiToken(at.event.id, at.email);
+    const refused = await request<Record<string, unknown>>(
+      `/leaderboard/${at.event.id}/story`,
+      {
+        method: "POST",
+        headers: { "X-Visitor-Token": token },
+        body: JSON.stringify({ story_link: "", proofs: [] }),
+      },
+    );
+
+    expect(refused.status, JSON.stringify(refused.data)).toBe(400);
+    expect(
+      (refused.data as Record<string, string>).story_link,
+      "the refusal did not land under the link box",
+    ).toBe("Please enter your story link.");
   });
 
   test("refuses a story somebody has already claimed", async ({ page }) => {

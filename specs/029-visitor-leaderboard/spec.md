@@ -95,7 +95,7 @@ change the default prefix, not the one that the user has changed."*
   is enough, scanned or not; a visitor with no points sees their handle, "YOUR TOTAL POINTS 0", the
   countdown and the mission banner, and NO rank number.** ~~Only the gap "{X} more points to reach
   Top 20!"~~ *The second half was superseded 2026-09-17: an ADMITTED visitor on 0 points is on the
-  board and has a place (FR-008), and one not on a board with room left reads a count of participants
+  board and has a place (FR-008), and one not on a board with room left races for first instead
   (FR-026, FR-027).* (FR-016)
 - Q: May an email be entered before the event's leaderboard window has opened? → A: **Yes, from the
   moment the event is published. The window governs when points can be EARNED, not who the board
@@ -193,6 +193,35 @@ change the default prefix, not the one that the user has changed."*
   "🏆 You're in 1st place! Keep it up!" replaces "🏆 You're #1! Keep earning points to defend your
   position!" (FR-024).
 
+### Session 2026-09-21
+
+- Q: The standing counts PARTICIPANTS to first place. Design node 933-3173 draws the points gap in the
+  same pill — which wins? → A: **Points, and the participant count is withdrawn.** Node 933-3173 is
+  node 1680-9964's pill drawn with a points figure: "Need 9,360 Points more to claim 1st Place!".
+  Ranks 2–20, and a visitor not on a board with room left, now read "Need {X} points more to claim
+  1st place!" with X the distance to first. 2026-09-16 resolved this the other way on node
+  1680-9964's authority; that reading is withdrawn, because a number the visitor can close by earning
+  is a goal and a number of people they can only outrank is a scoreboard. The count is gone from the
+  page rather than merely unused — `deriveStanding` no longer computes it (FR-025, FR-027).
+  - **What moves live changes with it.** The gap is still derived from every frame, but being
+    overtaken no longer changes the sentence: neither the visitor's total nor the leader's moved. The
+    leader pulling away is what moves it now, and the chip still moves on the overtake.
+- Q: Should the Top-20 sentence keep its own shape? → A: **No — one shape, two endings.** It reads
+  "Need {X} points more to reach Top 20!", differing from the first-place sentence only in its last
+  three words, as the design draws the pill. It read "{X} more points to reach Top 20!" until now
+  (FR-026).
+- Q: The design writes "Points" and "Place" capitalised. Does the copy follow? → A: **No — sentence
+  case.** FR-024's "🏆 You're in 1st place! Keep it up!" is already the design's title case
+  downcased, and two neighbouring sentences in different cases read as a mistake. The deviation table
+  records it.
+- Q: A recognised visitor reloads the board and is shown "How to Earn Points" again before they can
+  see their own points. Should they be? → A: **No — the intro hands straight to the board.** The
+  onboarding teaches how points are earned, and a device that already has a visitor has met it
+  already: at the gate, on every reload, between every mission. The intro still plays — it is the
+  event's branding, not an instruction — and nothing has to be pressed to reach the standing. The
+  decision is made from the server's read of `/me`, so no onboarding is painted and then withdrawn
+  (FR-003).
+
 ## ⚠️ Dependencies and governance
 
 **Spec 028 has landed** — 881 of 884 tasks checked; the three open ones are manual headed checks
@@ -224,7 +253,7 @@ The written requirements are dated later than the designs and are explicit, so t
 | Topic | Design | This spec |
 |-------|--------|-----------|
 | Rank of a visitor outside the Top 20 | Node `1493-53` header draws "Rank 100" | Never shown, anywhere (FR-026) |
-| Progress copy | "Need 19 More Participants to Claim 1st Place!" | **Followed** since 2026-09-16: "Need X more participants to claim 1st place!" for ranks 2–20 and, since 2026-09-17, for a visitor not yet on a board with room left; "X more points to reach Top 20!" below a full board, where there is no rank to count from (FR-025–FR-027) |
+| Progress copy | Node `933-3173`: "Need 9,360 Points more to claim 1st Place!" | **Followed** since 2026-09-21, in sentence case for consistency with FR-024: "Need {X} points more to claim 1st place!", and "Need {X} points more to reach Top 20!" below a full board. Node `1680-9964`'s participant count was followed from 2026-09-16 and is withdrawn (FR-025–FR-027) |
 | First-place copy | "🏆 You're in 1st place! Keep it up!" (node `1524-30067`) | **Followed** since 2026-09-17 (FR-024) |
 | Default name shape | Requirement: `JAVER-001`; older designs: "Jivester - 5659" | Today's `{prefix}_{8 random digits}`, e.g. `JAVER_04817263` — clarified 2026-09-15 (FR-031) |
 | Entry-point label | "COME JOIN US!" | Kept. The requirement calls this entry point "Check Your Rank" (FR-014) |
@@ -253,9 +282,11 @@ participant below 20, and no email address or real name anywhere. Credit points 
 
 **Acceptance Scenarios**:
 
-1. **Given** any viewer, **When** they open the leaderboard, **Then** "Welcome to Millions Vault"
-   appears first and fades into "How to Earn Points" with its three ways to earn and a
-   "View the Leaderboard" action.
+1. **Given** a viewer on a device with **no recognised visitor**, **When** they open the leaderboard,
+   **Then** "Welcome to Millions Vault" appears first and fades into "How to Earn Points" with its
+   three ways to earn and a "View the Leaderboard" action. **Given** a device that **does** have a
+   recognised visitor, the intro hands over to the board instead and "How to Earn Points" is never
+   shown *(amended 2026-09-21 with FR-003; this read "any viewer" until then)*.
 2. **Given** the onboarding, **When** the viewer chooses "View the Leaderboard", **Then** the board
    shows ranks 1–3 on a podium and ranks 4–20 as a list, each with username and total points.
 3. **Given** more than 20 participants, **When** the board renders, **Then** exactly 20 appear and no
@@ -301,25 +332,28 @@ open.
    is unchanged.
 6. **Given** a recognised visitor at #1, **Then** they see their total and "🏆 You're in 1st place!
    Keep it up!", "YOU" on their podium place, and "Rank 1" in their header chip.
-7. **Given** a recognised visitor at #8, **Then** they see "Need 7 more participants to claim 1st
-   place!", "YOU" on their row, and "Rank 8". **When** somebody overtakes them, **Then** within 5
-   seconds and with no reload the sentence reads "Need 8 more participants…" beside "Rank 9".
+7. **Given** a recognised visitor at #8 on 300 with #1 on 1,000, **Then** they see "Need 700 points
+   more to claim 1st place!", "YOU" on their row, and "Rank 8". **When** somebody overtakes them,
+   **Then** within 5 seconds and with no reload the chip reads "Rank 9" and the sentence is unchanged
+   — neither total moved. **When** the leader earns 300 more, **Then** within 5 seconds and with no
+   reload it reads "Need 1,000 points more to claim 1st place!".
 8. **Given** a recognised visitor at #127 on 15,250 with #20 on 18,500, **Then** they see their total
-   and "3,250 more points to reach Top 20!", and their rank number appears nowhere — not in the chip,
-   the standing card, the list, or anything the page receives.
+   and "Need 3,250 points more to reach Top 20!", and their rank number appears nowhere — not in the
+   chip, the standing card, the list, or anything the page receives.
 9. **Given** a recognised visitor at #21, **When** they gain enough points to enter the Top 20,
    **Then** within 5 seconds their rank appears, "YOU" appears on their row, and the copy changes to
    the "claim 1st place" form. The reverse happens when they are pushed out.
 10. **Given** a recognised visitor who returns later on the same device, **Then** they are still
-    recognised without entering the address again.
+    recognised without entering the address again, and the intro hands straight to their standing —
+    "How to Earn Points" is not shown and nothing has to be pressed (FR-003).
 11. **Given** a ticket holder whose ticket has not been scanned at the gate, and three participants on
     the board, **When** they enter that address, **Then** they are recognised: their handle, "YOUR
-    TOTAL POINTS 0", the countdown and the mission banner appear, the standing reads "Need 3 more
-    participants to claim 1st place!", and no rank number and no "YOU" appear anywhere. This holds
-    before the leaderboard window opens as well as during it.
+    TOTAL POINTS 0", the countdown and the mission banner appear, the standing reads "Need 300 points
+    more to claim 1st place!" against a leader on 300, and no rank number and no "YOU" appear
+    anywhere. This holds before the leaderboard window opens as well as during it.
 12. **Given** a ticket holder the gate has admitted who has earned nothing, and three participants
     with points, **When** they enter that address, **Then** they are on the board at 0 as #4 — "YOU"
-    on their row, "Rank 4" in the chip, "Need 3 more participants to claim 1st place!" — and **When**
+    on their row, "Rank 4" in the chip, "Need 300 points more to claim 1st place!" — and **When**
     a second holder is admitted later, **Then** within 5 seconds that holder appears as #5, below them
     (FR-008, FR-009, FR-011).
 
@@ -328,8 +362,8 @@ open.
 ### User Story 3 - A visitor claims the Instagram Story mission (Priority: P1)
 
 A recognised visitor opens the mission from the banner and attaches three screenshots: following
-@jive.expo, following @manjoindonesia, and their story. They optionally add the story link, submit,
-and are credited the event's configured points on the spot — up to the daily limit.
+@jive.expo, following @manjoindonesia, and their story. They add the story link, submit, and are
+credited the event's configured points on the spot — up to the daily limit.
 
 **Why this priority**: It is the only way a visitor can change their own standing, and it is the new
 point source this feature exists to add.
@@ -349,9 +383,12 @@ Then reuse a story link and confirm the duplicate refusal.
 3. **Given** an attached image, **Then** its proof shows "[ UPLOADED ]" with the file name.
 4. **Given** a file that is not JPG, JPEG or PNG, or is over 5 MB, **When** it is chosen, **Then** it
    is rejected with the reason and nothing is submitted.
-5. **Given** a story link that is not an Instagram Story link, **When** the visitor submits, **Then**
-   "Please enter a valid link." is shown and nothing is credited.
-6. **Given** three proofs and either no link or a valid one, **When** the visitor submits within their
+5. **Given** text that is not a link, **When** the visitor submits, **Then** "Please enter a valid
+   link." is shown and nothing is credited.
+5a. **Given** three proofs and NO story link *(2026-09-22)*, **Then** "SUBMIT YOUR DATA" is
+   unavailable; a link box typed in and then emptied reads "Please enter your story link."; and a
+   claim reaching the API without one is refused with that sentence, crediting nothing.
+6. **Given** three proofs and a valid link, **When** the visitor submits within their
    daily limit, **Then** the configured award is credited and a success dialog reading "Mission
    Completed!" and "+{award} Points" opens with no controls. After 3 seconds it closes by itself and
    the visitor is back on the event's leaderboard with their new total.
@@ -488,12 +525,12 @@ a default name under the current prefix within 5 seconds.
 - **Tied with #1 but ranked second by the tie-break.** The gap to first is zero, but the visitor is
   not first. The copy names 1 point, not 0 (FR-027).
 - **Fewer than 20 participants, and the recognised visitor is not on the board.** They have not been
-  admitted, so they have no place; everyone on the board is ahead of them, and the copy counts those
-  participants (FR-027). **With nobody on the board**, there is nobody to count, and the copy names 1
-  point to first place.
+  admitted, so they have no place; the race is for first rather than for the Top 20, and the copy
+  names the points to first place (FR-027). **With nobody on the board**, there is no total to measure
+  against, and the floor makes it 1 point.
 - **Hundreds admitted, nobody scored yet.** Twenty zero-point participants fill the board in the order
-  they were admitted; everyone admitted later sees "1 more point to reach Top 20!" and no rank (FR-009,
-  FR-026, FR-027).
+  they were admitted; everyone admitted later sees "Need 1 point more to reach Top 20!" and no rank
+  (FR-009, FR-026, FR-027).
 - **A ticket withdrawn after admission.** The holder leaves the board unless points already credited
   to the email keep them on it (FR-008).
 - **A visitor who ranks exactly #20 then #21 within one refresh.** The chip, "YOU" and copy follow the
@@ -559,14 +596,23 @@ a default name under the current prefix within 5 seconds.
   address: it MUST NOT be a route, and MUST answer as any unknown address does *(clarified
   2026-09-16; it forwarded to the event running today until then, and `GET /events/running` existed
   only to answer that)*.
-- **FR-002**: Opening the leaderboard afresh MUST first show a "Welcome to Millions Vault" intro that
-  fades into a "How to Earn Points" onboarding. The onboarding lists three ways to earn — "Treat
-  Yourself" (merchandise bought by showing the QR ticket), "Do it for the Story" (sharing the
-  experience on social media) and "Game On" (game booths, QR ticket scanned) — and offers a
-  "View the Leaderboard" action that shows the board.
-- **FR-003**: The intro MUST hand over to the onboarding within 3 seconds. Where the device asks for
-  reduced motion, the fade MUST be replaced by an immediate change. Returning to the board from the
-  mission page MUST NOT replay the intro.
+- **FR-002**: Opening the leaderboard afresh MUST first show a "Welcome to Millions Vault" intro.
+  Where the device has no recognised visitor, the intro MUST fade into a "How to Earn Points"
+  onboarding; where it has one, FR-003 governs and the onboarding MUST NOT be shown *(amended
+  2026-09-21 with FR-003; until then this required the onboarding of every viewer)*. The onboarding
+  lists three ways to earn — "Treat Yourself" (merchandise bought by showing the QR ticket), "Do it
+  for the Story" (sharing the experience on social media) and "Game On" (game booths, QR ticket
+  scanned) — and offers a "View the Leaderboard" action that shows the board.
+- **FR-003**: The intro MUST hand over within 3 seconds. Where the device asks for reduced motion, the
+  fade MUST be replaced by an immediate change. Returning to the board from the mission page MUST NOT
+  replay the intro.
+  - *(Changed 2026-09-21)* Where the device **already has a recognised visitor**, the intro MUST hand
+    over to the **board**, not to the onboarding: "How to Earn Points" MUST NOT be shown, and no
+    action MUST be required to reach the standing. The onboarding teaches how points are earned, and
+    a visitor this device knows has met it already — at the gate, on every reload, and between every
+    mission. The intro itself still plays: it is the event's branding, not an instruction.
+  - The choice MUST be made from the server's own read of the visitor, so no onboarding is painted
+    and then withdrawn.
 - **FR-004**: The board MUST show at most 20 participants: ranks 1–3 on a podium (first in the centre,
   second on the left, third on the right) and ranks 4–20 as a list. Each entry shows its rank, an
   initials avatar, the username and the total points with thousands separators.
@@ -675,30 +721,33 @@ a default name under the current prefix within 5 seconds.
   in-window total the ranking uses, so the card and the board never disagree.
 - **FR-024** *(changed 2026-09-17)*: At rank 1 the standing MUST read "🏆 You're in 1st place! Keep it
   up!" with no gap figure and no arrow, as node 1524-30067 draws it.
-- **FR-025** *(reversed 2026-09-16)*: At ranks 2–20 the standing MUST read
-  "Need {N} more participants to claim 1st place!", where **N is the number of people ahead of them**
-  — their rank minus one — with the singular "participant" at rank 2. This follows design node
-  1680-9964, and it REPLACES the points gap this requirement used to name: for somebody already on the
-  board, the people between them and the top are what they are racing.
-  - It MUST be computed from the **live** rank, so being overtaken changes the sentence within
-    FR-011's bound and without a reload — the same frame that moves the chip beside it.
+- **FR-025** *(reversed back 2026-09-21)*: At ranks 2–20 the standing MUST read
+  "Need {X} points more to claim 1st place!", where **X is first place's total minus the visitor's**,
+  with the singular "point" at a gap of 1. This follows design node **933-3173**, and it WITHDRAWS the
+  participant count this requirement named between 2026-09-16 and 2026-09-21: a distance the visitor
+  can close by earning beats a count of people they can only outrank, and node 933-3173 is the same
+  pill drawn with the points gap.
+  - It MUST be computed from the **live** board, so the leader pulling away changes the sentence
+    within FR-011's bound and without a reload. Being **overtaken** does not change it — neither
+    total moved — though the chip beside it moves in the same frame.
   - The visitor's entry, on the podium or in the list, MUST carry a "YOU" label.
-  - The **figure and what it counts** MUST be set apart from the rest of the sentence — bold, in the
-    foreground colour, against the pill's cyan — with an up arrow leading it, as node 1680-9964 draws
+  - The **figure and its unit** MUST be set apart from the rest of the sentence — bold, in the
+    foreground colour, against the pill's cyan — with an up arrow leading it, as node 933-3173 draws
     them. It is the only part that moves, so it is the part a returning reader looks for. The same
     emphasis applies to the Top-20 sentence's figure; rank 1's has none, because it carries no figure.
-  - The payload still carries the points gap and the Top-20 sentence still uses it (FR-026).
-- **FR-026**: A visitor not on a **full** board — ranked 21 or below, or not a participant at all —
-  MUST read "{X} more points to reach Top 20!", where X is twentieth place's total minus the visitor's. The
-  visitor's rank number MUST NOT appear anywhere — not in the chip, the standing card, the list, or
-  any data delivered to the page — and no "YOU" label is shown.
+  - The count of people ahead MUST NOT be computed or delivered anywhere: nothing reads it.
+- **FR-026** *(wording changed 2026-09-21)*: A visitor not on a **full** board — ranked 21 or below, or
+  not a participant at all — MUST read "Need {X} points more to reach Top 20!", where X is twentieth
+  place's total minus the visitor's. The two sentences MUST differ only in their last three words, as
+  node 933-3173 draws the pill. The visitor's rank number MUST NOT appear anywhere — not in the chip,
+  the standing card, the list, or any data delivered to the page — and no "YOU" label is shown.
 - **FR-027**: A gap that would be zero or negative (tied on points but placed lower by the tie-break)
   MUST be shown as 1. A gap of 1 uses the singular "point".
   - *(Changed 2026-09-17)* When the board holds **fewer than 20** participants and the visitor is not
     on it, there is no Top 20 to reach — they race for first like everyone on it. The standing MUST
-    read "Need {N} more participants to claim 1st place!", where N is the number of participants on
-    the board, all of them ahead, and still no rank. With **nobody** on the board it MUST read "Need 1
-    more point to claim 1st place!".
+    read the "claim 1st place!" sentence rather than the Top-20 one, and still no rank. *(Changed
+    2026-09-21: it named the participants on the board until then; it now names the points to first,
+    like every other gap.)* With **nobody** on the board the floor makes that one point.
 - **FR-028**: The chip, the "YOU" label and the standing copy MUST switch automatically as live
   changes move the visitor into or out of first place or the Top 20, within the FR-011 bound.
   - **The rows MUST travel** *(clarified 2026-09-16)*. A row that changes place moves from where it
@@ -768,7 +817,7 @@ a default name under the current prefix within 5 seconds.
     2. *Proof of Following @manjoindonesia* — required image
   - **Objective 02: Upload Story**
     3. *Proof of Uploading Story* — required image, "Must tag Jive and Manjo"
-    4. *Your Story Link* — optional, "Must tag Jive and Manjo", placeholder
+    4. *Your Story Link* — required *(2026-09-22)*, "Must tag Jive and Manjo", placeholder
        `https://instagram.com/stories/...`
 
   **The page MUST be laid out as the design draws it** *(clarified 2026-09-16, nodes 548-1793 and
@@ -815,10 +864,21 @@ a default name under the current prefix within 5 seconds.
   gallery. A file failing either rule MUST be rejected with the reason before anything is submitted.
   Each proof shows "[ PENDING ]" until an image is attached, then "[ UPLOADED ]" with the file name,
   and can be replaced until the visitor submits.
-- **FR-045** *(relaxed 2026-09-16)*: The story link MUST be optional. When given, it MUST be a valid
-  link — an `http` or `https` address with a host — and nothing more: the Instagram host and the
-  `/stories/` prefix are NO LONGER required. Otherwise "Please enter a valid link." MUST be shown and
-  the submission blocked.
+- **FR-045** *(relaxed 2026-09-16; link made REQUIRED 2026-09-22)*: The story link MUST be given, and
+  MUST be a valid link — an `http` or `https` address with a host — and nothing more: the Instagram
+  host and the `/stories/` prefix are NOT required. A claim naming no story MUST be refused with
+  "Please enter your story link."; one naming something that is not an address MUST be refused with
+  "Please enter a valid link." In both cases the submission MUST be blocked, and NOTHING — no
+  allowance, no ledger entry, no submission row — may be written.
+  - The two sentences are SEPARATE on purpose: an empty box has nothing to correct, and "Please enter
+    a valid link." aimed at it complains about something the visitor never typed.
+  - **Why it stopped being optional.** The duplicate rule below compares a key derived from the link,
+    so a claim carrying none collides with nothing — a visitor could post one story and spend a whole
+    day's allowance on it by leaving the box empty. The rule that stops a story being claimed twice
+    needs every claim to say which story it is.
+  - Submissions STORED while the link was optional keep their empty link: the column stays nullable,
+    the admin surfaces still render "None" for them, and history is not rewritten by a rule that
+    arrived after it.
   - The reason the shape went: a visitor pastes what their phone's share sheet gives them, which is a
     shortlink as often as a story address, and **nothing is verified from the link** (FR-050). A claim
     refused for the shape of an address was a claim refused for nothing.
@@ -826,8 +886,10 @@ a default name under the current prefix within 5 seconds.
     already stored: normalising to host + path produces exactly what the Instagram-only rule produced.
   - `javascript:` and `file:` addresses parse as URLs and MUST be refused: the field holds something a
     reader may follow.
-- **FR-046**: "SUBMIT YOUR DATA" MUST be unavailable until all three proofs are attached and any link
-  given is valid. A submission reaching the server without all three MUST be refused with "Please
+- **FR-046** *(amended 2026-09-22)*: "SUBMIT YOUR DATA" MUST be unavailable until all three proofs
+  are attached AND a valid link is given. A link box that has been typed in and then emptied MUST say
+  "Please enter your story link." rather than only disabling the button — a visitor facing a dead
+  control has no other way to learn what is missing. An UNTOUCHED box MUST stay silent. A submission reaching the server without all three MUST be refused with "Please
   upload the required proof."
 - **FR-047**: On submission the system MUST, in order:
   1. confirm the visitor holds a ticket at the event — otherwise "Email address not registered. Please
@@ -864,7 +926,8 @@ a default name under the current prefix within 5 seconds.
   unavailable, so a visitor is not asked for three screenshots they cannot claim. The server check at
   submission still applies. The banner (FR-030) MUST be hidden once the leaderboard window has closed.
 - **FR-056**: A submission record MUST hold at least: its identifier, the visitor (event and email),
-  the time submitted, the three proofs, the story link if given, the points earned, and its status —
+  the time submitted, the three proofs, the story link (empty only on a submission stored before
+  2026-09-22), the points earned, and its status —
   active, or deleted with who deleted it and when.
 
 ### G. The daily allowance and duplicate stories
@@ -982,7 +1045,7 @@ a default name under the current prefix within 5 seconds.
 - **Default-Name Prefix**: The event's setting that begins every default name (`JAVER` in the
   requirement). It already exists (spec 028).
 - **Story Submission**: One claim of the Instagram Story mission. It carries the visitor, the time,
-  three proof images, an optional story link, the points earned, and its status (active or deleted,
+  three proof images, the story link, the points earned, and its status (active or deleted,
   with who and when). It is never verified.
 - **Proof Image**: A private stored image claimed by exactly one submission, in one of three roles:
   following @jive.expo, following @manjoindonesia, or the story itself.
@@ -1044,8 +1107,10 @@ a default name under the current prefix within 5 seconds.
   keys balances by. A held, unpaid or expired booking does not count.
 - **A-09**: The public board and staff's leaderboard read the same ranking. There is one ranking with
   two audiences, and the public one sees only its top 20.
-- **A-10**: The intro and onboarding are shown each time the leaderboard page is freshly opened, as
-  designed, for recognised and unrecognised viewers alike.
+- **A-10**: The intro is shown each time the leaderboard page is freshly opened, as designed, for
+  recognised and unrecognised viewers alike. The onboarding behind it is shown only to a device with
+  no recognised visitor *(withdrawn in part 2026-09-21: this assumed both stages were shown to
+  everybody, which is the proposition FR-003 now forbids)*.
 - **A-11**: A recognised identity is remembered on the device for up to 30 days. Clearing the
   browser's storage forgets it. The design offers no "not you?" control (Out of Scope).
 - **A-12**: The dialog title's "JIVE Challenge" is this event's copy as designed.

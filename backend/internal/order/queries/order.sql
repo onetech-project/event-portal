@@ -609,6 +609,42 @@ VALUES ($1, $2, $3, $4,
         ) || '_' || lpad((floor(random() * 100000000))::bigint::text, 8, '0'))
 RETURNING id, order_id, ticket_type_id, package_id, package_unit, name, email, phone, dob, gender_id, username;
 
+-- name: CreateAttendeeSlots :batchexec
+-- EVERY slot of one booking, in ONE round trip. Byte-identical row semantics to
+-- CreateAttendeeSlot above — it is the same statement without the RETURNING —
+-- pipelined through pgx's SendBatch rather than sent one at a time.
+--
+-- ─────────────────────────────────────────────────────────────────────────────
+-- THIS RUNS INSIDE THE QUOTA ROW LOCK, WHICH IS THE WHOLE REASON IT EXISTS.
+--
+-- Booking held the quota `UPDATE`'s row lock and then inserted slots ONE AT A
+-- TIME, nested three deep — per item, per bundle unit, per ticket type. A
+-- ten-unit bundle over three ticket types is sixty sequential round trips with
+-- every concurrent buyer of those types queued behind them. The file already
+-- argued this for its fee read ("a second round trip here takes a second pool
+-- connection while quota row locks are held"); the slot writes were simply
+-- never held to it.
+--
+-- Because it is the same statement N times rather than one set-based statement,
+-- every per-row guarantee is preserved by construction: `random()` still gives
+-- each slot its own eight digits, and `FOR SHARE OF e` is still taken per row,
+-- so the prefix-change race (spec 029 FR-037, research R11) stays closed. The
+-- win is purely that the N statements travel together.
+--
+-- NOT `:copyfrom`, which is faster still and cannot be used: COPY takes literal
+-- column values, and the username here is computed by a locking subquery.
+-- ─────────────────────────────────────────────────────────────────────────────
+INSERT INTO attendees (order_id, ticket_type_id, package_id, package_unit, username)
+VALUES ($1, $2, $3, $4,
+        COALESCE(
+            (SELECT e.username_prefix
+               FROM ticket_types tt
+               JOIN events e ON e.id = tt.event_id
+              WHERE tt.id = $2
+                FOR SHARE OF e),
+            'user'
+        ) || '_' || lpad((floor(random() * 100000000))::bigint::text, 8, '0'));
+
 -- name: RecordTermsAgreement :execrows
 -- Same "Agree" click as booking, its own call. Guarded on PENDING; idempotent
 -- because re-stamping the same agreement is harmless.

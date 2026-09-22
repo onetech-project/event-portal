@@ -133,6 +133,194 @@ func main() {
 	}
 }
 
+// buildCaches wires the read cache, the leaderboard ranking store and the
+// metrics registry, and returns the func that closes whatever it opened.
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// THE CLEANUP IS RETURNED RATHER THAN DEFERRED, and that is why this is a
+// function at all rather than a section of run().
+//
+// These connections must outlive the builder by the entire life of the server.
+// A `defer rc.Close()` in here would close Redis the moment the builder
+// returned, and nothing would fail: `cache.Redis` would go on answering, every
+// call would error, and each error is logged-and-continued by design — so the
+// API would serve every list from the database while reporting a healthy cache.
+// The caller defers what comes back.
+// ─────────────────────────────────────────────────────────────────────────────
+func buildCaches(startupCtx context.Context, cfg *config.Config, log *logger.Logger) (
+	cache.Lists, cache.Ranking, *prometheus.Registry, func(),
+) {
+	var closeFns []func()
+	//
+	// A read cache in front of the list endpoints, and nothing more (Constitution
+	// Principle VII). It is a SOFT dependency by design: a dial failure here logs
+	// and continues, because an API that refuses to start because a cache is down
+	// has turned an accelerator into a liability.
+	//
+	// cacheRegistry is the same registry the HTTP metrics use when metrics are on,
+	// so cache counters appear on the existing /metrics endpoint rather than a
+	// second one.
+	var listCache cache.Lists = cache.NoOp{}
+	// The ranking store, built from the same connection when the cache is on.
+	// NoOp otherwise, so the kill switch stays a substitution: with it disabled
+	// every ranking read rebuilds from the ledger — slow, and exactly correct,
+	// which is the property that makes throwing the switch safe.
+	var rankingCache cache.Ranking = cache.NoOpRanking{}
+	var metricsRegistry *prometheus.Registry
+	if cfg.MetricsEnabled {
+		metricsRegistry = prometheus.NewRegistry()
+	}
+	if cfg.CacheActive() {
+		// A nil registry is fine — NewMetrics skips registration and the counters
+		// become cheap no-ops, which is exactly right when metrics are off.
+		var reg prometheus.Registerer
+		if metricsRegistry != nil {
+			reg = metricsRegistry
+		}
+		rc, err := cache.NewRedis(cfg.RedisURL, cfg.CacheTTL, log, reg)
+		if err != nil {
+			// A malformed URL is a configuration error, not a runtime one — but it
+			// still must not stop the API from serving.
+			log.Error("cache disabled: REDIS_URL could not be parsed", "error", err.Error())
+		} else {
+			closeFns = append(closeFns, func() { _ = rc.Close() })
+			listCache = rc
+
+			/*
+				A SECOND connection, on its own database (spec 027).
+
+				The read cache and the leaderboard have opposite disposability.
+				Every entry in db0 can be recomputed from Postgres on the next
+				request, so flushing it costs latency; the ranking's sorted sets
+				are materialised once per window and then moved incrementally by
+				each award, so flushing them drops every increment since and
+				returns wrong totals silently. Sharing a database would make the
+				operation that is SAFE for one corrupt the other.
+
+				A failure here leaves the ranking disabled and the read cache
+				running, which is the right asymmetry: the leaderboard falls back
+				to deriving from the ledger, and no guest path is touched.
+			*/
+			/*
+				NIL registerer, not `reg`.
+
+				`cache.NewMetrics` registers a fixed set of collector NAMES, and
+				Prometheus refuses a duplicate registration by panicking — so
+				passing the same registry to a second connection takes the
+				process down at start-up. It did, the first time this ran.
+
+				The counters describe the READ CACHE's hit rate and would be
+				meaningless summed with a ranking store that is never "missed" in
+				the same sense. A nil registerer makes them cheap no-ops, which
+				is what `NewMetrics` already does when metrics are off.
+			*/
+			rrc, rankErr := cache.NewRedis(cfg.RedisRankingURL, cfg.CacheTTL, log, nil)
+			if rankErr != nil {
+				log.Error("leaderboard ranking disabled: REDIS_RANKING_URL could not be parsed",
+					"error", rankErr.Error())
+			} else {
+				closeFns = append(closeFns, func() { _ = rrc.Close() })
+				rankingCache = cache.NewRedisRanking(rrc, cfg.CacheTTL)
+			}
+			pingCtx, cancelPing := context.WithTimeout(startupCtx, 2*time.Second)
+			if err := rc.Ping(pingCtx); err != nil {
+				log.Warn("cache is not reachable at startup; serving from the database until it appears",
+					"error", err.Error())
+				// The master-data refresh below did not run. Said out loud rather
+				// than left silent: master data has no write path, so startup is
+				// the ONLY event that makes a migration's change visible, and a
+				// boot that skipped it can serve a pre-migration list. What bounds
+				// that window is CACHE_TTL, which is exactly the "backstop for an
+				// invalidation that was somehow missed" it is documented to be.
+				// Refusing to start is not an option: Principle VII requires the
+				// API to start and serve with the cache absent (spec 023 FR-008a).
+				log.Warn("master data was not refreshed at startup; a pre-migration list may be served until the TTL lapses",
+					"ttl", cfg.CacheTTL.String())
+			} else {
+				log.Info("connected to the cache", "ttl", cfg.CacheTTL.String())
+				// Master data is reachable only by migration, so it has no commit
+				// to invalidate on. Service start is its triggering event
+				// (Constitution VII, third case, v6.1.0): a migration always
+				// arrives with a deployment, and a deployment restarts the
+				// service. One instance starting clears it for all of them,
+				// because the generation counter is shared.
+				//
+				// Master() and NOTHING else (FR-009). FlushAll here, or passing a
+				// second scope, would discard the event catalogue and every admin
+				// order list on every single boot — surfaces that are expensive to
+				// rebuild and were already correct by their own write-triggered
+				// invalidation.
+				if err := rc.Invalidate(startupCtx, cache.Master()); err != nil {
+					log.Warn("could not refresh master data at startup; the TTL bounds any staleness",
+						"error", err.Error(), "ttl", cfg.CacheTTL.String())
+				} else {
+					log.Info("master data refreshed at startup", "scope", cache.Master().String())
+				}
+			}
+			cancelPing()
+		}
+	} else {
+		log.Info("cache disabled by configuration; every list read goes to the database")
+	}
+
+	return listCache, rankingCache, metricsRegistry, func() {
+		// Reverse order, the way the deferred closes this replaced ran.
+		for i := len(closeFns) - 1; i >= 0; i-- {
+			closeFns[i]()
+		}
+	}
+}
+
+// buildObjectStore wires the proof/brand object store, or the NoOp that refuses
+// in its place.
+//
+// It opens nothing that needs closing — the MinIO client is stateless over
+// HTTP — so unlike buildCaches it returns no cleanup.
+func buildObjectStore(startupCtx context.Context, cfg *config.Config, log *logger.Logger) objectstore.Proofs {
+	//
+	// Built on the same shape as the cache above: a NoOp by default, replaced
+	// only when the configuration is complete, so the kill switch is a
+	// substitution rather than a branch inside a domain.
+	//
+	// It differs from the cache in one respect that matters. An unreachable
+	// cache costs latency; an unreachable store costs a tenant sale, because a
+	// sale exists to capture evidence and there is nowhere to put it. The API
+	// still starts — no guest path touches the store, and refusing to boot
+	// would take the guest journey down to protect a staff one — but the
+	// failure is logged at Error rather than Warn, because someone has to know.
+	var proofStore objectstore.Proofs = objectstore.NoOp{}
+	if cfg.ObjectStoreActive() {
+		store, err := objectstore.New(objectstore.Options{
+			Endpoint:  cfg.ObjectStoreEndpoint,
+			AccessKey: cfg.ObjectStoreAccessKey,
+			SecretKey: cfg.ObjectStoreSecretKey,
+			Bucket:    cfg.ObjectStoreBucket,
+			Region:    cfg.ObjectStoreRegion,
+			UseTLS:    cfg.ObjectStoreUseTLS,
+			// The address a BROWSER uses, which under Docker is not the one
+			// this process dials.
+			PublicBase: cfg.ObjectStorePublicBaseURL,
+		})
+		if err != nil {
+			log.Error("object store disabled: it could not be configured", "error", err.Error())
+		} else {
+			proofStore = store
+			pingCtx, cancelPing := context.WithTimeout(startupCtx, 2*time.Second)
+			if err := store.Ping(pingCtx); err != nil {
+				log.Error("object store is not reachable at startup; tenant sales will refuse until it appears",
+					"error", err.Error(), "bucket", cfg.ObjectStoreBucket)
+			} else {
+				log.Info("connected to the object store", "bucket", cfg.ObjectStoreBucket)
+			}
+			cancelPing()
+		}
+	} else {
+		log.Info("object store disabled by configuration; tenant sales requiring a proof will refuse")
+	}
+
+	return proofStore
+}
+
 func run(log *logger.Logger) error {
 	// Local convenience only: real environment variables always win, and a
 	// missing file is the normal case in a container.
@@ -180,161 +368,17 @@ func run(log *logger.Logger) error {
 	defer pool.Close()
 	log.Info("connected to the database")
 
-	// --- Cache ------------------------------------------------------------
+	// --- Cache and object store -------------------------------------------
 	//
-	// A read cache in front of the list endpoints, and nothing more (Constitution
-	// Principle VII). It is a SOFT dependency by design: a dial failure here logs
-	// and continues, because an API that refuses to start because a cache is down
-	// has turned an accelerator into a liability.
-	//
-	// cacheRegistry is the same registry the HTTP metrics use when metrics are on,
-	// so cache counters appear on the existing /metrics endpoint rather than a
-	// second one.
-	var listCache cache.Lists = cache.NoOp{}
-	// The ranking store, built from the same connection when the cache is on.
-	// NoOp otherwise, so the kill switch stays a substitution: with it disabled
-	// every ranking read rebuilds from the ledger — slow, and exactly correct,
-	// which is the property that makes throwing the switch safe.
-	var rankingCache cache.Ranking = cache.NoOpRanking{}
-	var metricsRegistry *prometheus.Registry
-	if cfg.MetricsEnabled {
-		metricsRegistry = prometheus.NewRegistry()
-	}
-	if cfg.CacheActive() {
-		// A nil registry is fine — NewMetrics skips registration and the counters
-		// become cheap no-ops, which is exactly right when metrics are off.
-		var reg prometheus.Registerer
-		if metricsRegistry != nil {
-			reg = metricsRegistry
-		}
-		rc, err := cache.NewRedis(cfg.RedisURL, cfg.CacheTTL, log, reg)
-		if err != nil {
-			// A malformed URL is a configuration error, not a runtime one — but it
-			// still must not stop the API from serving.
-			log.Error("cache disabled: REDIS_URL could not be parsed", "error", err.Error())
-		} else {
-			defer func() { _ = rc.Close() }()
-			listCache = rc
+	// Both are built by their own function below, and both return a CLEANUP the
+	// composition root defers. That is the load-bearing part: the connections
+	// they open must live as long as the server, so a builder cannot defer its
+	// own Close — doing so would shut Redis down at the bottom of the builder
+	// and leave every later read falling through to the database, silently.
+	listCache, rankingCache, metricsRegistry, closeCaches := buildCaches(startupCtx, cfg, log)
+	defer closeCaches()
 
-			/*
-				A SECOND connection, on its own database (spec 027).
-
-				The read cache and the leaderboard have opposite disposability.
-				Every entry in db0 can be recomputed from Postgres on the next
-				request, so flushing it costs latency; the ranking's sorted sets
-				are materialised once per window and then moved incrementally by
-				each award, so flushing them drops every increment since and
-				returns wrong totals silently. Sharing a database would make the
-				operation that is SAFE for one corrupt the other.
-
-				A failure here leaves the ranking disabled and the read cache
-				running, which is the right asymmetry: the leaderboard falls back
-				to deriving from the ledger, and no guest path is touched.
-			*/
-			/*
-				NIL registerer, not `reg`.
-
-				`cache.NewMetrics` registers a fixed set of collector NAMES, and
-				Prometheus refuses a duplicate registration by panicking — so
-				passing the same registry to a second connection takes the
-				process down at start-up. It did, the first time this ran.
-
-				The counters describe the READ CACHE's hit rate and would be
-				meaningless summed with a ranking store that is never "missed" in
-				the same sense. A nil registerer makes them cheap no-ops, which
-				is what `NewMetrics` already does when metrics are off.
-			*/
-			rrc, rankErr := cache.NewRedis(cfg.RedisRankingURL, cfg.CacheTTL, log, nil)
-			if rankErr != nil {
-				log.Error("leaderboard ranking disabled: REDIS_RANKING_URL could not be parsed",
-					"error", rankErr.Error())
-			} else {
-				defer func() { _ = rrc.Close() }()
-				rankingCache = cache.NewRedisRanking(rrc, cfg.CacheTTL)
-			}
-			pingCtx, cancelPing := context.WithTimeout(startupCtx, 2*time.Second)
-			if err := rc.Ping(pingCtx); err != nil {
-				log.Warn("cache is not reachable at startup; serving from the database until it appears",
-					"error", err.Error())
-				// The master-data refresh below did not run. Said out loud rather
-				// than left silent: master data has no write path, so startup is
-				// the ONLY event that makes a migration's change visible, and a
-				// boot that skipped it can serve a pre-migration list. What bounds
-				// that window is CACHE_TTL, which is exactly the "backstop for an
-				// invalidation that was somehow missed" it is documented to be.
-				// Refusing to start is not an option: Principle VII requires the
-				// API to start and serve with the cache absent (spec 023 FR-008a).
-				log.Warn("master data was not refreshed at startup; a pre-migration list may be served until the TTL lapses",
-					"ttl", cfg.CacheTTL.String())
-			} else {
-				log.Info("connected to the cache", "ttl", cfg.CacheTTL.String())
-				// Master data is reachable only by migration, so it has no commit
-				// to invalidate on. Service start is its triggering event
-				// (Constitution VII, third case, v6.1.0): a migration always
-				// arrives with a deployment, and a deployment restarts the
-				// service. One instance starting clears it for all of them,
-				// because the generation counter is shared.
-				//
-				// Master() and NOTHING else (FR-009). FlushAll here, or passing a
-				// second scope, would discard the event catalogue and every admin
-				// order list on every single boot — surfaces that are expensive to
-				// rebuild and were already correct by their own write-triggered
-				// invalidation.
-				if err := rc.Invalidate(startupCtx, cache.Master()); err != nil {
-					log.Warn("could not refresh master data at startup; the TTL bounds any staleness",
-						"error", err.Error(), "ttl", cfg.CacheTTL.String())
-				} else {
-					log.Info("master data refreshed at startup", "scope", cache.Master().String())
-				}
-			}
-			cancelPing()
-		}
-	} else {
-		log.Info("cache disabled by configuration; every list read goes to the database")
-	}
-
-	// --- Object store -----------------------------------------------------
-	//
-	// Built on the same shape as the cache above: a NoOp by default, replaced
-	// only when the configuration is complete, so the kill switch is a
-	// substitution rather than a branch inside a domain.
-	//
-	// It differs from the cache in one respect that matters. An unreachable
-	// cache costs latency; an unreachable store costs a tenant sale, because a
-	// sale exists to capture evidence and there is nowhere to put it. The API
-	// still starts — no guest path touches the store, and refusing to boot
-	// would take the guest journey down to protect a staff one — but the
-	// failure is logged at Error rather than Warn, because someone has to know.
-	var proofStore objectstore.Proofs = objectstore.NoOp{}
-	if cfg.ObjectStoreActive() {
-		store, err := objectstore.New(objectstore.Options{
-			Endpoint:  cfg.ObjectStoreEndpoint,
-			AccessKey: cfg.ObjectStoreAccessKey,
-			SecretKey: cfg.ObjectStoreSecretKey,
-			Bucket:    cfg.ObjectStoreBucket,
-			Region:    cfg.ObjectStoreRegion,
-			UseTLS:    cfg.ObjectStoreUseTLS,
-			// The address a BROWSER uses, which under Docker is not the one
-			// this process dials.
-			PublicBase: cfg.ObjectStorePublicBaseURL,
-		})
-		if err != nil {
-			log.Error("object store disabled: it could not be configured", "error", err.Error())
-		} else {
-			proofStore = store
-			pingCtx, cancelPing := context.WithTimeout(startupCtx, 2*time.Second)
-			if err := store.Ping(pingCtx); err != nil {
-				log.Error("object store is not reachable at startup; tenant sales will refuse until it appears",
-					"error", err.Error(), "bucket", cfg.ObjectStoreBucket)
-			} else {
-				log.Info("connected to the object store", "bucket", cfg.ObjectStoreBucket)
-			}
-			cancelPing()
-		}
-	} else {
-		log.Info("object store disabled by configuration; tenant sales requiring a proof will refuse")
-	}
-
+	proofStore := buildObjectStore(startupCtx, cfg, log)
 	// --- Repositories -----------------------------------------------------
 
 	authRepo := auth.NewRepository(pool)

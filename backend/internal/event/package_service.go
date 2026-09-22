@@ -377,16 +377,29 @@ func parsePackageRequest(body []byte, requireEventID bool) (PackageRequest, erro
 // enforces the same rule at the data layer (FR-015); this turns it into a clean
 // 400 naming the offender.
 func (s *Service) ensureComponentsInEvent(ctx context.Context, eventID uuid.UUID, components []PackageComponentRequest) error {
-	ids, err := s.repo.ListTicketTypeIDsByEventID(ctx, nil, eventID)
+	// ONE read for both checks below. It used to be this list plus a
+	// GetTicketTypeByID per component — so a ten-component package cost eleven
+	// round trips to answer a question about a handful of rows already in hand.
+	rows, err := s.repo.ListTicketTypePurchasabilityByEventID(ctx, nil, eventID)
 	if err != nil {
 		return err
 	}
-	valid := make(map[uuid.UUID]struct{}, len(ids))
-	for _, id := range ids {
-		valid[id] = struct{}{}
+	byID := make(map[uuid.UUID]TicketTypePurchasability, len(rows))
+	for _, row := range rows {
+		byID[row.ID] = row
 	}
+
+	// TWO passes, deliberately, and not one.
+	//
+	// Containment is checked across every component before purchasability is
+	// checked on any of them. A single merged pass would refuse whichever fault
+	// came first in the request, so a body carrying a foreign type AND a
+	// registration-only one would name whichever the admin happened to list
+	// first — and containment is the coarser failure, the one the composite FK
+	// would raise anyway. `TestPackageCreateRefusesForeignComponentsBefore...`
+	// holds this order in place.
 	for _, c := range components {
-		if _, ok := valid[c.TicketTypeID]; !ok {
+		if _, ok := byID[c.TicketTypeID]; !ok {
 			return apperr.BadRequest(apperr.CodeValidation,
 				fmt.Sprintf("Ticket type %s does not belong to this event.", c.TicketTypeID))
 		}
@@ -400,10 +413,7 @@ func (s *Service) ensureComponentsInEvent(ctx context.Context, eventID uuid.UUID
 	// The refusal NAMES the offending type: an admin who cannot see it in the
 	// picker needs to be told which of their components is the problem.
 	for _, c := range components {
-		row, err := s.repo.GetTicketTypeByID(ctx, nil, c.TicketTypeID)
-		if err != nil {
-			return err
-		}
+		row := byID[c.TicketTypeID] // present: the pass above proved it.
 		// NOT-visible is the offending state. is_visible is the negation of the
 		// is_registration_only this column replaced, so the test inverted here.
 		if !row.IsVisible {

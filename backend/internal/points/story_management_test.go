@@ -50,12 +50,29 @@ func TestTheListNamesTheVisitorAndWhatTheyClaimed(t *testing.T) {
 	assert.Len(t, rows[0].Proofs, 3)
 }
 
-func TestAClaimWithNoLinkIsListedWithNone(t *testing.T) {
-	// FR-045: the link is optional, and a row without one must not pretend to
-	// have an empty string of a link.
+func TestAClaimStoredWithNoLinkIsStillListedWithNone(t *testing.T) {
+	// ───────────────────────────────────────────────────────────────────────
+	// HISTORY, NOT A CLAIM ANYONE CAN STILL MAKE (FR-045, tightened
+	// 2026-09-22).
+	//
+	// The link is required now, so this row cannot be produced through the
+	// service any more — but the column stays nullable and every submission
+	// stored while it was optional still holds NULL. The list has to render
+	// those, and must not pretend a missing link is an empty string of one.
+	//
+	// The NULL is written directly for exactly that reason: the state under
+	// test is one the API is no longer allowed to create, and arranging it
+	// through a service that now refuses it is impossible rather than merely
+	// awkward.
+	// ───────────────────────────────────────────────────────────────────────
 	f := newFixture(t, &noRanking{}).withPublishedEvent().withStore(t, false)
 	f.storySettings(t, "100", 5)
-	_, err := f.submitStory(t, "")
+	_, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/manage-1")
+	require.NoError(t, err)
+	// Both columns together: `story_submissions_link_paired` requires it.
+	_, err = f.pool.Exec(context.Background(),
+		`UPDATE story_submissions SET story_link = NULL, story_link_key = NULL WHERE event_id = $1`,
+		f.eventID)
 	require.NoError(t, err)
 
 	rows, _ := f.submissions(t, points.StorySubmissionFilter{EventID: &f.eventID})
@@ -88,7 +105,7 @@ func TestTheSearchFindsTheVisitorByAnyOfTheirNames(t *testing.T) {
 	f := newFixture(t, &noRanking{}).withPublishedEvent().withStore(t, false)
 	f.storySettings(t, "100", 5)
 	f.handleFor(t, f.email, "JAVER_00000042")
-	_, err := f.submitStory(t, "")
+	_, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/manage-2")
 	require.NoError(t, err)
 
 	for name, query := range map[string]string{
@@ -119,7 +136,7 @@ func TestAChosenNameIsWhatTheListSearchesAndShows(t *testing.T) {
 	f.storySettings(t, "100", 5)
 	f.handleFor(t, f.email, "JAVER_00000042")
 	f.chooseName(t, f.email, "Arjuna")
-	_, err := f.submitStory(t, "")
+	_, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/manage-3")
 	require.NoError(t, err)
 
 	rows, total := f.submissions(t, points.StorySubmissionFilter{EventID: &f.eventID, Query: "arjun"})
@@ -131,7 +148,7 @@ func TestAChosenNameIsWhatTheListSearchesAndShows(t *testing.T) {
 func TestAnAdminSeesOnlyTheirOwnEventAndASuperAdminSeesEvery(t *testing.T) {
 	f := newFixture(t, &noRanking{}).withPublishedEvent().withStore(t, false)
 	f.storySettings(t, "100", 5)
-	_, err := f.submitStory(t, "")
+	_, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/manage-4")
 	require.NoError(t, err)
 	elsewhere := uuid.New()
 
@@ -156,7 +173,7 @@ func TestAnAdminSeesOnlyTheirOwnEventAndASuperAdminSeesEvery(t *testing.T) {
 func TestTheProofsAreThreeShortLivedLinksScopedByEvent(t *testing.T) {
 	f := newFixture(t, &noRanking{}).withPublishedEvent().withStore(t, false)
 	f.storySettings(t, "100", 5)
-	result, err := f.submitStory(t, "")
+	result, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/manage-5")
 	require.NoError(t, err)
 
 	links, err := f.svc.StoryProofs(context.Background(), &f.eventID, result.SubmissionID)

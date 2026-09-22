@@ -166,14 +166,26 @@ func TestTheJWTStopsWorkingAtItsExpiry(t *testing.T) {
 	// Short enough to elapse inside a test, which is why this is here and not
 	// in the browser suite: no test may move PostgreSQL's clock, but a lifetime
 	// this short is an ordinary configuration.
-	rig, _, credential := newStatelessRig(t, 900*time.Millisecond)
+	//
+	// NOT SUB-SECOND, and that is the whole reason for the odd number. `exp` is
+	// written as `expiresAt.Unix()` — WHOLE SECONDS, per RFC 7519 — so a 900ms
+	// lifetime minted at, say, 10:00:00.05 expires at 10:00:00.95, which
+	// truncates to 10:00:00: the token is born already expired and the call two
+	// lines below gets a 401. That happens whenever the mint lands in the first
+	// tenth of a second, so it failed about one run in ten (measured
+	// 2026-09-22: 1 in 12 alone, and it is what broke the full-suite run).
+	//
+	// At 1.5s the truncated `exp` is always a full second or more ahead of the
+	// mint, whatever the fraction; the sleep then has to clear the worst case of
+	// two seconds.
+	rig, _, credential := newStatelessRig(t, 1500*time.Millisecond)
 
 	status, token := rig.mintThroughTheEndpoint(credential)
 	require.Equal(t, http.StatusOK, status)
 	require.Equal(t, http.StatusOK, rig.callWithBearer(token))
 
 	// The session is left entirely alone. What ends here is the token.
-	time.Sleep(1200 * time.Millisecond)
+	time.Sleep(2500 * time.Millisecond)
 
 	assert.Equal(t, http.StatusUnauthorized, rig.callWithBearer(token),
 		"the token outlived JWT_TTL; nothing else bounds it")

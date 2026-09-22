@@ -276,7 +276,7 @@ These are advisory; the submission re-checks everything transactionally.
 {
   "uploads": { "follow_event": "<upload_id>", "follow_platform": "<upload_id>", "story": "<upload_id>" },
   "sizes":   { "follow_event": 412331, "follow_platform": 398120, "story": 802144 },
-  "story_link": "https://www.instagram.com/stories/arjuna/3471…?igsh=abc"   // optional
+  "story_link": "https://www.instagram.com/stories/arjuna/3471…?igsh=abc"   // required (2026-09-22)
 }
 ```
 
@@ -297,7 +297,7 @@ nothing:
 | 2c | A ticket of this email is USED | `409 TICKET_NOT_ADMITTED` → "This mission opens once your ticket has been scanned at the entrance." |
 | 3 | Daily Upload Limit > 0 | `409 STORY_SUBMISSIONS_OFF` |
 | 4 | Allowance claim succeeds | `409 STORY_DAILY_LIMIT_REACHED` → "Daily submission limit reached. You can submit again tomorrow." |
-| 5 | Story link valid (if given) and unused | `400 VALIDATION` (`data.story_link` → "Please enter a valid link.") · `409 STORY_ALREADY_SUBMITTED` → "This Instagram Story has already been submitted." |
+| 5 | Story link GIVEN, valid and unused | `400 VALIDATION` (`data.story_link` → "Please enter your story link." when absent, "Please enter a valid link." when unreadable) · `409 STORY_ALREADY_SUBMITTED` → "This Instagram Story has already been submitted." |
 | 6 | Three uploads claimable — right type, unclaimed, this email, this event's key prefix | `400 STORY_PROOF_MISSING` → "Please upload the required proof." |
 | 7 | Credit `VISITOR_SUBMISSION` = Points per Upload | — |
 
@@ -329,7 +329,7 @@ from the `event_id` filter, or from the submission itself. Neither list is cache
       "visitor_name": "Ahmad Razif B. Zamri",             // ticket name, earliest attendee row
       "username": "Jivester_23",                           // display name (data-model §3.1)
       "email": "name@example.com",
-      "story_link": "https://instagram.com/stories/…",    // null when not given
+      "story_link": "https://instagram.com/stories/…",    // null only on a submission stored before 2026-09-22
       "points_awarded": "320",
       "proofs": ["follow_event", "follow_platform", "story"]
     }
