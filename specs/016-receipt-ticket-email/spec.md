@@ -714,18 +714,38 @@ byte the codes issued the first time.
 
 #### Branding
 
-- **FR-035**: The brand mark, event website address, customer-service address, and platform
+- **FR-035**: The event website address, customer-service address, and platform
   attribution shown across all three surfaces MUST come from a single platform-wide
   configuration. They are identical on every order regardless of which event was bought.
+
+  **AMENDED BY SPEC 031 (2026-09-23): the BRAND MARK is no longer among them.**
+  It is now the event's own uploaded logo where the event has one, falling back to
+  the platform asset where it does not — so the mark varies per order while
+  everything else in this requirement does not. The three addresses and the
+  attribution are untouched; only the image moved.
+
+  Scope note: spec 031 carries this to the email body and the e-ticket. The
+  RECEIPT draws no mark at all today, which this feature's quickstart already
+  records as an outstanding gap in FR-023a, and spec 031 deliberately did not
+  close it — adding a band the receipt's design never had is a wider change than
+  making an existing mark the event's.
 - **FR-035a**: The configured brand values MUST match the linked designs: the site address
   is `https://www.jive-promotion.com/` and the customer-service address is
   `help@manjo.co.id`. Both remain environment-overridable so an operator can correct either
   without a rebuild. The customer-service address is a single platform-wide value shared by
   every surface that prints it, so changing it changes them together — that is the intent of
   FR-035, not a side effect of it.
-- **FR-036**: Only the event's own recorded details — name, venue, address — vary per order
-  on those surfaces. This feature MUST NOT introduce per-event branding, and MUST NOT add
-  stored data of any kind.
+- **FR-036**: Only the event's own recorded details — name, venue, address — and, since
+  spec 031, its brand mark, vary per order on those surfaces.
+
+  **AMENDED BY SPEC 031 (2026-09-23).** This read "MUST NOT introduce per-event
+  branding, and MUST NOT add stored data of any kind". The first prohibition is
+  lifted for the mark alone, as a deliberate product decision recorded in spec
+  031's clarifications rather than worked around.
+
+  **The second prohibition STANDS, and spec 031 honours it**: that feature adds
+  no table, no column, no migration and no new cached surface. It reads the
+  `uploads` row and the object that spec 027's brand upload already stores.
 
 #### Continuity
 

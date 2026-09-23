@@ -88,9 +88,18 @@ func TestEventDetailIsContentOnly(t *testing.T) {
 	// this response on every event-scoped page, so the guest footer and the
 	// header's Help-link override consume data that is on the wire regardless —
 	// and no new unauthenticated surface is created.
+	//
+	// logo_url joined it in spec 031 (FR-001), on exactly that reasoning: every
+	// event-scoped guest surface draws the event's mark, and this response is
+	// already on the wire for all of them. It is NULLABLE — an event with no
+	// logo, a store switched off and a store that could not answer all collapse
+	// to null, and none of them may fail this read (FR-002).
+	//
+	// It is deliberately NOT on the event LIST: FR-005 keeps the listing on the
+	// platform mark, and that response is the projection Principle VII caches.
 	assert.ElementsMatch(t,
 		[]string{"id", "name", "slug", "description", "venue", "address",
-			"start_date", "end_date", "banner_url", "scale",
+			"start_date", "end_date", "banner_url", "logo_url", "scale",
 			"activities", "guest_stars", "guidelines", "has_terms", "social_links"},
 		keysOf(body))
 	assert.Equal(t, true, body["has_terms"], "authored terms enable Buy Ticket")

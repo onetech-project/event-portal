@@ -64,6 +64,26 @@ type EventDetail struct {
 	StartDate   time.Time `json:"start_date"`
 	EndDate     time.Time `json:"end_date"`
 	BannerURL   *string   `json:"banner_url"`
+	// LogoURL is the public address of the event's brand logo, or nil (spec 031
+	// FR-001).
+	//
+	// NIL IS AN ANSWER, NOT AN ERROR. An event with no logo, an object store
+	// that is switched off, and a store that could not be reached all collapse
+	// to nil, so a consumer has one case to handle rather than three — and a
+	// failure to resolve the logo MUST NOT fail this read (FR-002). A guest page
+	// may reference a brand asset but must never fail without one.
+	//
+	// Public rather than presigned: brand assets are the only content on the
+	// public-read prefix, which exists precisely so a visitor's browser fetches
+	// them with no credential. `PublicURL` refuses any key off that prefix, so a
+	// payment proof reaching here by any route yields no link.
+	//
+	// Deliberately NOT on EventSummary. FR-005 keeps the event listing on the
+	// platform mark, and that response is the cached list projection — adding a
+	// field there would pull this into Principle VII's enumerated surfaces for
+	// no benefit. This response is a single-record detail read, which that
+	// principle keeps outside them.
+	LogoURL *string `json:"logo_url"`
 	// Scale is the expected visitor count shown on the info bar as
 	// "{count}+ Visitors" (Figma 4-5). Nil hides the cell.
 	Scale *int64 `json:"scale"`

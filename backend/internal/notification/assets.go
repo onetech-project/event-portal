@@ -43,17 +43,49 @@ func pinPNG(brand Branding) []byte {
 	return embeddedPin
 }
 
-// logoPNG returns the brand mark to draw, preferring an operator-supplied file
-// over the embedded default.
+// logoImage returns the brand mark to draw, and what format it is in.
 //
-// A configured path that cannot be read falls back to the embedded asset rather
-// than to nothing: a typo in an environment variable must not silently strip the
-// logo from every document (FR-023a).
-func logoPNG(brand Branding) []byte {
+// ─────────────────────────────────────────────────────────────────────────────
+// ONE PRECEDENCE CHAIN, THREE SOURCES:
+//
+//	brand.Logo  →  brand.LogoPath  →  embeddedLogo
+//
+//  1. THE EVENT'S OWN mark, already fetched and downscaled (spec 031 FR-009).
+//     Empty for an event that has none and for every failure resolving one, so
+//     it falls through rather than blanking the document.
+//  2. An OPERATOR-SUPPLIED file, for rebranding the platform without a rebuild.
+//     A path that cannot be read falls back to the embedded asset rather than to
+//     nothing: a typo in an environment variable must not silently strip the
+//     mark from every document (spec 016 FR-023a).
+//  3. THE EMBEDDED asset, which is always present and always a valid PNG.
+//
+// Only (1) can be a JPEG. The other two are PNGs this repository controls, so
+// their format is not in question — which is why the format is carried on
+// Branding beside the bytes rather than sniffed here.
+// ─────────────────────────────────────────────────────────────────────────────
+func logoImage(brand Branding) ([]byte, ImageFormat) {
+	content, format, _ := logoPart(brand)
+	return content, format
+}
+
+// logoPart returns the mark, its format, and the NAME its inline part carries.
+//
+// The name says which mark it is. An event's own is `event-logo.<ext>`; the
+// platform's keeps the filename it has always had, so a message carrying the
+// default asset is byte-identical to one sent before spec 031 — the change is
+// visible only when there is genuinely an event logo to show.
+func logoPart(brand Branding) (content []byte, format ImageFormat, filename string) {
+	if len(brand.Logo) > 0 {
+		return brand.Logo, brand.LogoFormat, brand.LogoFormat.filename()
+	}
 	if path := strings.TrimSpace(brand.LogoPath); path != "" {
 		if content, err := os.ReadFile(path); err == nil && len(content) > 0 {
-			return content
+			// An operator's override is declared a PNG because that is what the
+			// asset it replaces is. A file that is something else fails at
+			// registration — which, since FR-016a, degrades to the wordmark
+			// rather than failing the document.
+			return content, formatPNG, cidLogo
 		}
 	}
-	return embeddedLogo
+	return embeddedLogo, formatPNG, cidLogo
 }

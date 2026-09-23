@@ -219,6 +219,37 @@ func (m *MinIO) Remove(ctx context.Context, keys ...string) error {
 	return nil
 }
 
+// SetCacheControl rewrites an object's metadata in place, leaving its BYTES
+// untouched (spec 031 FR-008b).
+//
+// A server-side copy onto the same key with ReplaceMetadata. The content is
+// copied by the store and never travels through this process, so this is not a
+// download — and the object's bytes are identical afterwards, which
+// `admin-event.spec.ts` depends on when it asserts an uploaded logo is stored
+// "byte for byte what was chosen".
+//
+// The content type must be restated: ReplaceMetadata replaces ALL of it, so
+// omitting the type would leave a PNG served as application/octet-stream.
+func (m *MinIO) SetCacheControl(ctx context.Context, key, value string) error {
+	stat, err := m.client.StatObject(ctx, m.bucket, key, minio.StatObjectOptions{})
+	if err != nil {
+		return fmt.Errorf("objectstore: stat %q: %w", key, err)
+	}
+
+	src := minio.CopySrcOptions{Bucket: m.bucket, Object: key}
+	dst := minio.CopyDestOptions{
+		Bucket:          m.bucket,
+		Object:          key,
+		ReplaceMetadata: true,
+		CacheControl:    value,
+		ContentType:     stat.ContentType,
+	}
+	if _, err := m.client.CopyObject(ctx, dst, src); err != nil {
+		return fmt.Errorf("objectstore: set cache-control on %q: %w", key, err)
+	}
+	return nil
+}
+
 // Ping reports reachability by asking whether the bucket exists — the cheapest
 // call that proves both the endpoint and the credentials work.
 func (m *MinIO) Ping(ctx context.Context) error {

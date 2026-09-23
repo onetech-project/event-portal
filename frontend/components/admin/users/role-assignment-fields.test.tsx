@@ -160,6 +160,20 @@ describe("RoleAssignmentFields", () => {
   });
 
   /**
+   * The event picker here is the SAME control as the roster's event filter, and
+   * it must not be sized like one: the filter bar caps it at 10rem so a wrapping
+   * row stays compact, which inside the dialog leaves a stub under a full width
+   * label, truncating names there is room to show whole.
+   */
+  it("gives the super admin's event picker the dialog's full width", () => {
+    renderFields({ superAdmin: true });
+
+    const trigger = screen.getByText("Choose an event").closest("button");
+    expect(trigger?.className).toContain("w-full");
+    expect(trigger?.className).not.toContain("max-w-40");
+  });
+
+  /**
    * FR-203: a Super Admin's picker searches across every event, so it is usable
    * with none chosen — and says so on the wire by naming the wider surface.
    */

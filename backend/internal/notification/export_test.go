@@ -30,10 +30,18 @@ func RenderReceiptPDFPlain(order OrderDelivery, brand Branding) ([]byte, error) 
 // CidLogo and CidPin expose the content IDs the email body references, so the
 // extension guard in smtp_test.go can assert the names actually shipped rather
 // than a literal list that drifts silently when a constant changes.
-const (
-	CidLogo = cidLogo
-	CidPin  = cidPin
-)
+//
+// CidLogo became a FUNCTION with spec 031: an event's own mark may be a JPEG, so
+// the logo part's name — and therefore its Content-ID — depends on the branding
+// rather than being fixed. That is exactly what the extension guard needs to
+// keep checking, since go-mail derives the part's Content-Type from the name.
+func CidLogo(brand Branding) string { return logoCID(brand) }
+
+const CidPin = cidPin
+
+// FormatJPEG lets a test build a Branding whose mark is a JPEG — the case no
+// default configuration reaches, and the one spec 031 introduced.
+const FormatJPEG = formatJPEG
 
 // Latin1 exposes the cp1252 guard so its behaviour can be asserted directly
 // rather than only through a rendered page.
@@ -79,14 +87,17 @@ const FooterRightMargin = pageWidth - marginRight
 // header band, so a test can assert the band was sized to hold a legible mark
 // (FR-023b) rather than the mark squeezed to fit the band.
 func BrandMarkBox(brand Branding) (w, h float64, ok bool) {
-	content := logoPNG(brand)
+	// The format is declared FROM THE BYTES, as drawBrandMark now does — a
+	// hardcoded "PNG" here would make this helper report a box for a JPEG mark
+	// that the real renderer never draws (spec 031 FR-011).
+	content, format := logoImage(brand)
 	if len(content) == 0 {
 		return 0, 0, false
 	}
 	pdf := gofpdf.New("P", "mm", "A4", "")
 	pdf.AddPage()
 	info := pdf.RegisterImageOptionsReader("probe",
-		gofpdf.ImageOptions{ImageType: "PNG"}, bytes.NewReader(content))
+		gofpdf.ImageOptions{ImageType: format.pdfImageType()}, bytes.NewReader(content))
 	if !pdf.Ok() || info == nil || info.Height() == 0 {
 		return 0, 0, false
 	}

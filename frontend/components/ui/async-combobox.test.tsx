@@ -37,6 +37,22 @@ describe("AsyncCombobox", () => {
     expect(screen.queryByText("t1")).toBeNull();
   });
 
+  /**
+   * The cap belongs to the FILTER BARS. Inside a dialog the same control is a
+   * field in a single column, and a 10rem trigger under a full width label both
+   * reads as a stray and truncates a name there is room to show.
+   */
+  it("caps its width by default and fills the container when asked", () => {
+    const { unmount } = renderBox();
+    expect(screen.getByRole("button").className).toContain("max-w-40");
+    unmount();
+
+    renderBox({ fullWidth: true });
+    const trigger = screen.getByRole("button");
+    expect(trigger.className).not.toContain("max-w-40");
+    expect(trigger.className).toContain("w-full");
+  });
+
   it("reports the chosen id", async () => {
     const onChange = vi.fn();
     renderBox({ onChange });

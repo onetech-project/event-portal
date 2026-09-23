@@ -78,6 +78,26 @@ export function LogoUpload({
         disabled={pending}
       />
 
+      {/*
+        WHERE THE LOGO ACTUALLY APPEARS, and the two things an organiser can only
+        get right BEFORE uploading (spec 031 FR-008c).
+
+        Size, because the stored image is what a visitor downloads — nothing
+        resizes it on the way to the browser (research R8), so a needlessly large
+        file is paid for on the event page every first visit.
+
+        Background, because the ticket email's header band is dark (#151a26) and
+        transparency is preserved rather than composited. A mark drawn in dark
+        ink on transparency looks right everywhere except the one place nobody
+        checks until a buyer mentions it. Flattening it onto white was considered
+        and rejected — it would erase a white-on-transparent logo instead.
+      */}
+      <p className="text-sm text-muted-foreground">
+        Shown on this event&rsquo;s pages, its leaderboard, and the ticket
+        email. Use a small file — a few hundred kilobytes is plenty — and a logo
+        that stays legible on a dark background.
+      </p>
+
       <Button
         type="button"
         className="self-start"

@@ -315,16 +315,28 @@ describe("PointSettingsForm", () => {
     // transition ends, so looking it up by name the instant an alert exists can
     // miss it. Seen failing once in the commit hook's parallel run (2026-09-17)
     // while passing every isolated run.
-    await waitFor(() => {
-      expect(
-        screen
-          .getAllByRole("alert")
-          .filter((alert) => alert.textContent === "Choose a pricing mode."),
-      ).toHaveLength(2);
-      // One of the two is inside the card holding the Apply button.
-      const card = screen.getByRole("button", APPLY).closest(".rounded-xl");
-      expect(card?.textContent).toContain("Choose a pricing mode.");
-    });
+    //
+    // THE EXPLICIT TIMEOUT IS THE REST OF THAT FIX (2026-09-23). Wrapping this
+    // in `waitFor` was necessary and not sufficient: `waitFor` retries on throw,
+    // so the "Saving…" window is handled — but only for its DEFAULT 1s. Under a
+    // full parallel run the transition can outlast that, and the timeout then
+    // reports the last error it saw, which is the Apply lookup rather than the
+    // alerts this test is about. Observed again on 2026-09-23, in a full
+    // `test:unit` run, passing in isolation immediately afterwards; the message
+    // named a button and the cause was a clock.
+    await waitFor(
+      () => {
+        expect(
+          screen
+            .getAllByRole("alert")
+            .filter((alert) => alert.textContent === "Choose a pricing mode."),
+        ).toHaveLength(2);
+        // One of the two is inside the card holding the Apply button.
+        const card = screen.getByRole("button", APPLY).closest(".rounded-xl");
+        expect(card?.textContent).toContain("Choose a pricing mode.");
+      },
+      { timeout: 5_000 },
+    );
   });
 
   // T466's client half: a count refuses a decimal before anything is sent.

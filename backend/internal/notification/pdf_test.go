@@ -2,7 +2,11 @@ package notification_test
 
 import (
 	"bytes"
+	"image"
+	"image/jpeg"
 	"image/png"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -211,4 +215,81 @@ func pdfDrawnText(doc []byte) string {
 		out.WriteString("\n")
 	}
 	return out.String()
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// A BRAND MARK GOFPDF CANNOT READ MUST NOT COST THE BUYER THEIR TICKETS.
+//
+// `drawBrandMark` declares `ImageType: "PNG"` and clears gofpdf's latched error
+// only on the path where registration SUCCEEDED and placement failed — the case
+// its comment describes. When registration itself fails, `pdf.Ok()` is false, the
+// guarded block is skipped entirely, and `SetError(nil)` never runs. The error
+// then survives to `Output()`, so the whole document fails: `RenderTicketsPDF`
+// returns an error, `buildDocuments` fails, and `SendTicketEmail` returns one
+// too. The buyer receives NO TICKETS AT ALL, because a decorative image could
+// not be read (spec 031 FR-016a, FR-016).
+//
+// Unreachable while the only mark is the embedded PNG. Spec 031 makes it
+// reachable the first time an organiser's logo is stored as a JPEG — or as a
+// 16-bit PNG, which gofpdf refuses outright and which FR-013 never re-encodes
+// because a small logo is embedded verbatim.
+//
+// These drive the failure through `LogoPath`, which already reads arbitrary
+// bytes off disk, so they pin the defect with no production change.
+// ═════════════════════════════════════════════════════════════════════════════
+
+// brandFile writes bytes to a temp file and returns a Branding pointing at it.
+func brandFile(t *testing.T, name string, content []byte) notification.Branding {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	require.NoError(t, os.WriteFile(path, content, 0o600))
+	brand := sampleBrand()
+	brand.LogoPath = path
+	return brand
+}
+
+// jpegBytes is a valid JPEG — and not a PNG, which is the whole point.
+func jpegBytes(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 64, 32))
+	var buf bytes.Buffer
+	require.NoError(t, jpeg.Encode(&buf, img, nil))
+	return buf.Bytes()
+}
+
+// png16Bytes is a valid PNG at 16 bits per channel, which gofpdf refuses with
+// "16-bit depth not supported in PNG file".
+func png16Bytes(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewNRGBA64(image.Rect(0, 0, 64, 32))
+	var buf bytes.Buffer
+	require.NoError(t, png.Encode(&buf, img))
+	return buf.Bytes()
+}
+
+func TestRenderTicketsPDFStillRendersWhenTheBrandMarkIsAJPEG(t *testing.T) {
+	out, err := notification.RenderTicketsPDF(
+		sampleOrder(), sampleTickets(1), brandFile(t, "logo.jpg", jpegBytes(t)))
+
+	require.NoError(t, err, "an unreadable brand mark must not fail the document")
+	assert.Greater(t, len(out), 1000)
+}
+
+func TestRenderTicketsPDFStillRendersWhenTheBrandMarkIs16Bit(t *testing.T) {
+	out, err := notification.RenderTicketsPDF(
+		sampleOrder(), sampleTickets(1), brandFile(t, "logo.png", png16Bytes(t)))
+
+	require.NoError(t, err, "an unreadable brand mark must not fail the document")
+	assert.Greater(t, len(out), 1000)
+}
+
+// The wordmark is the documented fallback, so prove the document actually falls
+// back rather than merely surviving. Uses the *Plain renderer because production
+// compresses its streams (research R-025).
+func TestRenderTicketsPDFFallsBackToTheWordmarkForAnUnreadableMark(t *testing.T) {
+	out, err := notification.RenderTicketsPDFPlain(
+		sampleOrder(), sampleTickets(1), brandFile(t, "logo.jpg", jpegBytes(t)))
+
+	require.NoError(t, err)
+	assert.Contains(t, pdfDrawnText(out), "JIVE")
 }

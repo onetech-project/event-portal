@@ -232,6 +232,12 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Istanbul's HTML report, written by `bun run test:unit`. It is generated
+    // output — gitignored at `/coverage` — and its vendored `block-navigation.js`
+    // carries an eslint-disable that this config reports as unused, so anyone
+    // who ran the tests before `lint --max-warnings=0` got a failure from a file
+    // nobody wrote and nobody commits.
+    "coverage/**",
     // The acceptance suite is linted under its own configuration, not the
     // application's (frontend-architecture-refactor T016). It is a Node/Playwright program, so the
     // Next-specific rules here do not apply to it. Its two Playwright configs

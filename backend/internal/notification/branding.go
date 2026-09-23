@@ -43,4 +43,28 @@ type Branding struct {
 	// shaped exactly like a tracking pixel.
 	LogoPath string
 	PinPath  string
+
+	// Logo is THIS ORDER'S EVENT's mark, already fetched and downscaled
+	// (spec 031 FR-009). Empty — the normal case for an event that has not
+	// uploaded one, and for every failure along the way — falls through to
+	// LogoPath and then to the embedded asset.
+	//
+	// Bytes rather than a path, because this one is not configuration: it comes
+	// from the object store per order, and the renderers stay pure by receiving
+	// it the same way they receive every other branding value.
+	//
+	// THE PRECEDENCE CHAIN IS: Logo → LogoPath → embeddedLogo. The middle step
+	// keeps its own rule — a configured path that cannot be read falls back to
+	// the embedded asset rather than to nothing, so a typo in an environment
+	// variable cannot strip the mark from every document.
+	//
+	// Spec 016 FR-035 and FR-036 said this MUST NOT vary per event. Spec 031
+	// amended both: the site address, customer-service address and attribution
+	// remain platform-wide, and the MARK became the event's own.
+	Logo []byte
+	// LogoFormat is what Logo actually is, decided by DECODING it rather than by
+	// trusting the stored content type. It reaches three places that each need
+	// their own vocabulary: gofpdf's image type, the MIME part's media type, and
+	// the filename whose extension go-mail turns into a Content-Type.
+	LogoFormat ImageFormat
 }

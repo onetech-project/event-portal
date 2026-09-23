@@ -41,6 +41,7 @@
     "/api/admin/users/username-available": "dynamic",
     "/api/availability": "dynamic",
     "/api/events": "dynamic",
+    "/api/events/[slug]/brand": "dynamic",
     "/api/events/[slug]/packages": "dynamic",
     "/api/events/[slug]/social": "dynamic",
     "/api/events/[slug]/terms": "dynamic",

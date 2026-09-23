@@ -25,12 +25,36 @@ export type EventSummary = {
 };
 
 /**
+ * What the guest chrome needs to draw one event's mark (spec 031 FR-008a).
+ *
+ * The slice `GET /api/events/[slug]/brand` returns. The NAME travels with the
+ * address because FR-007's fallback renders it beside the icon when there is no
+ * logo — a payload carrying only the address would leave that unrenderable.
+ */
+export type EventBrand = {
+  name: string;
+  logo_url: string | null;
+};
+
+/**
  * Content-only detail (clarification 2026-08-05): ticket and package data live
  * behind GET /ticket/:event_id and GET /packages/:event_id, fetched only on
  * the ticket selection page. description carries sanitized HTML.
  */
 export type EventDetail = EventSummary & {
   description: string | null;
+  /**
+   * The event's own brand logo, or null (spec 031 FR-001).
+   *
+   * Null is an ANSWER, not an error: an event with no logo, a store switched
+   * off and a store that could not answer all collapse to it, so a consumer has
+   * one case. Every event-scoped surface renders the icon-and-name mark for it
+   * (FR-007) rather than an empty box.
+   *
+   * On EventDetail and NOT on EventSummary, deliberately — FR-005 keeps the
+   * event listing on the platform mark.
+   */
+  logo_url: string | null;
   /** Expected visitor count, rendered as "{count}+ Visitors"; null hides it. */
   scale: number | null;
   /** CMS content blocks, position-ordered; always arrays, never null. */

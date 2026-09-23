@@ -87,6 +87,7 @@ func (s *Service) VerifyLandedUploads(ctx context.Context) (int, error) {
 					"upload_id", upload.ID, "error", err.Error())
 				continue
 			}
+			s.cacheBrandAsset(ctx, upload)
 			settled++
 			continue
 		}
@@ -113,6 +114,46 @@ func (s *Service) VerifyLandedUploads(ctx context.Context) (int, error) {
 		settled++
 	}
 	return settled, nil
+}
+
+// cacheBrandAsset makes a verified brand object long-lived in browsers
+// (spec 031 FR-008b).
+//
+// HERE, rather than at upload, because the upload credential is a presigned POST
+// policy and minio-go's PostPolicy cannot express Cache-Control — the header can
+// only be written server-side. This is the one place that already knows an
+// object has landed AND is what it claimed to be, so attaching it costs one more
+// call on a path that exists.
+//
+// ONLY BRAND ASSETS. They are the only objects a browser fetches directly; a
+// payment proof is presigned per read and wants no caching whatever.
+//
+// Nothing here may fail the sweep. The header is a hint: an object without one
+// is served correctly and merely refetched, so a failure is logged and the
+// upload stays verified. The sweep is also asynchronous, so a logo may be served
+// without it for up to one scan interval — which is a cache hint arriving late,
+// not a correctness problem.
+func (s *Service) cacheBrandAsset(ctx context.Context, upload PendingScan) {
+	// WHICH objects these are is decided by the KEY, not by a type column on the
+	// row. The bucket policy is attached to a prefix, so the prefix is already
+	// the only place that actually decides whether something is publicly
+	// readable — and `objectstore.go` is explicit that a row must never state a
+	// second, drifting answer. Public means brand asset; there is no other
+	// public content.
+	visibility, err := objectstore.VisibilityOfKey(upload.ObjectKey)
+	if err != nil || visibility != objectstore.PublicRead {
+		return
+	}
+	// An optional interface: a store that cannot set metadata simply stores no
+	// header. NoOp and the test fakes do not implement it, by design.
+	setter, ok := s.proofs.(objectstore.CacheControlSetter)
+	if !ok {
+		return
+	}
+	if err := setter.SetCacheControl(ctx, upload.ObjectKey, objectstore.BrandCacheControl); err != nil {
+		s.log.WarnContext(ctx, "brand asset cache-control not set",
+			"upload_id", upload.ID, "error", err.Error())
+	}
 }
 
 // describe names what the bytes turned out to be, for the stored reason.

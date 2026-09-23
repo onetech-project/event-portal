@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import {
   adminLogin,
   adminOrders,
+  attachEventLogo,
   bookAsAnotherGuest,
   createEvent,
   createFee,
@@ -229,16 +230,25 @@ test.describe("Guest purchase, end to end", () => {
     }
     expect(mail.Attachments).toHaveLength(2); // unchanged by the inline images
 
-    // FR-023b / SC-020: the mark is drawn at a FIXED size and never grows the
-    // header band. Asserted on the ATTRIBUTES, which is the half Outlook's Word
-    // engine obeys — a body that set only the CSS would render the mark at its
-    // full asset width for every Outlook recipient.
+    // FR-023b / SC-020: the mark never grows the header band. Asserted on the
+    // WIDTH ATTRIBUTE, which is the half Outlook's Word engine obeys — a body
+    // that set only the CSS would render the mark at its full asset width for
+    // every Outlook recipient.
+    //
+    // THE HEIGHT IS NO LONGER PINNED, and must not be re-added (spec 031
+    // FR-012). This read `width="108" height="61"` until then. 108:61 is the
+    // EMBEDDED JIVE mark's exact aspect ratio, which was harmless while that was
+    // the only mark there could be — and distorts every event logo of a
+    // different shape now that an organiser's own is carried here, for exactly
+    // the recipients the width attribute exists to serve.
     //
     // The e-ticket footer's equivalent assertions are NOT here and must not be
     // added: production PDFs are compressed, so the text a page draws never
     // appears in the downloaded bytes (research R-025). That coverage lives at the
     // Go tier, through RenderTicketsPDFPlain.
-    expect(mail.HTML).toContain('width="108" height="61"');
+    expect(mail.HTML).toContain('width="108"');
+    expect(mail.HTML).not.toContain('height="61"');
+    expect(mail.HTML).toContain("height:auto");
 
     // FR-024b / SC-014: times render in Asia/Jakarta with a WIB suffix. The API
     // runs under TZ=UTC (playwright.config.ts), so this passes only if the code
@@ -2102,5 +2112,230 @@ test.describe("Terms republished while the guest is reading them", () => {
     // requirement of this change rather than a side effect of it.
     const rendered = await page.locator("body").textContent();
     expect(rendered).not.toContain(`stub-eri-${orderNumber}`);
+  });
+});
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════
+ * THE EVENT'S OWN MARK, ON THE PAGES A BUYER SEES (spec 031 US1, US4).
+ *
+ * The header is resolved in the BROWSER — `useCurrentEventSlug` reads the child
+ * segment's params from a layout above `events/[slug]`, which is what let the
+ * mark become per-event without relocating any route chrome (FR-008a).
+ *
+ * That has a consequence every assertion here depends on: the server renders the
+ * platform mark and the event's logo replaces it once the read lands. SC-006 is
+ * written about the SETTLED state for exactly this reason, so these use
+ * `toHaveAttribute`, whose auto-retry waits for the outcome. A synchronous read
+ * after `goto` would pin the transition instead — and would pass today and fail
+ * the day the read got slower.
+ * ═══════════════════════════════════════════════════════════════════════════
+ */
+test.describe("the event's brand mark", () => {
+  const markOf = (page: import("@playwright/test").Page) =>
+    page.getByRole("banner").getByRole("img").first();
+
+  test("an event's own logo follows the guest through the journey", async ({
+    page,
+  }) => {
+    const { event } = await createSellableEvent(token, {
+      slug: "logo-journey",
+      name: "Logo Journey",
+      quota: 5,
+    });
+    const logoURL = await attachEventLogo(event.id, token);
+
+    // FR-004: the detail page, which is where a shared link lands.
+    await page.goto(`/events/${event.slug}`);
+    await expect(markOf(page)).toHaveAttribute("src", logoURL);
+
+    // …and it persists into the selection step rather than being a property of
+    // one page. The rail and countdown remount around it; the header does not.
+    await page.goto(`/events/${event.slug}/tickets`);
+    await expect(markOf(page)).toHaveAttribute("src", logoURL);
+  });
+
+  /*
+    FR-005. `/events` shares the `/events` prefix with every event-scoped page
+    but names no event, which is precisely why the mark is resolved from
+    `useParams` rather than from a pathname test — a `startsWith` would show one
+    event's logo over a list of everybody's.
+  */
+  test("the event listing keeps the platform mark", async ({ page }) => {
+    const { event } = await createSellableEvent(token, {
+      slug: "logo-listing",
+      name: "Logo Listing",
+      quota: 5,
+    });
+    await attachEventLogo(event.id, token);
+
+    await page.goto("/events");
+
+    await expect(markOf(page)).toHaveAttribute(
+      "src",
+      "/brand/jive-logo-white.png",
+    );
+  });
+
+  /*
+    US4 / FR-007. An event that never uploaded a logo is ORDINARY, not an error.
+    It gets a mark and its NAME — not an empty box, and not the platform's mark
+    pretending to be theirs.
+  */
+  test("an event with no logo shows the icon mark and its name", async ({
+    page,
+  }) => {
+    const { event } = await createSellableEvent(token, {
+      slug: "logo-absent",
+      name: "Unbranded Festival",
+      quota: 5,
+    });
+
+    await page.goto(`/events/${event.slug}`);
+
+    const banner = page.getByRole("banner");
+    await expect(banner.getByText("Unbranded Festival")).toBeVisible();
+    await expect(banner.getByRole("img")).toHaveCount(0);
+  });
+
+  /*
+    SC-005, and the point of the whole degradation design: the mark is
+    DECORATION. An event page that cannot resolve one still sells tickets.
+
+    Exercised by pointing the event at a logo and then making the address
+    unresolvable, which is what a store outage looks like to a browser — the
+    page's own read succeeded, the image's did not.
+  */
+  test("a logo that cannot be fetched does not break the page", async ({
+    page,
+  }) => {
+    const { event } = await createSellableEvent(token, {
+      slug: "logo-unreachable",
+      name: "Store Down",
+      quota: 5,
+    });
+    await attachEventLogo(event.id, token);
+
+    // Every request for the stored object fails, the header included.
+    await page.route("**/ticketing/brand/**", (route) => route.abort());
+
+    await page.goto(`/events/${event.slug}`);
+
+    // The page is whole: its heading rendered and Buy Ticket is reachable.
+    await expect(
+      page.getByRole("heading", { name: "Store Down" }).first(),
+    ).toBeVisible();
+    await expect(page.getByRole("banner")).toBeVisible();
+  });
+});
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════
+ * THE BUYER'S DOCUMENTS CARRY THE EVENT'S MARK (spec 031 US2, FR-009, FR-010).
+ *
+ * Read off the real message, after a real SMTP hop, because that is the only
+ * place the property is observable. `orders.email_sent` says a send succeeded
+ * and nothing about which logo was in it.
+ *
+ * The mark travels as an INLINE PART, never as a link (FR-010): mainstream
+ * clients block remote images by default, so a linked logo is invisible for a
+ * large share of recipients — and a remote fetch from a transactional receipt
+ * is shaped exactly like a tracking pixel.
+ * ═══════════════════════════════════════════════════════════════════════════
+ */
+test.describe("the event's mark on the buyer's documents", () => {
+  test("the ticket email embeds the event's own logo", async ({ page }) => {
+    const { event, ticketType } = await createSellableEvent(token, {
+      slug: "logo-delivery",
+      name: "Logo Delivery",
+      quota: 5,
+    });
+    await putTerms(token, event.id, "<p>Standard terms apply.</p>");
+
+    const chosen = Buffer.from(
+      (await import("../support/images")).PNG_64,
+      "base64",
+    );
+    await attachEventLogo(event.id, token, chosen);
+
+    const guest = new GuestJourney(page);
+    await guest.openEvent(event.slug);
+    await guest.goToTicketSelection();
+    await guest.selectQuantity(ticketType.name, 1);
+    const orderNumber = await guest.agreeToTermsAndBook();
+    await guest.fillHolder(0, defaultHolder);
+    await guest.payWithQris();
+    await guest.expectAwaitingPayment();
+    expect(await settleOrder(orderNumber)).toBe(200);
+    await guest.expectConfirmation();
+
+    const mail = await waitForMail(defaultHolder.email);
+
+    // ONE inline logo part, named for the EVENT's mark rather than the
+    // platform's. The platform default keeps `jive-logo-white.png`, so this name
+    // is itself the evidence that an event logo was resolved.
+    const logoPart = mail.Inline.find((part) =>
+      part.FileName.startsWith("event-logo."),
+    );
+    expect(
+      logoPart,
+      "the event's own mark was not embedded — the platform default was used",
+    ).toBeDefined();
+
+    // The bytes are the organiser's image, not a re-render of something else.
+    const embedded = await downloadAttachment(mail.ID, logoPart!.PartID);
+    expect(embedded.equals(chosen)).toBe(true);
+
+    // FR-010: the body REFERENCES it by content ID, and every cid: in the body
+    // resolves to a part that is actually attached. A dangling reference renders
+    // as a broken image and raises no error anywhere.
+    const referenced = cidReferences(mail.HTML);
+    expect(referenced).toContain(logoPart!.FileName);
+    for (const cid of referenced) {
+      expect(mail.Inline.map((part) => part.FileName)).toContain(cid);
+    }
+
+    // And nothing is fetched from the network to render the header.
+    expect(mail.HTML).not.toContain("<img src=\"http");
+  });
+
+  /*
+    US4 / FR-016, and the reason FR-016a had to be fixed first: the mark is
+    DECORATION. An event with no logo is delivered identically, carrying the
+    platform's — a buyer's tickets never depend on branding.
+  */
+  test("an event with no logo still delivers, carrying the platform mark", async ({
+    page,
+  }) => {
+    const { event, ticketType } = await createSellableEvent(token, {
+      slug: "logo-delivery-none",
+      name: "Unbranded Delivery",
+      quota: 5,
+    });
+    await putTerms(token, event.id, "<p>Standard terms apply.</p>");
+
+    const guest = new GuestJourney(page);
+    await guest.openEvent(event.slug);
+    await guest.goToTicketSelection();
+    await guest.selectQuantity(ticketType.name, 1);
+    const orderNumber = await guest.agreeToTermsAndBook();
+    await guest.fillHolder(0, defaultHolder);
+    await guest.payWithQris();
+    await guest.expectAwaitingPayment();
+    expect(await settleOrder(orderNumber)).toBe(200);
+    await guest.expectConfirmation();
+
+    const mail = await waitForMail(defaultHolder.email);
+
+    // Both documents arrive, unchanged by the absence of a logo.
+    expect(mail.Attachments).toHaveLength(2);
+    expect(
+      mail.Inline.some((part) => part.FileName === "jive-logo-white.png"),
+      "the platform mark is the fallback, and it must still be embedded",
+    ).toBe(true);
+    expect(
+      mail.Inline.some((part) => part.FileName.startsWith("event-logo.")),
+      "an event with no logo must not produce an event-logo part",
+    ).toBe(false);
   });
 });

@@ -22,6 +22,7 @@ const EVENT: EventDetail = {
   start_date: new Date(Date.now() + 3 * 86_400_000).toISOString(),
   end_date: new Date(Date.now() + 4 * 86_400_000).toISOString(),
   banner_url: null,
+  logo_url: null,
   description: null,
   scale: null,
   activities: [],

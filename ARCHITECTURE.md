@@ -39,6 +39,25 @@ type EventProvider interface {
 }
 ```
 
+**Worked example — the event's brand mark on a buyer's documents (spec 031).**
+`notification` renders the ticket email and the e-ticket, and needs the event's
+uploaded logo. The `uploads` row belongs to `points` and the object to the store,
+so `notification` declares `EventLogos` and `cmd/api` satisfies it from
+`pointsRepo` and `proofStore`. Two details are worth copying:
+
+- **The port has TWO methods, not one.** `LogoRef` resolves the object key (one
+  indexed read); `LogoBytes` fetches the content, and runs only on a cache miss.
+  A single bytes-returning call would have pulled up to 5MB out of the store on
+  every send.
+- **No `objectstore` type crosses the boundary.** The key is an opaque string, so
+  the domain gains no storage vocabulary it would then have to keep in step.
+
+The adapter is a SIBLING of the existing `eventBrandAssetsAdapter`, not a
+widening of it: that one serves the event domain's own port and discards the
+content type, and making one interface answer two unrelated requirements is how
+a boundary rots. Neither the frontend build nor the route layout changed to
+deliver this.
+
 Rule: where a port is satisfied **structurally** rather than through an adapter, its method
 signatures MUST use builtin types only. `order.Repository` satisfies `event.OrderChecker` this
 way — `cmd/api/main.go` wires it in directly — so naming a struct owned by either domain in

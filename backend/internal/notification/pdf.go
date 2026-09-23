@@ -415,9 +415,19 @@ func drawBand(pdf *gofpdf.Fpdf, top, height float64) {
 // before gofpdf sees it, because gofpdf latches an error state that would then
 // fail the whole document.
 func drawBrandMark(pdf *gofpdf.Fpdf, brand Branding, right, bandTop, bandHeight float64) {
-	if content := logoPNG(brand); len(content) > 0 {
-		const imageType = "PNG"
+	if content, format := logoImage(brand); len(content) > 0 {
+		// DECLARED FROM THE BYTES, not hardcoded (spec 031 FR-011). This was a
+		// `const imageType = "PNG"`, which is correct for the embedded asset and
+		// wrong for an event's own mark — organisers upload JPEGs. gofpdf
+		// refuses a mismatch outright, and before FR-016a that refusal failed
+		// the entire document.
+		imageType := format.pdfImageType()
 		name := "brand-logo"
+		// Whether the document was already broken BEFORE this function touched
+		// it. Only an error THIS function latched may be cleared below; calling
+		// SetError(nil) unconditionally would swallow a failure that arrived
+		// earlier and hide it behind a decorative asset.
+		wasOK := pdf.Ok()
 		info := pdf.GetImageInfo(name)
 		if info == nil {
 			info = pdf.RegisterImageOptionsReader(name,
@@ -436,10 +446,40 @@ func drawBrandMark(pdf *gofpdf.Fpdf, brand Branding, right, bandTop, bandHeight 
 			if pdf.Ok() {
 				return
 			}
-			// Registration succeeded but placement did not. Clear the latched
-			// error so the rest of the document still renders, and fall through
-			// to the wordmark.
-			pdf.SetError(nil)
+		}
+
+		// ═════════════════════════════════════════════════════════════════════
+		// CLEARING THE LATCHED ERROR, WHICH THIS CODE ONLY APPEARED TO DO
+		// (spec 031 FR-016a).
+		//
+		// Two defects, one line. The old code called `pdf.SetError(nil)` from
+		// inside the block above, and neither half of that worked:
+		//
+		//  1. `SetError` is `if f.err == nil && err != nil { f.err = err }`. It
+		//     is a SETTER that ignores nil, so `SetError(nil)` is a no-op and
+		//     has never cleared anything. `ClearError()` is the documented way,
+		//     and gofpdf describes it for exactly this case — "an error is used
+		//     to select an alternate form of the document".
+		//  2. It sat inside `if pdf.Ok() && …`, so it was only reached when
+		//     registration SUCCEEDED and placement failed. A failed
+		//     registration skipped the block entirely.
+		//
+		// So a brand mark gofpdf could not read latched an error that survived
+		// to `Output()`: `RenderTicketsPDF` returned an error, `buildDocuments`
+		// failed, and `SendTicketEmail` returned one too. The buyer received NO
+		// TICKETS AT ALL because a decorative image could not be read.
+		//
+		// Unreachable while the only mark was the embedded PNG. Spec 031 makes
+		// it reachable — an organiser's logo may be a JPEG, and a logo small
+		// enough to embed verbatim (FR-013) may be 16-bit or interlaced, both
+		// of which gofpdf refuses outright.
+		//
+		// `wasOK` bounds the clear to an error THIS function caused. Clearing
+		// unconditionally would swallow a failure that arrived earlier and hide
+		// it behind a decorative asset.
+		// ═════════════════════════════════════════════════════════════════════
+		if wasOK && !pdf.Ok() {
+			pdf.ClearError()
 		}
 	}
 

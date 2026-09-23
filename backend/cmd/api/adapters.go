@@ -728,6 +728,15 @@ func (a notificationOrderAdapter) OrderForDelivery(ctx context.Context, orderID 
 		Items:       items,
 		Fees:        fees,
 		Event: notification.DeliveryEvent{
+			// WHICH event, so the documents can wear its own mark (spec 031).
+			//
+			// Resolved through the order's attendee slots, because `orders` has
+			// no event_id column and `PublicOrderEvent` carries no id. A failure
+			// here leaves uuid.Nil, which the notification domain reads as "no
+			// event logo" and answers with the platform mark — never a failed
+			// delivery, for the same reason the settlement read above degrades
+			// rather than raising.
+			ID:      eventIDForDelivery(ctx, a.orders, orderID),
 			Name:    detail.Event.Name,
 			Venue:   detail.Event.Venue,
 			Address: detail.Event.Address,
@@ -746,6 +755,19 @@ func (a notificationOrderAdapter) OrderForDelivery(ctx context.Context, orderID 
 		},
 		IsRegistration: isRegistration,
 	}, nil
+}
+
+// eventIDForDelivery resolves which event an order belongs to, or uuid.Nil.
+//
+// Nil rather than an error, deliberately: the ONLY thing this id is used for is
+// choosing a brand mark, and an order whose event cannot be resolved must still
+// have its tickets delivered (spec 031 FR-016).
+func eventIDForDelivery(ctx context.Context, orders *order.Repository, orderID uuid.UUID) uuid.UUID {
+	eventID, err := orders.EventIDForOrder(ctx, orderID)
+	if err != nil {
+		return uuid.Nil
+	}
+	return eventID
 }
 
 // timeOrZero unwraps a nullable timestamp for display. Zero renders as an
@@ -974,6 +996,49 @@ func (a eventBrandAssetsAdapter) Current(ctx context.Context, kind objectstore.T
 		return "", false, err
 	}
 	return upload.ObjectKey, true, nil
+}
+
+// --- notification.EventLogos: an event's brand mark, for its documents -----
+
+// notificationEventLogoAdapter resolves an event's logo for the ticket email and
+// the e-ticket PDF (spec 031 FR-009, FR-017).
+//
+// A SIBLING of eventBrandAssetsAdapter above, not a reuse of it. That one exists
+// to serve the event domain's `BrandAssets` port and its `Current` DISCARDS the
+// content type; this one needs bytes. Widening the first to serve a second
+// consumer would make one interface answer to two unrelated requirements.
+//
+// It needs the uploads table and the store, and nothing else. The event
+// service's own `BrandAssetURL` is deliberately NOT used: it returns a URL, and
+// FR-010 forbids the documents referencing a remote address — mainstream clients
+// block remote images, and a remote fetch from a transactional receipt is shaped
+// exactly like a tracking pixel.
+type notificationEventLogoAdapter struct {
+	repo  *points.Repository
+	store objectstore.Proofs
+}
+
+func (a notificationEventLogoAdapter) LogoRef(ctx context.Context, eventID uuid.UUID) (string, bool, error) {
+	upload, ok, err := a.repo.BrandAssetFor(ctx, objectstore.TypeEventLogo, eventID)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	return upload.ObjectKey, true, nil
+}
+
+// LogoBytes reads the whole object, bounded.
+//
+// `MaxProofBytes+1` rather than the limit itself: the upload policy refuses
+// anything larger, so a read that comes back at exactly the bound has been
+// TRUNCATED and the extra byte is what makes that detectable rather than
+// silently producing a corrupt image. The notification domain then fails to
+// decode it and falls back to the platform mark, which is the right outcome
+// either way — but the log line says "not a usable image" rather than nothing.
+func (a notificationEventLogoAdapter) LogoBytes(ctx context.Context, key string) ([]byte, error) {
+	if a.store == nil {
+		return nil, objectstore.ErrDisabled
+	}
+	return a.store.ReadPrefix(ctx, key, objectstore.MaxProofBytes+1)
 }
 
 // orderHandleReissuerAdapter lets the EVENT domain re-stamp default visitor

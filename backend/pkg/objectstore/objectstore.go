@@ -81,9 +81,23 @@ type Proofs interface {
 	// The ONLY method here that moves object bytes into this process, and it is
 	// bounded on purpose. Everything else in the upload path is designed so the
 	// API never sees the content: the browser uploads directly and reads
-	// through a signed URL. Verifying what actually landed (FR-156) cannot be
-	// done without looking, so this looks at as little as possible — eight
-	// bytes, not a file — and nothing may widen it into a general download.
+	// through a signed URL.
+	//
+	// TWO CALLERS, AND THE SECOND ONE READS A WHOLE FILE.
+	//
+	//  1. Verifying what actually landed (FR-156) cannot be done without
+	//     looking, so it looks at as little as possible — eight bytes.
+	//  2. Since spec 031, an event's brand logo is embedded in the ticket email
+	//     and the e-ticket PDF. Those need the whole image, so that caller
+	//     passes MaxProofBytes+1.
+	//
+	// This comment used to end "nothing may widen it into a general download",
+	// written when (1) was the only caller. (2) genuinely is a download, so that
+	// sentence is retired rather than quietly contradicted — but the invariant
+	// it was protecting is NOT. What matters is that every read states a CEILING
+	// and that the ceiling is one the upload policy already enforces; what never
+	// mattered was the number being small. An unbounded read, or one bounded by
+	// something the caller chose freely, is still forbidden.
 	ReadPrefix(ctx context.Context, key string, n int) ([]byte, error)
 
 	// Ping reports whether the store is reachable. Used by the health handler,
@@ -98,6 +112,39 @@ type Proofs interface {
 // master_upload_type. Resolved by id, never by name, exactly as
 // master_social_media's platforms are — renaming a row must not change
 // behaviour.
+// CacheControlSetter attaches a Cache-Control header to a stored object
+// (spec 031 FR-008b).
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// AN OPTIONAL INTERFACE, NOT A WIDENING OF `Proofs`, and that is deliberate.
+//
+// Only brand assets need this: they are the only objects a browser fetches
+// directly, and their keys end in a fresh UUID, so a replaced logo is a new
+// ADDRESS and a long cache lifetime can never serve a stale one. A payment proof
+// is presigned per read and wants no caching at all.
+//
+// Adding it to `Proofs` would oblige `NoOp` and three test fakes to implement a
+// method none of them has any use for. A caller upgrades by type assertion
+// instead, and a store that does not implement it simply stores no header —
+// a missing hint, never a failure.
+//
+// WHY IT CANNOT HAPPEN AT UPLOAD: the credential is a presigned POST policy, and
+// minio-go's `PostPolicy` has no `SetCacheControl`. Upstream master carries the
+// same setter list, `SetCondition` is restricted to three X-Amz-* keys, and the
+// policy's conditions are unexported — so the header can only be written
+// server-side, after the object has landed.
+// ─────────────────────────────────────────────────────────────────────────────
+type CacheControlSetter interface {
+	SetCacheControl(ctx context.Context, key, value string) error
+}
+
+// BrandCacheControl is what a brand object is stored with.
+//
+// `immutable` is honest rather than optimistic: ObjectKey ends in
+// uuid.NewString(), so no two uploads share an address and a replaced logo is
+// fetched from a different one. Nothing can go stale at this key.
+const BrandCacheControl = "public, max-age=31536000, immutable"
+
 type Type int16
 
 const (

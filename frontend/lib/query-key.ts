@@ -72,6 +72,7 @@ export const queryKeys = {
   eventPackages: (slug: string) => ["events", slug, "packages"] as const,
   eventTerms: (slug: string) => ["events", slug, "terms"] as const,
   eventSocialLinks: (slug: string) => ["events", slug, "social"] as const,
+  eventBrand: (slug: string) => ["events", slug, "brand"] as const,
   registrationPrereqs: (slug: string, ticketTypeId: string) =>
     ["registration", slug, ticketTypeId] as const,
   ticket: (code: string) => ["tickets", code] as const,
