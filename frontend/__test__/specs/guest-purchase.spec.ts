@@ -554,6 +554,48 @@ test.describe("Guest purchase, end to end", () => {
   });
 
   /**
+   * Spec 007 FR-003, clarified 2026-09-23. Once the start has passed, the
+   * countdown STAYS in the journey's framing under its unchanged "Event starts
+   * in" label, with every unit at 00. It used to vanish at the start, and a
+   * frame that loses a piece the moment the doors open looks broken.
+   *
+   * Arranged through the real create. The API accepts a past start (it only
+   * requires that the end not come before it), and an event that began
+   * yesterday and ends tomorrow is the ordinary case: one already under way.
+   * A whole day past also covers "never negative". Without the floor, the Days
+   * unit would read -1.
+   */
+  test("an event already under way keeps its countdown, frozen at zero", async ({
+    page,
+  }) => {
+    const event = await createEvent(token, {
+      slug: "uat-countdown-started",
+      name: "Already Under Way",
+      startDate: isoDaysFromNow(-1),
+      endDate: isoDaysFromNow(1),
+    });
+
+    await page.goto(`/events/${event.slug}/tickets`);
+
+    // Waited for, not assumed: the section renders nothing until the BROWSER
+    // has read the clock. Zeros are a reading of the clock too, and one the
+    // server could get wrong by a second (FR-008).
+    const countdown = page.getByRole("region", {
+      name: "Time remaining until the event starts",
+    });
+    await expect(countdown).toBeVisible();
+    await expect(countdown.getByText("Event starts in", { exact: true })).toBeVisible();
+    // Each figure sits immediately before its label, which is also how
+    // sales-countdown.test.tsx reads it.
+    for (const unit of ["Days", "Hours", "Min", "Sec"]) {
+      await expect(
+        countdown.getByText(unit, { exact: true }).locator("xpath=preceding-sibling::*[1]"),
+        `the ${unit} unit`,
+      ).toHaveText("00");
+    }
+  });
+
+  /**
    * Spec 015 revision 2, FR-021a. A bundle admits on every day its parts admit,
    * and its one line has to name each of them.
    *

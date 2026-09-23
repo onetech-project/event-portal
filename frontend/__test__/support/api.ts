@@ -220,7 +220,12 @@ export async function createEvent(
   options: {
     slug: string;
     name: string;
-    status?: "PUBLISHED" | "DRAFT";
+    /**
+     * The STORED status. COMPLETED is set directly rather than derived from a
+     * past end date: nothing in the API derives it (FR-233), so an event whose
+     * end has passed still reads PUBLISHED until an organiser says otherwise.
+     */
+    status?: "PUBLISHED" | "DRAFT" | "COMPLETED";
     startDate?: string;
     endDate?: string;
   },

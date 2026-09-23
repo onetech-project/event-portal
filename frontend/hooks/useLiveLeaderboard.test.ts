@@ -1,8 +1,12 @@
 import { renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const refresh = vi.hoisted(() => vi.fn());
-vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
+// ONE router object, as Next's own `useRouter` returns. The hook's effect
+// depends on it, so a fresh object per render would reconnect on every render
+// and hide whether the URL dependency behaves.
+const router = vi.hoisted(() => ({ refresh: vi.fn() }));
+const refresh = router.refresh;
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
 
 /** A hand-rolled EventSource, so the tests drive the stream rather than a server. */
 class FakeEventSource {
@@ -24,6 +28,9 @@ class FakeEventSource {
 globalThis.EventSource = FakeEventSource;
 
 const { useLiveLeaderboard } = await import("./useLiveLeaderboard");
+
+/** The event Admin's board: their event comes from their credential. */
+const ADMIN = { workspace: "admin" } as const;
 
 const podium = [
   // `balance` is the all-time total the adjust dialog caps against (FR-223);
@@ -50,16 +57,89 @@ describe("useLiveLeaderboard", () => {
     // The session is an HTTP-only cookie the browser cannot read, and
     // EventSource cannot set an Authorization header. The token must stay on
     // the server, so this has to go through the app's own proxy route.
-    renderHook(() => useLiveLeaderboard({ refreshTable: true }));
+    renderHook(() =>
+      useLiveLeaderboard({ surface: ADMIN, refreshTable: true }),
+    );
 
     expect(FakeEventSource.last?.url).toBe("/api/admin/leaderboard/stream");
+  });
+
+  it("opens the named event's stream on a Super Admin's board", () => {
+    // A GLOBAL credential carries no event. The Admin's stream would be refused
+    // for it — and a refused EventSource never retries, so the board would sit
+    // there looking live and never move.
+    renderHook(() =>
+      useLiveLeaderboard({
+        surface: { workspace: "super-admin", eventId: "e-1" },
+        refreshTable: true,
+      }),
+    );
+
+    expect(FakeEventSource.last?.url).toBe(
+      "/api/super-admin/events/e-1/leaderboard/stream",
+    );
+  });
+
+  it("escapes an event id rather than letting it reshape the path", () => {
+    renderHook(() =>
+      useLiveLeaderboard({
+        surface: { workspace: "super-admin", eventId: "a/../b" },
+        refreshTable: true,
+      }),
+    );
+
+    expect(FakeEventSource.last?.url).toBe(
+      "/api/super-admin/events/a%2F..%2Fb/leaderboard/stream",
+    );
+  });
+
+  it("moves to the new event's stream when the event changes", () => {
+    /*
+      The URL is in the effect's dependencies. Without it a Super Admin
+      switching events kept the OLD event's stream open under the new event's
+      board, and every frame after the switch described the wrong event.
+    */
+    const { rerender } = renderHook(
+      ({ eventId }: { eventId: string }) =>
+        useLiveLeaderboard({
+          surface: { workspace: "super-admin", eventId },
+          refreshTable: true,
+        }),
+      { initialProps: { eventId: "e-1" } },
+    );
+    const first = FakeEventSource.last;
+
+    rerender({ eventId: "e-2" });
+
+    expect(first?.closed).toBe(true);
+    expect(FakeEventSource.last).not.toBe(first);
+    expect(FakeEventSource.last?.url).toBe(
+      "/api/super-admin/events/e-2/leaderboard/stream",
+    );
+  });
+
+  it("keeps one stream across renders of the same board", () => {
+    // The surface is a fresh object every render. Depending on the object
+    // rather than the URL would reconnect on every one of them.
+    const { rerender } = renderHook(() =>
+      useLiveLeaderboard({
+        surface: { workspace: "super-admin", eventId: "e-1" },
+        refreshTable: true,
+      }),
+    );
+    const first = FakeEventSource.last;
+
+    rerender();
+
+    expect(FakeEventSource.last).toBe(first);
+    expect(first?.closed).toBe(false);
   });
 
   it("applies the podium from the very first frame", async () => {
     // FR-177: the podium is live everywhere, including while searching or on a
     // deep page, because it answers "who is winning".
     const { result } = renderHook(() =>
-      useLiveLeaderboard({ refreshTable: false }),
+      useLiveLeaderboard({ surface: ADMIN, refreshTable: false }),
     );
 
     FakeEventSource.last?.onmessage?.({ data: JSON.stringify({ podium }) });
@@ -75,7 +155,7 @@ describe("useLiveLeaderboard", () => {
       and it trains readers to ignore the cue that matters.
     */
     const { result } = renderHook(() =>
-      useLiveLeaderboard({ refreshTable: false }),
+      useLiveLeaderboard({ surface: ADMIN, refreshTable: false }),
     );
 
     FakeEventSource.last?.onmessage?.({ data: JSON.stringify({ podium }) });
@@ -87,7 +167,7 @@ describe("useLiveLeaderboard", () => {
 
   it("re-reads the table on an unfiltered first page", async () => {
     const { result } = renderHook(() =>
-      useLiveLeaderboard({ refreshTable: true }),
+      useLiveLeaderboard({ surface: ADMIN, refreshTable: true }),
     );
 
     // Baseline, then the movement.
@@ -105,7 +185,7 @@ describe("useLiveLeaderboard", () => {
       rank changed, which reads as the search breaking.
     */
     const { result } = renderHook(() =>
-      useLiveLeaderboard({ refreshTable: false }),
+      useLiveLeaderboard({ surface: ADMIN, refreshTable: false }),
     );
 
     FakeEventSource.last?.onmessage?.({ data: JSON.stringify({ podium }) });
@@ -117,7 +197,7 @@ describe("useLiveLeaderboard", () => {
 
   it("re-reads when the reader asks, and clears the cue", async () => {
     const { result } = renderHook(() =>
-      useLiveLeaderboard({ refreshTable: false }),
+      useLiveLeaderboard({ surface: ADMIN, refreshTable: false }),
     );
     FakeEventSource.last?.onmessage?.({ data: JSON.stringify({ podium }) });
     FakeEventSource.last?.onmessage?.({ data: JSON.stringify({ podium }) });
@@ -133,7 +213,7 @@ describe("useLiveLeaderboard", () => {
     // Dropping one bad message beats tearing the stream down: closing here
     // would leave the screen dead for the rest of the session.
     const { result } = renderHook(() =>
-      useLiveLeaderboard({ refreshTable: true }),
+      useLiveLeaderboard({ surface: ADMIN, refreshTable: true }),
     );
 
     FakeEventSource.last?.onmessage?.({ data: "not json" });
@@ -147,7 +227,7 @@ describe("useLiveLeaderboard", () => {
     // EventSource reconnects on its own. Closing on the first blip is what
     // turns a dropped packet into a permanently dead screen.
     const { result } = renderHook(() =>
-      useLiveLeaderboard({ refreshTable: true }),
+      useLiveLeaderboard({ surface: ADMIN, refreshTable: true }),
     );
     FakeEventSource.last?.onopen?.();
     await waitFor(() => expect(result.current.connected).toBe(true));
@@ -162,7 +242,11 @@ describe("useLiveLeaderboard", () => {
     // The kill switch a page can hold, so a screen that must not stream simply
     // does not open a connection.
     renderHook(() =>
-      useLiveLeaderboard({ enabled: false, refreshTable: true }),
+      useLiveLeaderboard({
+        surface: ADMIN,
+        enabled: false,
+        refreshTable: true,
+      }),
     );
 
     expect(FakeEventSource.last).toBeNull();
@@ -170,7 +254,7 @@ describe("useLiveLeaderboard", () => {
 
   it("closes the stream when the screen goes away", () => {
     const { unmount } = renderHook(() =>
-      useLiveLeaderboard({ refreshTable: true }),
+      useLiveLeaderboard({ surface: ADMIN, refreshTable: true }),
     );
     const source = FakeEventSource.last;
 

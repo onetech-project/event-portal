@@ -444,6 +444,23 @@ minted only against a live session, and the window documented where the setting 
 Four values are deployment configuration, read at startup: the switch, the session lifetime,
 the update age, and the stateless token's lifetime.
 
+**An Admin's event comes from the credential; a Super Admin's comes from the path** (spec 028
+FR-030, FR-043, FR-283). An `/admin/*` route takes no event id: it acts on the event the Admin's
+role is held on. A Super Admin's role is held on no event, so those routes reach nothing for it even
+where it holds their permissions. Where it needs the same capability on one event, it gets a sibling
+under `/super-admin/events/:id/…` that names the event in the PATH and otherwise answers as the
+Admin's route does. **Such a route is granted to the Super Admin only, never the Admin**: the event
+is whatever the URL says, so an Admin holding one could address every event there is. The per-event
+leaderboard is the latest set — `GET/PUT /api/v1/super-admin/events/:id/leaderboard`,
+`GET /api/v1/super-admin/events/:id/leaderboard/stream` and
+`POST /api/v1/super-admin/events/:id/points/adjust` mirror `/admin/leaderboard`, its stream and
+`/admin/points/adjust` (migration `000061`). They check that the named event exists, in any status,
+before anything else runs, and refuse a malformed or unknown id with `404 EVENT_NOT_FOUND`; the
+stream does it before writing its `200`, after which no refusal can reach the browser. The console
+follows the same rule from its side: a Super Admin event screen reads its event from the `[id]`
+segment of its own address (spec 030 FR-031), which is why the board lives at
+`/super-admin/leaderboard/[id]`.
+
 *Journey and decision points*
 
 ```mermaid
@@ -686,7 +703,8 @@ check.
 
 *The public leaderboard's live feed is a single-process FAN-OUT, and it is the one stream that
 is not per-subscriber* (spec 029, research R9). The checkout status stream and the staff
-leaderboard both do one read per subscriber per signal, which is correct for a handful of
+leaderboard streams — the Admin's, and since 2026-09-23 the Super Admin's per-event one (spec 028
+FR-283) — do one read per subscriber per signal, which is correct for a handful of
 watchers and wrong for a venue full of phones: the public board is open on every visitor's
 screen at once. So `internal/points` runs one goroutine per event that has at least one public
 subscriber, subscribes to the live hub once, re-reads the Top 20 at most once per second per
@@ -755,6 +773,8 @@ the component tree follows them:
 
 ```text
 components/super-admin/   the relocated console: events, orders, fees, validation
+  super-admin/leaderboard/  the per-event board's event picker; the board itself is
+                          admin/leaderboard/'s, rendered for a named event (spec 028 FR-277)
 components/admin/         one event: its organisations, staff, rules and brand
   admin/story/            staff review of visitors' story submissions (spec 029)
 components/tenant/        the merchant till

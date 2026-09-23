@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -7,6 +7,15 @@ import { SalesCountdown } from "./sales-countdown";
 /** An ISO timestamp `days` days from now, so the countdown has real values. */
 function inDays(days: number): string {
   return new Date(Date.now() + days * 86_400_000).toISOString();
+}
+
+const REGION = "Time remaining until the event starts";
+
+/** The four numbers on screen, read off the label each one sits above. */
+function unitValues(): string[] {
+  return ["Days", "Hours", "Min", "Sec"].map(
+    (unit) => screen.getByText(unit).previousElementSibling?.textContent ?? "",
+  );
 }
 
 afterEach(() => {
@@ -20,12 +29,40 @@ describe("SalesCountdown", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("renders nothing once the event has started", () => {
-    // Counting into the negative would be worse than silence: the rows already
-    // say sales have closed.
-    const { container } = render(<SalesCountdown startDate={inDays(-1)} />);
+  // Spec 007 FR-003, clarified 2026-09-23: it used to vanish at the start, which
+  // left the journey's framing with a hole in it the moment doors opened. It now
+  // stays, under the label it always had, with nothing left to count.
+  it("stays on screen at zero once the event has started", () => {
+    render(<SalesCountdown startDate={inDays(-1)} />);
 
-    expect(container).toBeEmptyDOMElement();
+    const countdown = screen.getByRole("region", { name: REGION });
+    expect(countdown).toHaveTextContent(/event starts in/i);
+    expect(unitValues()).toEqual(["00", "00", "00", "00"]);
+    // A day past the start is -1 on the days unit if nothing floors it.
+    expect(countdown.textContent).not.toContain("-");
+  });
+
+  // The same rule reached from the other side: the start passes while the guest
+  // is looking at it. It must land on zero and stay there, not tick past it into
+  // negatives and not unmount on the tick that crosses.
+  it("stops at zero when the start passes while it is on screen, and stays there", () => {
+    vi.useFakeTimers();
+    render(
+      <SalesCountdown startDate={new Date(Date.now() + 3000).toISOString()} />,
+    );
+    expect(unitValues()).toEqual(["00", "00", "00", "03"]);
+
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(unitValues()).toEqual(["00", "00", "00", "00"]);
+
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    const countdown = screen.getByRole("region", { name: REGION });
+    expect(unitValues()).toEqual(["00", "00", "00", "00"]);
+    expect(countdown.textContent).not.toContain("-");
   });
 
   it("renders nothing for an unparseable start date", () => {
@@ -92,6 +129,14 @@ describe("SalesCountdown", () => {
 
     expect(first).toBe(second);
     expect(first).toBe("");
+  });
+
+  // Zeros look stable enough to render on the server, and they are not: the
+  // server deciding the start has passed and a browser whose clock is a second
+  // behind deciding it has not is exactly the mismatch above. Zeros are shown
+  // only once the browser has worked them out (FR-008).
+  it("emits nothing on the server for a start that has passed, either", () => {
+    expect(renderToString(<SalesCountdown startDate={inDays(-1)} />)).toBe("");
   });
 
   // The other half: once mounted, it does show. An "emit nothing" fix that

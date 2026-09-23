@@ -86,11 +86,11 @@ describe("EventTable", () => {
 
     // The console detail, and the event as a BUYER sees it.
     expect(hrefs).toContain("/super-admin/events/e-1");
-    expect(hrefs).toContain("/event/jazz-fest");
+    expect(hrefs).toContain("/events/jazz-fest");
 
     // The public one opens away from the console and is labelled for screen
     // readers, since its control is an icon.
-    const publicLink = row.querySelector('a[href="/event/jazz-fest"]')!;
+    const publicLink = row.querySelector('a[href="/events/jazz-fest"]')!;
     expect(publicLink.getAttribute("target")).toBe("_blank");
     expect(within(row).getByLabelText(/public page/i)).toBeInTheDocument();
   });

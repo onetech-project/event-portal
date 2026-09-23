@@ -83,7 +83,9 @@ during navigation, or the rail shows a stage that disagrees with the address.
 ## Scenario 2 — Framing edge states (FR-003, FR-007, FR-008)
 
 1. Set an event's `start_date` to the past via admin; open `/events/<slug>`.
-   **Expected**: no countdown at all — not a zeroed one. The rail and ticket rows still render.
+   **Expected**: the countdown is still shown under "Event starts in", with every unit at
+   `00` and nothing negative (FR-003, clarified 2026-09-23). The rail and ticket rows still
+   render. An event with NO start date shows no countdown at all.
 2. Throttle the network (DevTools → Slow 3G) and reload a future-dated event.
    **Expected**: no `00 : 00 : 00` placeholder bar during the load; the rail appears
    immediately (it does not depend on the event); the countdown appears only with real values.

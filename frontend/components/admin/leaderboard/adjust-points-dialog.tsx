@@ -24,6 +24,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useFormErrors } from "@/hooks/useFormErrors";
+import { useStaffEventSurface } from "@/hooks/useStaffEventSurface";
 import { adjustVisitorPoints } from "@/services/points/adjust-visitor-points";
 
 /**
@@ -112,6 +113,10 @@ export function AdjustPointsDialog({
   onClose,
 }: Readonly<{ target: AdjustTarget; onClose: () => void }>) {
   const router = useRouter();
+  // WHICH EVENT'S visitor, from the address (spec 030 FR-032). Read here rather
+  // than passed down: the podium and the table both mount this dialog, and a
+  // value threaded through each is two places to hand it the wrong event.
+  const surface = useStaffEventSurface();
   const [sign, setSign] = useState<"add" | "deduct">("add");
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
@@ -151,7 +156,7 @@ export function AdjustPointsDialog({
     if (!target) return;
     startTransition(async () => {
       errors.clear();
-      const outcome = await adjustVisitorPoints({
+      const outcome = await adjustVisitorPoints(surface, {
         email: target.email,
         amount: amount.trim(),
         sign,

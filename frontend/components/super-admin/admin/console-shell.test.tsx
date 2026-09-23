@@ -53,6 +53,8 @@ describe("ConsoleShell", () => {
 
     expect(screen.getAllByRole("link").map((el) => el.textContent)).toEqual([
       "Events",
+      // One event's ranking at a time, straight after the events it ranks.
+      "Leaderboard",
       "Orders",
       // Renamed by spec 027 FR-271; the route is unchanged.
       "Attendance Overview",
@@ -110,6 +112,23 @@ describe("ConsoleShell", () => {
    * the file system. `lib/structure.test.ts` and the acceptance suite are where
    * it is checked.
    */
+
+  it("keeps Leaderboard lit on an event's board", () => {
+    // The board lives at `/super-admin/leaderboard/[id]`; the rail entry is the
+    // bare address, which redirects there. Matched by prefix, so the section
+    // stays marked on whichever event is showing.
+    renderAt("/super-admin/leaderboard/6f1b0c9e-0000-4000-8000-000000000001");
+
+    const active = screen
+      .getAllByRole("link")
+      .filter((el) => el.closest("[data-active]") !== null)
+      .map((el) => el.textContent);
+    expect(active).toEqual(["Leaderboard"]);
+    expect(screen.getByRole("link", { name: "Leaderboard" })).toHaveAttribute(
+      "href",
+      "/super-admin/leaderboard",
+    );
+  });
 
   it("marks only the section being viewed", () => {
     renderAt("/super-admin/orders/6f1b0c9e-0000-4000-8000-000000000001");

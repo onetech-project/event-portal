@@ -3,12 +3,19 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Leaderboard, Standing } from "@/types/points/admin";
 
+// Where the screen is mounted. The Admin's board by default; the Super Admin
+// tests move it to one event's board, which is how the islands learn the event.
+const at = vi.hoisted(() => ({
+  pathname: "/admin/leaderboard",
+  params: {} as Record<string, string>,
+}));
+
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
-  usePathname: () => "/admin/leaderboard",
+  usePathname: () => at.pathname,
   // The route's own parameters, read by the staff workspace hooks. An omitted
   // export is a module that will not load, not a value that is undefined.
-  useParams: () => ({}),
+  useParams: () => at.params,
   useSearchParams: () => new URLSearchParams(),
 }));
 
@@ -29,20 +36,30 @@ function FakeEventSourceOpened() {
 }
 
 class StubEventSource {
-  constructor() {
+  static last: StubEventSource | null = null;
+  constructor(readonly url: string) {
     opened = true;
+    StubEventSource.last = this;
   }
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
   onerror: (() => void) | null = null;
-  close() {}
+  closed = false;
+  close() {
+    this.closed = true;
+  }
 }
 // @ts-expect-error — the hook only needs this shape.
 globalThis.EventSource = StubEventSource;
 
 const { LeaderboardView } = await import("./leaderboard-view");
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  at.pathname = "/admin/leaderboard";
+  at.params = {};
+  StubEventSource.last = null;
+});
 
 function standing(rank: number, handle: string, points: string): Standing {
   return {
@@ -76,6 +93,20 @@ function board(podium: Standing[], standings: Standing[] = []): Leaderboard {
     from: null,
     to: null,
   };
+}
+
+/**
+ * The "Open Leaderboard" anchor, or null.
+ *
+ * Found by its TEXT and walked up to the anchor, not by the link role: the
+ * shared Button stamps `role="button"` on whatever it renders, so the anchor
+ * does not announce itself as a link.
+ */
+function publicLink(): HTMLAnchorElement | null {
+  return (
+    screen.queryByText(/open leaderboard/i)?.closest<HTMLAnchorElement>("a") ??
+    null
+  );
 }
 
 const PODIUM = [
@@ -191,6 +222,117 @@ describe("LeaderboardView", () => {
    * because the component renders nothing while there is no podium — which is
    * correct, and is why the bug was invisible.
    */
+  /*
+    THE PUBLIC LINK. The Admin's page passes a slug and no status, and has
+    always had the link whenever the slug was known — that is unchanged.
+  */
+  it("links the public board for the Admin's event, as it always has", () => {
+    render(
+      <LeaderboardView
+        leaderboard={board(PODIUM)}
+        query=""
+        eventSlug="alpha-fest"
+      />,
+    );
+
+    expect(publicLink()).toHaveAttribute(
+      "href",
+      "/events/alpha-fest/leaderboard?view=board",
+    );
+  });
+
+  /**
+   * The public board serves PUBLISHED events only, so for a draft or a
+   * finished one the link would open a 404 in a new tab. A Super Admin reaches
+   * those boards routinely: the picker lists every event.
+   */
+  it("links the public board only for a published event", () => {
+    const { rerender } = render(
+      <LeaderboardView
+        leaderboard={board(PODIUM)}
+        query=""
+        eventSlug="alpha-fest"
+        eventStatus="PUBLISHED"
+      />,
+    );
+    expect(publicLink()).not.toBeNull();
+
+    for (const status of ["DRAFT", "COMPLETED"] as const) {
+      rerender(
+        <LeaderboardView
+          leaderboard={board(PODIUM)}
+          query=""
+          eventSlug="alpha-fest"
+          eventStatus={status}
+        />,
+      );
+      expect(
+        publicLink(),
+        `a ${status} event has no public board to open`,
+      ).toBeNull();
+    }
+  });
+
+  it("offers no public link when the event could not be read", () => {
+    render(<LeaderboardView leaderboard={board(PODIUM)} query="" />);
+
+    expect(publicLink()).toBeNull();
+    // The duration is still reachable: the API refuses a bad one either way.
+    expect(
+      screen.getByRole("button", { name: /set event time/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("renders the event picker it is given, beside the controls", () => {
+    render(
+      <LeaderboardView
+        leaderboard={board([])}
+        query=""
+        picker={<div data-testid="picker" />}
+      />,
+    );
+
+    expect(screen.getByTestId("picker")).toBeInTheDocument();
+  });
+
+  /**
+   * THE ISLANDS ARE KEYED BY EVENT. Switching events must start the podium
+   * over: a podium the OLD event's stream pushed would otherwise stay on
+   * screen over the new event's board until the new stream's first frame —
+   * the last event's winners, shown as this one's.
+   */
+  it("starts the live podium over when the event changes", async () => {
+    at.pathname = "/super-admin/leaderboard/e-1";
+    at.params = { id: "e-1" };
+    const { rerender } = render(
+      <LeaderboardView leaderboard={board(PODIUM)} query="" eventId="e-1" />,
+    );
+    const first = StubEventSource.last;
+    expect(first?.url).toBe("/api/super-admin/events/e-1/leaderboard/stream");
+
+    first?.onmessage?.({
+      data: JSON.stringify({ podium: [standing(1, "old_leader", "999")] }),
+    });
+    expect(await screen.findByText("old_leader")).toBeInTheDocument();
+
+    at.pathname = "/super-admin/leaderboard/e-2";
+    at.params = { id: "e-2" };
+    rerender(
+      <LeaderboardView
+        leaderboard={board([standing(1, "new_leader", "10")])}
+        query=""
+        eventId="e-2"
+      />,
+    );
+
+    expect(await screen.findByText("new_leader")).toBeInTheDocument();
+    expect(screen.queryByText("old_leader")).toBeNull();
+    expect(first?.closed).toBe(true);
+    expect(StubEventSource.last?.url).toBe(
+      "/api/super-admin/events/e-2/leaderboard/stream",
+    );
+  });
+
   it("opens the live stream even while nobody has scored", () => {
     render(<LeaderboardView leaderboard={board([])} query="" />);
 

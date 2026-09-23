@@ -95,7 +95,10 @@ describe("EventFrame — resolved event", () => {
     expect(screen.getByText("nested screen")).toBeTruthy();
   });
 
-  it("renders the rail and the nested screen but no countdown once the event has started", () => {
+  // Spec 007 FR-003, clarified 2026-09-23 (User Story 1 scenario 5): the
+  // countdown used to drop out of the frame at the start. It now stays in it,
+  // under the same label, at zero on every unit.
+  it("keeps the countdown, frozen at zero, beside the rail and the nested screen once the event has started", () => {
     pathname = `/events/${SLUG}/tickets`;
 
     renderFrame({
@@ -104,7 +107,12 @@ describe("EventFrame — resolved event", () => {
     });
 
     expect(screen.getByText("nested screen")).toBeTruthy();
-    expect(screen.queryByText(/event starts in/i)).toBeNull();
+    expect(screen.getByText(/event starts in/i)).toBeTruthy();
+    for (const unit of ["Days", "Hours", "Min", "Sec"]) {
+      expect(screen.getByText(unit).previousElementSibling?.textContent).toBe(
+        "00",
+      );
+    }
     expect(screen.getByText("Booking")).toBeTruthy();
   });
 });

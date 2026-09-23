@@ -39,6 +39,10 @@ as it is today.
 ticket lookup screens, a top-level ticket-code resolver, a legacy `/orders/:orderNumber`
 forwarder, and the `event_slug` API field that existed only to serve those.
 
+### Session 2026-09-23
+
+- Q: Once the event has started and the countdown shows all zeros, what should its label say? → A: Keep "Event starts in" and show `00 00 00 00` — the countdown no longer disappears at the start; it stays, frozen at zero, under its unchanged label (FR-003).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Shared framing follows the guest through the journey (Priority: P1)
@@ -61,7 +65,8 @@ the correct current stage on each screen.
 1. **Given** an event whose start date is in the future, **When** a guest views any screen in that event's journey, **Then** a live countdown to the event's start is displayed above the screen's content and updates once per second.
 2. **Given** a guest moves from ticket selection to checkout, **When** the new screen renders, **Then** the countdown continues without resetting, flashing, or disappearing.
 3. **Given** a guest is on any screen in the journey, **When** the screen renders, **Then** the four-step rail shows the stage they are on as current, every earlier stage as completed, and every later stage as not yet reached.
-4. **Given** an event whose start date has passed or is absent, **When** a guest views any screen in that event's journey, **Then** no countdown is displayed and the rest of the screen — including the rail — renders normally.
+4. **Given** an event whose start date is absent, **When** a guest views any screen in that event's journey, **Then** no countdown is displayed and the rest of the screen — including the rail — renders normally.
+5. **Given** an event whose start date has passed, **When** a guest views any screen in that event's journey, **Then** the countdown is still displayed under its "Event starts in" label with days, hours, minutes, and seconds all at zero, and never shows a negative value.
 
 ---
 
@@ -119,8 +124,8 @@ press resend and confirm the email arrives again.
 - **Unknown event**: A guest opens any journey screen under an event slug that does not exist — the whole area, including the shared framing, must show a clear "event not found" state rather than a broken or half-rendered screen.
 - **Event data still loading**: The framing needs the event's start date, which is not instantly available — nested screens must not be blocked from rendering, and no misleading placeholder countdown (e.g. `00:00:00`) may be shown before the real value is known.
 - **Competing countdowns**: The order screen shows both the event-start countdown and the payment-expiry countdown at once. Each must be labelled so unambiguously that a guest glancing at the screen cannot mistake the event countdown for their payment deadline (FR-017).
-- **Countdown crosses zero while a guest is on-screen**: The event starts mid-journey — the countdown must disappear cleanly rather than counting into negative values or freezing at zero.
-- **Start date in the far future / far past**: Multi-year gaps must render sensibly (day counts are not capped at two digits) and past dates must not render at all.
+- **Countdown crosses zero while a guest is on-screen**: The event starts mid-journey — the countdown must stop at zero on every unit and stay displayed, never counting into negative values and never disappearing (FR-003).
+- **Start date in the far future / far past**: Multi-year gaps must render sensibly (day counts are not capped at two digits), and a start date in the past — however long ago, including after the event has ended — renders as zeros on every unit rather than as a negative or oversized value.
 - **Deep-linked mismatch**: An order number that exists but under a different event must be refused with a message scoped to the current event, never silently redirected to the other event.
 - **Payment settles while the guest is watching**: The order screen forwards to confirmation the moment the settled status is observed, without the guest reloading.
 - **Resend abuse**: The resend action is reachable by anyone who knows an order number, so it must be rate-limited and must only ever send to the buyer's stored address — never to an address supplied by the caller.
@@ -134,12 +139,12 @@ press resend and confirm the email arrives again.
 
 - **FR-001**: The system MUST provide shared framing for an event's journey that renders on every screen in it and is not re-created when the guest moves between those screens.
 - **FR-002**: The shared framing MUST display a live countdown to the event's start, updating at least once per second, showing days, hours, minutes, and seconds — on every screen in the journey, including confirmation.
-- **FR-003**: The system MUST hide the countdown entirely when the event has no start date recorded or when the start date has already passed, rather than showing zeros or negative values.
+- **FR-003**: The system MUST hide the countdown entirely when the event has no start date recorded. Once the start date has passed, the countdown MUST remain displayed under its unchanged "Event starts in" label with days, hours, minutes, and seconds all at zero, and MUST NOT show negative values (clarified 2026-09-23; this replaces the earlier rule that hid the countdown once the event had started).
 - **FR-004**: The shared framing MUST display the four-stage progress rail (Booking, Registration, Payment, Done), marking the guest's current stage, showing every earlier stage as completed, and every later stage as not yet reached.
 - **FR-005**: The current stage MUST be derived from the screen the guest is on, not stored or passed by hand, so no screen can display a stage that contradicts its address.
 - **FR-006**: The shared framing MUST resolve the event once for the whole journey, so nested screens do not each re-request the same event and the countdown does not restart when the guest navigates between them.
 - **FR-007**: The shared framing MUST surface a clear "event not found" state for an unrecognised event, and MUST NOT render nested screen content in that case.
-- **FR-008**: While the event is still being resolved, the system MUST NOT display a countdown containing placeholder or zero values.
+- **FR-008**: While the event is still being resolved, the system MUST NOT display a countdown containing placeholder or zero values. Zeros are shown only once the start date is known to have passed (FR-003).
 - **FR-009**: No individual screen may render its own duplicate copy of the countdown or the progress rail once the shared framing provides them.
 
 #### Event-scoped purchase journey

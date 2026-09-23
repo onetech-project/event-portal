@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { type ActionResult } from "@/lib/action-state";
 import { actionFailure, requireAdminSession } from "@/lib/server/action-result";
 import { adminFetch } from "@/lib/server/api";
+import type { StaffEventSurface } from "@/lib/staff/workspace";
 
 /**
  * An admin correcting a visitor's points from the leaderboard (spec 027 FR-223).
@@ -34,6 +35,11 @@ import { adminFetch } from "@/lib/server/api";
  * amended). Sending a blank one to be refused would make the round trip the
  * validation, and the admin waits for a network hop to be told what the form
  * already knew.
+ *
+ * TWO ROUTES, ONE ACTION, split by WHICH EVENT exactly as `resetVisitorUsername`
+ * is. The event Admin's route takes the event from their credential, so another
+ * event's visitor is unreachable from it; the Super Admin's names the event in
+ * the path, because a GLOBAL credential carries no event to take.
  */
 export type AdjustInput = {
   email: string;
@@ -44,6 +50,7 @@ export type AdjustInput = {
 };
 
 export async function adjustVisitorPoints(
+  surface: StaffEventSurface,
   input: AdjustInput,
 ): Promise<ActionResult<AdjustInput>> {
   const reason = input.reason.trim();
@@ -72,20 +79,29 @@ export async function adjustVisitorPoints(
 
   try {
     await requireAdminSession();
-    await adminFetch("/admin/points/adjust", {
-      method: "POST",
-      body: {
-        email: input.email,
-        delta: input.sign === "deduct" ? `-${input.amount}` : input.amount,
-        reason,
+    await adminFetch(
+      surface.workspace === "admin"
+        ? "/admin/points/adjust"
+        : `/super-admin/events/${encodeURIComponent(surface.eventId)}/points/adjust`,
+      {
+        method: "POST",
+        body: {
+          email: input.email,
+          delta: input.sign === "deduct" ? `-${input.amount}` : input.amount,
+          reason,
+        },
       },
-    });
+    );
 
     // The leaderboard is a server component reading a ranking the server owns.
     // An adjustment moves a BALANCE and a RANKING as well as one row, so the
     // page is refetched rather than patched in the browser — a client editing
     // its own copy of totals the server derives is how the two drift apart.
-    revalidatePath("/admin/leaderboard");
+    revalidatePath(
+      surface.workspace === "admin"
+        ? "/admin/leaderboard"
+        : `/super-admin/leaderboard/${surface.eventId}`,
+    );
     return { status: "success" };
   } catch (error) {
     // FR-114's refusal names the `email` field and FR-111's names `reason`.

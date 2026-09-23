@@ -36,11 +36,9 @@ export function EventListCards({
     <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       {cards.map((card) => (
         <Card key={card.label}>
-          <CardContent className="pt-6">
+          <CardContent className="flex flex-col gap-4 justify-between">
             <p className="text-sm text-muted-foreground">{card.label}</p>
-            <p className="mt-1 text-2xl font-semibold tabular-nums">
-              {card.value}
-            </p>
+            <p className="text-2xl font-semibold tabular-nums">{card.value}</p>
           </CardContent>
         </Card>
       ))}

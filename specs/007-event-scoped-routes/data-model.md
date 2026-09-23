@@ -30,8 +30,10 @@ Source: `EventDetail` (`frontend/lib/types.ts`), fetched by `useEventBySlug` fro
 
 **Rules**
 
-- The countdown renders only when `start_date` parses to a future instant. A past or
-  unparseable date renders nothing (FR-003). `EventSummary.start_date` is typed non-null,
+- The countdown renders whenever `start_date` parses; an absent or unparseable date
+  renders nothing (FR-003). A past instant renders the same countdown at zero on every
+  unit, never negative (clarified 2026-09-23; it used to render nothing), and nothing at
+  all renders before mount (FR-008). `EventSummary.start_date` is typed non-null,
   but `SalesCountdown` already accepts `string | null` and that guard is kept rather than
   tightened — an absent date must degrade, not throw.
 - An unresolvable slug suppresses all nested content (FR-007).
@@ -157,7 +159,7 @@ reuses the order query the payment screen already warmed, so forwarding is insta
 
 | Rule | Where enforced | Requirement |
 |---|---|---|
-| Countdown hidden when start date is absent or past | `SalesCountdown.remainingFrom()` — already returns `null` | FR-003 |
+| Countdown hidden when start date is absent; frozen at zero on every unit once it has passed (clarified 2026-09-23) | `SalesCountdown` — no target renders nothing; `remainingFrom()` floors a past target at zero | FR-003 |
 | No placeholder countdown while the event resolves | `EventFrame` renders no countdown during `isPending` | FR-008 |
 | Rail renders even while the event is pending | `EventFrame` — the rail depends on pathname, not on the event | FR-004 |
 | Stage cannot contradict the address | `lib/booking-stage.ts`, derived; no page sets it | FR-005 |

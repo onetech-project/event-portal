@@ -246,7 +246,8 @@ prerequisites above.
 | `E2E_GATEWAY_URL` | `http://localhost:8101` |
 | `E2E_PG_CALLBACK_TOKEN` | `uat-e2e-callback-token` — the API is started with this as `PG_CALLBACK_TOKEN`, and the suite presents it to impersonate the gateway |
 | `E2E_DATABASE_URL` | `postgres://ticketing:ticketing@localhost:5433/ticketing?sslmode=disable` |
-| `E2E_REDIS_URL` | `redis://localhost:6380/0` |
+| `E2E_REDIS_URL` | `redis://localhost:6380/2` — NOT `/0`: that is the development API's cache, and sharing it lets a run's cached lists appear in the development console (and `flushCache` wipe it) |
+| `E2E_REDIS_RANKING_URL` | `redis://localhost:6380/3` — NOT `/1`, the development API's ranking, for the same reason |
 | `E2E_CACHE_ENABLED` | `true` — set `false` to run the suite against a cache-free API |
 | `E2E_RATE_LIMIT_ENABLED` | `true` — set `false` to run the suite against an API with all request throttling off (Constitution Principle IX). Scenarios whose whole subject is a throttle refusal skip themselves in that run. |
 | `E2E_MANAGE_SERVERS` | `true` — set `false` to point at servers you started yourself |

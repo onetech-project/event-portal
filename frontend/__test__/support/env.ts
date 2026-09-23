@@ -142,7 +142,24 @@ export const config = {
         "E2E_DATABASE_URL",
         "postgres://ticketing:ticketing@localhost:5433/ticketing?sslmode=disable",
       ),
-  redisURL: remote ? "" : env("E2E_REDIS_URL", "redis://localhost:6380/0"),
+  /**
+   * The read cache, on database 2 — NOT the development stack's 0.
+   *
+   * ───────────────────────────────────────────────────────────────────────────
+   * THE RIG AND THE DEVELOPMENT API MUST NOT SHARE A CACHE DATABASE. They did
+   * until 2026-09-23: both used `localhost:6380/0`, cache keys carry no
+   * per-database prefix, and the two APIs sit on different PostgreSQL databases
+   * (`ticketing_test` and `ticketing`). So a run cached ITS event list under the
+   * very key the development console then read, and a console with five
+   * published events showed "All events 0" and an empty table.
+   *
+   * It is worse than a stale read: a spec that calls `flushCache` issues a
+   * FLUSHDB, which wiped the development cache and its generation counters
+   * mid-session. A separate number on the same server is all the isolation
+   * needed — the default server has sixteen.
+   * ───────────────────────────────────────────────────────────────────────────
+   */
+  redisURL: remote ? "" : env("E2E_REDIS_URL", "redis://localhost:6380/2"),
 
   /**
    * The leaderboard's own database, on the SAME server and a different number.
@@ -152,10 +169,14 @@ export const config = {
    * would fall back to its `localhost:6379/1` default — a port nothing listens
    * on here — and every ranking read would quietly serve from the ledger
    * instead, which is the one path these specs are trying to exercise.
+   *
+   * Database 3, beside the read cache's 2 and for the same reason: the
+   * development API keeps ITS ranking in 1, and a run has no business writing
+   * into the ranking a developer is looking at.
    */
   redisRankingURL: remote
     ? ""
-    : env("E2E_REDIS_RANKING_URL", "redis://localhost:6380/1"),
+    : env("E2E_REDIS_RANKING_URL", "redis://localhost:6380/3"),
 
   /**
    * Mailpit's REST API, where the delivered ticket email is read back.
@@ -424,6 +445,7 @@ export const CLIENT_SUBNETS = {
   "visitor-leaderboard": 32,
   "story-mission": 33,
   "staff-session-refresh": 34,
+  "super-admin-leaderboard": 35,
 } as const;
 
 /** Scenarios issued so far per file, so each gets its own fourth octet. */

@@ -4,6 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const refresh = vi.hoisted(() => vi.fn());
 const setLeaderboardWindow = vi.hoisted(() => vi.fn());
+// Where the dialog is mounted. The Admin's board by default; the Super Admin
+// test moves it to one event's board, which is how the dialog learns its event.
+const at = vi.hoisted(() => ({
+  pathname: "/admin/leaderboard",
+  params: {} as Record<string, string>,
+}));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh, push: vi.fn(), replace: vi.fn() }),
@@ -12,7 +18,9 @@ vi.mock("next/navigation", () => ({
   // "Export named 'usePathname' not found" in a NEIGHBOURING file — a failure
   // that never names this one. The adjust dialog (FR-223) pulled `useRouter`
   // into this tree, which is what made it matter here.
-  usePathname: () => "/admin/leaderboard",
+  usePathname: () => at.pathname,
+  // The route's own parameters: the dialog takes its event from `[id]`.
+  useParams: () => at.params,
   useSearchParams: () => new URLSearchParams(),
 }));
 
@@ -25,6 +33,8 @@ const { EventTimeDialog } = await import("./event-time-dialog");
 beforeEach(() => {
   refresh.mockReset();
   setLeaderboardWindow.mockReset().mockResolvedValue({ status: "success" });
+  at.pathname = "/admin/leaderboard";
+  at.params = {};
 });
 afterEach(cleanup);
 
@@ -101,7 +111,30 @@ describe("EventTimeDialog", () => {
 
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
-    expect(setLeaderboardWindow).toHaveBeenCalledWith({ from: null, to: null });
+    expect(setLeaderboardWindow).toHaveBeenCalledWith(
+      { workspace: "admin" },
+      { from: null, to: null },
+    );
+  });
+
+  /**
+   * A Super Admin's board is one event's, named by the `[id]` it is at. The
+   * duration must be saved against THAT event: sent as the Admin's, it would go
+   * to a route that reads the event from a credential carrying none.
+   */
+  it("saves the duration for the event the Super Admin's board is at", async () => {
+    at.pathname = "/super-admin/leaderboard/e-7";
+    at.params = { id: "e-7" };
+    const user = userEvent.setup();
+    render(<EventTimeDialog from={null} to={null} />);
+    await open(user);
+
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+
+    expect(setLeaderboardWindow).toHaveBeenCalledWith(
+      { workspace: "super-admin", eventId: "e-7" },
+      { from: null, to: null },
+    );
   });
 
   /**
