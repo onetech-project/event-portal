@@ -434,6 +434,10 @@ boundary should sit as low in the tree as it can.
 - `social-platform-manager.tsx` — state, an event handler
 - `terms-editor-card.tsx` — state
 
+**`components/super-admin/leaderboard/`**
+
+- `leaderboard-event-picker.tsx` — a transition, the router. The choice is a PATH (`/super-admin/leaderboard/<id>`), not `?event_id=`, because the `[id]` segment is what `useStaffEventSurface` reads for the table's reset, both dialogs and the stream. `EventCombobox` without `clearLabel`, so there is no "All events" row: a leaderboard is always one event's
+
 **`components/super-admin/order/`**
 
 - `attendee-row-actions.tsx` — state, a transition, the router

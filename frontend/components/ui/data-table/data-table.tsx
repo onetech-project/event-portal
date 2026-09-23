@@ -113,8 +113,16 @@ function isFrozen(column: { columnDef: { meta?: unknown } }): boolean {
  *
  * The left border is not decoration either — without an edge, a frozen column
  * reads as the last column of a table that happens to have stopped scrolling.
+ *
+ * `w-px` SIZES THE COLUMN TO ITS CONTROLS. The table is `w-full`, and when its
+ * columns do not fill that width the browser shares the slack between all of
+ * them — this one included, which left a band of empty space beside a row's
+ * buttons that grew with the window. A table cell never renders below its
+ * min-content width, and every cell here is `whitespace-nowrap`, so the 1px is
+ * a floor the content overrides: the column is exactly as wide as its buttons
+ * and the scrolling columns take the slack instead.
  */
-const FROZEN_CELL = "sticky right-0 z-10 border-l border-border";
+const FROZEN_CELL = "sticky right-0 z-10 w-px border-l border-border";
 
 export default function DataTable<TData extends RowData, TValue>({
   columns,

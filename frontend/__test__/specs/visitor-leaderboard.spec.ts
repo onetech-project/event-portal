@@ -3,7 +3,6 @@ import { expect, test, type Page } from "@playwright/test";
 import {
   adminLogin,
   attachEventLogo,
-  createRegistrationEvent,
   currentTermsUpdatedAt,
   isoHoursFromNow,
   request,
@@ -20,7 +19,10 @@ import { clientIdentity } from "../support/env";
 import {
   adjustPoints,
   identifyVisitor,
+  registerHolder,
+  scoredBoard,
   submitStoryViaApi,
+  usernamesByEmail,
   visitorApiToken,
 } from "../support/points";
 import {
@@ -62,123 +64,6 @@ test.beforeEach(async () => {
   token = await adminLogin();
 });
 
-/** A scored board: one event, `count` ticket holders, distinct descending totals. */
-type ScoredBoard = {
-  event: SeededEvent;
-  adminToken: string;
-  /** Rank order: `emails[0]` holds the most points. */
-  emails: string[];
-  /** The registration ticket type, for scenarios that add a holder later. */
-  registrationId: string;
-};
-
-/**
- * Registers `count` holders onto ONE event and gives each a distinct total.
- *
- * One event, because an adjustment is refused for an address holding no ticket
- * HERE (spec 028 FR-114). Adjusted rather than sold or awarded: US1 is about
- * the board, not the source, and an adjustment needs no tills, booths or gate.
- * Every point still moves through the real ledger — which is what refreshes the
- * ranking and wakes the public stream.
- */
-async function scoredBoard(
-  slug: string,
-  count: number,
-  totals: (index: number) => number = (index) => (count - index) * 100,
-  options: { admittingNow?: boolean; spare?: number } = {},
-): Promise<ScoredBoard> {
-  const { event, registration } = await createRegistrationEvent(token, {
-    slug,
-    // Spares beyond the scorers (one by default): a scenario that registers a
-    // LATER holder — to see what prefix their handle is stamped with, or to
-    // admit them — needs a slot left, and an exhausted quota answers "this
-    // registration is not available", which reads as a broken fixture rather
-    // than a spent one.
-    registrationQuota: Math.max(count, 1) + (options.spare ?? 1),
-    admittingNow: options.admittingNow,
-  });
-  const admin = await createEventAdmin(token, event.id);
-  const adminToken = await staffLogin(admin.username, admin.password);
-
-  const emails: string[] = [];
-  for (let index = 0; index < count; index++) {
-    const email = `player${index}-${slug}@example.com`;
-    const registered = await request(`/ticket/register/${registration.id}`, {
-      method: "POST",
-      body: JSON.stringify({
-        slug: event.slug,
-        name: `Player ${index}`,
-        email,
-        phone: "081234567890",
-        dob: "1996-04-12",
-        gender_id: 1,
-        agreed: true,
-        event_terms_updated_at: await currentTermsUpdatedAt(event.slug),
-      }),
-    });
-    expect(registered.status, JSON.stringify(registered.data)).toBe(201);
-    // Issuance runs off the request path; an adjustment before the ticket
-    // exists is refused as "no ticket at this event".
-    await waitFor(
-      () => ticketCodesForEmail(email),
-      (codes) => codes.length >= 1,
-      { what: `a ticket to be issued to ${email}` },
-    );
-    await adjustPoints(adminToken, email, String(totals(index)));
-    emails.push(email);
-  }
-
-  return { event, adminToken, emails, registrationId: registration.id };
-}
-
-/**
- * Registers one more holder onto a scored board's event and waits for the
- * ticket, returning its code — for a scenario that walks them through the gate.
- */
-async function registerHolder(board: ScoredBoard, name: string, email: string): Promise<string> {
-  const registered = await request(`/ticket/register/${board.registrationId}`, {
-    method: "POST",
-    body: JSON.stringify({
-      slug: board.event.slug,
-      name,
-      email,
-      phone: "081234567890",
-      dob: "1996-04-12",
-      gender_id: 1,
-      agreed: true,
-      event_terms_updated_at: await currentTermsUpdatedAt(board.event.slug),
-    }),
-  });
-  expect(registered.status, JSON.stringify(registered.data)).toBe(201);
-  const [code] = await waitFor(
-    () => ticketCodesForEmail(email),
-    (codes) => codes.length >= 1,
-    { what: `a ticket to be issued to ${email}` },
-  );
-  return code;
-}
-
-/**
- * Every visitor's display name, by email, as STAFF see it.
- *
- * The public board never carries an email, so the only way a scenario can say
- * "this name belongs to the 21st scorer" is to ask the admin board, which does.
- */
-async function usernamesByEmail(adminToken: string): Promise<Map<string, string>> {
-  const names = new Map<string, string>();
-  for (let page = 1; ; page++) {
-    const { status, data } = await leaderboard(adminToken, `?page=${page}&limit=10`);
-    expect(status, JSON.stringify(data)).toBe(200);
-    const rows = [
-      ...(page === 1 ? ((data.podium ?? []) as Array<Record<string, unknown>>) : []),
-      ...((data.standings ?? []) as Array<Record<string, unknown>>),
-    ];
-    for (const row of rows) names.set(String(row.email), String(row.username));
-    if (page >= Number(data.total_pages ?? 1)) break;
-  }
-  return names;
-}
-
 function podium(page: Page) {
   return page.getByRole("list", { name: /top three/i }).getByRole("listitem");
 }
@@ -192,7 +77,7 @@ test.describe("US1: anyone watches the Top 20", () => {
   test("opens on the intro, hands over to the onboarding, and shows the board", async ({
     page,
   }) => {
-    const board = await scoredBoard("lb-arrival", 3);
+    const board = await scoredBoard(token, "lb-arrival", 3);
 
     await page.goto(`/events/${board.event.slug}/leaderboard`);
 
@@ -224,7 +109,7 @@ test.describe("US1: anyone watches the Top 20", () => {
     page,
   }) => {
     test.setTimeout(180_000);
-    const board = await scoredBoard("lb-top-twenty", 25);
+    const board = await scoredBoard(token, "lb-top-twenty", 25);
     const names = await usernamesByEmail(board.adminToken);
     const ranked = board.emails.map((email) => names.get(email)!);
     expect(new Set(ranked).size, "the arranged names are not distinct").toBe(25);
@@ -291,7 +176,7 @@ test.describe("US1: anyone watches the Top 20", () => {
 
   test("puts the earlier of two equal scorers first", async ({ page }) => {
     // Both reach 100; the first adjustment lands first (FR-009).
-    const board = await scoredBoard("lb-tie-break", 2, () => 100);
+    const board = await scoredBoard(token, "lb-tie-break", 2, () => 100);
     const names = await usernamesByEmail(board.adminToken);
 
     await page.goto(`/events/${board.event.slug}/leaderboard?view=board`);
@@ -303,7 +188,7 @@ test.describe("US1: anyone watches the Top 20", () => {
 
   test("swaps two places live when points move, with no reload", async ({ page }) => {
     // 500, 400, 300, 200, 100.
-    const board = await scoredBoard("lb-live-swap", 5);
+    const board = await scoredBoard(token, "lb-live-swap", 5);
     const names = await usernamesByEmail(board.adminToken);
     const fourth = names.get(board.emails[3])!;
     const fifth = names.get(board.emails[4])!;
@@ -333,7 +218,7 @@ test.describe("US1: anyone watches the Top 20", () => {
   });
 
   test("says the board is empty when nobody has scored", async ({ page }) => {
-    const board = await scoredBoard("lb-empty", 0);
+    const board = await scoredBoard(token, "lb-empty", 0);
 
     await page.goto(`/events/${board.event.slug}/leaderboard?view=board`);
 
@@ -351,7 +236,7 @@ test.describe("US1: there is no bare /leaderboard address", () => {
   */
   test("answers /leaderboard as an address that does not exist", async ({ page }) => {
     // An event IS running, so this cannot pass by there being nothing to find.
-    const running = await scoredBoard("lb-no-forwarder", 0, undefined, {
+    const running = await scoredBoard(token, "lb-no-forwarder", 0, undefined, {
       admittingNow: true,
     });
 
@@ -371,7 +256,7 @@ test.describe("US2: a ticket holder checks where they stand", () => {
   test("refuses an address this event does not know, and recognises one it does", async ({
     page,
   }) => {
-    const board = await scoredBoard("lb-identify", 3);
+    const board = await scoredBoard(token, "lb-identify", 3);
     await page.goto(`/events/${board.event.slug}/leaderboard?view=board`);
 
     await page.getByRole("button", { name: "COME JOIN US!" }).click();
@@ -397,7 +282,7 @@ test.describe("US2: a ticket holder checks where they stand", () => {
   test("leaves the board exactly as it was when the dialog is cancelled", async ({
     page,
   }) => {
-    const board = await scoredBoard("lb-identify-cancel", 3);
+    const board = await scoredBoard(token, "lb-identify-cancel", 3);
     await page.goto(`/events/${board.event.slug}/leaderboard?view=board`);
 
     await page.getByRole("button", { name: "COME JOIN US!" }).click();
@@ -411,7 +296,7 @@ test.describe("US2: a ticket holder checks where they stand", () => {
   test("tells the leader to keep it up, and keeps them recognised across a reload", async ({
     page,
   }) => {
-    const board = await scoredBoard("lb-standing-first", 3);
+    const board = await scoredBoard(token, "lb-standing-first", 3);
     await page.goto(`/events/${board.event.slug}/leaderboard?view=board`);
     await identifyVisitor(page, board.emails[0]);
 
@@ -453,7 +338,7 @@ test.describe("US2: a ticket holder checks where they stand", () => {
       BEHAVIOUR — the cookie goes, the board offers "COME JOIN US!" again — and
       that it asked first.
     */
-    const board = await scoredBoard("lb-forget", 3);
+    const board = await scoredBoard(token, "lb-forget", 3);
     await page.goto(`/events/${board.event.slug}/leaderboard?view=board`);
     await identifyVisitor(page, board.emails[0]);
     await expect(page.getByText("YOUR TOTAL POINTS")).toBeVisible();
@@ -482,7 +367,7 @@ test.describe("US2: a ticket holder checks where they stand", () => {
     page,
   }) => {
     // Ten scorers, 1000 down to 100. The eighth holds 300.
-    const board = await scoredBoard("lb-standing-eighth", 10);
+    const board = await scoredBoard(token, "lb-standing-eighth", 10);
     await page.goto(`/events/${board.event.slug}/leaderboard?view=board`);
 
     await identifyVisitor(page, board.emails[7]);
@@ -510,7 +395,7 @@ test.describe("US2: a ticket holder checks where they stand", () => {
       state of someone who just bought a ticket: they are in the queue outside,
       they have no points, and the board still has to be theirs.
     */
-    const board = await scoredBoard("lb-zero-points", 3);
+    const board = await scoredBoard(token, "lb-zero-points", 3);
     const email = `queueing-${board.event.slug}@example.com`;
     const registered = await request(
       `/ticket/register/${board.registrationId}`,
@@ -575,7 +460,7 @@ test.describe("US2: a ticket holder checks where they stand", () => {
       admission proves the order (earliest first) and that it arrives LIVE — the
       board is already open when it happens.
     */
-    const board = await scoredBoard("lb-admitted-zero", 3, undefined, {
+    const board = await scoredBoard(token, "lb-admitted-zero", 3, undefined, {
       admittingNow: true,
       spare: 2,
     });
@@ -621,7 +506,7 @@ test.describe("US2: a ticket holder checks where they stand", () => {
       21st, and staff see them while the public page and its data do not.
     */
     test.setTimeout(180_000);
-    const board = await scoredBoard("lb-admitted-cap", 20, undefined, { admittingNow: true });
+    const board = await scoredBoard(token, "lb-admitted-cap", 20, undefined, { admittingNow: true });
     const email = `twenty-first-${board.event.slug}@example.com`;
     await admitHolder(board.adminToken, await registerHolder(board, "Twenty First", email));
 
@@ -643,7 +528,7 @@ test.describe("US2: a ticket holder checks where they stand", () => {
   }) => {
     test.setTimeout(180_000);
     // Twenty-five scorers: the last holds 100, and twentieth holds 600.
-    const board = await scoredBoard("lb-standing-beyond", 25);
+    const board = await scoredBoard(token, "lb-standing-beyond", 25);
 
     const standings: string[] = [];
     page.on("response", (response) => {
@@ -684,7 +569,7 @@ test.describe("US2: a ticket holder checks where they stand", () => {
     page,
   }) => {
     // Ten scorers. The eighth holds 300, the ninth 200.
-    const board = await scoredBoard("lb-live-overtaken", 10);
+    const board = await scoredBoard(token, "lb-live-overtaken", 10);
     await page.goto(`/events/${board.event.slug}/leaderboard?view=board`);
     await identifyVisitor(page, board.emails[7]);
     await expect(page.getByText("Rank 8")).toBeVisible();
@@ -734,7 +619,7 @@ test.describe("US2: a ticket holder checks where they stand", () => {
   }) => {
     test.setTimeout(180_000);
     // Twenty-one scorers: twentieth holds 200, and the visitor, last, holds 100.
-    const board = await scoredBoard("lb-live-join-twenty", 21);
+    const board = await scoredBoard(token, "lb-live-join-twenty", 21);
     await page.goto(`/events/${board.event.slug}/leaderboard?view=board`);
     await identifyVisitor(page, board.emails[20]);
 
@@ -761,7 +646,7 @@ test.describe("US2: a ticket holder checks where they stand", () => {
 
 test.describe("US5: a visitor chooses their username", () => {
   test("renames the visitor on the chip and on the board", async ({ page }) => {
-    const board = await scoredBoard("lb-rename", 3);
+    const board = await scoredBoard(token, "lb-rename", 3);
     const names = await usernamesByEmail(board.adminToken);
     const automatic = names.get(board.emails[0])!;
 
@@ -792,7 +677,7 @@ test.describe("US5: a visitor chooses their username", () => {
   test("a rename after the visitor is no longer identified asks them to identify again", async ({
     page,
   }) => {
-    const board = await scoredBoard("lb-rename-forgotten", 3);
+    const board = await scoredBoard(token, "lb-rename-forgotten", 3);
     const names = await usernamesByEmail(board.adminToken);
 
     await page.goto(`/events/${board.event.slug}/leaderboard?view=board`);
@@ -811,7 +696,7 @@ test.describe("US5: a visitor chooses their username", () => {
   });
 
   test("refuses an empty name and a name somebody else holds", async ({ page }) => {
-    const board = await scoredBoard("lb-rename-refused", 3);
+    const board = await scoredBoard(token, "lb-rename-refused", 3);
     const names = await usernamesByEmail(board.adminToken);
 
     // The first visitor takes "Arjuna".
@@ -849,7 +734,7 @@ test.describe("US6: an organiser changes the default-name prefix", () => {
     context,
   }) => {
     // Three scorers: two keep their automatic names, one chooses "Arjuna".
-    const board = await scoredBoard("lb-prefix", 3);
+    const board = await scoredBoard(token, "lb-prefix", 3);
     const admin = await createEventAdmin(token, board.event.id);
     const adminToken = await staffLogin(admin.username, admin.password);
 
@@ -901,7 +786,7 @@ test.describe("US6: an organiser changes the default-name prefix", () => {
   });
 
   test("stamps a ticket issued afterwards with the new prefix", async ({ page }) => {
-    const board = await scoredBoard("lb-prefix-after", 1);
+    const board = await scoredBoard(token, "lb-prefix-after", 1);
     const admin = await createEventAdmin(token, board.event.id);
     const adminToken = await staffLogin(admin.username, admin.password);
 
@@ -956,7 +841,7 @@ test.describe("US7: staff reset an offensive username", () => {
       there, and the failure would read as a missing feature rather than a
       fixture that put the visitor in the wrong place.
     */
-    const board = await scoredBoard("lb-username-reset", 5);
+    const board = await scoredBoard(token, "lb-username-reset", 5);
     const admin = await createEventAdmin(token, board.event.id);
     const adminToken = await staffLogin(admin.username, admin.password);
 

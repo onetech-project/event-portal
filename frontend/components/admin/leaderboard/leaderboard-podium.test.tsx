@@ -14,6 +14,9 @@ import type { Standing } from "@/types/points/admin";
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/admin/leaderboard",
+  // The route's own parameters, which the dialog reads for its event through
+  // the staff workspace hooks.
+  useParams: () => ({}),
   useSearchParams: () => new URLSearchParams(),
 }));
 

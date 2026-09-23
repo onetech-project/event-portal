@@ -7,6 +7,7 @@ import {
   Receipt,
   Share2,
   ShieldCheck,
+  Trophy,
   Users,
   Wallet,
 } from "lucide-react";
@@ -80,6 +81,14 @@ export function ConsoleShell({ children }: Readonly<{ children: ReactNode }>) {
  */
 const LINKS = [
   { href: "/super-admin/events", label: "Events", icon: <CalendarDays /> },
+  // One event's ranking at a time, chosen by a picker (there is no cross-event
+  // ranking to show). The bare address opens the newest published event's
+  // board, and the prefix match keeps this entry lit on every `/[id]` below it.
+  {
+    href: "/super-admin/leaderboard",
+    label: "Leaderboard",
+    icon: <Trophy />,
+  },
   { href: "/super-admin/orders", label: "Orders", icon: <Receipt /> },
   {
     href: "/super-admin/attendees",

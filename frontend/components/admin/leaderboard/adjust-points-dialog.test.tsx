@@ -11,10 +11,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const adjustVisitorPoints = vi.hoisted(() => vi.fn());
 const refresh = vi.hoisted(() => vi.fn());
+// Where the dialog is mounted. The Admin's board by default; the Super Admin
+// test moves it to one event's board, which is how the dialog learns its event.
+const at = vi.hoisted(() => ({
+  pathname: "/admin/leaderboard",
+  params: {} as Record<string, string>,
+}));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh, push: vi.fn(), replace: vi.fn() }),
-  usePathname: () => "/admin/leaderboard",
+  usePathname: () => at.pathname,
+  // The route's own parameters: the dialog takes its event from `[id]`. An
+  // omitted export is a module that will not load, not a value that is
+  // undefined.
+  useParams: () => at.params,
   useSearchParams: () => new URLSearchParams(),
 }));
 
@@ -29,6 +39,8 @@ afterEach(cleanup);
 beforeEach(() => {
   adjustVisitorPoints.mockReset().mockResolvedValue({ status: "success" });
   refresh.mockReset();
+  at.pathname = "/admin/leaderboard";
+  at.params = {};
 });
 
 const target = {
@@ -93,12 +105,40 @@ describe("AdjustPointsDialog", () => {
 
     await waitFor(() =>
       expect(adjustVisitorPoints).toHaveBeenCalledWith(
+        { workspace: "admin" },
         expect.objectContaining({
           email: "ada@example.com",
           amount: "500",
           sign: "add",
           reason: "Mis-scan",
         }),
+      ),
+    );
+  });
+
+  /**
+   * On a Super Admin's board the visitor belongs to the event in the address.
+   * Sent as the Admin's, the adjustment would go to a route that reads the
+   * event from a credential carrying none, and answer "holds no ticket".
+   */
+  it("adjusts at the event the Super Admin's board is at", async () => {
+    at.pathname = "/super-admin/leaderboard/e-7";
+    at.params = { id: "e-7" };
+    const user = userEvent.setup();
+    render(<AdjustPointsDialog target={target} onClose={vi.fn()} />);
+
+    await screen.findByRole("textbox", { name: "Points" });
+    setAmount("500");
+    await user.type(
+      screen.getByRole("textbox", { name: "Reason" }),
+      "Mis-scan",
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(adjustVisitorPoints).toHaveBeenCalledWith(
+        { workspace: "super-admin", eventId: "e-7" },
+        expect.objectContaining({ email: "ada@example.com", amount: "500" }),
       ),
     );
   });

@@ -31,7 +31,9 @@ folder grants nothing; `role_permissions` always points at a leaf.
 | Tenant point capture | `GET /api/v1/tenant/scan/:ticket_code`, `POST /api/v1/tenant/upload-credential`, `POST /api/v1/tenant/transaction` | Tenant |
 | Booth awards | `GET /api/v1/game-master/scan/:ticket_code`, `POST /api/v1/game-master/award` | Game Master |
 | Point ledger | `GET /api/v1/admin/ledger`, `POST /api/v1/admin/points/adjust` | Admin, Super Admin |
+| Point ledger *(added 2026-09-23, FR-283, FR-284)* | `POST /api/v1/super-admin/events/:id/points/adjust` | **Super Admin only** |
 | Leaderboard | `GET/PUT /api/v1/admin/leaderboard` | Admin, Super Admin |
+| Leaderboard *(added 2026-09-23, FR-283, FR-284)* | `GET/PUT /api/v1/super-admin/events/:id/leaderboard`, `GET /api/v1/super-admin/events/:id/leaderboard/stream` | **Super Admin only** |
 | Tenant management | `GET/POST/PATCH /api/v1/admin/tenants[/:id]` | Admin, Super Admin |
 | Booth management | `GET/POST/PATCH /api/v1/admin/booths[/:id]`, `GET /api/v1/admin/booths/:id/awards`, `POST /api/v1/admin/booths/:id/awards/:entry_id/reverse` | Admin, Super Admin |
 | Staff management | `POST /api/v1/admin/tenants/:id/users`, `/booths/:id/users`, `/gate-keepers`, `/users/:id/reset-password`, `PATCH /users/:id/deactivate` | Admin, Super Admin |
@@ -327,7 +329,7 @@ or user is refused (FR-030).
 | `GET/PUT /api/v1/admin/point-settings` | `point_settings.manage` | FR-065 to FR-074, FR-211 to FR-216; refusals name the offending field. **Payload revised 2026-09-09 — see below** |
 | `PUT /api/v1/admin/brand` | `event.brand` | sets `brand_primary_color`; invalidates the cached event lists after commit (FR-058) |
 | `GET /api/v1/admin/ledger` | `ledger.read` | filter by visitor email, tenant, booth, source (FR-108). **Payload revised 2026-09-10 — see below.** Returns **no transaction amount** — not because none is stored (FR-090 was revised 2026-09-02 and `tenant_transactions.amount` exists), but because the ledger is a points record and FR-104 forbids copying the figure onto it |
-| `POST /api/v1/admin/points/adjust` | `points.adjust` | `{ "email": "…", "delta": -20, "reason": "…" }`. Unrestricted magnitude and sign, optional reason, refused for an email with no ticket on the event (FR-110 to FR-114) |
+| `POST /api/v1/admin/points/adjust` | `points.adjust` | `{ "email": "…", "delta": "-20", "reason": "…" }` *(corrected 2026-09-23: `delta` is a decimal string — a JSON number fails the bind with 400 — the reason has been REQUIRED since 2026-09-10, FR-111; and "unrestricted magnitude and sign" has been wrong since 2026-09-11: a deduction that would take the balance below zero is refused `400`, landing exactly on zero is allowed, FR-110)*. Unrestricted positive magnitude, deductions floored at a zero balance, refused for an email with no ticket on the event (FR-110 to FR-114) |
 | `GET/PUT /api/v1/admin/leaderboard` | `leaderboard.manage` | ranking, and the window (FR-126, FR-130, FR-131) |
 | `GET /api/v1/admin/event`<br>`PUT /api/v1/admin/event` | `event.manage` | *(added 2026-09-11, FR-230, FR-232)* the caller's own event — name, slug, venue, address, dates, scale, status, banner, logo. **No `:id` segment and no `event_id` in the body**: the event comes from the credential, and a body carrying one is **refused**, not ignored (Principle XIII). `PUT` invalidates the cached event payloads after commit, identically to the Super Admin's route — a second write path is a second place to forget it |
 | `GET/POST/PUT/DELETE /api/v1/admin/event/content` | `event.manage` | *(added 2026-09-11, FR-230)* T&C, activities, guest stars, guidelines — the four the console presents as **one tab**. Scoped as above |
@@ -541,6 +543,24 @@ Admin's version takes it from the credential (FR-043). Plus:
 | `POST /api/v1/super-admin/admins` | `user.manage_admin` | create an Admin bound to a named event (FR-042). **Superseded by `POST /super-admin/users`**; its screen `/super-admin/admins` is deleted in this change |
 | `PATCH /api/v1/super-admin/users/:id/deactivate` | `user.manage` | any user, any event (FR-053) |
 | `POST /api/v1/super-admin/points/reconcile` | `points.adjust` | recompute cached totals from the ledger and report drift (FR-138). Mandatory rather than nice-to-have: an incremental counter can drift when an update is lost, and a counter nobody can check is a number nobody can defend |
+| `GET /api/v1/super-admin/events/:id/leaderboard` | `leaderboard.manage` | *(added 2026-09-23, FR-283)* the named event's ranking. `page`, `limit`, `query` and the response exactly as `GET /admin/leaderboard` (FR-171). Any event status (FR-279) |
+| `PUT /api/v1/super-admin/events/:id/leaderboard` | `leaderboard.manage` | *(added 2026-09-23, FR-283)* the named event's duration. Body, bounds (spec 029 FR-079), refusals and response exactly as `PUT /admin/leaderboard`; the saved duration names the signed-in Super Admin |
+| `GET /api/v1/super-admin/events/:id/leaderboard/stream` | `leaderboard.manage` | *(added 2026-09-23, FR-283)* the named event's live SSE feed. Frames, heartbeat and per-heartbeat session re-check exactly as the Admin's stream (FR-176, spec 030). The event is checked BEFORE the `200` is written, so an unknown one is a `404` and never a stream that opens on nothing |
+| `POST /api/v1/super-admin/events/:id/points/adjust` | `points.adjust` | *(added 2026-09-23, FR-283)* `{ "email": "…", "delta": "-20", "reason": "…" }` — `delta` is a decimal STRING, as on the Admin route; and the `201` exactly as `POST /admin/points/adjust` (FR-110 to FR-114, FR-223), on the named event. The entry names the signed-in Super Admin |
+
+**The per-event leaderboard routes close a gap FR-043 already promised** *(added 2026-09-23)*. The
+Super Admin holds `GET/PUT /admin/leaderboard` and `POST /admin/points/adjust` from the seed, and
+they reach nothing for it: they take the event from the credential, and a Super Admin's credential
+names none (FR-005). The four routes above take it from the path instead.
+
+- **A malformed or unknown `:id` is `404 EVENT_NOT_FOUND`** on all four, before any other work. An
+  event in ANY status is accepted, so the check asks whether the event exists, not whether it is
+  published — the event provider's question is the wrong one here.
+- **Granted to the Super Admin ONLY** (migration `000061`, FR-284). The event is whatever the URL
+  says, so an Admin holding these could address every event by editing an address.
+- **The username reset needs no new route.** `POST /api/v1/super-admin/events/:id/username-reset`
+  already exists (spec 029 FR-041, [spec 029's contract](../../029-visitor-leaderboard/contracts/http-api.md))
+  and the Super Admin's board calls it.
 
 The existing console's routes — events, orders, attendees, fees, social media, ticket validation —
 move under this prefix with no capability lost (FR-038). Capability parity is required; markup

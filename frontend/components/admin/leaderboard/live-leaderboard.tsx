@@ -5,6 +5,7 @@ import { RefreshCw } from "lucide-react";
 import { LeaderboardPodium } from "@/components/admin/leaderboard/leaderboard-podium";
 import { Button } from "@/components/ui/button";
 import { useLiveLeaderboard } from "@/hooks/useLiveLeaderboard";
+import { useStaffEventSurface } from "@/hooks/useStaffEventSurface";
 import type { Standing } from "@/types/points/admin";
 
 /**
@@ -33,12 +34,16 @@ export function LiveLeaderboard({
   /** False on a searched or deep page: this view may not re-sort itself. */
   live: boolean;
 }>) {
+  // WHICH EVENT'S stream, from the address (spec 030 FR-032) — the same source
+  // the table's reset and both dialogs read, so the four cannot disagree about
+  // which event this screen is showing.
+  const surface = useStaffEventSurface();
   const {
     podium: pushed,
     stale,
     refresh,
     connected,
-  } = useLiveLeaderboard({ refreshTable: live });
+  } = useLiveLeaderboard({ surface, refreshTable: live });
 
   return (
     <>

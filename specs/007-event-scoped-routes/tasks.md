@@ -84,7 +84,7 @@ re-scope removed all work there (FR-027).
 
 - [X] T007 [P] [US1] Create `frontend/lib/booking-stage.test.ts` asserting the pathname → stage mapping in [contracts/routes.md](./contracts/routes.md), including that `/events/x/orders/N/done` resolves to `Done` and not `Payment` (the order route is a prefix of the done route)
 - [X] T008 [P] [US1] Create `frontend/components/event/event-frame.test.tsx` covering: no countdown while the event query is pending (FR-008), the rail rendered anyway during pending, children rendered during pending, children suppressed with an "event not found" message on a 404 (FR-007), and countdown plus rail plus children once resolved
-- [X] T009 [P] [US1] Create `frontend/components/booking/sales-countdown.test.tsx` covering: nothing rendered for a null start date, nothing for a past start date (FR-003), day/hour/minute/second units for a future date, and a label naming what it counts down to (FR-017)
+- [X] T009 [P] [US1] Create `frontend/components/booking/sales-countdown.test.tsx` covering: nothing rendered for a null start date, nothing for a past start date (FR-003), day/hour/minute/second units for a future date, and a label naming what it counts down to (FR-017) — *superseded 2026-09-23: FR-003 now keeps a past start date on screen at zero on every unit, so the "nothing for a past start date" case was replaced by zeroed-countdown cases*
 
 ### Implementation for User Story 1
 
@@ -94,7 +94,7 @@ re-scope removed all work there (FR-027).
 - [X] T013 [US1] Remove both the `<SalesCountdown>` and the `<BookingSteps current="Booking" />` lines and their now-unused imports from `frontend/app/(public)/events/[slug]/page.tsx` so neither renders twice (FR-009)
 - [X] T014 [P] [US1] Replace the `"The event will take place on"` heading in `frontend/components/booking/sales-countdown.tsx` with a label naming the duration — "Event starts in" — keeping the existing section `aria-label` (FR-017)
 - [X] T015 [P] [US1] Change completed stages in `frontend/components/booking/booking-steps.tsx` to render a checkmark instead of their number, keeping the current stage's number, per the approved design; the existing `isDone`/`isCurrent`/`isReached` logic already distinguishes them so only the rendered glyph changes
-- [ ] T016 [US1] Run [quickstart.md](./quickstart.md) scenarios 1 and 2: countdown continuous across selection → checkout → payment, rail advancing correctly, past-dated event showing no countdown, throttled load showing no `00:00:00` placeholder, and unknown event suppressing all nested content
+- [ ] T016 [US1] Run [quickstart.md](./quickstart.md) scenarios 1 and 2: countdown continuous across selection → checkout → payment, rail advancing correctly, past-dated event showing the countdown at `00` on every unit and nothing negative (amended 2026-09-23; was "no countdown"), throttled load showing no `00:00:00` placeholder, and unknown event suppressing all nested content
 
 **Checkpoint**: Framing lives in the layout and persists across the journey. The rail's stages 2–4 are visible to a guest for the first time.
 

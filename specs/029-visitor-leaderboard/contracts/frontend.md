@@ -52,7 +52,7 @@ a beat later (measured 2026-09-16).
 |-------|----------|-------|
 | `app/api/leaderboard/[eventId]/route.ts` | `GET /leaderboard/:event_id` | `proxyRead`, `no-store` |
 | `app/api/leaderboard/[eventId]/me/route.ts` | `GET /leaderboard/:event_id/me` with `X-Visitor-Token` | Reads the cookie server-side; **no cookie → 401 without calling the API** |
-| `app/api/leaderboard/[eventId]/stream/route.ts` | `GET /leaderboard/:event_id/stream` | Pipes SSE untouched with the admin stream proxy's headers (`app/api/admin/leaderboard/stream/route.ts:43-53`); forwards the client address, and the visitor token when the cookie exists — never refuses without one |
+| `app/api/leaderboard/[eventId]/stream/route.ts` | `GET /leaderboard/:event_id/stream` | Pipes SSE untouched with the admin stream proxy's headers (`lib/server/stream-route.ts:43-53`, `proxyStream`); forwards the client address, and the visitor token when the cookie exists — never refuses without one |
 | `app/api/admin/story-submissions/[id]/proofs/route.ts` | `GET /admin/story-submissions/:id/proofs` | Staff session |
 | `app/api/super-admin/story-submissions/[id]/proofs/route.ts` | `GET /super-admin/story-submissions/:id/proofs` | Staff session |
 

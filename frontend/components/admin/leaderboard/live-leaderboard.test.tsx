@@ -5,6 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Standing } from "@/types/points/admin";
 
 const refresh = vi.hoisted(() => vi.fn());
+// Where the board is mounted. The Admin's by default; the Super Admin test moves
+// it to one event's board, which is how the stream learns its event.
+const at = vi.hoisted(() => ({
+  pathname: "/admin/leaderboard",
+  params: {} as Record<string, string>,
+}));
 // The full surface, not just `useRouter`. `mock.module` replaces a module for
 // the whole test PROCESS, so a partial mock here surfaces as "Export named
 // 'usePathname' not found" in a NEIGHBOURING file — a failure that never names
@@ -12,7 +18,10 @@ const refresh = vi.hoisted(() => vi.fn());
 // is what made it matter here.
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh, push: vi.fn(), replace: vi.fn() }),
-  usePathname: () => "/admin/leaderboard",
+  usePathname: () => at.pathname,
+  // The route's own parameters: the stream takes a Super Admin's event from
+  // `[id]`.
+  useParams: () => at.params,
   useSearchParams: () => new URLSearchParams(),
 }));
 
@@ -21,7 +30,7 @@ class FakeEventSource {
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
   onerror: (() => void) | null = null;
-  constructor() {
+  constructor(readonly url: string) {
     FakeEventSource.last = this;
   }
   close() {}
@@ -64,9 +73,30 @@ afterEach(cleanup);
 beforeEach(() => {
   refresh.mockClear();
   FakeEventSource.last = null;
+  at.pathname = "/admin/leaderboard";
+  at.params = {};
 });
 
 describe("LiveLeaderboard", () => {
+  it("subscribes to the Admin's own stream on the Admin's board", () => {
+    render(<LiveLeaderboard podium={SERVER} live />);
+
+    expect(FakeEventSource.last?.url).toBe("/api/admin/leaderboard/stream");
+  });
+
+  it("subscribes to the event in the address on a Super Admin's board", () => {
+    // The Admin's stream reads the event from the credential, and a Super
+    // Admin's carries none — so the event has to travel in the stream's path.
+    at.pathname = "/super-admin/leaderboard/e-7";
+    at.params = { id: "e-7" };
+
+    render(<LiveLeaderboard podium={SERVER} live />);
+
+    expect(FakeEventSource.last?.url).toBe(
+      "/api/super-admin/events/e-7/leaderboard/stream",
+    );
+  });
+
   it("renders the SERVER's podium until a frame arrives", () => {
     // Not an empty podium while waiting: blanking a screen that has just
     // rendered correctly is worse than being a moment behind.

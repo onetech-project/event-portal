@@ -481,12 +481,9 @@ func (s *Service) insideTheEvent(ctx context.Context, eventID uuid.UUID, w Leade
 		return nil
 	}
 
-	dates, err := s.repo.queries.EventDates(ctx, eventID)
+	dates, err := s.eventDates(ctx, eventID)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return apperr.NotFound(apperr.CodeEventNotFound, "Event not found.")
-		}
-		return fmt.Errorf("event dates: %w", err)
+		return err
 	}
 
 	zone := timezone.Current()
@@ -508,6 +505,32 @@ func (s *Service) insideTheEvent(ctx context.Context, eventID uuid.UUID, w Leade
 			WithData(map[string]string{"to": "The leaderboard must end inside the event's own dates."})
 	}
 	return nil
+}
+
+// eventDates reads one event's own span, WHATEVER ITS STATUS, and is the one
+// place an absent event becomes EVENT_NOT_FOUND on the staff side.
+//
+// Not the event provider, which answers for PUBLISHED events only: that is the
+// visitor surface's question, and a duration is routinely set — and a board
+// routinely read — on an event that is still a draft or already finished.
+func (s *Service) eventDates(ctx context.Context, eventID uuid.UUID) (pointssql.EventDatesRow, error) {
+	dates, err := s.repo.queries.EventDates(ctx, eventID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return pointssql.EventDatesRow{}, errEventNotFound()
+	}
+	if err != nil {
+		return pointssql.EventDatesRow{}, fmt.Errorf("event dates: %w", err)
+	}
+	return dates, nil
+}
+
+// requireEvent refuses an event that does not exist, in any status, with the
+// 404 a caller can act on. It is the Super Admin leaderboard's guard: that role
+// names the event in the path, and an unknown one otherwise surfaces as a 500,
+// a misleading "holds no ticket", or a stream that opens on nothing.
+func (s *Service) requireEvent(ctx context.Context, eventID uuid.UUID) error {
+	_, err := s.eventDates(ctx, eventID)
+	return err
 }
 
 // startOfDayIn and endOfDayIn take a stored instant to the edges of the CALENDAR

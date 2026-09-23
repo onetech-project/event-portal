@@ -197,7 +197,7 @@ function eventColumns(quotas: Record<string, number>, listQuery: string) {
           <Button
             render={
               <Link
-                href={`/event/${row.original.slug}`}
+                href={`/events/${row.original.slug}`}
                 target="_blank"
                 rel="noreferrer"
               />

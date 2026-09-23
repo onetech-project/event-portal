@@ -86,4 +86,27 @@ describe("DataTable frozen columns", () => {
     expect(head?.className).toContain("bg-card");
     expect(cell?.className).toContain("bg-background");
   });
+
+  /**
+   * The table is `w-full`, so when its columns do not fill the width the
+   * browser shares the slack between ALL of them — the frozen one included,
+   * which then carries a band of empty space beside its buttons. `w-px` is the
+   * table-layout idiom for "as narrow as the content allows": a cell never
+   * renders below its min-content width, so it cannot clip, and it takes none
+   * of the slack. The other columns must NOT carry it, or they would all
+   * collapse to their content and the slack would have nowhere to go.
+   */
+  it("sizes the frozen column to its content, and only that column", () => {
+    const { container } = renderTable();
+
+    const heads = [...container.querySelectorAll("th")];
+    const frozenHead = heads.find((th) => th.textContent?.trim() === "Actions");
+    const cell = screen.getByRole("button", { name: "Edit" }).closest("td");
+
+    expect(frozenHead?.className.split(" ")).toContain("w-px");
+    expect(cell?.className.split(" ")).toContain("w-px");
+    for (const th of heads.filter((th) => th !== frozenHead)) {
+      expect(th.className.split(" ")).not.toContain("w-px");
+    }
+  });
 });

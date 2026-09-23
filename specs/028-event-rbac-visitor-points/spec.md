@@ -12,6 +12,63 @@
 
 ## Clarifications
 
+### Session 2026-09-23
+
+- **Q: Does the Super Admin get a leaderboard, and with which of the Admin's capabilities?**
+  → **A: YES — THE ADMIN'S SCREEN, ALL OF IT, ONE EVENT AT A TIME.** A **Leaderboard** page in the
+  Super Admin console carrying everything the event Admin's has: the podium, the searchable and
+  paged table, the live stream, "Set Event Time", the points adjustment and the username reset —
+  plus an event picker, which only this console needs.
+
+  **This closes a gap rather than granting a power.** FR-043 already made the Super Admin's authority
+  a strict superset of the Admin's, and the RBAC seed already granted the role the Admin's leaderboard
+  routes. They reached nothing: they take the event from the credential, and a Super Admin's
+  credential names none (FR-005). (FR-277, FR-283)
+
+- **Q: Should the picker offer "All events" — one ranking across every event?**
+  → **A: NO. ALWAYS PER EVENT, NEVER OVERALL.** The picker has no row that clears the choice, and no
+  cross-event ranking exists anywhere in the console. A ranking is points earned inside ONE event's
+  window from that event's ledger (FR-127); a sum across events with different windows, rules and
+  visitors ranks figures that were never comparable. (FR-278)
+
+- **Q: Which event opens when a Super Admin arrives without choosing one?**
+  → **A: THE PUBLISHED EVENT WITH THE LATEST START DATE.** Only a published event is eligible as the
+  default: it is the one visitors can be scoring at now, where a draft has nobody on it yet and a
+  completed event is history. The Super Admin events list already orders by start date, newest
+  first, so its first published row is the answer and no second ordering exists to disagree with
+  it. (FR-280)
+
+- **Q: Does the picker then list only published events?**
+  → **A: NO — EVERY EVENT: DRAFT, PUBLISHED AND COMPLETED.** Only the DEFAULT is limited to published
+  events. A duration is routinely set on a draft before it opens, and a dispute is routinely settled
+  on a completed event after it closes; both need that event's board. (FR-279)
+
+- **Q: What does the page show when there are no events, and when events exist but none is
+  published?**
+  → **A: NO EVENTS → AN EMPTY STATE. EVENTS BUT NONE PUBLISHED → NO DEFAULT.** With no events at all
+  the page says so, with no picker, podium, table, duration control or public link: there is nothing
+  to pick and nothing to set a duration on. With events but none published, the page shows the
+  picker with nothing selected and asks the Super Admin to choose an event. **It does NOT fall back
+  to a draft**: that would open a board that looks broken because nobody can be on it yet. (FR-280)
+
+- **Q: Should "Open Leaderboard" appear on every event's board?**
+  → **A: ONLY FOR A PUBLISHED EVENT.** The public board serves published events only, so for a draft
+  or completed event the link would open a not-found page in a new tab — and the Super Admin reaches
+  those boards routinely, because the picker lists every event. The event Admin's board is not
+  changed by this answer. (FR-282)
+
+- **Q: How does the API learn which event a Super Admin's leaderboard request is for, and who may
+  call those routes?**
+  → **A: FROM THE PATH — AND ONLY THE SUPER ADMIN.** Four new routes name the event in the URL:
+  `GET`/`PUT /api/v1/super-admin/events/:id/leaderboard`,
+  `GET /api/v1/super-admin/events/:id/leaderboard/stream` and
+  `POST /api/v1/super-admin/events/:id/points/adjust`. The username reset needs no fifth:
+  `POST /api/v1/super-admin/events/:id/username-reset` already exists (spec 029 FR-041) and is
+  reused. A malformed or unknown `:id` is `404 EVENT_NOT_FOUND` on each of the four new routes, and
+  any event status is accepted. Migration `000061` grants the four to the Super Admin ONLY: they
+  read the event from the URL, so an Admin holding them could address every event there is.
+  (FR-283, FR-284)
+
 ### Session 2026-09-15
 
 - **Q: Should "the copy button always stays Copy" apply only to the ticket table's Copy link, or
@@ -5697,10 +5754,78 @@ unauthenticated request for a known-good ticket code is refused.
    saying "not valid yet" or "expired" and naming the ticket's admission window, and
    `/gate-keeper/{ticket_code}` is never rendered.
 
+
+### User Story 9 - Super Admin runs any event's leaderboard (Priority: P3)
+
+*(Added 2026-09-23 by clarification.)*
+
+A Super Admin opens Leaderboard from their own console, lands on the event most likely to be live,
+and can switch to any other event to see its ranking, set its duration, correct a visitor's points
+or reset a username — everything that event's Admin can do on its board.
+
+**Why this priority**: P3, as Story 7, whose capabilities it reuses: it changes nothing about how
+points are earned. It exists because the Super Admin's authority is a superset of the Admin's
+(FR-043), and this was the one Admin screen the role could not reach.
+
+**Independent Test**: With two published events and a draft, sign in as a Super Admin and open
+Leaderboard: the later-starting published event opens. Switch to the other published event, set a
+duration and adjust a visitor there, and confirm the first event's board and balances are
+untouched; switch to the draft and confirm its board works and offers no public link.
+
+**Acceptance Scenarios**:
+
+1. **Given** several published events, **When** a Super Admin opens Leaderboard, **Then** they land
+   on the board of the published event with the latest start date.
+2. **Given** a Super Admin on one event's board, **When** they open the picker, **Then** every event
+   is listed — draft, published and completed — and there is no "All events" option.
+3. **Given** a Super Admin on page 3 of a searched ranking, **When** they choose another event,
+   **Then** that event's ranking opens at its first page with no search carried over.
+4. **Given** a Super Admin on an event's board, **When** they set its duration, adjust a visitor's
+   points or reset a username, **Then** the change applies to that event and no other, and the
+   duration and the adjustment name the Super Admin as their author.
+5. **Given** a Super Admin on an event's board, **When** a visitor is credited at that event,
+   **Then** the podium moves live, exactly as it does on the Admin's board (FR-176, FR-177).
+6. **Given** a draft or completed event's board, **When** it renders, **Then** the ranking,
+   duration, adjustment and reset all work, and no "Open Leaderboard" link is offered; a published
+   event's board offers it.
+7. **Given** events exist but none is published, **When** a Super Admin opens Leaderboard, **Then**
+   no event is chosen for them: the picker shows nothing selected and they are asked to choose an
+   event.
+8. **Given** no events at all, **When** a Super Admin opens Leaderboard, **Then** an empty state
+   says there are no events yet, with no picker and no board controls.
+9. **Given** an address naming an event that does not exist, or an id that is not well formed,
+   **When** it is opened, **Then** the console's not-found page is shown.
+10. **Given** an event Admin, **When** they call any of the Super Admin's per-event leaderboard
+    routes — naming their own event included — **Then** the request is refused.
+
 ---
 
 ### Edge Cases
 
+- **A Super Admin opening Leaderboard with no events in the system.** *(added 2026-09-23)* An empty
+  state says there are no events yet. There is no picker, because there is nothing to pick, and no
+  board, because a ranking belongs to an event (FR-280).
+- **Events exist, but none is published.** *(added 2026-09-23)* No default is chosen and no draft is
+  opened in its place: the picker is shown with nothing selected and the Super Admin is asked to
+  choose (FR-280).
+- **Two published events that start at the same moment.** *(added 2026-09-23)* The default is the
+  one the Super Admin events list puts first, which breaks the tie by id — so every Super Admin lands
+  on the same board (FR-280).
+- **An address naming an unknown event, or an id that is not well formed.** *(added 2026-09-23)* The
+  page renders the console's not-found page. Each of the four new per-event routes answers
+  `404 EVENT_NOT_FOUND`, the stream included — refused before it opens, never a `200` that carries nothing and that
+  `EventSource` reconnects to for ever (FR-281, FR-283).
+- **A draft event's board.** *(added 2026-09-23)* It is served: a duration is typically set before
+  an event opens. It usually ranks nobody yet, which is FR-133's empty state rather than a fault, and
+  it offers no "Open Leaderboard", because the public board would not answer (FR-279, FR-282).
+- **A completed event's board.** *(added 2026-09-23)* Still readable and correctable — it is the
+  record of who won. The public link is absent for the same reason as a draft's. An adjustment made
+  now carries today's time, so once the window has closed it moves the balance and not the ranking,
+  exactly as on the Admin's board (FR-223, FR-282).
+- **A Super Admin and the event's Admin working the same board at once.** *(added 2026-09-23)* They
+  write through the same service. The duration is last write wins and records who saved it;
+  adjustments are separate ledger entries, each naming its own author; both boards see the other's
+  movements on the live stream (FR-283).
 - **A refused QR held in front of the camera.** *(added 2026-09-14)* The refusal returns the
   operator to a reopened camera with the same code still in frame. It is read once, toasted once,
   and ignored for 3 seconds; a different ticket presented in that interval reads immediately
@@ -6682,7 +6807,9 @@ unauthenticated request for a known-good ticket code is refused.
   presentation only: rendering a link is not granting access, and every route is refused by the API
   unless the actor's role holds it (FR-025) and scoped to the caller's own event by a `WHERE`
   clause rather than by this list. The Super Admin's rail follows FR-134 and carries the entries its
-  role holds, in the same order and groups.
+  role holds, in the same order and groups. **AMENDED 2026-09-23 (FR-277):** except its
+  **Leaderboard** entry, which sits directly after Events in the MAIN MENU rather than first — the
+  Super Admin's rail opens on the event catalogue, and its leaderboard is always one event's.
 - **FR-219** *(added 2026-09-09)*: The Admin workspace MUST offer **Event Management** at
   `/admin/event`, and it MUST absorb the branding controls that reached the console at
   `/admin/brand`. FR-059 to FR-064 are unchanged in substance — every brand control keeps working
@@ -6812,7 +6939,10 @@ unauthenticated request for a known-good ticket code is refused.
   lands on `/super-admin/events`.
 
   Both roles that reach this prefix hold the leaderboard permission — Admin and Super Admin are
-  granted permission folder 4 in the RBAC seed — so the landing cannot redirect into a refusal. An
+  granted permission folder 4's `/admin/leaderboard` rows in the RBAC seed — so the landing cannot
+  redirect into a refusal. **NARROWED 2026-09-23 (FR-284):** folder 4 now also holds the per-event
+  `/super-admin/events/:id/leaderboard` rows, and those are granted to the Super Admin ONLY; "folder
+  4" is therefore no longer a single grant both roles share. An
   event with no leaderboard window configured is the NORMAL state of a new event: `leaderboard_from`
   and `leaderboard_to` are nullable with no default, and a NULL bound means *unbounded* rather than
   *empty*, so a fresh event's first screen ranks all-time rather than erroring.
@@ -6824,6 +6954,11 @@ unauthenticated request for a known-good ticket code is refused.
 
 - **FR-223** *(added 2026-09-10)*: An Admin MUST be able to adjust a visitor's points **from the
   leaderboard**, and from nowhere else in the console.
+
+  **AMENDED 2026-09-23 (FR-277, FR-283)**: a Super Admin MUST be able to as well, on any event, from
+  the Super Admin's leaderboard — and likewise from nowhere else in that console. Everything below
+  applies unchanged, the dialog, the cap and the required reason included, and the entry names the
+  acting Super Admin as its author.
 
   **The control has two placements.** Table rows carry it in the `···` overflow menu (node
   `1568-30759`); the **top three podium cards carry a pencil**. The design draws only the first —
@@ -8059,6 +8194,9 @@ unauthenticated request for a known-good ticket code is refused.
 
 - **FR-126**: An event MUST carry a **leaderboard duration** — a start and an end — that the
   event Admin sets.
+
+  **AMENDED 2026-09-23 (FR-277)**: a Super Admin sets it too, on any event, from the Super Admin's
+  leaderboard. It is the same duration under the same rules; nothing else about it changes.
 - **FR-127**: The leaderboard MUST rank **email addresses** by the points earned within that
   window, counting only ledger entries whose time falls inside it. A person with several
   tickets appears once.
@@ -8070,6 +8208,9 @@ unauthenticated request for a known-good ticket code is refused.
   same moment see the same order. The visitor who reached the tied score earlier ranks higher.
 - **FR-130**: The Admin workspace MUST offer a **leaderboard management** surface showing the
   current ranking and letting the admin set the duration.
+
+  **EXTENDED 2026-09-23 (FR-277)**: the Super Admin workspace offers the same surface, for one event
+  at a time. This requirement is unchanged for the Admin.
 - **FR-131**: Changing the duration MUST re-derive the ranking and MUST NOT alter any balance,
   any ledger entry, or any award already granted.
 
@@ -8101,6 +8242,91 @@ unauthenticated request for a known-good ticket code is refused.
 - **FR-139**: The ledger MUST remain the answer to any dispute. Where a cached total and the
   ledger disagree, the ledger is right by definition (FR-106) and the cached value MUST be
   replaced, never the reverse.
+
+### The Super Admin's leaderboard (clarified 2026-09-23)
+
+- **FR-277** *(added 2026-09-23)*: The Super Admin workspace MUST offer a **Leaderboard** page with
+  every capability of the Admin's leaderboard management (FR-130): the podium, the searchable and
+  paged ranking table (FR-171, FR-172), the live stream (FR-176, FR-177), the "Set Event Time"
+  duration dialog (FR-126, bounded by spec 029 FR-079), the points adjustment from the podium and
+  the table (FR-223), and the username reset (spec 029 FR-041). Its sidebar entry reads
+  **Leaderboard** and sits in the main menu directly after Events.
+
+  **It is the Admin's screen rendered for a named event, not a second implementation.** The same
+  rules and the same refusals hold on both, because both reach the same service; only where the
+  event comes from differs (FR-283).
+
+  **Why this was a gap, not a new power.** FR-043 already made the Super Admin's authority a strict
+  superset of the Admin's, and the RBAC seed already granted it the Admin's leaderboard routes. They
+  reached nothing: those routes take the event from the credential, and a Super Admin's credential
+  names none (FR-005).
+- **FR-278** *(added 2026-09-23)*: The Super Admin's leaderboard MUST always be **ONE event's**. Its
+  address MUST name the event — `/super-admin/leaderboard/{id}` — and every read and write on the
+  screen MUST act on that event and no other (spec 030 FR-031). **There MUST be no "All events"
+  option and no cross-event ranking**: the picker offers no row that clears the choice. A ranking is
+  points earned inside one event's window from that event's ledger (FR-127), and a sum across events
+  ranks figures that were never comparable.
+
+  Choosing another event MUST navigate to that event's address and MUST drop the page and the
+  search: page 4 of one ranking is not page 4 of another, and a search for one event's visitor is a
+  search for someone who is probably not at the next. The live stream, the dialogs and the table
+  MUST start over on the new event — a podium, a half-typed duration or an open dialog from the last
+  event must not carry onto the next one's board.
+- **FR-279** *(added 2026-09-23)*: The picker MUST list **every** event — draft, published and
+  completed — and the board MUST be served for an event in any status. A duration is routinely set
+  on a draft before it opens, and a dispute is routinely settled on a completed event after it
+  closes.
+- **FR-280** *(added 2026-09-23)*: `/super-admin/leaderboard`, naming no event, MUST choose one and
+  MUST NOT render a board of its own:
+  1. **The PUBLISHED event with the latest start date** — start date descending, id breaking a tie,
+     which is the Super Admin events list's own order — and the page redirects to its board. Only a
+     published event is eligible as the default: it is the one visitors can be scoring at now.
+     "Published" is the STORED status, as that list's status filter matches it, never one derived
+     from the event's dates.
+  2. **No events at all** → an explicit empty state saying so, with no picker, podium, table,
+     duration control or public link. There is nothing to pick and nothing to set a duration on.
+  3. **Events exist but none is published** → **no default**. The picker is shown with nothing
+     selected, with a prompt to choose an event. It MUST NOT fall back to a draft or a completed
+     event, which would open a board that looks broken because nobody can be on it yet.
+
+  A failed read MUST surface as an error and never as the "no events" state: telling an operator
+  their events are gone because a request failed is worse than an error page.
+- **FR-281** *(added 2026-09-23)*: An address naming an event that does not exist — unknown, or not a
+  well-formed id — MUST render the console's not-found page. Not an empty board, which would pass
+  for an event nobody has scored at, and not an error page offering a retry that cannot succeed.
+- **FR-282** *(added 2026-09-23)*: On the Super Admin's board, **"Open Leaderboard"** — the link to
+  the public board (spec 029) — MUST be offered only when the event is **PUBLISHED**. The public
+  board serves published events only, so for a draft or a completed event the link would open a
+  not-found page in a new tab. **The event Admin's board is not changed by this requirement.**
+- **FR-283** *(added 2026-09-23)*: The API MUST serve the Super Admin's leaderboard on routes that
+  **name the event in the path**, each behaving exactly as its Admin counterpart — same parameters,
+  same body, same response, same refusals — with the event taken from the path instead of the
+  credential:
+
+  | Super Admin route | Admin counterpart |
+  |---|---|
+  | `GET /api/v1/super-admin/events/:id/leaderboard` | `GET /api/v1/admin/leaderboard` |
+  | `PUT /api/v1/super-admin/events/:id/leaderboard` | `PUT /api/v1/admin/leaderboard` |
+  | `GET /api/v1/super-admin/events/:id/leaderboard/stream` | `GET /api/v1/admin/leaderboard/stream` |
+  | `POST /api/v1/super-admin/events/:id/points/adjust` | `POST /api/v1/admin/points/adjust` |
+  | `POST /api/v1/super-admin/events/:id/username-reset` — **existing** (spec 029 FR-041), reused rather than duplicated | `POST /api/v1/admin/leaderboard/username-reset` |
+
+  **On the four new routes, a malformed or unknown `:id` MUST be refused `404 EVENT_NOT_FOUND` before
+  any other work** — and on the stream, before the stream opens. Asked any later, an unknown event
+  surfaces as a `500` on the read, a misleading "holds no ticket" on the adjustment, or a stream that
+  answers `200` and then carries nothing. (The reused reset keeps its own behaviour, which spec 029
+  owns.) **Any event status MUST be accepted** (FR-279), so the check is whether the event exists,
+  not whether it is published. A duration and an adjustment MUST still name the signed-in Super
+  Admin as their author (FR-104, FR-111).
+- **FR-284** *(added 2026-09-23)*: The four new routes MUST be granted to the **Super Admin only,
+  never the Admin** — migration `000061`, permission rows and grants only, so `SCHEMA.md` is
+  unchanged. An Admin's event is the one their role is held on (FR-005), taken from the credential
+  and never from the request (FR-030): a route that reads the event from the URL would let an Admin
+  holding it address every event there is. The Admin keeps its own credential-scoped routes,
+  unchanged in behaviour and in response.
+- **FR-285** *(added 2026-09-23)*: The Super Admin's leaderboard is a new user-visible flow and MUST
+  arrive with acceptance-suite coverage (Constitution Principle VIII): at least the default event
+  being chosen, a switch between events, and a write reaching the named event and no other.
 
 ### Ticket validation at the gate (clarified 2026-09-02, supersedes A-02)
 

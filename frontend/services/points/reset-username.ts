@@ -64,11 +64,16 @@ export async function resetVisitorUsername(
     display the handle today, but it is where a Super Admin performs this, and a
     surface that refuses to acknowledge a write performed on it reads as a
     failure.
+
+    A Super Admin's board is one address PER EVENT, so it is that event's board
+    that is revalidated — the reset can be made from it now as well as from the
+    attendee list.
   */
   if (surface.workspace === "admin") {
     revalidatePath("/admin/leaderboard");
     revalidatePath("/admin/attendees");
   } else {
+    revalidatePath(`/super-admin/leaderboard/${surface.eventId}`);
     revalidatePath("/super-admin/attendees");
   }
   return { status: "success" };

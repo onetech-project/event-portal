@@ -669,7 +669,7 @@ func settingsResponse(s Settings) SettingsResponse {
 func (h *Handler) RegisterLedgerRoutes(g *echo.Group) {
 	g.GET("/admin/ledger", h.ledger)
 	g.GET("/admin/ledger/:id/proofs", h.entryProofs)
-	g.POST("/admin/points/adjust", h.adjust)
+	g.POST("/admin/points/adjust", h.adjust(false))
 }
 
 // proofReadTTL is how long a staff read link lives.
@@ -805,48 +805,52 @@ type AdjustRequestBody struct {
 	Reason string `json:"reason"`
 }
 
-func (h *Handler) adjust(c echo.Context) error {
-	acting, ok := h.actor(c)
-	if !ok {
-		return apperr.Unauthorized(apperr.CodeUnauthorized, "Sign in to continue.")
-	}
+// adjust serves both roles' correction. The Super Admin's names its event in the
+// path; the author is the signed-in user either way — see leaderboardScope.
+func (h *Handler) adjust(superAdmin bool) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		acting, err := h.leaderboardScope(c, superAdmin)
+		if err != nil {
+			return err
+		}
 
-	var req AdjustRequestBody
-	if err := c.Bind(&req); err != nil {
-		return apperr.Wrap(err, http.StatusBadRequest, apperr.CodeValidation,
-			"The request body could not be parsed.")
-	}
+		var req AdjustRequestBody
+		if err := c.Bind(&req); err != nil {
+			return apperr.Wrap(err, http.StatusBadRequest, apperr.CodeValidation,
+				"The request body could not be parsed.")
+		}
 
-	delta, err := decimal.NewFromString(req.Delta)
-	if err != nil {
-		return apperr.BadRequest(apperr.CodeValidation, "Enter an amount of points.").
-			WithData(map[string]string{"delta": "Enter an amount of points."})
-	}
-	// Note what is NOT checked HERE: magnitude, sign, or a cap. FR-110 is
-	// explicit that there is none, and the control is accountability — the entry
-	// names its author — rather than restriction.
-	//
-	// The two things that ARE refused — a zero delta and a blank reason — live in
-	// `Adjust` rather than here, so they hold for every caller and not only for
-	// this route. Moved 2026-09-10 when a service-level test showed a zero
-	// adjustment committing straight past the handler's guard.
+		delta, err := decimal.NewFromString(req.Delta)
+		if err != nil {
+			return apperr.BadRequest(apperr.CodeValidation, "Enter an amount of points.").
+				WithData(map[string]string{"delta": "Enter an amount of points."})
+		}
+		// Note what is NOT checked HERE: magnitude, sign, or a cap. FR-110 is
+		// explicit that there is none, and the control is accountability — the
+		// entry names its author — rather than restriction.
+		//
+		// The two things that ARE refused — a zero delta and a blank reason — live
+		// in `Adjust` rather than here, so they hold for every caller and not only
+		// for this route. Moved 2026-09-10 when a service-level test showed a zero
+		// adjustment committing straight past the handler's guard.
 
-	entry, err := h.svc.Adjust(c.Request().Context(), AdjustRequest{
-		EventID: acting.EventID,
-		Admin:   acting.UserID,
-		Email:   req.Email,
-		Delta:   delta,
-		Reason:  req.Reason,
-	})
-	if err != nil {
-		return err
-	}
+		entry, err := h.svc.Adjust(c.Request().Context(), AdjustRequest{
+			EventID: acting.EventID,
+			Admin:   acting.UserID,
+			Email:   req.Email,
+			Delta:   delta,
+			Reason:  req.Reason,
+		})
+		if err != nil {
+			return err
+		}
 
-	return httpx.Respond(c, http.StatusCreated, LedgerEntryResponse{
-		ID: entry.ID, Email: entry.Email, Source: entry.Source,
-		Delta: entry.Delta, Balance: entry.BalanceAfter,
-		Reason: entry.Reason, At: entry.CreatedAt,
-	})
+		return httpx.Respond(c, http.StatusCreated, LedgerEntryResponse{
+			ID: entry.ID, Email: entry.Email, Source: entry.Source,
+			Delta: entry.Delta, Balance: entry.BalanceAfter,
+			Reason: entry.Reason, At: entry.CreatedAt,
+		})
+	}
 }
 
 // queryUUID reads an optional filter. An unparseable value is ABSENT rather
@@ -905,9 +909,74 @@ func (h *Handler) RegisterLeaderboardRoutes(g *echo.Group) {
 	// anyone reading the route table.
 	g.GET("/admin/booths/:id/awards", h.boothAwards)
 	g.POST("/admin/booths/:id/awards/:entry_id/reverse", h.reverseBoothAward)
-	g.GET("/admin/leaderboard", h.leaderboard)
-	g.GET("/admin/leaderboard/stream", h.leaderboardStream)
-	g.PUT("/admin/leaderboard", h.setLeaderboardWindow)
+	g.GET("/admin/leaderboard", h.leaderboard(false))
+	g.GET("/admin/leaderboard/stream", h.leaderboardStream(false))
+	g.PUT("/admin/leaderboard", h.setLeaderboardWindow(false))
+}
+
+// RegisterSuperAdminLeaderboardRoutes mounts the Super Admin's leaderboard: the
+// Admin's ranking, duration, stream and correction, on the event named in the
+// path.
+//
+// The Admin's own routes are no use to this role although it holds them. They
+// take the event from the credential, a Super Admin's names none, and every one
+// of them would act on `uuid.Nil`. The username reset is not here because it
+// already exists — RegisterSuperAdminUsernameResetRoute.
+//
+// Full paths on `g`: no `/super-admin` prefix, for the reason
+// RegisterSuperAdminStoryRoutes gives, and no `/events/:id` sub-group either —
+// cmd/api/permissions_test.go reads the literal off each `g.` call, and would
+// record a sub-group's routes under a path that does not exist.
+func (h *Handler) RegisterSuperAdminLeaderboardRoutes(g *echo.Group) {
+	g.GET("/events/:id/leaderboard", h.leaderboard(true))
+	g.PUT("/events/:id/leaderboard", h.setLeaderboardWindow(true))
+	g.GET("/events/:id/leaderboard/stream", h.leaderboardStream(true))
+	g.POST("/events/:id/points/adjust", h.adjust(true))
+}
+
+// leaderboardScope is who is acting, and on which event: an Admin's own, from
+// the credential, or the one a Super Admin names in the path. It is the only
+// difference between the two roles' routes, which is why they share every
+// handler behind it rather than being written twice.
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// A NAMED EVENT IS CHECKED TO EXIST, HERE, BEFORE ANYTHING ELSE RUNS.
+//
+// Nothing downstream refuses an unknown event with an answer worth sending. The
+// board read trips over the missing settings row and answers 500; a duration
+// cleared on both sides updates no row and answers 500; an adjustment asks
+// whether the visitor holds a ticket there and reports that they do not. The
+// stream is the worst of them: it writes its 200 before it reads anything, and
+// after that no refusal can reach the client — `EventSource` just reconnects to
+// an empty stream, forever. Asking once, first, gives all four one honest 404.
+//
+// ANY STATUS. A duration is set on a draft before it goes on sale, and a
+// finished event's board is still the record of who won — so this does not ask
+// the event provider, whose question is "is it published".
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// The actor is resolved for both roles, though a Super Admin's carries no
+// event: a duration and an adjustment name their author, and that is still the
+// person signed in.
+func (h *Handler) leaderboardScope(c echo.Context, superAdmin bool) (Acting, error) {
+	acting, ok := h.actor(c)
+	if !ok {
+		return Acting{}, apperr.Unauthorized(apperr.CodeUnauthorized, "Sign in to continue.")
+	}
+	if !superAdmin {
+		return acting, nil
+	}
+
+	eventID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		// The answer an unknown event gets, as resetScope gives it.
+		return Acting{}, errEventNotFound()
+	}
+	if err := h.svc.requireEvent(c.Request().Context(), eventID); err != nil {
+		return Acting{}, err
+	}
+	acting.EventID = eventID
+	return acting, nil
 }
 
 // RegisterReconcileRoutes mounts the drift check (FR-138).
@@ -966,37 +1035,39 @@ type LeaderboardResponse struct {
 	To   *time.Time `json:"to"`
 }
 
-func (h *Handler) leaderboard(c echo.Context) error {
-	acting, ok := h.actor(c)
-	if !ok {
-		return apperr.Unauthorized(apperr.CodeUnauthorized, "Sign in to continue.")
+func (h *Handler) leaderboard(superAdmin bool) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		acting, err := h.leaderboardScope(c, superAdmin)
+		if err != nil {
+			return err
+		}
+
+		page := httpx.BindPage(c)
+		view, err := h.svc.LeaderboardView(c.Request().Context(), acting.EventID, LeaderboardRequest{
+			Query:  httpx.BindSearch(c),
+			Limit:  page.Limit(),
+			Offset: page.Offset(),
+		})
+		if err != nil {
+			return err
+		}
+
+		// Clamped AFTER the read, against what the filter actually matched: a
+		// stale bookmark on page 9 of a search with two results should report the
+		// page it was served, not the one it asked for (spec 021 FR-013).
+		served := page.ClampTo(view.Matched)
+
+		return httpx.Respond(c, http.StatusOK, LeaderboardResponse{
+			Podium:     standingResponses(view.Podium),
+			Standings:  standingResponses(view.Standings),
+			Page:       served.Page,
+			Limit:      served.Limit(),
+			Total:      view.Matched,
+			TotalPages: totalPagesOf(view.Matched, served.Limit()),
+			From:       view.Window.From,
+			To:         view.Window.To,
+		})
 	}
-
-	page := httpx.BindPage(c)
-	view, err := h.svc.LeaderboardView(c.Request().Context(), acting.EventID, LeaderboardRequest{
-		Query:  httpx.BindSearch(c),
-		Limit:  page.Limit(),
-		Offset: page.Offset(),
-	})
-	if err != nil {
-		return err
-	}
-
-	// Clamped AFTER the read, against what the filter actually matched: a stale
-	// bookmark on page 9 of a search with two results should report the page it
-	// was served, not the one it asked for (spec 021 FR-013).
-	served := page.ClampTo(view.Matched)
-
-	return httpx.Respond(c, http.StatusOK, LeaderboardResponse{
-		Podium:     standingResponses(view.Podium),
-		Standings:  standingResponses(view.Standings),
-		Page:       served.Page,
-		Limit:      served.Limit(),
-		Total:      view.Matched,
-		TotalPages: totalPagesOf(view.Matched, served.Limit()),
-		From:       view.Window.From,
-		To:         view.Window.To,
-	})
 }
 
 // TenantVisitorResponse is one visitor's activity at a tenant.
@@ -1254,28 +1325,30 @@ type LeaderboardWindowRequest struct {
 	To   *time.Time `json:"to"`
 }
 
-func (h *Handler) setLeaderboardWindow(c echo.Context) error {
-	acting, ok := h.actor(c)
-	if !ok {
-		return apperr.Unauthorized(apperr.CodeUnauthorized, "Sign in to continue.")
-	}
+func (h *Handler) setLeaderboardWindow(superAdmin bool) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		acting, err := h.leaderboardScope(c, superAdmin)
+		if err != nil {
+			return err
+		}
 
-	var req LeaderboardWindowRequest
-	if err := c.Bind(&req); err != nil {
-		return apperr.Wrap(err, http.StatusBadRequest, apperr.CodeValidation,
-			"The request body could not be parsed.")
-	}
+		var req LeaderboardWindowRequest
+		if err := c.Bind(&req); err != nil {
+			return apperr.Wrap(err, http.StatusBadRequest, apperr.CodeValidation,
+				"The request body could not be parsed.")
+		}
 
-	window, err := h.svc.SetLeaderboardWindow(c.Request().Context(),
-		acting.EventID, acting.UserID, LeaderboardWindow{From: req.From, To: req.To})
-	if err != nil {
-		return err
+		window, err := h.svc.SetLeaderboardWindow(c.Request().Context(),
+			acting.EventID, acting.UserID, LeaderboardWindow{From: req.From, To: req.To})
+		if err != nil {
+			return err
+		}
+		// No balance moved and no entry changed (FR-131) — which is why this
+		// returns the window and nothing else. There is nothing else it touched.
+		return httpx.Respond(c, http.StatusOK, LeaderboardWindowRequest{
+			From: window.From, To: window.To,
+		})
 	}
-	// No balance moved and no entry changed (FR-131) — which is why this
-	// returns the window and nothing else. There is nothing else it touched.
-	return httpx.Respond(c, http.StatusOK, LeaderboardWindowRequest{
-		From: window.From, To: window.To,
-	})
 }
 
 // DriftResponse is one total that disagreed.
@@ -1347,75 +1420,82 @@ type LeaderboardEvent struct {
 
 // leaderboardStream is the live leaderboard (FR-176, FR-177).
 //
-// Staff-authenticated and event-scoped from the session, like every other
-// `/admin` route — there is deliberately no public variant. What a PUBLIC board
-// may expose is the visitor feature's decision to make (FR-178), and publishing
-// the admin shape at an open URL would pre-empt it.
-func (h *Handler) leaderboardStream(c echo.Context) error {
-	acting, ok := h.actor(c)
-	if !ok {
-		return apperr.Unauthorized(apperr.CodeUnauthorized, "Sign in to continue.")
-	}
+// Staff-authenticated and event-scoped — from the session for an Admin, from
+// the path for a Super Admin — and there is deliberately no public variant. What
+// a PUBLIC board may expose is the visitor feature's decision to make (FR-178),
+// and publishing the admin shape at an open URL would pre-empt it.
+func (h *Handler) leaderboardStream(superAdmin bool) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		// Resolved BEFORE the headers below. Once the 200 is written, a refusal
+		// has nowhere to go — see leaderboardScope for what an unknown event
+		// looked like when it was asked afterwards.
+		acting, err := h.leaderboardScope(c, superAdmin)
+		if err != nil {
+			return err
+		}
 
-	req := c.Request()
-	res := c.Response()
-	res.Header().Set(echo.HeaderContentType, "text/event-stream")
-	res.Header().Set(echo.HeaderCacheControl, "no-cache")
-	res.Header().Set(echo.HeaderConnection, "keep-alive")
-	// Nginx and friends buffer proxied responses by default, which turns a
-	// stream into one long download that arrives when it ends.
-	res.Header().Set("X-Accel-Buffering", "no")
-	res.WriteHeader(http.StatusOK)
+		req := c.Request()
+		res := c.Response()
+		res.Header().Set(echo.HeaderContentType, "text/event-stream")
+		res.Header().Set(echo.HeaderCacheControl, "no-cache")
+		res.Header().Set(echo.HeaderConnection, "keep-alive")
+		// Nginx and friends buffer proxied responses by default, which turns a
+		// stream into one long download that arrives when it ends.
+		res.Header().Set("X-Accel-Buffering", "no")
+		res.WriteHeader(http.StatusOK)
 
-	signals, unsubscribe := h.svc.Live().Subscribe(acting.EventID)
-	defer unsubscribe()
+		signals, unsubscribe := h.svc.Live().Subscribe(acting.EventID)
+		defer unsubscribe()
 
-	// The first frame goes out IMMEDIATELY, before anything has moved. Without
-	// it a browser that connects to a quiet event sits on whatever the page
-	// rendered with, and cannot tell a working stream from a broken one.
-	if err := h.writePodium(c, acting.EventID); err != nil {
-		return nil
-	}
-
-	// A comment frame on a timer. SSE has no application-level ping, and an
-	// idle connection is dropped by proxies and by some mobile networks after a
-	// minute or two — a colon-prefixed line is ignored by the client and is
-	// enough to keep the socket alive.
-	heartbeat := time.NewTicker(h.streamHeartbeat)
-	defer heartbeat.Stop()
-
-	for {
-		select {
-		case <-req.Context().Done():
-			// The browser went away. Returning unsubscribes through the defer;
-			// without it the hub would publish to this channel forever.
+		// The first frame goes out IMMEDIATELY, before anything has moved.
+		// Without it a browser that connects to a quiet event sits on whatever
+		// the page rendered with, and cannot tell a working stream from a broken
+		// one.
+		if err := h.writePodium(c, acting.EventID); err != nil {
 			return nil
-		case <-heartbeat.C:
-			// The sign-in is re-asked on the same beat (spec 030). Authorising
-			// once at connect would leave this writing to someone who has since
-			// signed out, been deactivated, or had their session ended by a
-			// replayed refresh token — for as long as they left the tab open.
-			//
-			// Closing is the whole remedy: `EventSource` reconnects through the
-			// application's route handler, which renews the credential if it
-			// can and is refused if it cannot.
-			if h.sessionCheck != nil {
-				if err := h.sessionCheck(c); err != nil {
-					h.log.InfoContext(req.Context(),
-						"leaderboard stream closed: sign-in no longer valid")
+		}
+
+		// A comment frame on a timer. SSE has no application-level ping, and an
+		// idle connection is dropped by proxies and by some mobile networks after
+		// a minute or two — a colon-prefixed line is ignored by the client and is
+		// enough to keep the socket alive.
+		heartbeat := time.NewTicker(h.streamHeartbeat)
+		defer heartbeat.Stop()
+
+		for {
+			select {
+			case <-req.Context().Done():
+				// The browser went away. Returning unsubscribes through the
+				// defer; without it the hub would publish to this channel forever.
+				return nil
+			case <-heartbeat.C:
+				// The sign-in is re-asked on the same beat (spec 030).
+				// Authorising once at connect would leave this writing to someone
+				// who has since signed out, been deactivated, or had their
+				// session ended by a replayed refresh token — for as long as they
+				// left the tab open.
+				//
+				// Closing is the whole remedy: `EventSource` reconnects through
+				// the application's route handler, which renews the credential if
+				// it can and is refused if it cannot.
+				if h.sessionCheck != nil {
+					if err := h.sessionCheck(c); err != nil {
+						h.log.InfoContext(req.Context(),
+							"leaderboard stream closed: sign-in no longer valid")
+						return nil
+					}
+				}
+				if _, err := res.Write([]byte(": keep-alive\n\n")); err != nil {
 					return nil
 				}
-			}
-			if _, err := res.Write([]byte(": keep-alive\n\n")); err != nil {
-				return nil
-			}
-			res.Flush()
-		case <-signals:
-			if err := h.writePodium(c, acting.EventID); err != nil {
-				// A write failure means the client is gone. It is not reported
-				// as a server error: nothing is wrong here, and the status line
-				// has long since been sent anyway.
-				return nil
+				res.Flush()
+			case <-signals:
+				if err := h.writePodium(c, acting.EventID); err != nil {
+					// A write failure means the client is gone. It is not
+					// reported as a server error: nothing is wrong here, and the
+					// status line has long since been sent anyway.
+					return nil
+				}
 			}
 		}
 	}

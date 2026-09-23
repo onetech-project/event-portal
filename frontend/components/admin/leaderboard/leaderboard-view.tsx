@@ -1,10 +1,13 @@
 import { ExternalLink } from "lucide-react";
+import { type ReactNode } from "react";
 
 import { EventTimeDialog } from "@/components/admin/leaderboard/event-time-dialog";
 import { LiveLeaderboard } from "@/components/admin/leaderboard/live-leaderboard";
 import { LeaderboardTable } from "@/components/admin/leaderboard/leaderboard-table";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import type { EventAdminView } from "@/types/event/event";
+import { cn } from "@/lib/utils";
 import type { Leaderboard } from "@/types/points/admin";
 
 /**
@@ -27,6 +30,14 @@ import type { Leaderboard } from "@/types/points/admin";
  * the table — where the rows would have been — rather than replacing the whole
  * screen, because the podium and the search box must both stay on screen for
  * the operator to correct themselves (FR-133, FR-172).
+ *
+ * ## One screen, two consoles
+ *
+ * The event Admin's page and the Super Admin's per-event page both render this.
+ * Nothing here says which is which — the client islands below read that from
+ * the address — so the Super Admin's differences arrive as props the Admin's
+ * page simply does not pass: a picker, the event's id and its status. Left out,
+ * each renders exactly what the Admin's screen always has.
  */
 export function LeaderboardView({
   leaderboard,
@@ -34,6 +45,9 @@ export function LeaderboardView({
   eventStart,
   eventEnd,
   eventSlug,
+  eventStatus,
+  eventId,
+  picker,
 }: Readonly<{
   leaderboard: Leaderboard;
   query: string;
@@ -46,9 +60,33 @@ export function LeaderboardView({
   /** The event's slug, for the public leaderboard link. Undefined when the
    * page's event read failed. */
   eventSlug?: string;
+  /**
+   * The event's STORED status, when the page read it.
+   *
+   * The public board serves PUBLISHED events only, so for a draft or a finished
+   * one "Open Leaderboard" would open a 404 in a new tab — and a Super Admin
+   * reaches those boards routinely, since the picker lists every event.
+   * Undefined leaves the link to `eventSlug` alone, which is the Admin page's
+   * arrangement and is unchanged.
+   */
+  eventStatus?: EventAdminView["status"];
+  /**
+   * The event on screen, when the address names one — the Super Admin's
+   * `[id]`. It KEYS the client islands, so switching events starts them over:
+   * a pushed podium, a stale cue, a half-typed duration or an open dialog from
+   * the last event must not survive onto the next one's board.
+   */
+  eventId?: string;
+  /** The event picker, beside the header's controls. Only the Super Admin's
+   * board has one; an Admin's board is one event by definition. */
+  picker?: ReactNode;
 }>) {
   const searching = query.trim() !== "";
   const nothingAtAll = leaderboard.podium.length === 0 && !searching;
+  const publicBoard =
+    eventSlug !== undefined &&
+    eventSlug !== "" &&
+    (eventStatus === undefined || eventStatus === "PUBLISHED");
 
   return (
     <div className="space-y-6">
@@ -62,8 +100,20 @@ export function LeaderboardView({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          {eventSlug ? (
+        {/*
+          WRAPS ONLY WHEN IT CARRIES THE PICKER. Three controls beside the title
+          do not fit a phone's width; the Admin's two always have, so their row
+          is left exactly as it was.
+        */}
+        <div
+          className={cn(
+            "flex items-center gap-2",
+            picker !== undefined && "flex-wrap justify-end",
+          )}
+        >
+          {picker}
+
+          {publicBoard ? (
             <Button
               variant="outline"
               render={
@@ -80,6 +130,7 @@ export function LeaderboardView({
           ) : null}
 
           <EventTimeDialog
+            key={eventId}
             from={leaderboard.from}
             to={leaderboard.to}
             eventStart={eventStart}
@@ -105,6 +156,7 @@ export function LeaderboardView({
         rather than re-sorting rows under the reader (FR-177).
       */}
       <LiveLeaderboard
+        key={eventId}
         podium={leaderboard.podium}
         live={!searching && leaderboard.page === 1}
       />
@@ -131,6 +183,7 @@ export function LeaderboardView({
           */}
           <Card className="gap-0 p-5 bg-background">
             <LeaderboardTable
+              key={eventId}
               leaderboard={leaderboard}
               searching={searching}
               query={query}

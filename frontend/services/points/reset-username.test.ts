@@ -103,6 +103,17 @@ describe("resetVisitorUsername", () => {
     expect(revalidatePath).not.toHaveBeenCalledWith("/admin/leaderboard");
   });
 
+  it("revalidates the Super Admin's board for that event", async () => {
+    // The reset is offered on the Super Admin's leaderboard too, which is one
+    // address per event — so it is THAT event's board that is refetched.
+    await resetVisitorUsername(
+      { workspace: "super-admin", eventId: "e-1" },
+      "ada@example.com",
+    );
+
+    expect(revalidatePath).toHaveBeenCalledWith("/super-admin/leaderboard/e-1");
+  });
+
   it("reports a refusal instead of revalidating", async () => {
     // An address holding no ticket at this event is refused
     // (VISITOR_NOT_REGISTERED). Revalidating anyway would redraw a board that

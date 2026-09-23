@@ -519,6 +519,25 @@ export async function leaderboard(
 }
 
 /**
+ * One event's leaderboard, NAMED IN THE PATH — the Super Admin's read.
+ *
+ * Not a variant of `leaderboard` above, and the difference is the point: an
+ * Admin's event comes from their credential, a Super Admin's credential carries
+ * none. A scenario checking that the path decides must not arrange or read
+ * through the route whose event the credential decides.
+ */
+export async function eventLeaderboard(
+  token: string,
+  eventID: string,
+  query = "",
+): Promise<{ status: number; data: Record<string, unknown> }> {
+  return request(
+    `/super-admin/events/${encodeURIComponent(eventID)}/leaderboard${query}`,
+    { token },
+  );
+}
+
+/**
  * One booth's Activity tab: the awards it granted (spec 027 FR-188).
  *
  * These are ledger entries, one row per award, and an award that has been

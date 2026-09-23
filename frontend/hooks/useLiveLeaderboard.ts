@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import type { StaffEventSurface } from "@/lib/staff/workspace";
 import type { Standing } from "@/types/points/admin";
 
 /**
@@ -35,9 +36,19 @@ export type LiveLeaderboard = {
 };
 
 export function useLiveLeaderboard({
+  surface,
   enabled = true,
   refreshTable,
 }: {
+  /**
+   * WHOSE board, which decides which stream is opened: the Admin's event comes
+   * from their credential, a Super Admin's is named in the stream's path.
+   *
+   * Required, with no default. A default of "admin" would open the Admin's
+   * stream under a Super Admin's cookie, which the API refuses — and a refused
+   * `EventSource` never retries, so the board would silently stop being live.
+   */
+  surface: StaffEventSurface;
   /** False turns the stream off entirely — the kill switch a page can hold. */
   enabled?: boolean;
   /**
@@ -68,6 +79,10 @@ export function useLiveLeaderboard({
     router.refresh();
   }, [router]);
 
+  // A STRING, so the effect below can depend on it: the surface is a fresh
+  // object on every render, and depending on that would reconnect every render.
+  const url = streamUrl(surface);
+
   useEffect(() => {
     if (!enabled) return;
     // EventSource is not universal — some embedded webviews ship without it,
@@ -76,7 +91,7 @@ export function useLiveLeaderboard({
     // all, which is a broken one.
     if (typeof EventSource === "undefined") return;
 
-    const source = new EventSource("/api/admin/leaderboard/stream");
+    const source = new EventSource(url);
 
     source.onopen = () => setConnected(true);
 
@@ -119,7 +134,23 @@ export function useLiveLeaderboard({
     return () => source.close();
     // `refreshTable` is deliberately ABSENT: it is read through a ref, so
     // paging or searching does not drop and re-open the connection.
-  }, [enabled, router]);
+    //
+    // `url` is deliberately PRESENT. A Super Admin switching events changes it,
+    // and without it here the old event's stream would stay open under the new
+    // event's board — every frame after the switch describing the wrong event.
+  }, [enabled, router, url]);
 
   return { podium, stale, refresh, connected };
+}
+
+/**
+ * The SAME-ORIGIN stream for a board — never the API's, whose session cookie
+ * the browser cannot read and whose origin it cannot reach. One route handler
+ * per workspace, because the two API routes differ in SHAPE rather than prefix:
+ * the Admin's names no event, the Super Admin's names one in the path.
+ */
+function streamUrl(surface: StaffEventSurface): string {
+  return surface.workspace === "admin"
+    ? "/api/admin/leaderboard/stream"
+    : `/api/super-admin/events/${encodeURIComponent(surface.eventId)}/leaderboard/stream`;
 }

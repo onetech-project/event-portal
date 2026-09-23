@@ -11,9 +11,15 @@ import { useEffect, useState } from "react";
  * stops selling: the deadline the guest actually cares about is the doors
  * opening, and it stays fixed while ticket windows come and go beneath it.
  *
- * It renders nothing once the event has started rather than counting into the
- * negative — by then the rows say "Sales have closed" on their own, which is the
- * honest message.
+ * Once the event has started it stays, frozen at 00 on every unit under the
+ * same "Event starts in" label, and never counts into the negative (spec 007
+ * FR-003, clarified 2026-09-23). It used to vanish at the start instead; but it
+ * is part of the framing on every screen of the journey, and a frame that loses
+ * a piece the moment the doors open reads as one that broke. Zeros say the wait
+ * is over.
+ *
+ * Only a missing or unparseable start date renders nothing: there is no moment
+ * to count to, so there is nothing honest to show.
  */
 export function SalesCountdown({ startDate }: { startDate: string | null }) {
   const target = startDate ? new Date(startDate).getTime() : NaN;
@@ -35,6 +41,10 @@ export function SalesCountdown({ startDate }: { startDate: string | null }) {
    * A countdown the server computed is stale before it arrives, so rendering
    * nothing until the browser can compute it is not a compromise — it is the
    * same judgement FR-025 makes about loading shells. Better absent than wrong.
+   *
+   * That includes the zeros. They look stable enough to render on the server,
+   * but "the start has passed" is itself a reading of the clock, and a browser a
+   * second behind the server disagrees about it (spec 007 FR-008).
    * ───────────────────────────────────────────────────────────────────────────
    */
   const [remaining, setRemaining] = useState<Remaining | null>(null);
@@ -85,12 +95,13 @@ type Remaining = {
   seconds: number;
 };
 
-function remainingFrom(target: number, now: number): Remaining | null {
-  if (Number.isNaN(target)) return null;
-
-  const ms = target - now;
-  if (ms <= 0) return null;
-
+/**
+ * The gap, floored at zero: a start that has passed counts to 0 and never past
+ * it, however long ago it was. An unparseable target never reaches here — the
+ * effect bails out on NaN before it ticks.
+ */
+function remainingFrom(target: number, now: number): Remaining {
+  const ms = Math.max(0, target - now);
   const seconds = Math.floor(ms / 1000);
   return {
     days: Math.floor(seconds / 86400),

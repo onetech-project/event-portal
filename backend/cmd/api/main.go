@@ -932,6 +932,7 @@ func run(log *logger.Logger) error {
 	pointsHandler.RegisterReconcileRoutes(adminAPI)
 	pointsHandler.RegisterSuperAdminStoryRoutes(adminAPI)
 	pointsHandler.RegisterSuperAdminUsernameResetRoute(adminAPI)
+	pointsHandler.RegisterSuperAdminLeaderboardRoutes(adminAPI)
 	eventAdminHandler.RegisterAdminRoutes(adminAPI)
 	// The brand colour is an EVENT write reached from the ADMIN surface: the
 	// event comes from the session, never the URL, which is what makes another

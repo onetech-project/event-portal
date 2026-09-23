@@ -17,6 +17,7 @@ import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Field } from "@/components/ui/field";
 import { DatePicker } from "@/components/ui/date-picker";
 import { useFormErrors } from "@/hooks/useFormErrors";
+import { useStaffEventSurface } from "@/hooks/useStaffEventSurface";
 import { toApiDateTime, toDateTimeLocal } from "@/lib/format";
 import { setLeaderboardWindow } from "@/services/admin/leaderboard";
 
@@ -68,6 +69,10 @@ export function EventTimeDialog({
   eventEnd?: string | null;
 }>) {
   const router = useRouter();
+  // Whose duration this is, from the address (spec 030 FR-032): the Admin's
+  // event comes from their credential, a Super Admin's from the `[id]` the
+  // board is at. A prop would restate the URL, and a restatement can disagree.
+  const surface = useStaffEventSurface();
   const [open, setOpen] = useState(false);
   const [from, setFrom] = useState(toDateTimeLocal(initialFrom));
   const [to, setTo] = useState(toDateTimeLocal(initialTo));
@@ -111,7 +116,7 @@ export function EventTimeDialog({
     startTransition(async () => {
       errors.clear();
 
-      const outcome = await setLeaderboardWindow({
+      const outcome = await setLeaderboardWindow(surface, {
         // Empty means UNBOUNDED on that side, which is a real setting — the
         // all-time ranking — rather than a field left blank.
         from: from === "" ? null : toApiDateTime(from),

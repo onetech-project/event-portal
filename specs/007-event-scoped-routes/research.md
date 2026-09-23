@@ -81,7 +81,7 @@ snapshot that never refreshes without navigation, worse for quota).
 |---|---|---|---|
 | `isPending` | not rendered | rendered | rendered |
 | error / absent | not rendered | not rendered | **not** rendered; "event not found" shown |
-| resolved | rendered if start date is future | rendered | rendered |
+| resolved | rendered if start date parses; zeroed once it has passed (clarified 2026-09-23) | rendered | rendered |
 
 **Rationale**: FR-008 forbids a placeholder countdown, so rendering nothing while pending
 is the only honest option — a `00:00:00` skeleton reads as an event starting right now.
