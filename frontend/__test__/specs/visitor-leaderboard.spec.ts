@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import {
   adminLogin,
+  attachEventLogo,
   createRegistrationEvent,
   currentTermsUpdatedAt,
   isoHoursFromNow,
@@ -1150,5 +1151,53 @@ test.describe("A set Event Time sees every movement as it happens (FR-132)", () 
     await setLeaderboardWindow(at.adminToken, at.window.from, at.window.to);
 
     await expectBoards(at, [40]);
+  });
+});
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════
+ * THE BOARD SAYS WHOSE EVENT IT IS (spec 031 FR-006, FR-007).
+ *
+ * The board already wore an uploaded logo. What spec 031 changed is the other
+ * branch: an event with none used to get its NAME as bare text, which read as a
+ * styling lapse rather than as "this event has no logo" — and disagreed with
+ * every other event-scoped surface.
+ *
+ * Unlike the guest purchase header, NEITHER of these resolves anything in the
+ * browser. The board receives its event as server-rendered props and the mission
+ * page reads the event detail server-side, so the mark is correct on the first
+ * paint. SC-006 requires that they never acquire the guest header's transition
+ * merely because they share a component.
+ * ═══════════════════════════════════════════════════════════════════════════
+ */
+test.describe("the event's mark on the board", () => {  /*
+    `page.locator("header")`, NOT `getByRole("banner")`. A <header> nested inside
+    <main> carries no implicit banner role — which is the same rule that keeps
+    the guest surface down to exactly one banner, and it applies here because the
+    leaderboard draws its own chrome inside its main region rather than inheriting
+    the site header.
+  */
+
+  test("the board wears the event's uploaded logo", async ({ page }) => {
+    const board = await scoredBoard("lb-logo", 3);
+    const logoURL = await attachEventLogo(board.event.id, token);
+
+    await page.goto(`/events/${board.event.slug}/leaderboard?view=board`);
+
+    await expect(
+      page.locator("header").getByRole("img").first(),
+    ).toHaveAttribute("src", logoURL);
+  });
+
+  test("an event with no logo gets the icon mark and its name", async ({
+    page,
+  }) => {
+    const board = await scoredBoard("lb-logo-absent", 3);
+
+    await page.goto(`/events/${board.event.slug}/leaderboard?view=board`);
+
+    const header = page.locator("header");
+    await expect(header.getByText(board.event.name)).toBeVisible();
+    await expect(header.getByRole("img")).toHaveCount(0);
   });
 });

@@ -356,6 +356,7 @@ boundary should sit as low in the tree as it can.
 **`components/layout/`**
 
 - `content-column.tsx` — `useSidebar()`, which is React context and therefore client-only. It publishes `--content-inset-left` so a `fixed` element pinned to the bottom of a staff screen knows where the content area begins — the sidebar's width expanded, the rail's collapsed, 0 on mobile. It exists as its own component because that hook cannot be called by whatever renders `SidebarProvider`
+- `header-event-mark.tsx` — the route's own PARAMETERS, by way of `useCurrentEventSlug`, plus a TanStack read. The guest header lives in `app/(visitor)/layout.tsx`, which sits ABOVE `events/[slug]/` and has no event of its own; this leaf resolves one so the header can wear the event's logo without the chrome moving (spec 031 FR-008a). The boundary stops here — `EventMark` below it is a server component that only renders props. It has NO loading branch, deliberately: `useEventBrand("")` is `enabled: false` and a disabled query in TanStack Query v5 sits at `pending` forever, so anything keyed on `isPending` would hide the mark permanently on the event LIST and every dead end. Same reasoning, same shape, as `help-link.tsx` beside it
 - `help-link.tsx` — REVIEW: no browser API used directly — check whether a client-only primitive earns it
 - `pagination-section.tsx` — an event handler
 - `sidebar-shell.tsx` — the URL
@@ -573,6 +574,7 @@ boundary should sit as low in the tree as it can.
 **`hooks/event/`**
 
 - `useCurrentEventSlug.ts` — REVIEW: no browser API used directly — check whether a client-only primitive earns it
+- `useEventBrand.ts` — a TanStack Query read, which is client-only. The current event's name and logo for the guest header (spec 031 FR-004), fetched in the browser because its caller is a leaf inside a layout that has no event — but from this application's own `/api/events/{slug}/brand`, never the API's (Principle X). Deliberately the twin of `useEventSocialLinks.ts` beside it rather than a new arrangement; `enabled: slug !== ""` keeps it idle wherever no single event is named
 - `useEventSocialLinks.ts` — REVIEW: no browser API used directly — check whether a client-only primitive earns it
 - `useEventTerms.ts` — REVIEW: no browser API used directly — check whether a client-only primitive earns it
 - `useEvents.ts` — REVIEW: no browser API used directly — check whether a client-only primitive earns it

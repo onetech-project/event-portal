@@ -52,6 +52,27 @@ func (p *prefixStore) Remove(_ context.Context, keys ...string) error {
 	return nil
 }
 
+// cachingStore additionally implements objectstore.CacheControlSetter, the
+// OPTIONAL interface a brand asset's long cache lifetime is written through
+// (spec 031 FR-008b). `prefixStore` deliberately does not, so the two together
+// cover both halves of the type assertion in `cacheBrandAsset`.
+type cachingStore struct {
+	prefixStore
+	cached map[string]string
+}
+
+func newCachingStore(bytes map[string][]byte) *cachingStore {
+	return &cachingStore{
+		prefixStore: prefixStore{bytes: bytes},
+		cached:      map[string]string{},
+	}
+}
+
+func (c *cachingStore) SetCacheControl(_ context.Context, key, value string) error {
+	c.cached[key] = value
+	return nil
+}
+
 var (
 	realJPEG = []byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46}
 	realPNG  = []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}
@@ -272,4 +293,90 @@ func TestAnUploadThatNeverLandedIsNotScanned(t *testing.T) {
 	settled, err := f.svc.VerifyLandedUploads(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, 0, settled)
+}
+
+
+/*
+	═══════════════════════════════════════════════════════════════════════════
+	A VERIFIED BRAND ASSET BECOMES LONG-LIVED IN BROWSERS (spec 031 FR-008b).
+
+	Written HERE, at verification, because the upload credential is a presigned
+	POST policy and minio-go's PostPolicy cannot express Cache-Control. This is
+	the one place that already knows an object landed AND is what it claimed.
+
+	Note what these can and cannot prove. That the header is requested, on the
+	right objects and not the wrong ones, is pinned here. That setting it leaves
+	the object's BYTES untouched is a property of MinIO's server-side copy, which
+	a fake cannot demonstrate — `admin-event.spec.ts`'s "stored byte for byte
+	what was chosen" is the assertion that covers it, against the real store.
+	═══════════════════════════════════════════════════════════════════════════
+*/
+
+func (f fixture) landedBrandUpload(t *testing.T, key, declared string) uuid.UUID {
+	t.Helper()
+	id, err := f.repo.CreateUpload(context.Background(), key,
+		objectstore.TypeEventLogo, f.cashier, declared)
+	require.NoError(t, err)
+
+	size := int64(2048)
+	queued, err := f.repo.MarkUploadLanded(context.Background(), key, time.Now(), &size)
+	require.NoError(t, err)
+	require.True(t, queued, "the notification did not enqueue the upload")
+	return id
+}
+
+func TestAVerifiedBrandAssetIsMadeCacheable(t *testing.T) {
+	f := newFixture(t, &noRanking{})
+	key := "brand/" + uuid.NewString() + ".png"
+	store := newCachingStore(map[string][]byte{key: realPNG})
+	f.svc.WithProofs(store)
+
+	id := f.landedBrandUpload(t, key, "image/png")
+
+	settled, err := f.svc.VerifyLandedUploads(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 1, settled)
+
+	state, _ := f.scanStateOf(t, id)
+	require.Equal(t, int16(2), state)
+	assert.Equal(t, objectstore.BrandCacheControl, store.cached[key],
+		"a brand asset must be stored with a long cache lifetime")
+	assert.Empty(t, store.removed, "a verified asset must not be deleted")
+}
+
+// A PAYMENT PROOF MUST NOT BE CACHED. It is presigned per read, so a long-lived
+// header on it would be both useless and a small disclosure of how long a
+// credential lasts. The rule is derived from the KEY's prefix, which is the only
+// place that actually decides public readability.
+func TestAVerifiedPaymentProofIsNotMadeCacheable(t *testing.T) {
+	f := newFixture(t, &noRanking{})
+	store := newCachingStore(map[string][]byte{"proofs/real.jpg": realJPEG})
+	f.svc.WithProofs(store)
+
+	f.landedUpload(t, "proofs/real.jpg", "image/jpeg")
+
+	settled, err := f.svc.VerifyLandedUploads(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 1, settled)
+
+	assert.Empty(t, store.cached, "a payment proof must never be given a cache lifetime")
+}
+
+// The header is a HINT. A store that cannot set one — which is every store that
+// does not implement the optional interface, including NoOp — must still verify
+// its uploads normally.
+func TestAStoreThatCannotSetCacheControlStillVerifies(t *testing.T) {
+	f := newFixture(t, &noRanking{})
+	key := "brand/" + uuid.NewString() + ".png"
+	store := &prefixStore{bytes: map[string][]byte{key: realPNG}}
+	f.svc.WithProofs(store)
+
+	id := f.landedBrandUpload(t, key, "image/png")
+
+	settled, err := f.svc.VerifyLandedUploads(context.Background())
+	require.NoError(t, err)
+
+	assert.Equal(t, 1, settled)
+	state, _ := f.scanStateOf(t, id)
+	assert.Equal(t, int16(2), state, "a missing cache hint must not block verification")
 }

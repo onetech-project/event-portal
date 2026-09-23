@@ -133,6 +133,14 @@ export function RoleAssignmentFields({
           <EventCombobox
             value={eventID ?? ""}
             onChange={(id, name) => onEvent?.(id, name)}
+            /*
+              FULL WIDTH, unlike the roster's event FILTER, which is the same
+              control. This one is a field: it sits in the dialog's single
+              column under a full width label, above full width inputs, and the
+              filter bar's 10rem cap left it a stub that truncated event names
+              the dialog had room to show whole.
+            */
+            fullWidth
           />
         </WizardField>
       ) : null}

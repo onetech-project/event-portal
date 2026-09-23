@@ -52,8 +52,29 @@ function DialogContent({
       <DialogOverlay />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
+        /*
+          `grid-cols-[minmax(0,1fr)]` IS LOAD-BEARING, AND IT IS NOT A DEFAULT.
+
+          The popup is a grid, and a grid item's `min-width` is `auto` — its
+          automatic minimum is its MIN-CONTENT size. So one unbreakable string
+          anywhere inside pushes the track wider than the popup and every row
+          spills past the rounded edge: the fields, the buttons, the footer, all
+          of it, because they share the one column that the string widened.
+
+          `max-w-[calc(100%-2rem)]` does not save it. That bounds the POPUP,
+          which duly stays on screen while its contents overflow it — which is
+          the shape the bug reported on a phone, a long event name in the user
+          dialog's picker dragging the whole form off the right edge.
+
+          Nor can the offending control save itself. A `truncate` needs a bound
+          to truncate against, and `min-w-0`, `max-w-full` and `overflow-hidden`
+          on the control or on any wrapper between it and here were all measured
+          to change nothing (Chrome, 390px): the minimum is the GRID ITEM's, so
+          the column is the only place it can be answered. `minmax(0,1fr)`
+          replaces that min-content floor with zero.
+        */
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "fixed top-1/2 left-1/2 z-50 grid grid-cols-[minmax(0,1fr)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className,
         )}
         {...props}

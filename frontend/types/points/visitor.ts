@@ -28,8 +28,16 @@ export type PublicBoard = {
     id: string;
     name: string;
     slug: string;
-    /** Empty when the event has no brand logo; the header renders without one. */
-    logo_url: string;
+    /**
+     * The event's brand logo, or absent.
+     *
+     * Go serialises the empty string for an event with none, so `""` is the
+     * shape this actually arrives in; `null` is admitted so the type matches
+     * `EventDetail.logo_url` and one `EventMark` can take either (spec 031
+     * FR-007, FR-008). It was a bare `string` used as a truthiness flag, which
+     * was true of the wire and silent about the meaning.
+     */
+    logo_url: string | null;
   };
   /** The leaderboard window's end, or the event's own end (research R21). */
   ends_at: string;

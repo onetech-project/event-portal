@@ -2,6 +2,7 @@ import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
+import { EventMark } from "@/components/layout/event-mark";
 import { MissionForm } from "@/components/visitor/points/mission-form";
 import { ApiError, apiFetch } from "@/lib/server/api";
 import { readVisitorToken } from "@/lib/server/visitor";
@@ -58,6 +59,24 @@ export default async function MissionPage({
       surface (nodes 548-2004, 694-2515).
     */
     <main className="mx-auto flex w-full max-w-250 flex-col gap-8 px-4 py-8 sm:px-6">
+      {/*
+        WHOSE EVENT THIS IS (spec 031 FR-006). The mission had no header at all,
+        so a visitor arriving here — or returning to a backgrounded tab — saw a
+        claim form belonging to nothing in particular.
+
+        Server-rendered from the event this page ALREADY reads, so there is no
+        second fetch and no swap after hydration. `LeaderboardHeader` is not
+        reused: its right-hand slot is the board's visitor chip, and the mission
+        has no such state to show.
+      */}
+      <header>
+        <EventMark
+          name={event.name}
+          logoUrl={event.logo_url}
+          className="h-12 max-w-40 sm:h-15.5"
+        />
+      </header>
+
       {/*
         THE HEADING IS THE PAGE'S, OUTSIDE THE CARD (node 548-2006), with the
         way back as a square icon button beside it rather than a line of text

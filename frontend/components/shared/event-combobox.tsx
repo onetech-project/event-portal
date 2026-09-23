@@ -35,6 +35,7 @@ export function EventCombobox({
   placeholder = "Choose an event",
   clearLabel,
   selectedLabel,
+  fullWidth = false,
 }: Readonly<{
   /** The chosen event id, or "" for none. */
   value: string;
@@ -63,6 +64,15 @@ export function EventCombobox({
    * an operator and is the defect FR-183 fixed.
    */
   selectedLabel?: string;
+  /**
+   * Fill the container rather than cap at 10rem.
+   *
+   * The FILTERS want the cap — they sit in a wrapping row where a control sized
+   * to the longest event name pushes its neighbours off the line. The create
+   * wizard and the edit dialog want it gone: their picker is a field in a single
+   * column under a full width label, beside full width inputs.
+   */
+  fullWidth?: boolean;
 }>) {
   const [search, setSearch] = useState("");
   const [asked, setAsked] = useState(false);
@@ -94,6 +104,7 @@ export function EventCombobox({
       fallbackLabel={selectedLabel ?? "Selected event"}
       hasMore={events.hasMore}
       loadingMore={events.loadingMore}
+      fullWidth={fullWidth}
       onLoadMore={events.loadMore}
       onOpenChange={(open) => open && setAsked(true)}
       onSearch={setSearch}

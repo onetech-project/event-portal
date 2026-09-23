@@ -807,6 +807,12 @@ func run(log *logger.Logger) error {
 	// points domain's `uploads` table. Principle II is why this is an adapter.
 	eventSvc.WithBrandAssets(
 		eventBrandAssetsAdapter{repo: pointsRepo, svc: pointsSvc}, proofStore)
+	// The same brand logo, on the buyer's DOCUMENTS (spec 031 FR-009). Wired
+	// here rather than in NewService because `pointsRepo` does not exist yet at
+	// that point — the same late-wiring every other With… above uses, and well
+	// before any request is served.
+	notificationSvc.WithEventLogos(
+		notificationEventLogoAdapter{repo: pointsRepo, store: proofStore})
 	// FR-074: a new event's point configuration is seeded in the same
 	// transaction that creates it, so no read has to handle a missing row.
 	eventSvc.WithPointsSeeder(pointsRepo)

@@ -75,6 +75,14 @@ type OrderDelivery struct {
 // the event's. Omitting the fields makes reaching for the wrong one impossible
 // rather than merely discouraged.
 type DeliveryEvent struct {
+	// ID is which event this is, so its own brand mark can be resolved
+	// (spec 031 FR-009). `orders` carries no event_id column — the event is
+	// reached through the order's attendee slots — so this is filled by the
+	// adapter from `EventIDForOrder`, not read off the order row.
+	//
+	// uuid.Nil is legitimate and means "not resolved": the documents then wear
+	// the platform mark, as they did before spec 031.
+	ID      uuid.UUID
 	Name    string
 	Venue   string
 	Address string
@@ -147,11 +155,25 @@ type Service struct {
 	mailer  Mailer
 	brand   Branding
 	log     *logger.Logger
+	// logos resolves an event's own brand mark (spec 031 FR-009). Optional:
+	// nil means every document wears the platform mark, which is the object
+	// store's soft-dependency rule rather than a degraded state.
+	logos EventLogos
+	// logoMemo holds derived marks for this process. Built in NewService rather
+	// than lazily, so it is never nil and no caller needs a guard.
+	logoMemo *logoMemo
 }
 
 // NewService builds the notification service.
 func NewService(orders OrderProvider, tickets TicketProvider, mailer Mailer, brand Branding, log *logger.Logger) *Service {
-	return &Service{orders: orders, tickets: tickets, mailer: mailer, brand: brand, log: log}
+	return &Service{
+		orders:   orders,
+		tickets:  tickets,
+		mailer:   mailer,
+		brand:    brand,
+		log:      log,
+		logoMemo: newLogoMemo(),
+	}
 }
 
 // buildReceipt renders an order's payment receipt, or nil if the order is a
@@ -248,7 +270,7 @@ func (s *Service) TicketsDocument(ctx context.Context, orderID uuid.UUID) (*Atta
 			"This order has no tickets to download.")
 	}
 
-	return buildTickets(order, tickets, s.brand)
+	return buildTickets(order, tickets, s.brandFor(ctx, order))
 }
 
 // ReceiptDocument returns an order's payment receipt for download (spec 026 US2).
@@ -270,7 +292,7 @@ func (s *Service) ReceiptDocument(ctx context.Context, orderID uuid.UUID) (*Atta
 			"A free registration has no payment receipt.")
 	}
 
-	receipt, err := buildReceipt(order, s.brand)
+	receipt, err := buildReceipt(order, s.brandFor(ctx, order))
 	if err != nil {
 		return nil, err
 	}
@@ -362,12 +384,20 @@ func (s *Service) SendTicketEmail(ctx context.Context, orderID uuid.UUID) (strin
 	// email_sent TRUE and the resend disarmed, which is the one outcome worse
 	// than not sending. That rule is unchanged for a registration; there is
 	// simply one document rather than two.
-	receipt, ticketsDoc, err := buildDocuments(order, tickets, s.brand)
+	// ONE resolve, shared by both (spec 031 FR-009). The email body and the
+	// e-ticket must carry the SAME mark, and calling brandFor twice could hand
+	// them different answers if an organiser replaced the logo between the two
+	// — the same reason buildReceipt and buildTickets were centralised.
+	//
+	// It is also one object-store round trip per send rather than two.
+	brand := s.brandFor(ctx, order)
+
+	receipt, ticketsDoc, err := buildDocuments(order, tickets, brand)
 	if err != nil {
 		return "", err
 	}
 
-	body, inline := buildEmailBody(order, tickets, s.brand)
+	body, inline := buildEmailBody(order, tickets, brand)
 
 	// Exactly two documents for a purchase, exactly one for a registration.
 	// Receipt first when there is one — not required by the spec, but fixed so
@@ -439,9 +469,28 @@ const (
 // filenames — go-mail derives Content-ID from the name — so these constants are
 // the single place the two must agree.
 const (
+	// cidLogo names the PLATFORM's mark. An event's own is named for its format
+	// by `ImageFormat.filename()` — see logoPart in assets.go.
 	cidLogo = "jive-logo-white.png"
 	cidPin  = "location-pin.png"
 )
+
+// logoCID is the inline logo part's filename, and — through go-mail — its
+// Content-ID and the `cid:` the body references.
+//
+// A FUNCTION SINCE SPEC 031, where it was the constant `cidLogo`. An event's own
+// mark may be a JPEG, and THE EXTENSION IS LOAD-BEARING: go-mail derives the
+// part's Content-Type from the filename via `mime.TypeByExtension`, so a name
+// whose extension disagrees with the bytes arrives as the wrong type, and a name
+// with no extension at all becomes application/octet-stream — which Outlook
+// declines to render. smtp.go states this.
+//
+// It is still the single place the body's reference and the part's name agree,
+// which is what makes a dangling `cid:` unrepresentable.
+func logoCID(brand Branding) string {
+	_, _, filename := logoPart(brand)
+	return filename
+}
 
 // buildEmailBody renders the buyer's confirmation email (Figma 741-5105): a dark
 // header band, the confirmation headline and greeting, the order panel, the event
@@ -472,8 +521,15 @@ func buildEmailBody(order OrderDelivery, tickets []TicketDetail, brand Branding)
 		eventName = tickets[0].EventName
 	}
 
+	// The logo's bytes, name and media type are resolved TOGETHER, from one
+	// call, so the three cannot disagree about what is being attached.
+	logoContent, logoFormat, logoName := logoPart(brand)
 	inline := []Attachment{
-		{Filename: cidLogo, ContentType: "image/png", Content: logoPNG(brand)},
+		{
+			Filename:    logoName,
+			ContentType: logoFormat.mediaType(),
+			Content:     logoContent,
+		},
 		{Filename: cidPin, ContentType: "image/png", Content: pinPNG(brand)},
 	}
 
@@ -557,13 +613,26 @@ func buildEmailBody(order OrderDelivery, tickets []TicketDetail, brand Branding)
 // they are what stops any future asset or size change from scrolling the body
 // sideways on a small phone (SC-018).
 func emailHeader(sb *strings.Builder, brand Branding) {
+	// ═════════════════════════════════════════════════════════════════════════
+	// NO FIXED HEIGHT (spec 031 FR-012).
+	//
+	// This carried `height="61"` beside `width="108"` — 108:61 being the
+	// embedded JIVE mark's exact aspect ratio. Outlook's Word engine honours
+	// width/height ATTRIBUTES specifically, which is the whole reason for the
+	// PixelsPerInch block in the <head>, so any event logo of a different shape
+	// rendered STRETCHED for a large share of recipients.
+	//
+	// Width stays capped, because the band must not grow to accommodate a mark
+	// (spec 016 FR-023b). Height follows the asset's own ratio. `max-width:100%`
+	// and `height:auto` were already here and already carry the phone case.
+	// ═════════════════════════════════════════════════════════════════════════
 	fmt.Fprintf(sb,
 		`<tr><td class="sec" align="center" style="background:%s;padding:28px 28px 24px">`+
-			`<img src="cid:%s" width="108" height="61" alt="%s" `+
+			`<img src="cid:%s" width="108" alt="%s" `+
 			`style="display:block;border:0;outline:none;text-decoration:none;`+
 			`width:108px;max-width:100%%;height:auto">`+
 			`</td></tr>`,
-		emailBand, cidLogo, html.EscapeString(brand.SiteName))
+		emailBand, logoCID(brand), html.EscapeString(brand.SiteName))
 }
 
 // emailGreeting draws the confirmation headline and the greeting naming the

@@ -2,6 +2,8 @@ package notification_test
 
 import (
 	"bytes"
+	"mime"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -151,9 +153,28 @@ func TestComposeOmitsTheRelatedWrapperWithNoInlineParts(t *testing.T) {
 // Content-Type from it via mime.TypeByExtension, and a name without one becomes
 // application/octet-stream, which Outlook declines to render. Nothing in the
 // type system prevents that, so it is pinned here.
+//
+// Spec 031 made the LOGO's name depend on its format — an organiser's mark may
+// be a JPEG — so this asserts the property that actually matters rather than the
+// literal ".png" it used to. Both formats are exercised, because the JPEG branch
+// is the one no default configuration reaches.
 func TestComposeInlineFilenamesCarryAnImageExtension(t *testing.T) {
-	for _, name := range []string{notification.CidLogo, notification.CidPin} {
-		assert.True(t, strings.HasSuffix(name, ".png"),
+	png := notification.Branding{}
+	jpeg := notification.Branding{Logo: []byte("not really a jpeg"), LogoFormat: notification.FormatJPEG}
+
+	cases := map[string]string{
+		notification.CidLogo(png):  "image/png",
+		notification.CidLogo(jpeg): "image/jpeg",
+		notification.CidPin:        "image/png",
+	}
+
+	for name, want := range cases {
+		ext := filepath.Ext(name)
+		assert.NotEmpty(t, ext,
 			"%s must keep an image extension or its part becomes application/octet-stream", name)
+		// The mapping go-mail actually performs, rather than a restatement of
+		// the extension: this is what decides the part's Content-Type.
+		assert.True(t, strings.HasPrefix(mime.TypeByExtension(ext), want),
+			"%s must resolve to %s, not %q", name, want, mime.TypeByExtension(ext))
 	}
 }

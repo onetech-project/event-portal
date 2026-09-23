@@ -846,12 +846,35 @@ func TestSendTicketEmailBodyMobileRulesAreEnhancementOnly(t *testing.T) {
 func TestEmailHeaderKeepsTheMarkAtItsFixedSize(t *testing.T) {
 	body, _ := notification.BuildEmailBody(sampleOrder(), sampleTickets(1), sampleBrand())
 
-	assert.Contains(t, body, `width="108" height="61"`,
-		"the attributes are what Outlook's Word engine obeys")
+	assert.Contains(t, body, `width="108"`,
+		"the attribute is what Outlook's Word engine obeys")
 	assert.Contains(t, body, "width:108px",
-		"the inline style must agree with the attributes")
+		"the inline style must agree with the attribute")
 	assert.NotContains(t, body, `width="280"`,
 		"the reversed 280px enlargement must not return")
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// THE HEIGHT IS NOT PINNED, AND MUST NOT BE (spec 031 FR-012).
+//
+// The test above asserted `width="108" height="61"` until spec 031. 108:61 is
+// the EMBEDDED JIVE mark's exact aspect ratio, which was harmless while that was
+// the only mark there could be. An event's own logo is any shape its organiser
+// chose, and Outlook's Word engine obeys the height ATTRIBUTE specifically —
+// the same property that makes the width attribute load-bearing — so a pinned
+// height renders every non-16:9-ish logo stretched for a large share of
+// recipients, while looking perfect in every client the developer checks.
+//
+// Width stays capped, because the band must not grow to accommodate a mark
+// (spec 016 FR-023b). Height follows the asset.
+// ═════════════════════════════════════════════════════════════════════════════
+func TestEmailHeaderDoesNotPinTheMarksHeight(t *testing.T) {
+	body, _ := notification.BuildEmailBody(sampleOrder(), sampleTickets(1), sampleBrand())
+
+	assert.NotContains(t, body, `height="61"`,
+		"a pinned height distorts any logo that is not the platform mark's shape")
+	assert.Contains(t, body, "height:auto",
+		"the asset's own ratio is what decides the height")
 }
 
 // SC-018 / FR-031b. The mark must always be allowed to scale down rather than

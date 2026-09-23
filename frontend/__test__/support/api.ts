@@ -8,6 +8,7 @@
  * same invalidation the product depends on.
  */
 
+import { PNG_64 } from "./images";
 import { config } from "./env";
 
 export type ApiResult<T> = { status: number; data: T };
@@ -1222,4 +1223,62 @@ export async function setSocialPlatformActive(
   if (status !== 200) {
     throw new Error(`set social platform active failed with ${status}: ${JSON.stringify(data)}`);
   }
+}
+
+/**
+ * Puts a logo on an event and returns the public address it is served from
+ * (spec 031).
+ *
+ * ARRANGEMENT through the real API, which Principle VIII permits the suite's own
+ * process to do — and which is the only sane option here. Driving the admin
+ * dropzone would put a staff sign-in and a tab navigation inside every guest
+ * scenario that merely needs the event to HAVE a logo. `admin-event.spec.ts`
+ * still drives that UI, which is where the upload control itself is covered.
+ *
+ * The three steps are the real ones, in the real order: mint a credential, POST
+ * the bytes straight to the object store, then claim the upload. Two properties
+ * of the POST are load-bearing, both copied from `lib/event/upload-brand-asset.ts`:
+ * every policy field is appended BEFORE `file` (S3 ignores anything after it, so
+ * the reversed order uploads an object with none of its constraints), and no
+ * Content-Type header is set by hand (fetch derives the multipart boundary, and
+ * setting the header without one makes the store refuse the request).
+ */
+export async function attachEventLogo(
+  eventID: string,
+  token: string,
+  bytes: Buffer = Buffer.from(PNG_64, "base64"),
+  contentType = "image/png",
+): Promise<string> {
+  const { data: credential } = await request<{
+    upload_id: string;
+    url: string;
+    fields: Record<string, string>;
+  }>(`/super-admin/events/${eventID}/brand/logo/upload`, {
+    method: "POST",
+    token,
+    body: JSON.stringify({ content_type: contentType }),
+  });
+
+  const form = new FormData();
+  for (const [field, value] of Object.entries(credential.fields)) {
+    form.append(field, value);
+  }
+  form.append("file", new Blob([new Uint8Array(bytes)], { type: contentType }));
+
+  const upload = await fetch(credential.url, { method: "POST", body: form });
+  if (!upload.ok) {
+    throw new Error(
+      `the object store refused the logo: ${upload.status} ${await upload.text()}`,
+    );
+  }
+
+  const { data: saved } = await request<{ url: string }>(
+    `/super-admin/events/${eventID}/brand/logo`,
+    {
+      method: "PUT",
+      token,
+      body: JSON.stringify({ upload_id: credential.upload_id, size_bytes: bytes.length }),
+    },
+  );
+  return saved.url;
 }

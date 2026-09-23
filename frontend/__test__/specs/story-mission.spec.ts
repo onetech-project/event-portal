@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import {
   adminLogin,
+  attachEventLogo,
   createRegistrationEvent,
   currentTermsUpdatedAt,
   request,
@@ -570,5 +571,53 @@ test.describe("US4: staff review and remove story submissions", () => {
 
     await page.goto("/super-admin/story-management");
     await expect(page).not.toHaveURL(/\/super-admin\/story-management/);
+  });
+});
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════
+ * THE MISSION SAYS WHOSE EVENT IT IS (spec 031 FR-006).
+ *
+ * It had no header at all. A visitor arriving here — or returning to a tab they
+ * backgrounded — saw a claim form belonging to nothing in particular, on a page
+ * whose only other landmark is a back arrow.
+ *
+ * Server-rendered from the event this page ALREADY reads, so there is no second
+ * fetch and no swap after hydration (SC-006).
+ * ═══════════════════════════════════════════════════════════════════════════
+ */
+test.describe("the event's mark on the mission", () => {  /*
+    `page.locator("header")`, NOT `getByRole("banner")`. A <header> nested inside
+    <main> carries no implicit banner role — which is the same rule that keeps
+    the guest surface down to exactly one banner, and it applies here because the
+    leaderboard draws its own chrome inside its main region rather than inheriting
+    the site header.
+  */
+
+  test("the mission page wears the event's logo", async ({ page }) => {
+    const at = await mission("sm-logo");
+    const logoURL = await attachEventLogo(at.event.id, token);
+
+    await page.goto(`/events/${at.event.slug}/leaderboard?view=board`);
+    await identifyVisitor(page, at.email);
+    await page.goto(`/events/${at.event.slug}/leaderboard/mission`);
+
+    await expect(
+      page.locator("header").getByRole("img").first(),
+    ).toHaveAttribute("src", logoURL);
+  });
+
+  test("an event with no logo gets the icon mark and its name", async ({
+    page,
+  }) => {
+    const at = await mission("sm-logo-absent");
+
+    await page.goto(`/events/${at.event.slug}/leaderboard?view=board`);
+    await identifyVisitor(page, at.email);
+    await page.goto(`/events/${at.event.slug}/leaderboard/mission`);
+
+    const header = page.locator("header");
+    await expect(header.getByText(at.event.name)).toBeVisible();
+    await expect(header.getByRole("img")).toHaveCount(0);
   });
 });

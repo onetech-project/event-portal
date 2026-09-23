@@ -192,7 +192,44 @@ func (s *Service) GetPublishedEventBySlug(ctx context.Context, slug string) (Eve
 	}
 	detail.SocialLinks = links
 
+	// Spec 031 FR-001: the event's own brand mark, for every guest surface
+	// scoped to this event.
+	//
+	// DELIBERATELY NOT FATAL (FR-002). The logo is decoration and the store is a
+	// soft dependency, so an error here leaves the field nil and the event
+	// complete — the same degradation the visitor leaderboard's adapter already
+	// chose, and what the constitution requires of any guest-facing path that
+	// references a brand asset.
+	//
+	// Riding on this read rather than a dedicated endpoint, for the same reason
+	// the social links do: this response is already fetched on every
+	// event-scoped page, so no new unauthenticated surface is created. It is
+	// also NOT cached — Principle VII keeps single-record detail reads outside
+	// the cacheable set — so an organiser's upload is visible on the very next
+	// guest request with no invalidation anywhere.
+	detail.LogoURL = s.brandAssetURLOrNil(ctx, detail.ID)
+
 	return detail, nil
+}
+
+// brandAssetURLOrNil resolves the event's logo address, or nil for any reason.
+//
+// The three "no logo" causes — the event has none, the store is switched off,
+// the store could not answer — collapse to one value on purpose, so every
+// consumer has a single case. The error is swallowed rather than returned
+// because no caller may fail a page over it; it is logged so the cause is still
+// visible to an operator.
+func (s *Service) brandAssetURLOrNil(ctx context.Context, eventID uuid.UUID) *string {
+	url, ok, err := s.BrandAssetURL(ctx, eventID, objectstore.TypeEventLogo)
+	if err != nil {
+		s.log.WarnContext(ctx, "event logo could not be resolved",
+			"event_id", eventID.String(), "error", err.Error())
+		return nil
+	}
+	if !ok || url == "" {
+		return nil
+	}
+	return &url
 }
 
 // TermsForEventSlug returns the published event's current Terms & Conditions

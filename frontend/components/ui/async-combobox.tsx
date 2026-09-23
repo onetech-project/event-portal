@@ -46,6 +46,7 @@ export function AsyncCombobox({
   emptyLabel,
   fallbackLabel,
   disabled = false,
+  fullWidth = false,
   onSearch,
   onChange,
   onOpenChange,
@@ -72,6 +73,21 @@ export function AsyncCombobox({
    */
   fallbackLabel?: string;
   disabled?: boolean;
+  /**
+   * Let the trigger fill its container instead of capping at 10rem.
+   *
+   * ── THE CAP IS FOR FILTER BARS, AND A FORM IS NOT ONE ──
+   * The default `max-w-40` is what keeps the roster's wrapping filter row
+   * compact AND is what makes the trigger's `truncate` bite: without an upper
+   * bound a long event name simply widens the control, and a row of filters
+   * sized to their longest option is a row that no longer wraps predictably.
+   *
+   * Inside a dialog the same cap is wrong. A field sits under a full width
+   * label in a single column, so a 160px trigger reads as a stray control
+   * beside the full width inputs above it — and truncates an event name the
+   * dialog has ample room to show. Opt in there; leave it off in a toolbar.
+   */
+  fullWidth?: boolean;
   onSearch: (term: string) => void;
   onChange: (id: string) => void;
   /**
@@ -133,7 +149,10 @@ export function AsyncCombobox({
       <PopoverTrigger
         disabled={disabled}
         aria-expanded={open}
-        className="flex w-full max-w-40 cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 py-2 text-sm disabled:opacity-50"
+        className={cn(
+          "flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 py-2 text-sm disabled:opacity-50",
+          !fullWidth && "max-w-40",
+        )}
       >
         <span
           className={cn(!value && "text-muted-foreground", "min-w-0 truncate")}
@@ -210,6 +229,14 @@ export function AsyncCombobox({
                   setOpen(false);
                 }}
               >
+                <span className="flex-1 truncate min-w-0">{option.name}</span>
+                {/*
+                  THE TICK SITS ON THE RIGHT, and it is rendered at zero opacity
+                  rather than omitted on the rows that are not chosen. Removing
+                  it would let every other name run to the edge while the chosen
+                  one stops short, so the whole column shifts as the choice moves
+                  — held in the layout, hidden from the eye.
+                */}
                 <Check
                   aria-hidden
                   className={cn(
@@ -217,7 +244,6 @@ export function AsyncCombobox({
                     option.id === value ? "opacity-100" : "opacity-0",
                   )}
                 />
-                <span className="truncate min-w-0">{option.name}</span>
               </button>
             ))
           )}
