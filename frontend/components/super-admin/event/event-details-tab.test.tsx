@@ -2,7 +2,12 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/components/super-admin/event/event-form", () => ({
-  EventForm: () => <div>event form</div>,
+  EventForm: ({ bannerPreviewUrl }: { bannerPreviewUrl?: string | null }) => (
+    <div>
+      event form
+      <span data-testid="banner-preview">{bannerPreviewUrl ?? "none"}</span>
+    </div>
+  ),
 }));
 vi.mock("@/components/super-admin/event/activities-card", () => ({
   ActivitiesCard: () => <div>activities card</div>,
@@ -40,6 +45,27 @@ describe("EventDetailsTab", () => {
     expect(screen.getByText("activities card")).toBeInTheDocument();
     expect(screen.getByText("guest stars card")).toBeInTheDocument();
     expect(screen.getByText("guidelines card")).toBeInTheDocument();
+  });
+
+  /** Spec 032 FR-021b: the page's signed banner link reaches the form. */
+  it("forwards the uploaded banner's preview to the form", () => {
+    render(
+      <EventDetailsTab
+        event={event}
+        content={content}
+        bannerPreviewUrl="https://store.test/b.png?X-Amz-Signature=s"
+      />,
+    );
+
+    expect(screen.getByTestId("banner-preview").textContent).toBe(
+      "https://store.test/b.png?X-Amz-Signature=s",
+    );
+  });
+
+  it("forwards no preview when the page has none", () => {
+    render(<EventDetailsTab event={event} content={content} />);
+
+    expect(screen.getByTestId("banner-preview").textContent).toBe("none");
   });
 
   /** The terms stayed behind on their own tab. */

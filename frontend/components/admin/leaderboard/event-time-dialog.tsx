@@ -13,7 +13,6 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Field } from "@/components/ui/field";
 import { DatePicker } from "@/components/ui/date-picker";
 import { useFormErrors } from "@/hooks/useFormErrors";
@@ -85,8 +84,8 @@ export function EventTimeDialog({
     alone and dropped the message for having a field map at all, so a refused
     START reached the admin as "The duration was not saved. Please try again." —
     no reason, and an invitation to press the same button (FR-016b, 2026-09-17).
-    Both pickers are error slots now; anything else goes to the alert inside
-    the form.
+    Both pickers are error slots now; anything else is toasted (FR-016b,
+    amended 2026-09-24).
   */
   const errors = useFormErrors({ rendered: ["from", "to"] });
 
@@ -172,8 +171,6 @@ export function EventTimeDialog({
           aria-label="Leaderboard duration"
           className="space-y-4"
         >
-          <FormErrorAlert errors={errors.unplaced} />
-
           <Field label="Start Time" error={errors.placed.from}>
             <DatePicker
               type="single"

@@ -7,7 +7,10 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { Toaster } from "@/components/ui/sonner";
 
 const adjustVisitorPoints = vi.hoisted(() => vi.fn());
 const refresh = vi.hoisted(() => vi.fn());
@@ -41,6 +44,7 @@ beforeEach(() => {
   refresh.mockReset();
   at.pathname = "/admin/leaderboard";
   at.params = {};
+  toast.dismiss(); // Sonner's queue is module-global and outlives cleanup
 });
 
 const target = {
@@ -198,13 +202,18 @@ describe("AdjustPointsDialog", () => {
     ).toBe(true);
   });
 
-  it("surfaces a refusal on the field that caused it", async () => {
+  it("toasts a refusal on a field the dialog has no box for", async () => {
     adjustVisitorPoints.mockResolvedValue({
       status: "error",
       fieldErrors: { email: "That address holds no ticket at this event." },
     });
     const user = userEvent.setup();
-    render(<AdjustPointsDialog target={target} onClose={vi.fn()} />);
+    render(
+      <>
+        <AdjustPointsDialog target={target} onClose={vi.fn()} />
+        <Toaster />
+      </>,
+    );
 
     await screen.findByRole("textbox", { name: "Points" });
     setAmount("500");
@@ -214,10 +223,10 @@ describe("AdjustPointsDialog", () => {
     );
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    // No input here carries `email`, so the sentence is in the alert inside
-    // the form — not dropped, and not on the page behind the dialog.
-    const form = screen.getByRole("form", { name: "Adjust visitor points" });
-    expect(await within(form).findByText(/holds no ticket/i)).toBeTruthy();
+    // No input here carries `email` — only `amount` and `reason` are declared
+    // rendered, so the sentence is toasted rather than dropped or shown behind
+    // the dialog (FR-016b, amended 2026-09-24).
+    expect(await screen.findByText(/holds no ticket/i)).toBeTruthy();
   });
 
   it("puts a refused amount under the Amount box and keeps the dialog open", async () => {

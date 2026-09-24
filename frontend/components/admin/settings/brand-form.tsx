@@ -2,12 +2,11 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
+import { toast } from "sonner";
 
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
-import { StatusAlert } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
 import { useFormErrors } from "@/hooks/useFormErrors";
 import { saveBrandColor } from "@/services/admin/brand";
@@ -27,13 +26,13 @@ import { useStaffEventSurface } from "@/hooks/useStaffEventSurface";
  * The workspace wears the colour from a cookie written at sign-in, so an admin
  * who changes it here sees the new colour on their NEXT sign-in. That is the
  * stated staleness bound of the brand cookie rather than a defect, and the
- * screen says it out loud — an admin who saves a colour and sees nothing change
- * will otherwise save it again.
+ * save's toast says it out loud — an admin who saves a colour and sees nothing
+ * change will otherwise save it again.
  */
 
 /*
   The one name this form has an error slot for (FR-016b). The API's message, and
-  a refusal under any other name, go to the form's alert instead of being
+  a refusal under any other name, are toasted instead of being
   dropped — reading one key and falling back to the message lost the rest.
 */
 const RENDERED = ["brandPrimaryColor"] as const;
@@ -56,7 +55,6 @@ export function BrandForm({
   const router = useRouter();
   const [value, setValue] = useState(color ?? "");
   const refusal = useFormErrors({ rendered: RENDERED });
-  const [saved, setSaved] = useState(false);
   const [pending, startTransition] = useTransition();
 
   // Validated here so the admin is told before submitting, and again by the API,
@@ -70,14 +68,16 @@ export function BrandForm({
   const submit = () => {
     startTransition(async () => {
       refusal.clear();
-      setSaved(false);
 
       const outcome = await saveBrandColor(
         value.trim() === "" ? null : value.trim(),
         surface,
       );
       if (outcome.status === "success") {
-        setSaved(true);
+        toast.success("Brand colour saved", {
+          description:
+            "Your own workspace picks up the new colour the next time you sign in; guest pages show it immediately.",
+        });
         router.refresh();
         return;
       }
@@ -102,14 +102,6 @@ export function BrandForm({
           aria-label="Brand colour"
           className="space-y-4"
         >
-          {saved ? (
-            <StatusAlert tone="info">
-              Saved. Your own workspace picks up the new colour the next time
-              you sign in; guest pages show it immediately.
-            </StatusAlert>
-          ) : null}
-          <FormErrorAlert errors={refusal.unplaced} />
-
           <Field
             label="Primary colour"
             error={

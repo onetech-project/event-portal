@@ -743,9 +743,10 @@ VALUES (@object_key, @type_id, @uploaded_by_email, @content_type)
 RETURNING id, object_key, created_at;
 
 -- name: ClaimUploads :execrows
--- Attaching uploads to whatever justifies them: a sale claiming its proofs, an
--- admin saving a brand asset. Until this runs the rows are orphans, invisible to
--- every surface and eligible for the sweeper.
+-- Attaching uploads to whatever justifies them: a sale claiming its proofs. (An
+-- admin saving a brand asset claims ONE, through ClaimBrandUpload below.) Until
+-- this runs the rows are orphans, invisible to every surface and eligible for
+-- the sweeper.
 --
 -- Scoped by type_id as well as by id. Without it, an id belonging to a brand
 -- asset could be claimed by a sale -- the ids are opaque UUIDs and nothing else
@@ -753,6 +754,17 @@ RETURNING id, object_key, created_at;
 UPDATE uploads
    SET ref_id = $1, file_size_bytes = $2
  WHERE id = ANY($3::uuid[]) AND type_id = $4 AND ref_id IS NULL;
+
+-- name: ClaimBrandUpload :one
+-- Attaches ONE uploaded brand file to the event it brands, and says WHICH file
+-- that was, so the save can finish -- the file's Cache-Control, the link the
+-- console is answered with -- without reading the row back. The guards are
+-- ClaimUploads': scoped by type_id, so a proof's id cannot be claimed as a logo,
+-- and only while unclaimed. No row back means nothing matched.
+UPDATE uploads
+   SET ref_id = @ref_id, file_size_bytes = @file_size_bytes
+ WHERE id = @id AND type_id = @type_id AND ref_id IS NULL
+RETURNING object_key;
 
 -- name: DeleteOrphanUploads :many
 -- The sweeper, and it is deliberately TYPE-BLIND: one rule, `ref_id IS NULL`,
@@ -802,6 +814,74 @@ SELECT id, object_key, type_id, ref_id, content_type, file_size_bytes, created_a
 FROM uploads
 WHERE type_id = $1 AND ref_id = $2
 ORDER BY created_at;
+
+-- name: ListLegacyUploads :many
+-- A page of EVERY upload still under a folder spec 032 replaced, for the one-time
+-- move (cmd/objectmove, FR-026). Keyset-paged by id. The folders are a
+-- parameter, objectstore.LegacyFolders(), so this and the store agree on them.
+--
+-- No filter on ref_id or scan_state: the Mover classifies each row in Go, so an
+-- unclaimed, rejected or pending row is COUNTED, not silently skipped.
+--
+-- The owner is resolved from the DATABASE, never parsed out of the key (spec 028
+-- FR-094) — and as separate nullable columns rather than one CASE, because sqlc
+-- cannot type a CASE (see the note at the top of this file), and the NULL that
+-- marks an unresolvable owner must survive to Go. LegacyUpload.Owner() picks by
+-- type: ref_id for a banner or logo, the transaction's event and tenant for a
+-- tenant proof, the submission's event for a story proof. The type ids are the
+-- master_upload_type contract.
+SELECT u.id, u.object_key, u.type_id, u.created_at, u.ref_id, u.scan_state,
+       tt.event_id  AS tx_event_id,
+       tt.tenant_id AS tx_tenant_id,
+       ss.event_id  AS story_event_id
+FROM uploads u
+LEFT JOIN tenant_transactions tt ON u.type_id = 1 AND tt.id = u.ref_id
+LEFT JOIN story_submissions  ss ON u.type_id IN (4, 5, 6) AND ss.id = u.ref_id
+WHERE split_part(u.object_key, '/', 1) = ANY(@folders::text[])
+  AND u.id > @after_id
+ORDER BY u.id
+LIMIT @row_limit;
+
+-- name: RekeyUpload :execrows
+-- Points a moved row at its copy (spec 032 FR-026). Guarded on the OLD key, so two
+-- runs, or a row changed in between, cannot both win; and never a row whose
+-- verification is pending (1) or rejected (3), whose verdict could otherwise race
+-- the move. Sets landed_at, so the copy's store notification cannot enqueue it
+-- (MarkUploadLanded).
+UPDATE uploads
+   SET object_key = @new_key, landed_at = COALESCE(landed_at, now())
+ WHERE id = @id AND object_key = @old_key AND scan_state NOT IN (1, 3);
+
+-- name: UploadKeyExists :one
+-- Whether any row references this key. The move's phase B removes a legacy object
+-- only when this is false — and only in THIS database, which is why that phase is
+-- opt-in (a bucket may be shared).
+SELECT EXISTS (SELECT 1 FROM uploads WHERE object_key = $1);
+
+-- name: CountLegacyUploads :one
+-- Rows still under a replaced folder: the move report's `remaining`. The folders
+-- are ListLegacyUploads', passed the same way.
+SELECT count(*) FROM uploads
+WHERE split_part(object_key, '/', 1) = ANY(@folders::text[]);
+
+-- name: GetBrandAssetsForRefs :many
+-- A page of events' live brand assets of ONE kind, for the guest listing (spec 032
+-- FR-021a): every card's banner in one read rather than one per card. Served by
+-- idx_uploads_type_ref; uploads_one_live_brand_asset guarantees at most one row
+-- per (type, ref). Filters exactly as GetUploadsFor does, so the listing and the
+-- detail page can never disagree about which file is an event's banner.
+SELECT ref_id, object_key
+FROM uploads
+WHERE type_id = @type_id AND ref_id = ANY(@ref_ids::uuid[]);
+
+-- name: GetBrandAssetsForRef :many
+-- ONE event's live brand assets of the given kinds, for its detail page (spec 032
+-- FR-021): the logo and the banner in one read rather than one each. Served by
+-- idx_uploads_type_ref, and filters exactly as GetUploadsFor does, so the detail
+-- page and the listing can never disagree about which file is an event's banner.
+SELECT type_id, object_key
+FROM uploads
+WHERE ref_id = @ref_id AND type_id = ANY(@type_ids::smallint[]);
 
 -- name: EventOfTransaction :one
 -- Which event a tenant sale belongs to.
@@ -969,9 +1049,21 @@ RETURNING leaderboard_from, leaderboard_to;
 -- the same notification more than once, and MinIO retries a webhook that failed;
 -- without this a redelivery would push a row that has already been VERIFIED back
 -- into the queue, and it would be scanned forever.
+--
+-- `landed_at IS NULL` is what keeps the one-time MOVE (spec 032, cmd/objectmove)
+-- from enqueueing anything. The move COPIES a file to its new key, and a copy is
+-- a creation the store notifies about. A claimed legacy proof that was never
+-- verified — notifications were off when it was uploaded, say — is still
+-- scan_state 0, and without this the copy's notification would put it through
+-- verification for the FIRST time, after the move had deleted the original: a
+-- rejection would then delete the only copy there is. The move's rekey sets
+-- landed_at, so no moved row ever matches. A normal upload is unaffected: its
+-- landed_at and scan_state change together, in this one statement. (The move
+-- leaves a proof uploaded within the last day where it is: its notification may
+-- still be coming, and once moved it could never land.)
 UPDATE uploads
    SET landed_at = $2, file_size_bytes = $3, scan_state = 1
- WHERE object_key = $1 AND scan_state = 0;
+ WHERE object_key = $1 AND scan_state = 0 AND landed_at IS NULL;
 
 -- name: UploadsPendingScan :many
 -- The worker's only query, and the whole of the queue.
@@ -1060,7 +1152,12 @@ RETURNING id, submitted_at;
 --   - `ref_id IS NULL` it has not already been claimed by an earlier submission;
 --   - `uploaded_by_email` it belongs to THIS visitor, not to somebody else who
 --     happened to be uploading at the same moment;
---   - `object_key LIKE` it was minted for THIS event.
+--   - `object_key LIKE` it was minted for THIS event: the key is built as
+--     visitor/<event>/<date>/<file> (spec 032 FR-025), and the LEGACY
+--     stories/<event>/... is still accepted, because a credential minted by the
+--     previous release during a deploy lands there and is claimed moments later.
+--     Drop the second clause with the rest of the legacy-folder code, once the
+--     move (cmd/objectmove) reports nothing left.
 -- A claim that matches nothing returns 0 rows, and the caller refuses the whole
 -- submission rather than crediting a claim whose evidence it could not attach.
 UPDATE uploads
@@ -1069,7 +1166,8 @@ UPDATE uploads
    AND type_id = @type_id
    AND ref_id IS NULL
    AND uploaded_by_email = @uploaded_by_email
-   AND object_key LIKE 'stories/' || @event_id::text || '/%';
+   AND (object_key LIKE 'visitor/' || @event_id::text || '/%'
+        OR object_key LIKE 'stories/' || @event_id::text || '/%');
 
 -- name: ListStorySubmissions :many
 -- Story Management's list (spec 029 FR-064, FR-065, research R16).

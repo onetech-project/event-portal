@@ -21,6 +21,11 @@ export type EventSummary = {
   address: string;
   start_date: string;
   end_date: string;
+  /**
+   * The banner to show: a signed link to the uploaded banner, else the stored
+   * URL, else null (spec 032 FR-021). A signed link expires, so nothing may
+   * cache a render carrying it (FR-017).
+   */
   banner_url: string | null;
 };
 
@@ -128,6 +133,12 @@ export type EventAdminView = {
   address: string;
   start_date: string;
   end_date: string;
+  /**
+   * The raw `events.banner_url` column: a URL an operator typed, or null. It
+   * never holds a signed link — an uploaded banner reaches the console through
+   * the brand route instead (spec 032 FR-021b), and saving a signed link here
+   * would store one that expires in a week.
+   */
   banner_url: string | null;
   status: "DRAFT" | "PUBLISHED" | "COMPLETED";
   /** Expected visitor count for the detail info bar. */

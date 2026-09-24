@@ -4,7 +4,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -35,7 +34,7 @@ const RENDERED = ["username"] as const;
  *
  * A refusal — empty, malformed, reserved or taken — appears under the box with
  * what was typed intact, because every one of them is fixed by editing it.
- * Anything else a refusal says goes to the dialog's own alert (FR-016b).
+ * Anything else a refusal says is toasted (FR-016b, amended 2026-09-24).
  *
  * ─────────────────────────────────────────────────────────────────────────────
  * A VISITOR THIS DEVICE NO LONGER IDENTIFIES IS HANDED TO THE PAGE.
@@ -111,8 +110,6 @@ export function ChangeUsernameDialog({
           }}
           className="flex flex-col gap-6"
         >
-          <FormErrorAlert errors={refusal.unplaced} />
-
           <Field label="Username" error={error ?? undefined}>
             <Input
               name="username"

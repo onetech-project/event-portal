@@ -6,7 +6,6 @@ import { useState, useTransition } from "react";
 
 import { ConfirmDestructiveDialog } from "@/components/shared/confirm-destructive-dialog";
 import { EventFilter } from "@/components/shared/event-filter";
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { SearchParamInput } from "@/components/super-admin/admin/search-param-input";
 import { Button } from "@/components/ui/button";
 import { ServerDataTable } from "@/components/ui/data-table/server-data-table";
@@ -57,7 +56,7 @@ export function StorySubmissionsTable({
   /*
     WHY A DELETE WAS REFUSED, IN FULL (FR-016b). This read the message alone,
     so a refusal carrying only field errors showed nothing. A row action renders
-    no input, so every sentence is the alert's.
+    no input, so every sentence is toasted.
   */
   const refusal = useFormErrors({ rendered: [] });
   const [pending, startTransition] = useTransition();
@@ -99,8 +98,6 @@ export function StorySubmissionsTable({
         }
         emptyContent="No story submissions yet. They appear here as visitors claim the mission."
       />
-
-      <FormErrorAlert errors={refusal.unplaced} className="mt-3" />
 
       <ProofViewerDialog
         submissionId={viewing}

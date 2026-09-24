@@ -197,7 +197,7 @@ async function loadFees(): Promise<Page<FeeAdminView>> {
 async function loadLogo(): Promise<string | null> {
   try {
     const view = await adminFetch<{ url: string | null }>("/admin/brand/logo");
-    return view.url ?? null;
+    return view.url || null;
   } catch {
     return null;
   }

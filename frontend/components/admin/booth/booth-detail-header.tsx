@@ -34,13 +34,13 @@ export function BoothDetailHeader({ booth }: Readonly<{ booth: BoothRow }>) {
   const [pending, start] = useTransition();
 
   /*
-    THE STATUS CHANGE'S REFUSAL, SHOWN IN THE CONFIRMATION THAT ASKED FOR IT.
+    THE STATUS CHANGE'S REFUSAL, TOASTED OVER THE CONFIRMATION THAT ASKED FOR IT.
 
     It was rendered at the top of this page, behind the still-open dialog and
     under its backdrop, so a refused "Yes, deactivate" looked like a button that
     did nothing (FR-016b, 2026-09-17). Nothing here is an input, so no name is
-    rendered and everything the refusal carries is the dialog's alert. The edit
-    dialog shows its own refusals, inside itself.
+    rendered and everything the refusal carries is toasted (FR-016b, amended
+    2026-09-24). The edit dialog toasts its own refusals.
   */
   const refusal = useFormErrors({ rendered: [] });
 
@@ -232,7 +232,6 @@ export function BoothDetailHeader({ booth }: Readonly<{ booth: BoothRow }>) {
         confirmLabel={booth.is_active ? "Yes, deactivate" : "Yes, reactivate"}
         pendingLabel={booth.is_active ? "Deactivating…" : "Reactivating…"}
         pending={pending}
-        error={refusal.unplaced}
         onConfirm={toggleActive}
         onCancel={() => {
           // Forgotten on the way out, so the next confirmation starts clean.

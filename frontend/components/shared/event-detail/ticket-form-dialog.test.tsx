@@ -4,9 +4,11 @@ import {
   render,
   screen,
   waitFor,
-  within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { Toaster } from "@/components/ui/sonner";
 
 // The workspace comes from the ADDRESS now, not from a prop, so the path this
 // dialog is displayed at is what picks the API route it saves through.
@@ -32,6 +34,11 @@ vi.mock("@/lib/client/apply-invalidations", () => ({
 }));
 
 const { TicketFormDialog } = await import("./ticket-form-dialog");
+
+// Sonner's queue is module-global and outlives `cleanup`.
+beforeEach(() => {
+  toast.dismiss();
+});
 
 afterEach(() => {
   cleanup();
@@ -198,16 +205,17 @@ describe("TicketFormDialog", () => {
 
   /**
    * ═════════════════════════════════════════════════════════════════════════
-   * A REFUSAL THIS DIALOG CANNOT PLACE IS STILL SHOWN, INSIDE IT (FR-016b).
+   * A REFUSAL THIS DIALOG CANNOT PLACE IS STILL SHOWN, IN A TOAST (FR-016b,
+   * amended 2026-09-24).
    *
    * The defect of 2026-09-17: a save refused with its errors filed under
    * `event_start_date` showed NOTHING — no input has that name, and the message
    * had been dropped for arriving beside field errors. The fixture carries NO
    * message on purpose, which is what `actionFailure` still sends for a field
-   * map; the sentence must reach the alert on its own.
+   * map; the sentence must reach the toast on its own.
    * ═════════════════════════════════════════════════════════════════════════
    */
-  it("shows a field error under a name it does not render in its own alert", async () => {
+  it("toasts a field error under a name it does not render", async () => {
     saveTicketType.mockResolvedValueOnce({
       status: "error",
       fieldErrors: {
@@ -215,40 +223,45 @@ describe("TicketFormDialog", () => {
       },
     } as never);
     render(
-      <TicketFormDialog
-        event={event}
-        ticketType={ticketType}
-        open
-        onClose={() => {}}
-      />,
+      <>
+        <TicketFormDialog
+          event={event}
+          ticketType={ticketType}
+          open
+          onClose={() => {}}
+        />
+        <Toaster />
+      </>,
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    const dialog = screen.getByRole("dialog");
-    const sentence = await within(dialog).findByText(
+    const sentence = await screen.findByText(
       "The admission window must fall inside the event.",
     );
-    expect(sentence.closest('[data-slot="alert"]')).not.toBeNull();
+    expect(sentence.closest("[data-sonner-toast]")).not.toBeNull();
   });
 
   /**
-   * And one it CAN place goes on its input, not into the alert: the message
+   * And one it CAN place goes on its input, not into a toast: the message
    * above errors that already name their fields is noise (data-model §18).
    */
-  it("places a field error it renders on that field, and leaves the alert out", async () => {
+  it("places a field error it renders on that field, and toasts nothing", async () => {
     saveTicketType.mockResolvedValueOnce({
       status: "error",
       message: "Some fields are missing or invalid.",
       fieldErrors: { name: "A ticket type with that name already exists." },
     } as never);
     render(
-      <TicketFormDialog
-        event={event}
-        ticketType={ticketType}
-        open
-        onClose={() => {}}
-      />,
+      <>
+        <TicketFormDialog
+          event={event}
+          ticketType={ticketType}
+          open
+          onClose={() => {}}
+        />
+        <Toaster />
+      </>,
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -256,7 +269,7 @@ describe("TicketFormDialog", () => {
     const sentence = await screen.findByText(
       "A ticket type with that name already exists.",
     );
-    expect(sentence.closest('[data-slot="alert"]')).toBeNull();
+    expect(sentence.closest("[data-sonner-toast]")).toBeNull();
     await waitFor(() => expect(saveTicketType).toHaveBeenCalledTimes(1));
     expect(
       screen.queryAllByText("Some fields are missing or invalid.").length,

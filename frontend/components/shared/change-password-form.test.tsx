@@ -10,7 +10,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const changePassword = vi.hoisted(() => vi.fn());
 const refresh = vi.hoisted(() => vi.fn());
-const toast = { success: vi.fn(), error: vi.fn() };
+// The component now also toasts unplaced field errors and its own message
+// through `useFormErrors` (FR-016b, amended 2026-09-24), which calls
+// `toast.error` and `toast.dismiss` in addition to this file's own
+// `toast.success` — a mock missing either throws a TypeError.
+const toast = {
+  success: vi.fn(),
+  error: vi.fn(),
+  dismiss: vi.fn(),
+  info: vi.fn(),
+  warning: vi.fn(),
+};
 
 vi.mock("sonner", () => ({ toast }));
 
@@ -30,6 +40,8 @@ beforeEach(() => {
   changePassword.mockReset().mockResolvedValue({ status: "success" });
   refresh.mockReset();
   toast.success.mockReset();
+  toast.error.mockReset();
+  toast.dismiss.mockReset();
 });
 
 afterEach(cleanup);
@@ -289,12 +301,13 @@ describe("ChangePasswordForm", () => {
   });
 
   /*
-    FR-016b. No message, and a name this form has no slot for — the API's own
-    `current_password`, which `changePassword` does not rename. It used to be
-    held in state that nothing rendered, so a refused change looked like a Save
-    that did nothing.
+    FR-016b, amended 2026-09-24. No message, and a name this form has no slot
+    for — the API's own `current_password`, which `changePassword` does not
+    rename. It used to be held in state that nothing rendered, so a refused
+    change looked like a Save that did nothing; now it is toasted rather than
+    rendered inside the form.
   */
-  it("shows a field error it has no slot for in the form's alert", async () => {
+  it("toasts a field error it has no slot for", async () => {
     const user = userEvent.setup();
     changePassword.mockResolvedValue({
       status: "error",
@@ -305,9 +318,11 @@ describe("ChangePasswordForm", () => {
     await fillAndSave(user);
     await user.click(screen.getByRole("button", { name: "Change password" }));
 
-    const form = screen.getByRole("form", { name: "Change password" });
-    expect(await within(form).findByRole("alert")).toHaveTextContent(
-      "Enter your current password.",
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "Enter your current password.",
+        expect.anything(),
+      ),
     );
     expect(toast.success).not.toHaveBeenCalled();
   });
@@ -323,9 +338,11 @@ describe("ChangePasswordForm", () => {
     await fillAndSave(user);
     await user.click(screen.getByRole("button", { name: "Change password" }));
 
-    const form = screen.getByRole("form", { name: "Change password" });
-    expect(await within(form).findByRole("alert")).toHaveTextContent(
-      "Your session has expired. Please sign in again.",
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "Your session has expired. Please sign in again.",
+        expect.anything(),
+      ),
     );
   });
 

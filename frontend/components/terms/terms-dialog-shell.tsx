@@ -39,7 +39,6 @@ export function TermsDialogShell({
   agreed,
   onAgreedChange,
   onReachedEnd,
-  error,
   action,
 }: {
   open: boolean;
@@ -55,8 +54,6 @@ export function TermsDialogShell({
   onAgreedChange: (next: boolean) => void;
   /** Reaching the end of the document, which ticks the box on their behalf. */
   onReachedEnd: () => void;
-  /** Shown above the actions. Null when there is nothing to report. */
-  error?: string | null;
   action: {
     /** What the button reads right now — callers vary this while busy. */
     label: ReactNode;
@@ -96,12 +93,6 @@ export function TermsDialogShell({
           />
 
           <hr className="border-t" />
-
-          {error ? (
-            <p role="alert" className="pt-3 text-sm leading-5 text-destructive">
-              {error}
-            </p>
-          ) : null}
 
           {/*
             An ordinary checkbox, and that is the point (spec 022 FR-045,

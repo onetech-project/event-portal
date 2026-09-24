@@ -35,7 +35,8 @@ export function EventDetailView({ event }: { event: EventDetail }) {
           straddles the sheet's top edge (clarification 2026-08-05). */}
       <section>
         {event.banner_url !== null ? (
-          // Admin-supplied URL; nothing is uploaded or hosted here.
+          // A signed link to the uploaded banner, or the URL an operator typed
+          // (spec 032 FR-021). Either way an ordinary remote image.
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={event.banner_url}

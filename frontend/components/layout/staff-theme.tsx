@@ -34,13 +34,25 @@ import { Toaster } from "@/components/ui/sonner";
  * The Toaster portals to `<body>`, and the tokens above are declared on `body`
  * too, so a toast wears the operator palette rather than the default light one.
  * That is not luck: it is the same reason the tokens are not on this element.
+ *
+ * It is mounted BEFORE `children`, and that order is load-bearing. Sonner's
+ * Toaster subscribes to the toast queue in an effect and replays nothing —
+ * `Observer.publish` walks the subscribers that exist at that instant — and
+ * React runs effects child-first. With the Toaster last, anything a screen
+ * toasts from its OWN mount effect is published to an empty subscriber list and
+ * lost. `ScanWorkspace` does exactly that with its bounce-back notice
+ * (`?refused=`), so a HARD load onto a refusal URL said nothing; a soft
+ * navigation within an already-mounted layout was unaffected, which is what made
+ * it look intermittent. Measured 2026-09-24. Portalled either way, so nothing
+ * about the painted result changes.
  */
 export function StaffTheme({ children }: Readonly<{ children: ReactNode }>) {
   return (
     <ThemeProvider>
       <div className="staff-theme min-h-dvh bg-background">
-        {children}
+        {/* BEFORE children: see the note above. */}
         <Toaster position="top-center" richColors closeButton />
+        {children}
       </div>
     </ThemeProvider>
   );

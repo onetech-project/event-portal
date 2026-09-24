@@ -11,10 +11,12 @@ import (
 	"github.com/manjo/ticketing/backend/pkg/money"
 )
 
-// EventSummary is the guest-facing list item (GET /api/v1/events).
+// EventSummary is the guest-facing list item (GET /api/v1/event).
 //
-// BannerURL is the admin-supplied URL string echoed back verbatim — this MVP has
-// no object storage and never uploads or serves banner images.
+// BannerURL is the banner to SHOW (spec 032 FR-021): a signed link to the
+// event's uploaded banner when it has one, otherwise the admin-supplied
+// `events.banner_url` text column, otherwise nil. The object key behind the
+// signed link never reaches the wire.
 type EventSummary struct {
 	ID        uuid.UUID `json:"id"`
 	Name      string    `json:"name"`
@@ -64,8 +66,11 @@ type EventDetail struct {
 	StartDate   time.Time `json:"start_date"`
 	EndDate     time.Time `json:"end_date"`
 	BannerURL   *string   `json:"banner_url"`
-	// LogoURL is the public address of the event's brand logo, or nil (spec 031
-	// FR-001).
+	// BannerURL above resolves exactly as it does on EventSummary: the uploaded
+	// banner's signed link first, then the text column (spec 032 FR-021).
+	//
+	// LogoURL is a signed link to the event's brand logo, or nil (spec 031
+	// FR-001, spec 032 FR-005).
 	//
 	// NIL IS AN ANSWER, NOT AN ERROR. An event with no logo, an object store
 	// that is switched off, and a store that could not be reached all collapse
@@ -73,16 +78,12 @@ type EventDetail struct {
 	// failure to resolve the logo MUST NOT fail this read (FR-002). A guest page
 	// may reference a brand asset but must never fail without one.
 	//
-	// Public rather than presigned: brand assets are the only content on the
-	// public-read prefix, which exists precisely so a visitor's browser fetches
-	// them with no credential. `PublicURL` refuses any key off that prefix, so a
-	// payment proof reaching here by any route yields no link.
+	// Signed, never public: no folder of the bucket is readable without a
+	// signature (spec 032 FR-001). The link is reused for days so a browser keeps
+	// the image (FR-012), and objectstore.BrandLinks signs brand keys only, so a
+	// payment proof reaching here by any route yields no link (FR-006).
 	//
-	// Deliberately NOT on EventSummary. FR-005 keeps the event listing on the
-	// platform mark, and that response is the cached list projection — adding a
-	// field there would pull this into Principle VII's enumerated surfaces for
-	// no benefit. This response is a single-record detail read, which that
-	// principle keeps outside them.
+	// The listing carries no logo: spec 031 FR-005 keeps it on the platform mark.
 	LogoURL *string `json:"logo_url"`
 	// Scale is the expected visitor count shown on the info bar as
 	// "{count}+ Visitors" (Figma 4-5). Nil hides the cell.

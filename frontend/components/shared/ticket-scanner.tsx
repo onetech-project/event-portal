@@ -2,11 +2,12 @@
 
 import { BrowserQRCodeReader, type IScannerControls } from "@zxing/browser";
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
-import { StatusAlert } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
+import { useToastSlot } from "@/hooks/useToastSlot";
 
 /**
  * One ticket identifier, entered either way.
@@ -71,7 +72,10 @@ export function TicketScanner({
 }: Readonly<TicketScannerProps>) {
   const [code, setCode] = useState("");
   const [active, setActive] = useState(false);
-  const [cameraError, setCameraError] = useState<string | null>(null);
+  // A camera that would not start is TOASTED (spec 026 FR-016b, amended
+  // 2026-09-24): a line under the scan button pushed the result card below it
+  // down the page. One per scanner, so a second failure replaces the first.
+  const cameraToast = useToastSlot();
 
   // The one way out of this component. Both paths call it, and neither does
   // anything to the code the other does not.
@@ -116,7 +120,7 @@ export function TicketScanner({
         stopLabel={stopLabel}
         disabled={pending}
         onToggle={() => {
-          setCameraError(null);
+          cameraToast.dismiss();
           setActive((on) => !on);
         }}
         onDecode={(text) => {
@@ -124,14 +128,13 @@ export function TicketScanner({
           submit(text);
         }}
         onFailure={() => {
-          setCameraError(
+          toast.error(
             "Could not start the camera. Check the browser's camera permission, or type the code instead.",
+            { id: cameraToast.next() },
           );
           setActive(false);
         }}
       />
-
-      {cameraError ? <StatusAlert>{cameraError}</StatusAlert> : null}
     </div>
   );
 }

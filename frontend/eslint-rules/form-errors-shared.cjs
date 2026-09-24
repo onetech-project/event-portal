@@ -13,7 +13,8 @@
  * itself which parts of a refusal to read, and each losing a different part.
  *
  * The fix was one piece every form goes through (`useFormErrors`,
- * `splitFormErrors`, `FormErrorAlert`). This rule is what keeps the NEXT form on
+ * `splitFormErrors`, and — until toasts replaced it on 2026-09-24 —
+ * `FormErrorAlert`). This rule is what keeps the NEXT form on
  * it, because nothing about a form that reads `result.message` alone looks wrong
  * until the API refuses it for a field.
  *

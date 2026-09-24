@@ -1,7 +1,9 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { Toaster } from "@/components/ui/sonner";
 import type { Page } from "@/types/common/paging";
 import type { BoothAward } from "@/types/points/admin";
 
@@ -28,6 +30,7 @@ afterEach(cleanup);
 beforeEach(() => {
   reverseBoothAward.mockReset().mockResolvedValue({ status: "success" });
   refresh.mockReset();
+  toast.dismiss(); // Sonner's queue is module-global and outlives cleanup
 });
 
 const award = (over: Partial<BoothAward> = {}): BoothAward => ({
@@ -252,7 +255,10 @@ describe("BoothActivityTable", () => {
     });
     const user = userEvent.setup();
     render(
-      <BoothActivityTable boothID="b1" query="" awards={page([award()])} />,
+      <>
+        <BoothActivityTable boothID="b1" query="" awards={page([award()])} />
+        <Toaster />
+      </>,
     );
 
     await user.click(
@@ -265,23 +271,28 @@ describe("BoothActivityTable", () => {
 
     // A second removal is refused by a UNIQUE index, not by this component
     // having looked first — so the API's own sentence is the only thing that
-    // can tell an admin their first click worked (FR-186).
+    // can tell an admin their first click worked (FR-186), now as a toast.
     expect(
       await screen.findByText(/already been removed/i),
     ).toBeInTheDocument();
     expect(refresh).not.toHaveBeenCalled();
   });
 
-  it("shows a refusal that carries only a field error (FR-016b)", async () => {
+  it("toasts a refusal that carries only a field error (FR-016b)", async () => {
     // No message, and a name nothing here renders. This read the message alone
     // and showed nothing — a refused removal looked like a bin that did nothing.
+    // The bin renders no input for `award_id`, so `rendered: []` sends it to
+    // the toast rather than an input.
     reverseBoothAward.mockResolvedValue({
       status: "error",
       fieldErrors: { award_id: "That award belongs to another booth." },
     });
     const user = userEvent.setup();
     render(
-      <BoothActivityTable boothID="b1" query="" awards={page([award()])} />,
+      <>
+        <BoothActivityTable boothID="b1" query="" awards={page([award()])} />
+        <Toaster />
+      </>,
     );
 
     await user.click(
@@ -292,9 +303,9 @@ describe("BoothActivityTable", () => {
       within(dialog).getByRole("button", { name: "Yes, remove it" }),
     );
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "That award belongs to another booth.",
-    );
+    expect(
+      await screen.findByText("That award belongs to another booth."),
+    ).toBeInTheDocument();
     expect(refresh).not.toHaveBeenCalled();
   });
 

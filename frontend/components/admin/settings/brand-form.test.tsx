@@ -1,12 +1,9 @@
-import {
-  cleanup,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { Toaster } from "@/components/ui/sonner";
 
 const refresh = vi.hoisted(() => vi.fn());
 const saveBrandColor = vi.hoisted(() => vi.fn());
@@ -32,6 +29,7 @@ const { BrandForm } = await import("./brand-form");
 beforeEach(() => {
   refresh.mockReset();
   saveBrandColor.mockReset().mockResolvedValue({ status: "success" });
+  toast.dismiss(); // Sonner's queue is module-global and outlives cleanup
 });
 
 afterEach(cleanup);
@@ -103,11 +101,18 @@ describe("BrandForm", () => {
    */
   it("explains that their own workspace updates at next sign-in", async () => {
     const user = userEvent.setup();
-    render(<BrandForm color={null} />);
+    render(
+      <>
+        <BrandForm color={null} />
+        <Toaster />
+      </>,
+    );
 
     await user.type(screen.getByLabelText(/Primary colour/), "#1E88E5");
     await user.click(screen.getByRole("button", { name: "Save" }));
 
+    // Success now toasts: `toast.success("Brand colour saved", { description })`.
+    expect(await screen.findByText("Brand colour saved")).toBeInTheDocument();
     expect(
       await screen.findByText(/next time you sign in/),
     ).toBeInTheDocument();
@@ -132,25 +137,28 @@ describe("BrandForm", () => {
   });
 
   /**
-   * FR-016b: a refusal under a name this form has no input for is shown anyway,
-   * in the form's own alert. No message on purpose — a field map still arrives
-   * without one, and the sentence has to stand on its own.
+   * FR-016b, amended 2026-09-24: a refusal under a name this form has no input
+   * for is toasted rather than shown inline. No message on purpose — a field
+   * map still arrives without one, and the sentence has to stand on its own.
    */
-  it("shows a field error under a name it does not render in its alert", async () => {
+  it("toasts a field error under a name it does not render", async () => {
     const user = userEvent.setup();
     saveBrandColor.mockResolvedValue({
       status: "error",
       fieldErrors: { event_id: "That event no longer exists." },
     });
-    render(<BrandForm color={null} />);
+    render(
+      <>
+        <BrandForm color={null} />
+        <Toaster />
+      </>,
+    );
 
     await user.type(screen.getByLabelText(/Primary colour/), "#1E88E5");
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    const form = screen.getByRole("form", { name: "Brand colour" });
-    const sentence = await within(form).findByText(
-      "That event no longer exists.",
-    );
-    expect(sentence.closest('[data-slot="alert"]')).not.toBeNull();
+    expect(
+      await screen.findByText("That event no longer exists."),
+    ).toBeInTheDocument();
   });
 });

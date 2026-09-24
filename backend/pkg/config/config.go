@@ -6,6 +6,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -225,9 +226,10 @@ type Config struct {
 	// correctness comes from invalidating on commit.
 	CacheTTL time.Duration
 
-	// Object store (Constitution v6.11.0, Technology Stack Requirements). One
-	// node, two purposes: evidence the database deliberately does not hold, on a
-	// private prefix; and event brand assets, on a public-read one.
+	// Object store (Constitution v11.0.0, Technology Stack Requirements). One
+	// node, two purposes: evidence the database deliberately does not hold, and
+	// event brand assets. Neither is public: every browser read is a signed link
+	// (spec 032 FR-001).
 	//
 	// A soft dependency, in the sense the Infrastructure bullet defines. The API
 	// starts and serves without it and /healthz reports degraded, not failing.
@@ -250,9 +252,22 @@ type Config struct {
 	// dial the store between BEGIN and COMMIT (Principles IV and XI).
 	ObjectStoreRegion string
 	ObjectStoreUseTLS bool
-	// ObjectStorePublicBaseURL is the address a browser fetches brand assets
-	// from, on the public-read prefix. Empty falls back to the endpoint.
+	// ObjectStorePublicBaseURL is the host every signed GET link is made for —
+	// the address a BROWSER reaches the store at, which is not always the one this
+	// process dials (spec 032 FR-009). A signature covers the host, so a link cannot
+	// be re-hosted after signing; it has to be made for the right one. Empty falls
+	// back to the dial endpoint, which is right for a single-host store.
+	//
+	// A bare origin: scheme, host and optional port, with nothing after it but an
+	// optional trailing slash. minio-go's endpoint takes no path, so a path would
+	// be signed wrongly without anyone noticing.
 	ObjectStorePublicBaseURL string
+	// ObjectStoreBrandLinkTTL is how long a signed brand link stays valid, and
+	// ObjectStoreBrandLinkReuse how long one link is handed out again before a
+	// fresh one is signed (spec 032 FR-010). The difference is the least life any
+	// served link has left. Defaults 168h and 144h: a week, reused for six days.
+	ObjectStoreBrandLinkTTL   time.Duration
+	ObjectStoreBrandLinkReuse time.Duration
 	// ObjectStoreEnabled is the kill switch, matching CacheEnabled's shape.
 	ObjectStoreEnabled bool
 
@@ -469,6 +484,9 @@ func Load() (*Config, error) {
 		ObjectStorePublicBaseURL: l.str("OBJECTSTORE_PUBLIC_BASE_URL", ""),
 		ObjectStoreEnabled:       l.boolean("OBJECTSTORE_ENABLED", true),
 
+		ObjectStoreBrandLinkTTL:   l.duration("OBJECTSTORE_BRAND_LINK_TTL", 168*time.Hour),
+		ObjectStoreBrandLinkReuse: l.duration("OBJECTSTORE_BRAND_LINK_REUSE", 144*time.Hour),
+
 		VisitorTokenSecret: l.str("VISITOR_TOKEN_SECRET", ""),
 
 		PlatformName:      l.str("PLATFORM_NAME", "Manjo"),
@@ -491,6 +509,7 @@ func Load() (*Config, error) {
 	validateSweeps(cfg, &l.errs)
 	validateHolds(cfg, &l.errs)
 	validateBackends(cfg, &l.errs)
+	validateObjectStore(cfg, &l.errs)
 
 	if len(l.errs) > 0 {
 		msg := "invalid configuration:"
@@ -673,6 +692,56 @@ func validateBackends(cfg *Config, errs *[]error) {
 			*errs = append(*errs, fmt.Errorf("PG_BASE_URL %w", err))
 		}
 	}
+}
+
+// MaxSignedLinkTTL is the longest a SigV4 query-signed link may be valid for.
+// minio-go refuses anything longer (isValidExpiry), and it would do so on a
+// guest's request rather than here.
+const MaxSignedLinkTTL = 7 * 24 * time.Hour
+
+// validateObjectStore checks the signed-link settings (spec 032 FR-009, FR-010).
+//
+// Only when the store is on: a store that is switched off signs nothing, and a
+// leftover value must not stop a deployment that turned it off on purpose.
+func validateObjectStore(cfg *Config, errs *[]error) {
+	if !cfg.ObjectStoreActive() {
+		return
+	}
+	ttl, reuse := cfg.ObjectStoreBrandLinkTTL, cfg.ObjectStoreBrandLinkReuse
+	if ttl > MaxSignedLinkTTL {
+		*errs = append(*errs, fmt.Errorf(
+			"OBJECTSTORE_BRAND_LINK_TTL must be at most 168h, the longest a signed link "+
+				"may live, got %s", ttl))
+	}
+	if reuse <= 0 || reuse >= ttl {
+		*errs = append(*errs, fmt.Errorf(
+			"OBJECTSTORE_BRAND_LINK_REUSE must be positive and shorter than "+
+				"OBJECTSTORE_BRAND_LINK_TTL (%s) so every link handed out has life left, "+
+				"such as 144h, got %s", ttl, reuse))
+	}
+	if cfg.ObjectStorePublicBaseURL != "" {
+		if err := validateStoreOrigin(cfg.ObjectStorePublicBaseURL); err != nil {
+			*errs = append(*errs, fmt.Errorf("OBJECTSTORE_PUBLIC_BASE_URL %w", err))
+		}
+	}
+}
+
+// validateStoreOrigin reports why an address cannot be the host signed links
+// are made for. The same scheme-and-host rule as the gateway address, plus: no
+// path beyond a trailing slash, no query, no fragment.
+func validateStoreOrigin(raw string) error {
+	if err := validateBaseURL(raw); err != nil {
+		return err
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("is not a usable address: %w", err)
+	}
+	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery {
+		return fmt.Errorf("must be a bare origin such as https://storage.example.com, "+
+			"with no path, query or fragment, got %q", raw)
+	}
+	return nil
 }
 
 // validateBaseURL reports why an address cannot be used as a gateway endpoint.

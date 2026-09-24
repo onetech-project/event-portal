@@ -1,6 +1,9 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { Toaster } from "@/components/ui/sonner";
 
 const refresh = vi.hoisted(() => vi.fn());
 const setLeaderboardWindow = vi.hoisted(() => vi.fn());
@@ -35,6 +38,7 @@ beforeEach(() => {
   setLeaderboardWindow.mockReset().mockResolvedValue({ status: "success" });
   at.pathname = "/admin/leaderboard";
   at.params = {};
+  toast.dismiss(); // Sonner's queue is module-global and outlives cleanup
 });
 afterEach(cleanup);
 
@@ -256,20 +260,30 @@ describe("EventTimeDialog", () => {
   });
 
   // A refusal keeps the dialog OPEN with what was typed still in it: closing
-  // over an error would lose the entry and hide the reason.
-  it("keeps the dialog open and explains a refusal", async () => {
+  // over an error would lose the entry and hide the reason. The message itself
+  // is now toasted rather than shown inside the form (FR-016b, amended
+  // 2026-09-24).
+  it("keeps the dialog open and toasts a refusal", async () => {
     setLeaderboardWindow.mockResolvedValue({
       status: "error",
       message: "The duration was not saved.",
     });
     const user = userEvent.setup();
-    render(<EventTimeDialog from={null} to={null} />);
+    render(
+      <>
+        <EventTimeDialog from={null} to={null} />
+        <Toaster />
+      </>,
+    );
     await open(user);
 
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     expect(await screen.findByText(/was not saved/i)).toBeInTheDocument();
     expect(refresh).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("form", { name: /leaderboard duration/i }),
+    ).toBeInTheDocument();
   });
 
   /*
@@ -299,19 +313,24 @@ describe("EventTimeDialog", () => {
     );
   });
 
-  it("shows a refusal no picker carries in the alert inside the form", async () => {
+  it("toasts a refusal no picker carries", async () => {
     setLeaderboardWindow.mockResolvedValue({
       status: "error",
       fieldErrors: { event_id: "That event no longer exists." },
     });
     const user = userEvent.setup();
-    render(<EventTimeDialog from={null} to={null} />);
-    const form = await open(user);
+    render(
+      <>
+        <EventTimeDialog from={null} to={null} />
+        <Toaster />
+      </>,
+    );
+    await open(user);
 
     await user.click(screen.getByRole("button", { name: /save changes/i }));
 
     expect(
-      await within(form).findByText("That event no longer exists."),
+      await screen.findByText("That event no longer exists."),
     ).toBeInTheDocument();
     expect(refresh).not.toHaveBeenCalled();
   });

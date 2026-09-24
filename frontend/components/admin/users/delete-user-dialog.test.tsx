@@ -1,7 +1,9 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 
+import { Toaster } from "@/components/ui/sonner";
 import * as actualStaffService from "@/services/admin/staff";
 
 import type { StaffRow } from "@/types/points/admin";
@@ -33,6 +35,9 @@ vi.mock("@/services/admin/staff", async () => {
 const { DeleteUserDialog } = await import("./delete-user-dialog");
 
 afterEach(cleanup);
+beforeEach(() => {
+  toast.dismiss(); // Sonner's queue is module-global and outlives cleanup
+});
 
 const user: StaffRow = {
   id: "u1",
@@ -122,32 +127,39 @@ describe("DeleteUserDialog", () => {
   });
 
   /*
-    A REFUSED DELETE IS SHOWN IN THE DIALOG THAT ASKED (FR-016b, 2026-09-17).
-    It used to be handed to the roster through `onFailed`, which rendered it
-    behind this dialog's backdrop. A field error arrives with no message beside
-    it, and there is no input here to carry one — so the alert must.
+    A REFUSED DELETE IS TOASTED, WHILE THE DIALOG THAT ASKED STAYS OPEN
+    (FR-016b, amended 2026-09-24). It used to be handed to the roster through
+    `onFailed`, which rendered it behind this dialog's backdrop; then it moved
+    into an alert inside the dialog itself. A field error arrives with no
+    message beside it, and there is no input here to carry one — so the toast
+    must.
   */
-  it("shows a refused delete inside the dialog", async () => {
+  it("toasts a refused delete and leaves the dialog open", async () => {
     deleteUser.mockImplementationOnce(async () => ({
       status: "error",
       fieldErrors: { id: "That account authored sales and cannot be deleted." },
     }));
     const onDeleted = vi.fn();
     render(
-      <DeleteUserDialog
-        user={user}
-        scope="admin"
-        onDeleted={onDeleted}
-        onCancel={() => {}}
-      />,
+      <>
+        <DeleteUserDialog
+          user={user}
+          scope="admin"
+          onDeleted={onDeleted}
+          onCancel={() => {}}
+        />
+        <Toaster />
+      </>,
     );
 
     await userEvent.click(screen.getByRole("button", { name: "Delete" }));
 
-    const dialog = await screen.findByRole("dialog");
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-      "That account authored sales and cannot be deleted.",
-    );
+    expect(
+      await screen.findByText(
+        "That account authored sales and cannot be deleted.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(onDeleted).not.toHaveBeenCalled();
   });
 });

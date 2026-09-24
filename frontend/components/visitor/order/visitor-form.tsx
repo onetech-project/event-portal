@@ -6,7 +6,6 @@ import { Info } from "lucide-react";
 import { useMemo } from "react";
 import { useForm } from "react-hook-form";
 
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { GroupTitle } from "@/components/visitor/order/group-title";
 import { HolderFields } from "@/components/visitor/order/holder-fields";
 import { RegistrationSummary } from "@/components/visitor/order/registration-summary";
@@ -60,7 +59,7 @@ export type { OrderFormsValues };
   it. Two refusals name no input at all: `attendees` (the forms do not cover the
   order's tickets) and `attendees[i].id` (a slot that is not the order's). Until
   2026-09-17 both vanished — the form marked nothing and said nothing — and they
-  go to the form's alert now.
+  are toasted now.
 */
 const HOLDER_SLOTS = ["name", "email", "phone", "dob", "gender"] as const;
 
@@ -181,7 +180,7 @@ export function OrderForms({ order }: { order: TicketOrderDetail }) {
 
     // 400001 with a field map is split: what a card renders lands on its input,
     // and the rest — `attendees`, `attendees[i].id`, and the message with them —
-    // goes to the alert (FR-016b).
+    // is toasted (FR-016b).
     //
     // Anything else is shown whole: the guest cannot fix it by editing a form,
     // so pointing at an input would be misleading.
@@ -212,8 +211,6 @@ export function OrderForms({ order }: { order: TicketOrderDetail }) {
     >
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         <div className="space-y-6">
-          <FormErrorAlert errors={refusal.unplaced} />
-
           {groups.map((group, index) => (
             <Card key={group.key}>
               <CardHeader className="flex flex-wrap-reverse items-center justify-between gap-2 min-w-0">

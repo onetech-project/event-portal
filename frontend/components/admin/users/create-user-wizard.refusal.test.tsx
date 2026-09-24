@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -30,7 +30,14 @@ vi.mock("@/services/admin/staff", async () => {
     createUser,
   };
 });
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+const toast = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+  dismiss: vi.fn(),
+  info: vi.fn(),
+  warning: vi.fn(),
+}));
+vi.mock("sonner", () => ({ toast }));
 
 const { CreateUserWizard } = await import("./create-user-wizard");
 
@@ -42,6 +49,9 @@ afterEach(() => {
 });
 beforeEach(() => {
   createUser.mockReset();
+  toast.success.mockClear();
+  toast.error.mockClear();
+  toast.dismiss.mockClear();
   globalThis.fetch = ((path: string) =>
     Promise.resolve({
       ok: true,
@@ -137,7 +147,7 @@ describe("CreateUserWizard refusals", () => {
     );
   });
 
-  it("stays on Confirm and shows a field error no step renders in the alert", async () => {
+  it("stays on Confirm and toasts a field error no step renders (FR-016b, amended 2026-09-24)", async () => {
     // A tenant is chosen through a picker with no error slot of its own, so a
     // refusal filed under `tenant_id` has no step to return to.
     createUser.mockImplementation(async () => ({
@@ -150,9 +160,10 @@ describe("CreateUserWizard refusals", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Create User" }));
 
-    const dialog = screen.getByRole("dialog");
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(toast.error).toHaveBeenCalledWith(
       "That tenant belongs to another event.",
+      expect.anything(),
     );
     expect(screen.getByText(/Step 4 of 4/)).toBeTruthy();
   });

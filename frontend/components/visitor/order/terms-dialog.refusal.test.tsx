@@ -3,8 +3,10 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import { stubGlobal } from "@/lib/test/globals";
 
+import { Toaster } from "@/components/ui/sonner";
 import { TermsDialog } from "./terms-dialog";
 import { API_CODES } from "@/lib/api-client";
 import {
@@ -138,6 +140,7 @@ function Harness({
         onOpenChange={setOpen}
         onAvailabilityRefusal={onAvailabilityRefusal}
       />
+      <Toaster />
     </>
   );
 }
@@ -182,6 +185,8 @@ async function agree(user: ReturnType<typeof userEvent.setup>) {
 beforeEach(() => {
   vi.restoreAllMocks();
   push.mockClear();
+  // Sonner's queue is module-global and outlives `cleanup`.
+  toast.dismiss();
 });
 
 /**
@@ -261,7 +266,11 @@ describe("TermsDialog — booking refuses at Agree", () => {
     expect(
       screen.queryByRole("button", { name: /retry/i }),
     ).not.toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(
+      document.querySelectorAll(
+        '[data-sonner-toast]:not([data-removed="true"])',
+      ),
+    ).toHaveLength(0);
   });
 
   // The server sentence matters here: these codes carry no inventory figure, so
@@ -286,7 +295,7 @@ describe("TermsDialog — booking refuses at Agree", () => {
   ];
 
   it.each(NON_AVAILABILITY)(
-    "keeps its own in-dialog alert for %s",
+    "keeps the dialog open and toasts the refusal for %s",
     async (_label, status, code, serverSentence, expected) => {
       stubApi({ book: apiError(status, code, serverSentence) });
       const onAvailabilityRefusal = vi.fn();
@@ -296,10 +305,9 @@ describe("TermsDialog — booking refuses at Agree", () => {
       await agree(user);
 
       // FR-013a's converse: these are not an availability race, so the dialog
-      // stays and words them where it always did.
-      await waitFor(() =>
-        expect(screen.getByRole("alert")).toHaveTextContent(expected),
-      );
+      // stays open and the refusal is toasted rather than reported upward
+      // (spec 026 FR-016b, amended 2026-09-24).
+      await waitFor(() => expect(document.body).toHaveTextContent(expected));
       expect(screen.getByRole("dialog")).toBeInTheDocument();
       expect(onAvailabilityRefusal).not.toHaveBeenCalled();
     },
@@ -315,12 +323,8 @@ describe("TermsDialog — booking refuses at Agree", () => {
 
     await agree(user);
 
-    await waitFor(() =>
-      expect(screen.getByRole("alert")).toHaveTextContent(THROTTLED.body),
-    );
-    expect(screen.getByRole("alert")).not.toHaveTextContent(
-      /rate limit exceeded/i,
-    );
+    expect(await screen.findByText(THROTTLED.body)).toBeInTheDocument();
+    expect(screen.queryByText(/rate limit exceeded/i)).not.toBeInTheDocument();
   });
 });
 
@@ -331,7 +335,7 @@ describe("TermsDialog — booking refuses at Agree", () => {
  * has an input to place them on, so they are its alert.
  */
 describe("TermsDialog — the agreement refused with field errors", () => {
-  it("shows the field sentence in its own alert", async () => {
+  it("toasts the field sentence", async () => {
     stubApi({
       agreement: jsonResponse(
         {
@@ -348,9 +352,7 @@ describe("TermsDialog — the agreement refused with field errors", () => {
     await agree(user);
 
     await waitFor(() =>
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "The terms version is required.",
-      ),
+      expect(document.body).toHaveTextContent("The terms version is required."),
     );
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(

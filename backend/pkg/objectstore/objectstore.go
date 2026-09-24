@@ -10,6 +10,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -56,20 +58,16 @@ type Proofs interface {
 	// store between BEGIN and COMMIT, which Principles IV and XI both forbid.
 	MintUpload(ctx context.Context, spec UploadSpec) (UploadCredential, error)
 
-	// PresignRead issues a short-lived URL for a member of staff to view a
-	// proof. The bucket stays private: an unsigned GET at the same address is
-	// refused, which is what keeps proofs staff-only.
-	PresignRead(ctx context.Context, key string, ttl time.Duration) (string, error)
-
-	// PublicURL returns the address at which a PUBLIC-READ object is served,
-	// or false for a key under a private prefix.
+	// PresignRead issues a time-limited GET link for one object, made for the
+	// address a BROWSER reaches the store at (spec 032 FR-009). The bucket is
+	// private: an unsigned GET at the same address is refused.
 	//
-	// The refusal is the point. A brand asset is meant to be readable by anyone
-	// holding the address; a payment proof is not, and handing back a plain URL
-	// for one would turn an FR-086 staff-only object into a link. The PREFIX
-	// decides, so a caller cannot opt a private object into being public by
-	// asking for the wrong one.
-	PublicURL(key string) (string, bool)
+	// It is the only way any object is ever read by a browser. There is no
+	// unsigned address to hand out — `PublicURL` was deleted by spec 032, so that
+	// nothing can build one, and the compiler is what proves it. Brand links go
+	// through BrandLinks, which signs only brand keys and reuses the result;
+	// evidence links are signed per read, for five minutes, and never reused.
+	PresignRead(ctx context.Context, key string, ttl time.Duration) (string, error)
 
 	// Remove deletes objects. Removing a key that was never uploaded is a
 	// no-op, which is what lets the orphan sweeper delete an intent row and its
@@ -118,10 +116,11 @@ type Proofs interface {
 // ─────────────────────────────────────────────────────────────────────────────
 // AN OPTIONAL INTERFACE, NOT A WIDENING OF `Proofs`, and that is deliberate.
 //
-// Only brand assets need this: they are the only objects a browser fetches
-// directly, and their keys end in a fresh UUID, so a replaced logo is a new
-// ADDRESS and a long cache lifetime can never serve a stale one. A payment proof
-// is presigned per read and wants no caching at all.
+// Only brand assets need this: their signed links are reused for days (spec 032
+// FR-012), so the same address is requested again and again and the browser can
+// keep what it downloaded. Their keys end in a fresh UUID, so a replaced logo is
+// a new ADDRESS and a long cache lifetime can never serve a stale one. A payment
+// proof's link is signed per read and wants no caching at all.
 //
 // Adding it to `Proofs` would oblige `NoOp` and three test fakes to implement a
 // method none of them has any use for. A caller upgrades by type assertion
@@ -160,18 +159,20 @@ const (
 	TypeStoryProof          Type = 6
 )
 
-// Visibility is how an object is exposed, and it is DERIVED FROM THE TYPE, in
+// Visibility is how an object may be read, and it is DERIVED FROM THE TYPE, in
 // this file, in code.
 //
 // ─────────────────────────────────────────────────────────────────────────────
 // IT IS NOT A COLUMN ON `uploads` AND NOT A FIELD ON `master_upload_type`, AND
 // THAT IS A SECURITY DECISION RATHER THAN A STYLE ONE.
 //
-// The bucket policy is attached to a PREFIX. The prefix therefore already
-// decides, in the only place that is actually enforced, whether an object can be
-// read without a credential. A stored flag would be a second thing claiming to
-// know the answer, kept in step by nothing — and the failure mode when the two
-// disagree is every payment proof served publicly, silently, to anyone.
+// No folder is public (spec 032 FR-001): every read is a signed link. What the
+// folder still decides is the KIND of link — one reused for days and handed to
+// every viewer of an event, or one signed for five minutes for one member of
+// staff. The top-level folder of a key decides that, read back by
+// VisibilityOfKey. A stored flag would be a second thing claiming to know the
+// answer, kept in step by nothing — and the failure mode when the two disagree
+// is a payment proof signed for a week and shown to every visitor.
 //
 // So there is exactly one map, below, and it lives beside the function that
 // builds the key from it. A row cannot contradict its own key because a row
@@ -180,35 +181,56 @@ const (
 type Visibility int
 
 const (
-	// Private objects are readable only through a short-lived presigned GET
-	// issued to a member of staff of the owning event.
+	// Private objects are evidence. They are readable only through a
+	// five-minute signed GET issued per read to a member of staff of the owning
+	// event, and such a link is never reused or cached (spec 032 FR-016).
 	Private Visibility = iota
-	// PublicRead objects sit on a prefix granted read-only, non-listable public
-	// access. Listing is off because an enumerable bucket would expose every
-	// proof (FR-061).
-	PublicRead
+	// SharedRead objects are brand assets: public by intent, shown to anyone
+	// viewing their event. They are still never readable without a signature —
+	// but their signed link is reusable, handed to every viewer for up to the
+	// reuse window (spec 032 FR-012), so a browser can keep the image cached.
+	SharedRead
 )
 
-// typePolicy is the ONE place a type's storage treatment is decided.
+// typePolicy is the ONE place a type's storage treatment is decided, and the
+// only place a type is mapped to its top-level folder (spec 032 FR-025).
 //
 // Every seeded type must appear here. `PolicyFor` refuses an unknown type rather
 // than defaulting, because the safe-looking default — treat it as private — would
-// silently break a new public asset, and the unsafe one would silently expose a
-// new private one. A type added to the master table without a decision here
-// fails loudly, which is what the sweep in visibility_test.go pins.
+// silently break a new brand asset, and the unsafe one would silently hand out a
+// new kind of evidence as a shared link. A type added to the master table without
+// a decision here fails loudly, which is what the sweep in visibility_test.go
+// pins.
+//
+// The folder names who a file belongs to: a tenant, a visitor, or the event
+// itself. `prefix` is the field's historical name; it holds the folder.
 var typePolicy = map[Type]struct {
 	prefix     string
 	visibility Visibility
 }{
-	TypeTenantProof: {prefix: "proofs", visibility: Private},
-	TypeEventBanner: {prefix: "brand", visibility: PublicRead},
-	TypeEventLogo:   {prefix: "brand", visibility: PublicRead},
+	TypeTenantProof: {prefix: "tenant", visibility: Private},
+	TypeEventBanner: {prefix: "event", visibility: SharedRead},
+	TypeEventLogo:   {prefix: "event", visibility: SharedRead},
 	// Story proofs are a visitor's screenshots of their own Instagram account.
-	// Their own PRIVATE prefix rather than proofs/, so the webhook, an audit and
-	// a future retention rule can each tell visitor evidence from a merchant's.
-	TypeStoryFollowEvent:    {prefix: "stories", visibility: Private},
-	TypeStoryFollowPlatform: {prefix: "stories", visibility: Private},
-	TypeStoryProof:          {prefix: "stories", visibility: Private},
+	// Their own folder rather than tenant/, so the webhook, an audit and a future
+	// retention rule can each tell visitor evidence from a merchant's.
+	TypeStoryFollowEvent:    {prefix: "visitor", visibility: Private},
+	TypeStoryFollowPlatform: {prefix: "visitor", visibility: Private},
+	TypeStoryProof:          {prefix: "visitor", visibility: Private},
+}
+
+// legacyFolders are the folders spec 032 replaced, READ-ONLY.
+//
+// Files uploaded before spec 032 still sit under them until the one-time move
+// (cmd/objectmove, FR-026) carries each one to its new folder. Until then they
+// must be read and signed exactly as before — a logo under brand/ still gets a
+// reusable link, a proof under proofs/ still gets a five-minute one. PolicyFor
+// never returns one of these, so nothing new is ever written here. Once the move
+// reports nothing left in every environment, this map and LegacyFolders go.
+var legacyFolders = map[string]Visibility{
+	"proofs":  Private,
+	"stories": Private,
+	"brand":   SharedRead,
 }
 
 // ErrUnknownType reports a type with no storage policy.
@@ -216,28 +238,49 @@ var ErrUnknownType = errors.New("objectstore: no storage policy for upload type"
 
 // VisibilityOfKey resolves how an object may be read from its KEY.
 //
-// Keys are built by ObjectKey as `<prefix>/...`, so the first segment is the
-// prefix the bucket policy is attached to — the same fact, read back. This
-// exists so a caller holding only a key (the public-URL path) reaches the same
-// answer as one holding a type, rather than deciding for itself.
+// Keys are built as `<folder>/...`, so the first segment is the folder the
+// type was mapped to — the same fact, read back. This exists so a caller holding
+// only a key (the link path) reaches the same answer as one holding a type,
+// rather than deciding for itself. The folders spec 032 replaced are still
+// recognised, read-only (legacyFolders).
 //
-// An unrecognised prefix is Private with an error, never Private silently: a
+// An unrecognised folder is Private with an error, never Private silently: a
 // key shape this function does not know about is a bug, and treating it as
-// private-but-fine would hide it until something needed the object to be public.
+// private-but-fine would hide it until something needed the object to be shown.
 func VisibilityOfKey(key string) (Visibility, error) {
-	prefix, _, found := strings.Cut(key, "/")
-	if !found || prefix == "" {
-		return Private, fmt.Errorf("%w: key %q has no prefix", ErrUnknownType, key)
+	folder, _, found := strings.Cut(key, "/")
+	if !found || folder == "" {
+		return Private, fmt.Errorf("%w: key %q has no folder", ErrUnknownType, key)
 	}
 	for _, p := range typePolicy {
-		if p.prefix == prefix {
+		if p.prefix == folder {
 			return p.visibility, nil
 		}
 	}
-	return Private, fmt.Errorf("%w: prefix %q", ErrUnknownType, prefix)
+	if v, ok := legacyFolders[folder]; ok {
+		return v, nil
+	}
+	return Private, fmt.Errorf("%w: folder %q", ErrUnknownType, folder)
 }
 
-// PolicyFor returns a type's key prefix and visibility.
+// IsBrandKey reports whether a key is a brand asset's: its folder holds
+// SharedRead objects, the legacy brand/ included. Only such a key may be signed
+// as a reusable brand link (spec 032 FR-006).
+func IsBrandKey(key string) bool {
+	v, err := VisibilityOfKey(key)
+	return err == nil && v == SharedRead
+}
+
+// LegacyFolders names the folders spec 032 replaced, sorted. The one-time move
+// (cmd/objectmove) reads its work from exactly these — the rows it pages
+// through and counts, the files phase B sweeps — so the list lives once, here,
+// beside the code that still reads the keys under them.
+func LegacyFolders() []string {
+	return slices.Sorted(maps.Keys(legacyFolders))
+}
+
+// PolicyFor returns a type's top-level folder and visibility. It never returns
+// a legacy folder.
 func PolicyFor(t Type) (prefix string, visibility Visibility, err error) {
 	p, ok := typePolicy[t]
 	if !ok {
@@ -274,40 +317,58 @@ type UploadCredential struct {
 	ExpiresAt time.Time
 }
 
-// ObjectKey builds the server-chosen key for an upload.
+// ObjectKey builds the server-chosen key for a new upload: KeyFor with a fresh
+// random file name.
 //
-// The PREFIX comes from the type, which is what puts the object under the right
-// bucket policy — proofs private, brand assets public-read. Nothing else in the
-// system decides that.
-//
-// Date segments are not decoration: they give the orphan sweeper and any manual
-// audit a prefix to scan, and they keep a single directory from accumulating
-// every object an event ever took.
-//
-// The trailing UUID is what makes a key unguessable, which FR-061 requires of
-// the PUBLIC prefix in particular — a brand asset is readable by anyone holding
-// the address, so the address must not be derivable from an event id.
-//
-// A brand asset has no tenant, so its key omits that segment rather than
-// carrying a zero UUID that would read like a real one.
+// The trailing UUID is what makes a key unguessable. A brand link is handed to
+// every viewer of an event for days, so the address must not be derivable from
+// an event id.
 func ObjectKey(spec UploadSpec, at time.Time) (string, error) {
 	ext, ok := AllowedContentTypes[spec.ContentType]
 	if !ok {
 		return "", fmt.Errorf("%w: %q", ErrUnsupportedContentType, spec.ContentType)
 	}
-	prefix, _, err := PolicyFor(spec.Type)
+	return KeyFor(spec.Type, spec.EventID, spec.TenantID, at, uuid.NewString()+"."+ext)
+}
+
+// KeyFor is the ONE builder of an object key (spec 032 FR-025):
+//
+//	tenant/<event>/<tenant>/<YYYY-MM-DD>/<file>   a tenant's payment proof
+//	visitor/<event>/<YYYY-MM-DD>/<file>           a visitor's story proof
+//	event/<event>/<YYYY-MM-DD>/<file>             an event's banner or logo
+//
+// New uploads reach it through ObjectKey; the one-time move (cmd/objectmove)
+// calls it directly with a file's existing name. Two builders would drift, and a
+// moved file would land somewhere a new one never would.
+//
+// The FOLDER comes from the type — nothing else decides it. The owner comes
+// first so one folder holds everything an event or a tenant uploaded, and ONE
+// date folder keeps a busy event's folder from holding every file it ever took
+// without nesting three levels deep. The date is the UTC date, so a server's
+// local zone cannot move a file into tomorrow.
+//
+// A zero UUID reads like a real owner, so a missing event, or a tenant proof's
+// missing tenant, is refused rather than written. A brand asset or a story
+// proof belongs to no tenant and carries no tenant segment at all.
+func KeyFor(t Type, eventID, tenantID uuid.UUID, at time.Time, fileName string) (string, error) {
+	folder, _, err := PolicyFor(t)
 	if err != nil {
 		return "", err
 	}
-
-	scope := spec.EventID.String()
-	if spec.TenantID != uuid.Nil {
-		scope += "/" + spec.TenantID.String()
+	if eventID == uuid.Nil {
+		return "", fmt.Errorf("objectstore: key for type %d has no event", t)
 	}
-	return fmt.Sprintf("%s/%s/%04d/%02d/%02d/%s.%s",
-		prefix, scope,
-		at.Year(), int(at.Month()), at.Day(),
-		uuid.NewString(), ext), nil
+	if fileName == "" || strings.Contains(fileName, "/") {
+		return "", fmt.Errorf("objectstore: file name %q must be one non-empty path segment", fileName)
+	}
+	date := at.UTC().Format("2006-01-02")
+	if t == TypeTenantProof {
+		if tenantID == uuid.Nil {
+			return "", fmt.Errorf("objectstore: a tenant proof's key has no tenant")
+		}
+		return fmt.Sprintf("%s/%s/%s/%s/%s", folder, eventID, tenantID, date, fileName), nil
+	}
+	return fmt.Sprintf("%s/%s/%s/%s", folder, eventID, date, fileName), nil
 }
 
 // --- NoOp ------------------------------------------------------------------
@@ -329,7 +390,6 @@ func (NoOp) MintUpload(context.Context, UploadSpec) (UploadCredential, error) {
 func (NoOp) PresignRead(context.Context, string, time.Duration) (string, error) {
 	return "", ErrDisabled
 }
-func (NoOp) PublicURL(string) (string, bool) { return "", false }
 
 // ReadPrefix refuses rather than returning nothing. Empty bytes would sniff as
 // an unrecognised type, so a disabled store would silently REJECT every upload

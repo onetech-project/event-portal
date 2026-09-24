@@ -2,7 +2,6 @@
 
 import { useState, useTransition } from "react";
 
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -36,8 +35,8 @@ const RENDERED = ["email"] as const;
  * refusal is a typo in an address the visitor does have a ticket for, and
  * closing the dialog would make them type it again from memory. What it says
  * about the address goes under the box; anything else — a throttle, an outage —
- * goes to the dialog's own alert rather than being passed off as the address's
- * fault (FR-016b).
+ * is toasted rather than being passed off as the address's fault (FR-016b,
+ * amended 2026-09-24).
  *
  * ─────────────────────────────────────────────────────────────────────────────
  * SUCCESS TELLS THE BOARD, AND DOES NOT REFRESH THE ROUTE.
@@ -107,8 +106,6 @@ export function IdentifyDialog({
           }}
           className="flex flex-col gap-6"
         >
-          <FormErrorAlert errors={refusal.unplaced} />
-
           <Field label="Email address" error={error ?? undefined}>
             <Input
               type="email"

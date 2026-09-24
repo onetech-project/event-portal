@@ -9,7 +9,6 @@ import {
   useTransition,
 } from "react";
 
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { SuccessModal } from "@/components/shared/success-modal";
 import { Button } from "@/components/ui/button";
 import { StatusAlert } from "@/components/ui/feedback";
@@ -32,7 +31,7 @@ import { ProofSlot } from "./proof-slot";
 /*
   The one name this form has an error SLOT for (FR-016b): the link box. The
   three proofs have none — a refusal naming one of them, or naming nothing, is
-  the form's alert.
+  toasted.
 */
 const RENDERED = ["story_link"] as const;
 
@@ -172,7 +171,7 @@ export function MissionForm({
         return;
       }
       // The link's refusal goes under the box it was typed into; anything else
-      // — a proof the API would not take, a closed mission — is the alert.
+      // — a proof the API would not take, a closed mission — is toasted.
       refusal.apply(
         result.message || hasFieldErrors(result)
           ? result
@@ -200,7 +199,6 @@ export function MissionForm({
         </p>
 
         {open ? null : <StatusAlert>{NOTICES[state]}</StatusAlert>}
-        <FormErrorAlert errors={refusal.unplaced} />
 
         <Objective label="OBJECTIVE 01: FOLLOW ACCOUNTS" icon={Target}>
           <ProofSlot
@@ -321,7 +319,7 @@ export function MissionForm({
           // `linkValid` is false for an empty box now, so the button stays
           // unavailable until the story is named.
           disabled={!open || !complete || !linkValid || pending}
-          className="h-auto w-full rounded-xl border border-[#ea3268] bg-primary/20 py-[18px] text-base font-extrabold text-primary shadow-[0_4px_25px_rgba(203,28,79,0.4),inset_0_4px_12px_rgba(203,28,79,0.4)] hover:bg-primary/30 disabled:opacity-50"
+          className="h-auto w-full rounded-xl border border-[#ea3268] bg-primary/20 py-4.5 text-base font-extrabold text-primary shadow-[0_4px_25px_rgba(203,28,79,0.4),inset_0_4px_12px_rgba(203,28,79,0.4)] hover:bg-primary/30 disabled:opacity-50"
         >
           SUBMIT YOUR DATA
         </Button>

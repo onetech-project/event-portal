@@ -10,7 +10,6 @@ import {
 import { MoreHorizontal, Pencil, UserX } from "lucide-react";
 
 import { ConfirmDestructiveDialog } from "@/components/shared/confirm-destructive-dialog";
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -137,7 +136,6 @@ export function LeaderboardTable({
 
   return (
     <>
-      <FormErrorAlert errors={refusal.unplaced} />
       <ServerDataTable
         columns={columns({ onAdjust: setAdjusting, onReset: setResetting })}
         page={{

@@ -3,8 +3,10 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import { stubGlobal } from "@/lib/test/globals";
 
+import { Toaster } from "@/components/ui/sonner";
 import { TermsDialog } from "./terms-dialog";
 import { type RefusalMessage } from "@/lib/ticket/availability";
 import type { SelectionLine } from "@/types/ticket/selection";
@@ -133,6 +135,7 @@ function Harness({
         onOpenChange={setOpen}
         onAvailabilityRefusal={onAvailabilityRefusal}
       />
+      <Toaster />
     </>
   );
 }
@@ -146,6 +149,8 @@ function setup(
 beforeEach(() => {
   vi.restoreAllMocks();
   push.mockClear();
+  // Sonner's queue is module-global and outlives `cleanup`.
+  toast.dismiss();
 });
 
 describe("TermsDialog", () => {
@@ -238,7 +243,11 @@ describe("TermsDialog", () => {
     // booking worked must never be shown the failure affordance while the order
     // page loads — nothing failed and there is nothing to retry.
     expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      document.querySelectorAll(
+        '[data-sonner-toast]:not([data-removed="true"])',
+      ),
+    ).toHaveLength(0);
     expect(
       screen.getByRole("button", { name: /opening your order/i }),
     ).toBeTruthy();
@@ -280,8 +289,12 @@ describe("TermsDialog", () => {
     await userEvent.click(screen.getByRole("checkbox"));
     await userEvent.click(screen.getByRole("button", { name: /^agree$/i }));
 
-    // The failure surfaces and the button becomes a retry.
-    expect(await screen.findByRole("alert")).toBeTruthy();
+    // The failure surfaces as a toast — the dialog no longer renders an alert
+    // of its own (spec 026 FR-016b, amended 2026-09-24) — and the button
+    // becomes a retry.
+    expect(
+      await screen.findByText(/something went wrong/i),
+    ).toBeInTheDocument();
     const retry = await screen.findByRole("button", { name: /retry/i });
     expect(push).not.toHaveBeenCalled();
 
@@ -315,7 +328,11 @@ describe("TermsDialog", () => {
     expect(
       screen.queryByRole("button", { name: /retry/i }),
     ).not.toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(
+      document.querySelectorAll(
+        '[data-sonner-toast]:not([data-removed="true"])',
+      ),
+    ).toHaveLength(0);
   });
 });
 

@@ -491,7 +491,7 @@ code review.
 - **A server refusal naming a field the form does not render.** The API objects under a
   name no input carries — a mapping entry missing from the action, a key the form never
   had, or a value that was context rather than a message. The submission must not look
-  like it did nothing: the objection appears in the form's own alert (FR-016b).
+  like it did nothing: the objection is toasted (FR-016b, amended 2026-09-24).
 - **Double submission.** Two rapid submits, or a resubmitted form after a back
   navigation, must not create two orders or two payments.
 - **Long-running money flows.** The payment step watches for settlement that arrives via
@@ -1089,13 +1089,22 @@ retention and alerting are explicitly a separate specification (see Out of Scope
   documented exception to "request field names": `gender` (and `attendees[i].gender`) where
   the request field is `gender_id`, because the reader chose a gender, not an identifier
   (research R52).
-- **FR-016b**: No server refusal may leave a form unchanged. The action MUST return the
-  API's message alongside any field errors rather than instead of them, and every form MUST
-  show, in an alert **inside the open form or dialog**, any error that did not attach to an
-  input it renders — including a field error under a name the form does not have. FR-016
-  remains the intended path; this is the guarantee for when it misses.
+- **FR-016b (amended 2026-09-24)**: No server refusal may leave a form unchanged. The action
+  MUST return the API's message alongside any field errors rather than instead of them, and
+  every form MUST show, **in a toast**, any error that did not attach to an input it renders
+  — including a field error under a name the form does not have. FR-016 remains the intended
+  path; this is the guarantee for when it misses. *Amended 2026-09-24 at the product owner's
+  request: this read "in an alert inside the open form or dialog", and every such alert was a
+  layout shift — a row action's grew the table row under the pointer, a card's pushed its
+  list, a dialog grew as it answered. The same applies to every action's feedback, success
+  included: a confirmation is a toast, never a block rendered into the page. A toast is still
+  seen over an open dialog (the Toaster outranks every overlay, and Base UI leaves `aria-live`
+  regions out of the `aria-hidden` a modal lays over the page), and it is still never handed
+  to the page BEHIND a dialog to render — that is the failure the original wording prevented.
+  Field errors placed on an input are unchanged, and stay beside that input.*
 - **FR-016c**: FR-016b MUST be delivered by **one shared form-error piece** (component or
-  hook) that every form handling a server action's result uses, and a lint rule in
+  hook — since 2026-09-24, the hook `useFormErrors`, which raises the toast itself) that every
+  form handling a server action's result uses, and a lint rule in
   `frontend/eslint-rules/`, run by the commit gate (FR-053), MUST refuse a form that handles
   such a result without it. The shared piece is unit-tested for the unmatched-name case.
 - **FR-016d**: A ticket type refused because its admission window falls outside its event

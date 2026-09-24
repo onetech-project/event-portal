@@ -2,7 +2,6 @@
 
 import { useState, useTransition } from "react";
 
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -121,7 +120,6 @@ export function TenantForm({
           </DialogHeader>
 
           <div className="space-y-4 p-5">
-            <FormErrorAlert errors={errors.unplaced} />
             <Field label="Tenant name" required error={errors.placed.name}>
               <Input
                 value={name}

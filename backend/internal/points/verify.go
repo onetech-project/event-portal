@@ -125,8 +125,15 @@ func (s *Service) VerifyLandedUploads(ctx context.Context) (int, error) {
 // object has landed AND is what it claimed to be, so attaching it costs one more
 // call on a path that exists.
 //
-// ONLY BRAND ASSETS. They are the only objects a browser fetches directly; a
-// payment proof is presigned per read and wants no caching whatever.
+// ONLY BRAND ASSETS. Their signed links are reused for days (spec 032 FR-012),
+// so the same address is requested again and the browser can keep the bytes; a
+// payment proof's link is signed per read and wants no caching whatever.
+//
+// NOT THE ONLY PLACE ANY MORE. Brand files are deliberately not registered for
+// store notifications, so they rarely reach this sweep at all; spec 032 sets the
+// header when an admin saves the asset (event.Service.SaveBrandAsset), and the
+// one-time move sets it on every brand file it carries. This stays because it is
+// idempotent and still right on a deployment that does notify for brand files.
 //
 // Nothing here may fail the sweep. The header is a hint: an object without one
 // is served correctly and merely refetched, so a failure is logged and the
@@ -135,13 +142,11 @@ func (s *Service) VerifyLandedUploads(ctx context.Context) (int, error) {
 // not a correctness problem.
 func (s *Service) cacheBrandAsset(ctx context.Context, upload PendingScan) {
 	// WHICH objects these are is decided by the KEY, not by a type column on the
-	// row. The bucket policy is attached to a prefix, so the prefix is already
-	// the only place that actually decides whether something is publicly
-	// readable — and `objectstore.go` is explicit that a row must never state a
-	// second, drifting answer. Public means brand asset; there is no other
-	// public content.
+	// row. The key's folder is the one place that says what an object is, and
+	// `objectstore.go` is explicit that a row must never state a second, drifting
+	// answer. A shared link means brand asset; nothing else gets one.
 	visibility, err := objectstore.VisibilityOfKey(upload.ObjectKey)
-	if err != nil || visibility != objectstore.PublicRead {
+	if err != nil || visibility != objectstore.SharedRead {
 		return
 	}
 	// An optional interface: a store that cannot set metadata simply stores no

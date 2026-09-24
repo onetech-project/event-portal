@@ -440,7 +440,12 @@ describe("TransactionForm", () => {
     ) as unknown as typeof fetch;
 
     const user = userEvent.setup();
-    render(<TransactionForm scan={SCAN} />);
+    render(
+      <>
+        <TransactionForm scan={SCAN} />
+        <Toaster />
+      </>,
+    );
     await fillIn(user, "20000");
     await user.click(
       screen.getByRole("button", { name: "SEND & GIVE POINTS" }),

@@ -8,7 +8,6 @@ import {
   trimPercent,
 } from "@/components/super-admin/payment/fee-form";
 import { ConfirmDestructiveDialog } from "@/components/shared/confirm-destructive-dialog";
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -78,8 +77,6 @@ export function FeeManager({ query }: { query: string }) {
 
   return (
     <>
-      <FormErrorAlert errors={refusal.unplaced} />
-
       <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         <Card>
           <CardContent>

@@ -7,6 +7,9 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+
+import { Toaster } from "@/components/ui/sonner";
 
 const replace = vi.hoisted(() => vi.fn());
 const uploadStoryProofs = vi.hoisted(() => vi.fn());
@@ -45,18 +48,21 @@ function show(
     | "not_started" = "open",
 ) {
   render(
-    <MissionForm
-      eventId="ev-1"
-      slug="jive-2026"
-      state={state}
-      pointsPerUpload="100"
-      eventName="JIVE 2026"
-      accounts={{
-        follow_event: "jive.expo",
-        follow_platform: "manjoindonesia",
-        platform_name: "Manjo",
-      }}
-    />,
+    <>
+      <MissionForm
+        eventId="ev-1"
+        slug="jive-2026"
+        state={state}
+        pointsPerUpload="100"
+        eventName="JIVE 2026"
+        accounts={{
+          follow_event: "jive.expo",
+          follow_platform: "manjoindonesia",
+          platform_name: "Manjo",
+        }}
+      />
+      <Toaster />
+    </>,
   );
 }
 
@@ -97,6 +103,8 @@ beforeEach(() => {
     status: "success",
     submission: { submission_id: "s1", points_awarded: "100", points: "1100" },
   });
+  // Sonner's queue is module-global and outlives `cleanup`.
+  toast.dismiss();
 });
 
 afterEach(() => {
@@ -350,11 +358,12 @@ describe("MissionForm", () => {
   });
 
   /*
-    Spec 026 FR-016b. The link is the only thing with a place of its own. A
-    refusal naming a PROOF — which has no error slot — carries no message, and
-    used to reach the visitor as "Something went wrong".
+    Spec 026 FR-016b, amended 2026-09-24. The link is the only thing with a
+    place of its own — it still renders under the box. A refusal naming a
+    PROOF, which has no error slot, is toasted instead of vanishing as
+    "Something went wrong".
   */
-  it("puts the link's refusal under the box and anything else in the alert", async () => {
+  it("puts the link's refusal under the box and toasts the rest", async () => {
     submitStory.mockResolvedValue({
       status: "error",
       fieldErrors: {
@@ -372,14 +381,16 @@ describe("MissionForm", () => {
       "This Instagram Story has already been submitted.",
     );
     expect(under).toHaveAttribute("role", "alert");
-    const alert = screen.getAllByRole("alert").find((node) => node !== under);
-    expect(alert).toHaveTextContent("Please upload the required proof.");
-    expect(alert).not.toHaveTextContent(/already been submitted/);
+    expect(
+      await screen.findByText("Please upload the required proof."),
+    ).toBeInTheDocument();
+    expect(under).not.toHaveTextContent(/required proof/);
     expect(screen.queryByText(/something went wrong/i)).toBeNull();
   });
 
   // FR-054: the store is optional, and a visitor must be told that rather than
-  // left with a button that does nothing.
+  // left with a button that does nothing. Toasted now (FR-016b, amended
+  // 2026-09-24) rather than shown inline.
   it("says when uploads are unavailable", async () => {
     uploadStoryProofs.mockResolvedValue({
       error:

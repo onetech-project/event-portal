@@ -39,7 +39,7 @@ coverage-html: test-cover
 # numbers are meaningful: pkg/cache, pkg/config, pkg/httpx, pkg/apperr,
 # notification/{pdf,receipt_pdf,smtp,assets}.go, payment/{manjo,stream}.go and
 # cmd/api/ops.go.
-COVERAGE_EXCLUDE = /(admin|event|order|payment|ticket)sql/|/cmd/api/(main|adapters)\.go|/cmd/seedadmin/|/internal/testsupport/|/pkg/db/db\.go|/pkg/observability/tracing\.go|/internal/payment/sweeper\.go
+COVERAGE_EXCLUDE = /(admin|event|order|payment|ticket)sql/|/cmd/api/(main|adapters)\.go|/cmd/seedadmin/|/cmd/objectmove/main\.go|/internal/testsupport/|/pkg/db/db\.go|/pkg/observability/tracing\.go|/internal/payment/sweeper\.go
 
 # Prints the total coverage % for business logic only, excluding the raw
 # infra wrappers/generated code/wiring listed in COVERAGE_EXCLUDE. Use this

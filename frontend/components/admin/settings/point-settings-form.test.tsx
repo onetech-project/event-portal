@@ -292,48 +292,36 @@ describe("PointSettingsForm", () => {
   });
 
   /*
-    A REFUSAL NO EDITOR ASKS FOR IS SHOWN ANYWAY — at the top AND beside Apply.
+    A REFUSAL NO EDITOR ASKS FOR IS TOASTED ANYWAY (FR-016b, amended
+    2026-09-24).
 
-    The form read field errors by name alone, so a path no editor looks up
-    rendered nowhere; and the message sat only at the top of a long form, off
-    screen from the Apply button that was pressed (FR-016b, 2026-09-17). The
-    multiply paths are not rendered either while CONDITIONS is the mode.
+    The form read field errors by name alone, so a path no editor looks up used
+    to render nowhere. Now everything unplaced goes to one toast, regardless of
+    how far down the form the reader has scrolled. The multiply paths are not
+    rendered either while CONDITIONS is the mode.
   */
-  it("shows an unrendered path's sentence at the top and beside Apply", async () => {
+  it("toasts an unrendered path's sentence", async () => {
     const user = userEvent.setup();
     savePointSettings.mockResolvedValue({
       status: "error",
       fieldErrors: { "tenant_rule.mode": "Choose a pricing mode." },
     });
-    render(<PointSettingsForm settings={SETTINGS} />);
+    render(
+      <>
+        <PointSettingsForm settings={SETTINGS} />
+        <Toaster />
+      </>,
+    );
 
     await retype(user, /Multiply points/, "20");
     await user.click(screen.getByRole("button", APPLY));
 
-    // WAITED FOR as a whole, not read once. The first alert appearing is not
-    // the screen settling: the Apply button is labelled "Saving…" until the
-    // transition ends, so looking it up by name the instant an alert exists can
-    // miss it. Seen failing once in the commit hook's parallel run (2026-09-17)
-    // while passing every isolated run.
-    //
-    // THE EXPLICIT TIMEOUT IS THE REST OF THAT FIX (2026-09-23). Wrapping this
-    // in `waitFor` was necessary and not sufficient: `waitFor` retries on throw,
-    // so the "Saving…" window is handled — but only for its DEFAULT 1s. Under a
-    // full parallel run the transition can outlast that, and the timeout then
-    // reports the last error it saw, which is the Apply lookup rather than the
-    // alerts this test is about. Observed again on 2026-09-23, in a full
-    // `test:unit` run, passing in isolation immediately afterwards; the message
-    // named a button and the cause was a clock.
+    // WAITED FOR: the Apply button is labelled "Saving…" until the transition
+    // ends, so an assertion made the instant the toast exists can still race
+    // it under a full parallel run (measured 2026-09-17, 2026-09-23).
     await waitFor(
       () => {
-        expect(
-          screen
-            .getAllByRole("alert")
-            .filter((alert) => alert.textContent === "Choose a pricing mode."),
-        ).toHaveLength(2);
-        // One of the two is inside the card holding the Apply button.
-        const card = screen.getByRole("button", APPLY).closest(".rounded-xl");
-        expect(card?.textContent).toContain("Choose a pricing mode.");
+        expect(screen.getByText("Choose a pricing mode.")).toBeInTheDocument();
       },
       { timeout: 5_000 },
     );

@@ -17,6 +17,7 @@ import { clientIdentity, config } from "../support/env";
 import { GuestJourney, defaultHolder } from "../support/journey";
 import { settleOrder } from "../support/payment";
 import { createEventAdmin, signInAs, staffLogin } from "../support/staff";
+import { toastWith } from "../support/toast";
 
 // This file's own client identity, so its requests never draw on another
 // spec file's throttle allowance (frontend-architecture-refactor FR-038g-i).
@@ -614,7 +615,13 @@ test.describe("Event Admin: event management", () => {
 
       const selected = tab(page, "Others");
       await expect(selected).toHaveAttribute("aria-selected", "true");
-      expect(await fullyInside(selected, strip(page))).toBe(true);
+      // POLLED, like the chevron scenario below. `aria-selected` is in the
+      // server markup, so it waits for nothing. Bringing the tab into view is
+      // the rail's mount EFFECT, which runs after hydration and can land after
+      // `goto` resolves. A one-shot read could measure the strip before it
+      // scrolled. Measured 2026-09-24: with that effect held back 2s, the
+      // one-shot read failed and this poll passed.
+      await expect.poll(() => fullyInside(selected, strip(page))).toBe(true);
     });
 
     /**
@@ -883,20 +890,15 @@ test.describe("Event Admin: event management", () => {
     await ticketRowAction(page, ticketType.name, /Delete/);
     await page.getByRole("button", { name: /yes, delete it/i }).click();
 
-    // The row survives, and the page says why IN THE API'S OWN WORDS (FR-019).
+    // The row survives, and a toast says why IN THE API'S OWN WORDS (FR-019;
+    // toasted since spec 026 FR-016b was amended 2026-09-24).
     //
-    // `.filter()`, not a bare `getByRole("alert")`: Next renders a permanently
-    // empty `#__next-route-announcer__` with that role, so an unscoped query
-    // resolves to two elements on every page.
-    //
-    // The MESSAGE is the assertion, not merely the alert's presence. This read
+    // The MESSAGE is the assertion, not merely the toast's presence. This read
     // "Something went wrong. Please try again." until 2026-09-12, because
     // TICKET_TYPE_HAS_ORDERS had no registered sub-code and fell back to 400000
     // — a number the console does not treat as speakable.
     await expect(page.getByText(ticketType.name).first()).toBeVisible();
-    await expect(
-      page.getByRole("alert").filter({ hasText: /order/i }),
-    ).toBeVisible();
+    await expect(toastWith(page, /order/i)).toBeVisible();
   });
 
   /**
@@ -982,9 +984,14 @@ test.describe("Event Admin: event management", () => {
     await dialog.getByRole("switch", { name: "Sell Tickets" }).click();
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
 
-    await expect(dialog.getByRole("alert")).toHaveText(
-      `This ticket type cannot become registration-only while it is part of package "${bundle.name}". Remove it from the package first.`,
-    );
+    // Toasted over the dialog, which stays open (FR-016b, amended 2026-09-24).
+    await expect(
+      toastWith(
+        page,
+        `This ticket type cannot become registration-only while it is part of package "${bundle.name}". Remove it from the package first.`,
+      ),
+    ).toBeVisible();
+    await expect(dialog).toBeVisible();
   });
 
   /*
@@ -1489,8 +1496,9 @@ test.describe("Event Admin: event management", () => {
    * it reached UAT.
    *
    * Each write is confirmed by reading it back through the ADMIN's API, not by
-   * the card's own line: the terms card says "Terms saved." the moment Save is
-   * pressed, before the action has answered.
+   * the card's own toast: that says a save LANDED, never where it landed, and
+   * until 2026-09-24 the terms card said "Terms saved." the moment Save was
+   * pressed, before the action had answered.
    * ═══════════════════════════════════════════════════════════════════════════
    */
   test("an Admin saves terms, a social link and a guest star on their own event", async ({
@@ -1670,9 +1678,11 @@ test.describe("Event Admin: event management", () => {
     }).toPass({ timeout: 15_000 });
     await page.getByRole("button", { name: /save changes/i }).click();
 
-    await expect(form.getByRole("alert")).toHaveText(
-      `The slug "${holder.slug}" is already used by another event.`,
-    );
+    // The refusal names no field, so it is toasted rather than placed on the
+    // slug input (FR-016b, amended 2026-09-24).
+    await expect(
+      toastWith(page, `The slug "${holder.slug}" is already used by another event.`),
+    ).toBeVisible();
   });
 
   /**

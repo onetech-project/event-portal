@@ -210,10 +210,23 @@ test.describe("Dead ends keep their chrome and offer a way out", () => {
 
     // Raised from inside the journey, so the event's own chrome frames it and
     // the way out leads back to the event rather than to the site root.
-    // The mark, not a link: the logo stopped being one on 2026-09-03. What this
-    // scenario is about is unchanged — a dead end still says whose site it is —
-    // and the way OUT is asserted separately, just below.
-    await expect(page.getByRole("img", { name: "JIVE" })).toBeVisible();
+    //
+    // The header says WHOSE EVENT this is: the order is missing but the event
+    // is real, so the header carries the event's mark (spec 031 FR-004), which
+    // for an event with no logo is the icon beside its name (FR-007). The way
+    // OUT is asserted separately, just below.
+    //
+    // This asserted the platform mark until 2026-09-24, and that only ever
+    // passed by racing the header. The mark is resolved in the browser: the
+    // platform mark is server-rendered and replaced once the brand read lands.
+    // Asserted before the read landed, it passed; once the read got quicker,
+    // it failed in a full run. Measured: after the read lands the platform mark
+    // is gone every time, and it is visible only while the read is held back.
+    // So assert the SETTLED header, which auto-retry waits for (guest-purchase's
+    // "an event with no logo shows the icon mark and its name" asserts the same).
+    const banner = page.getByRole("banner");
+    await expect(banner.getByText(event.name)).toBeVisible();
+    await expect(page.getByRole("img", { name: "JIVE" })).toHaveCount(0);
     await expect(
       page.getByRole("link", { name: /back to the event/i }),
     ).toHaveAttribute("href", `/events/${event.slug}`);

@@ -8,7 +8,9 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 
+import { Toaster } from "@/components/ui/sonner";
 import * as actualStaffService from "@/services/admin/staff";
 
 import type { StaffRow } from "@/types/points/admin";
@@ -55,6 +57,7 @@ afterEach(cleanup);
 beforeEach(() => {
   updateUser.mockClear();
   resetStaffPassword.mockClear();
+  toast.dismiss(); // Sonner's queue is module-global and outlives cleanup
 });
 
 const user: StaffRow = {
@@ -109,13 +112,16 @@ const isDisabled = (el: HTMLElement) => el.hasAttribute("disabled");
 
 function renderDialog(over: Record<string, unknown> = {}) {
   return withQuery(
-    <EditUserDialog
-      user={user}
-      scope="admin"
-      onSaved={() => {}}
-      onCancel={() => {}}
-      {...over}
-    />,
+    <>
+      <EditUserDialog
+        user={user}
+        scope="admin"
+        onSaved={() => {}}
+        onCancel={() => {}}
+        {...over}
+      />
+      <Toaster />
+    </>,
   );
 }
 
@@ -320,13 +326,14 @@ describe("EditUserDialog", () => {
   });
 
   /*
-    A REFUSAL IS SHOWN INSIDE THE DIALOG THAT WAS SAVED (FR-016b, 2026-09-17).
+    A REFUSAL IS TOASTED, WHILE THE DIALOG THAT WAS SAVED STAYS OPEN (FR-016b,
+    amended 2026-09-24).
 
     It used to go to the roster through `onFailed`, which rendered it behind the
-    backdrop: the dialog stayed open and nothing in it changed. A field the
-    dialog renders keeps its own slot; anything else is the dialog's alert.
+    backdrop; then it moved into an alert inside the dialog itself. A field the
+    dialog renders keeps its own slot; anything else is toasted now.
   */
-  it("keeps a refusal inside the dialog and stays open", async () => {
+  it("toasts a refusal and stays open", async () => {
     updateUser.mockImplementationOnce(async () => ({
       status: "error",
       message: "That user was not found.",
@@ -336,14 +343,14 @@ describe("EditUserDialog", () => {
 
     await userEvent.click(saveButton());
 
-    const dialog = await screen.findByRole("dialog");
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-      "That user was not found.",
-    );
+    expect(
+      await screen.findByText("That user was not found."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(onSaved).not.toHaveBeenCalled();
   });
 
-  it("shows a field error no input here carries in the dialog's alert", async () => {
+  it("places a rendered field's error under its own input, and toasts one no input here carries", async () => {
     updateUser.mockImplementationOnce(async () => ({
       status: "error",
       fieldErrors: {
@@ -360,9 +367,10 @@ describe("EditUserDialog", () => {
     expect(await within(username!).findByRole("alert")).toHaveTextContent(
       "That username is already taken.",
     );
-    // `booth_id` has no input of its own, so it is the alert at the top.
+    // `booth_id` has no input of its own, so it is toasted rather than shown
+    // inside the dialog.
     expect(
-      within(dialog).getByText("That booth belongs to another event."),
+      await screen.findByText("That booth belongs to another event."),
     ).toBeInTheDocument();
     expect(username!.textContent).not.toContain("another event");
   });

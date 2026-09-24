@@ -6,6 +6,7 @@ import {
   createRegistrationEvent,
   currentTermsUpdatedAt,
   request,
+  signedLinkTo,
   type SeededEvent,
 } from "../support/api";
 import {
@@ -480,6 +481,15 @@ test.describe("US4: staff review and remove story submissions", () => {
       [...stored.subarray(0, 3)],
       "a story proof reached the store un-re-encoded",
     ).toEqual([0xff, 0xd8, 0xff]);
+
+    // Spec 032: EVIDENCE keeps its five-minute link, minted per read and never
+    // reused (FR-016); it lives under visitor/ (FR-025); and it is signed for the
+    // same browser-facing host as a brand link (FR-009).
+    const proof = new URL(body.proofs[0].url);
+    expect(proof.searchParams.get("X-Amz-Expires")).toBe("300");
+    expect(proof.pathname).toMatch(/^\/[^/]+\/visitor\//);
+    const brand = new URL(await attachEventLogo(at.event.id, token));
+    expect(proof.host).toBe(brand.host);
   });
 
   test("removes a claim, takes its points back, and leaves both entries in the history", async ({
@@ -604,7 +614,7 @@ test.describe("the event's mark on the mission", () => {  /*
 
     await expect(
       page.locator("header").getByRole("img").first(),
-    ).toHaveAttribute("src", logoURL);
+    ).toHaveAttribute("src", signedLinkTo(logoURL));
   });
 
   test("an event with no logo gets the icon mark and its name", async ({

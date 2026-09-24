@@ -2,6 +2,7 @@ package points
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -31,22 +32,66 @@ import (
 // invariants — nothing tests them there.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// ClaimBrandAsset attaches an uploaded object to the event it brands.
+// ClaimBrandAsset attaches an uploaded object to the event it brands and
+// returns its key. ok is false when nothing matched.
 //
 // Scoped to the type as well as the id, the same as a sale claiming its proofs:
 // the ids are opaque UUIDs, so without the type an id belonging to a payment
 // proof could be claimed as an event's logo — and that logo is served PUBLICLY.
-func (r *Repository) ClaimBrandAsset(ctx context.Context, kind objectstore.Type, eventID, uploadID uuid.UUID, sizeBytes *int64) (int64, error) {
-	n, err := r.queries.ClaimUploads(ctx, pointssql.ClaimUploadsParams{
+func (r *Repository) ClaimBrandAsset(ctx context.Context, kind objectstore.Type, eventID, uploadID uuid.UUID, sizeBytes *int64) (key string, ok bool, err error) {
+	key, err = r.queries.ClaimBrandUpload(ctx, pointssql.ClaimBrandUploadParams{
 		RefID:         uuid.NullUUID{UUID: eventID, Valid: true},
 		FileSizeBytes: sizeBytes,
-		Column3:       []uuid.UUID{uploadID},
+		ID:            uploadID,
 		TypeID:        int16(kind),
 	})
-	if err != nil {
-		return 0, fmt.Errorf("claim brand asset: %w", err)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
 	}
-	return n, nil
+	if err != nil {
+		return "", false, fmt.Errorf("claim brand asset: %w", err)
+	}
+	return key, true, nil
+}
+
+// BrandAssetsFor returns the live asset of that kind for each of eventIDs that
+// has one, keyed by event, in ONE read (spec 032 FR-021a). An event with none is
+// absent from the map. An empty slice asks nothing.
+func (r *Repository) BrandAssetsFor(ctx context.Context, kind objectstore.Type, eventIDs []uuid.UUID) (map[uuid.UUID]string, error) {
+	out := make(map[uuid.UUID]string, len(eventIDs))
+	if len(eventIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.queries.GetBrandAssetsForRefs(ctx, pointssql.GetBrandAssetsForRefsParams{
+		TypeID: int16(kind),
+		RefIds: eventIDs,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("brand assets for events: %w", err)
+	}
+	for _, row := range rows {
+		if row.RefID.Valid {
+			out[row.RefID.UUID] = row.ObjectKey
+		}
+	}
+	return out, nil
+}
+
+// BrandAssetsOf returns the event's live brand assets, keyed by kind, in ONE
+// read — its detail page's logo and banner. A kind it has none of is absent.
+func (r *Repository) BrandAssetsOf(ctx context.Context, eventID uuid.UUID) (map[objectstore.Type]string, error) {
+	rows, err := r.queries.GetBrandAssetsForRef(ctx, pointssql.GetBrandAssetsForRefParams{
+		RefID:   uuid.NullUUID{UUID: eventID, Valid: true},
+		TypeIds: []int16{int16(objectstore.TypeEventBanner), int16(objectstore.TypeEventLogo)},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("brand assets of event: %w", err)
+	}
+	out := make(map[objectstore.Type]string, len(rows))
+	for _, row := range rows {
+		out[objectstore.Type(row.TypeID)] = row.ObjectKey
+	}
+	return out, nil
 }
 
 // BrandAssetFor returns the event's live asset of that kind, if it has one.
@@ -79,7 +124,7 @@ func (r *Repository) BrandAssetFor(ctx context.Context, kind objectstore.Type, e
 }
 
 // ReplaceBrandAsset makes an uploaded object the event's banner or logo,
-// removing whatever it replaces.
+// removing whatever it replaces, and returns the key of the object it attached.
 //
 // ─────────────────────────────────────────────────────────────────────────────
 // THE ORDER OF THE THREE STEPS IS THE WHOLE DESIGN.
@@ -98,12 +143,13 @@ func (r *Repository) BrandAssetFor(ctx context.Context, kind objectstore.Type, e
 //     (Principle IV, Principle XI).
 //
 // ─────────────────────────────────────────────────────────────────────────────
-func (s *Service) ReplaceBrandAsset(ctx context.Context, kind objectstore.Type, eventID, uploadID uuid.UUID, sizeBytes *int64) error {
+func (s *Service) ReplaceBrandAsset(ctx context.Context, kind objectstore.Type, eventID, uploadID uuid.UUID, sizeBytes *int64) (string, error) {
 	if kind != objectstore.TypeEventBanner && kind != objectstore.TypeEventLogo {
-		return fmt.Errorf("replace brand asset: %w", objectstore.ErrUnknownType)
+		return "", fmt.Errorf("replace brand asset: %w", objectstore.ErrUnknownType)
 	}
 
-	return db.InTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
+	var attached string
+	err := db.InTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
 		repo := s.repo.WithTx(tx)
 
 		superseded, err := repo.SupersedeBrandAsset(txCtx, kind, eventID)
@@ -111,11 +157,11 @@ func (s *Service) ReplaceBrandAsset(ctx context.Context, kind objectstore.Type, 
 			return err
 		}
 
-		claimed, err := repo.ClaimBrandAsset(txCtx, kind, eventID, uploadID, sizeBytes)
+		key, claimed, err := repo.ClaimBrandAsset(txCtx, kind, eventID, uploadID, sizeBytes)
 		if err != nil {
 			return err
 		}
-		if claimed == 0 {
+		if !claimed {
 			// Nothing matched: the id is unknown, belongs to a different upload
 			// type, or was already claimed by something else. All three are the
 			// caller sending an id that is not theirs to attach, and none of
@@ -123,6 +169,7 @@ func (s *Service) ReplaceBrandAsset(ctx context.Context, kind objectstore.Type, 
 			return apperr.New(http.StatusNotFound, apperr.CodeNotFound,
 				"That upload could not be found. Upload the image again.")
 		}
+		attached = key
 
 		// After the commit, never inside it.
 		if len(superseded) > 0 && s.proofs != nil && s.proofs.Enabled() {
@@ -140,4 +187,8 @@ func (s *Service) ReplaceBrandAsset(ctx context.Context, kind objectstore.Type, 
 		}
 		return nil
 	})
+	if err != nil {
+		return "", err
+	}
+	return attached, nil
 }

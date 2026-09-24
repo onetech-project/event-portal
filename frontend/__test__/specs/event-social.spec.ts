@@ -20,6 +20,7 @@ import {
 import { resetDatabase, restoreSocialPlatforms, seedAdmin } from "../support/db";
 import { AdminConsole, GuestJourney } from "../support/journey";
 import { clientIdentity, config } from "../support/env";
+import { toastWith } from "../support/toast";
 
 // This file's own client identity, so its requests never draw on another
 // spec file's throttle allowance (frontend-architecture-refactor FR-038g-i).
@@ -392,9 +393,13 @@ test.describe("Authoring refusals reach the admin", () => {
     await page.getByRole("switch", { name: "Use for the leaderboard" }).click();
     await page.getByRole("button", { name: "Add link" }).click();
 
-    await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveText(
-      "Another account is already the one the leaderboard uses. Turn that one off first.",
-    );
+    // Toasted, not rendered above the card's list (FR-016b, amended 2026-09-24).
+    await expect(
+      toastWith(
+        page,
+        "Another account is already the one the leaderboard uses. Turn that one off first.",
+      ),
+    ).toBeVisible();
   });
 
   // FR-015.

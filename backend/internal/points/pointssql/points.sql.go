@@ -382,6 +382,37 @@ func (q *Queries) ClaimBoothAward(ctx context.Context, arg ClaimBoothAwardParams
 	return awarded_count, err
 }
 
+const claimBrandUpload = `-- name: ClaimBrandUpload :one
+UPDATE uploads
+   SET ref_id = $1, file_size_bytes = $2
+ WHERE id = $3 AND type_id = $4 AND ref_id IS NULL
+RETURNING object_key
+`
+
+type ClaimBrandUploadParams struct {
+	RefID         uuid.NullUUID
+	FileSizeBytes *int64
+	ID            uuid.UUID
+	TypeID        int16
+}
+
+// Attaches ONE uploaded brand file to the event it brands, and says WHICH file
+// that was, so the save can finish -- the file's Cache-Control, the link the
+// console is answered with -- without reading the row back. The guards are
+// ClaimUploads': scoped by type_id, so a proof's id cannot be claimed as a logo,
+// and only while unclaimed. No row back means nothing matched.
+func (q *Queries) ClaimBrandUpload(ctx context.Context, arg ClaimBrandUploadParams) (string, error) {
+	row := q.db.QueryRow(ctx, claimBrandUpload,
+		arg.RefID,
+		arg.FileSizeBytes,
+		arg.ID,
+		arg.TypeID,
+	)
+	var object_key string
+	err := row.Scan(&object_key)
+	return object_key, err
+}
+
 const claimStoryAllowance = `-- name: ClaimStoryAllowance :one
 INSERT INTO visitor_story_allowance (event_id, email, day, used)
 VALUES ($1, $2, $3, 1)
@@ -432,7 +463,8 @@ UPDATE uploads
    AND type_id = $4
    AND ref_id IS NULL
    AND uploaded_by_email = $5
-   AND object_key LIKE 'stories/' || $6::text || '/%'
+   AND (object_key LIKE 'visitor/' || $6::text || '/%'
+        OR object_key LIKE 'stories/' || $6::text || '/%')
 `
 
 type ClaimStoryUploadParams struct {
@@ -451,7 +483,12 @@ type ClaimStoryUploadParams struct {
 //   - `ref_id IS NULL` it has not already been claimed by an earlier submission;
 //   - `uploaded_by_email` it belongs to THIS visitor, not to somebody else who
 //     happened to be uploading at the same moment;
-//   - `object_key LIKE` it was minted for THIS event.
+//   - `object_key LIKE` it was minted for THIS event: the key is built as
+//     visitor/<event>/<date>/<file> (spec 032 FR-025), and the LEGACY
+//     stories/<event>/... is still accepted, because a credential minted by the
+//     previous release during a deploy lands there and is claimed moments later.
+//     Drop the second clause with the rest of the legacy-folder code, once the
+//     move (cmd/objectmove) reports nothing left.
 //
 // A claim that matches nothing returns 0 rows, and the caller refuses the whole
 // submission rather than crediting a claim whose evidence it could not attach.
@@ -483,9 +520,10 @@ type ClaimUploadsParams struct {
 	TypeID        int16
 }
 
-// Attaching uploads to whatever justifies them: a sale claiming its proofs, an
-// admin saving a brand asset. Until this runs the rows are orphans, invisible to
-// every surface and eligible for the sweeper.
+// Attaching uploads to whatever justifies them: a sale claiming its proofs. (An
+// admin saving a brand asset claims ONE, through ClaimBrandUpload below.) Until
+// this runs the rows are orphans, invisible to every surface and eligible for
+// the sweeper.
 //
 // Scoped by type_id as well as by id. Without it, an id belonging to a brand
 // asset could be claimed by a sale -- the ids are opaque UUIDs and nothing else
@@ -586,6 +624,20 @@ func (q *Queries) CountEventLedger(ctx context.Context, arg CountEventLedgerPara
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const countLegacyUploads = `-- name: CountLegacyUploads :one
+SELECT count(*) FROM uploads
+WHERE split_part(object_key, '/', 1) = ANY($1::text[])
+`
+
+// Rows still under a replaced folder: the move report's `remaining`. The folders
+// are ListLegacyUploads', passed the same way.
+func (q *Queries) CountLegacyUploads(ctx context.Context, folders []string) (int64, error) {
+	row := q.db.QueryRow(ctx, countLegacyUploads, folders)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const countTicketAwards = `-- name: CountTicketAwards :one
@@ -857,6 +909,87 @@ func (q *Queries) GetBoothAwardConfig(ctx context.Context, id uuid.UUID) (GetBoo
 		&i.AwardPeriod,
 	)
 	return i, err
+}
+
+const getBrandAssetsForRef = `-- name: GetBrandAssetsForRef :many
+SELECT type_id, object_key
+FROM uploads
+WHERE ref_id = $1 AND type_id = ANY($2::smallint[])
+`
+
+type GetBrandAssetsForRefParams struct {
+	RefID   uuid.NullUUID
+	TypeIds []int16
+}
+
+type GetBrandAssetsForRefRow struct {
+	TypeID    int16
+	ObjectKey string
+}
+
+// ONE event's live brand assets of the given kinds, for its detail page (spec 032
+// FR-021): the logo and the banner in one read rather than one each. Served by
+// idx_uploads_type_ref, and filters exactly as GetUploadsFor does, so the detail
+// page and the listing can never disagree about which file is an event's banner.
+func (q *Queries) GetBrandAssetsForRef(ctx context.Context, arg GetBrandAssetsForRefParams) ([]GetBrandAssetsForRefRow, error) {
+	rows, err := q.db.Query(ctx, getBrandAssetsForRef, arg.RefID, arg.TypeIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetBrandAssetsForRefRow{}
+	for rows.Next() {
+		var i GetBrandAssetsForRefRow
+		if err := rows.Scan(&i.TypeID, &i.ObjectKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getBrandAssetsForRefs = `-- name: GetBrandAssetsForRefs :many
+SELECT ref_id, object_key
+FROM uploads
+WHERE type_id = $1 AND ref_id = ANY($2::uuid[])
+`
+
+type GetBrandAssetsForRefsParams struct {
+	TypeID int16
+	RefIds []uuid.UUID
+}
+
+type GetBrandAssetsForRefsRow struct {
+	RefID     uuid.NullUUID
+	ObjectKey string
+}
+
+// A page of events' live brand assets of ONE kind, for the guest listing (spec 032
+// FR-021a): every card's banner in one read rather than one per card. Served by
+// idx_uploads_type_ref; uploads_one_live_brand_asset guarantees at most one row
+// per (type, ref). Filters exactly as GetUploadsFor does, so the listing and the
+// detail page can never disagree about which file is an event's banner.
+func (q *Queries) GetBrandAssetsForRefs(ctx context.Context, arg GetBrandAssetsForRefsParams) ([]GetBrandAssetsForRefsRow, error) {
+	rows, err := q.db.Query(ctx, getBrandAssetsForRefs, arg.TypeID, arg.RefIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetBrandAssetsForRefsRow{}
+	for rows.Next() {
+		var i GetBrandAssetsForRefsRow
+		if err := rows.Scan(&i.RefID, &i.ObjectKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getEventPointSettings = `-- name: GetEventPointSettings :one
@@ -1377,6 +1510,82 @@ func (q *Queries) ListEventLedger(ctx context.Context, arg ListEventLedgerParams
 	return items, nil
 }
 
+const listLegacyUploads = `-- name: ListLegacyUploads :many
+SELECT u.id, u.object_key, u.type_id, u.created_at, u.ref_id, u.scan_state,
+       tt.event_id  AS tx_event_id,
+       tt.tenant_id AS tx_tenant_id,
+       ss.event_id  AS story_event_id
+FROM uploads u
+LEFT JOIN tenant_transactions tt ON u.type_id = 1 AND tt.id = u.ref_id
+LEFT JOIN story_submissions  ss ON u.type_id IN (4, 5, 6) AND ss.id = u.ref_id
+WHERE split_part(u.object_key, '/', 1) = ANY($1::text[])
+  AND u.id > $2
+ORDER BY u.id
+LIMIT $3
+`
+
+type ListLegacyUploadsParams struct {
+	Folders  []string
+	AfterID  uuid.UUID
+	RowLimit int32
+}
+
+type ListLegacyUploadsRow struct {
+	ID           uuid.UUID
+	ObjectKey    string
+	TypeID       int16
+	CreatedAt    time.Time
+	RefID        uuid.NullUUID
+	ScanState    int16
+	TxEventID    uuid.NullUUID
+	TxTenantID   uuid.NullUUID
+	StoryEventID uuid.NullUUID
+}
+
+// A page of EVERY upload still under a folder spec 032 replaced, for the one-time
+// move (cmd/objectmove, FR-026). Keyset-paged by id. The folders are a
+// parameter, objectstore.LegacyFolders(), so this and the store agree on them.
+//
+// No filter on ref_id or scan_state: the Mover classifies each row in Go, so an
+// unclaimed, rejected or pending row is COUNTED, not silently skipped.
+//
+// The owner is resolved from the DATABASE, never parsed out of the key (spec 028
+// FR-094) — and as separate nullable columns rather than one CASE, because sqlc
+// cannot type a CASE (see the note at the top of this file), and the NULL that
+// marks an unresolvable owner must survive to Go. LegacyUpload.Owner() picks by
+// type: ref_id for a banner or logo, the transaction's event and tenant for a
+// tenant proof, the submission's event for a story proof. The type ids are the
+// master_upload_type contract.
+func (q *Queries) ListLegacyUploads(ctx context.Context, arg ListLegacyUploadsParams) ([]ListLegacyUploadsRow, error) {
+	rows, err := q.db.Query(ctx, listLegacyUploads, arg.Folders, arg.AfterID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLegacyUploadsRow{}
+	for rows.Next() {
+		var i ListLegacyUploadsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ObjectKey,
+			&i.TypeID,
+			&i.CreatedAt,
+			&i.RefID,
+			&i.ScanState,
+			&i.TxEventID,
+			&i.TxTenantID,
+			&i.StoryEventID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listStorySubmissions = `-- name: ListStorySubmissions :many
 SELECT s.id,
        s.event_id,
@@ -1544,7 +1753,7 @@ func (q *Queries) MarkTransactionVoided(ctx context.Context, arg MarkTransaction
 const markUploadLanded = `-- name: MarkUploadLanded :execrows
 UPDATE uploads
    SET landed_at = $2, file_size_bytes = $3, scan_state = 1
- WHERE object_key = $1 AND scan_state = 0
+ WHERE object_key = $1 AND scan_state = 0 AND landed_at IS NULL
 `
 
 type MarkUploadLandedParams struct {
@@ -1563,6 +1772,16 @@ type MarkUploadLandedParams struct {
 // the same notification more than once, and MinIO retries a webhook that failed;
 // without this a redelivery would push a row that has already been VERIFIED back
 // into the queue, and it would be scanned forever.
+//
+// `landed_at IS NULL` is what keeps the one-time MOVE (spec 032, cmd/objectmove)
+// from enqueueing anything. The move COPIES a file to its new key, and a copy is
+// a creation the store notifies about. A claimed legacy proof that was never
+// verified — notifications were off when it was uploaded, say — is still
+// scan_state 0, and without this the copy's notification would put it through
+// verification for the FIRST time, after the move had deleted the original: a
+// rejection would then delete the only copy there is. The move's rekey sets
+// landed_at, so no moved row ever matches. A normal upload is unaffected: its
+// landed_at and scan_state change together, in this one statement.
 func (q *Queries) MarkUploadLanded(ctx context.Context, arg MarkUploadLandedParams) (int64, error) {
 	result, err := q.db.Exec(ctx, markUploadLanded, arg.ObjectKey, arg.LandedAt, arg.FileSizeBytes)
 	if err != nil {
@@ -1925,6 +2144,31 @@ func (q *Queries) RecordTenantTransaction(ctx context.Context, arg RecordTenantT
 	var i RecordTenantTransactionRow
 	err := row.Scan(&i.ID, &i.CreatedAt)
 	return i, err
+}
+
+const rekeyUpload = `-- name: RekeyUpload :execrows
+UPDATE uploads
+   SET object_key = $1, landed_at = COALESCE(landed_at, now())
+ WHERE id = $2 AND object_key = $3 AND scan_state NOT IN (1, 3)
+`
+
+type RekeyUploadParams struct {
+	NewKey string
+	ID     uuid.UUID
+	OldKey string
+}
+
+// Points a moved row at its copy (spec 032 FR-026). Guarded on the OLD key, so two
+// runs, or a row changed in between, cannot both win; and never a row whose
+// verification is pending (1) or rejected (3), whose verdict could otherwise race
+// the move. Sets landed_at, so the copy's store notification cannot enqueue it
+// (MarkUploadLanded).
+func (q *Queries) RekeyUpload(ctx context.Context, arg RekeyUploadParams) (int64, error) {
+	result, err := q.db.Exec(ctx, rekeyUpload, arg.NewKey, arg.ID, arg.OldKey)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const saleForVoid = `-- name: SaleForVoid :one
@@ -2582,6 +2826,20 @@ func (q *Queries) UpdateEventPointSettings(ctx context.Context, arg UpdateEventP
 		&i.SocialUploadLimit,
 	)
 	return i, err
+}
+
+const uploadKeyExists = `-- name: UploadKeyExists :one
+SELECT EXISTS (SELECT 1 FROM uploads WHERE object_key = $1)
+`
+
+// Whether any row references this key. The move's phase B removes a legacy object
+// only when this is false — and only in THIS database, which is why that phase is
+// opt-in (a bucket may be shared).
+func (q *Queries) UploadKeyExists(ctx context.Context, objectKey string) (bool, error) {
+	row := q.db.QueryRow(ctx, uploadKeyExists, objectKey)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const uploadsPendingScan = `-- name: UploadsPendingScan :many

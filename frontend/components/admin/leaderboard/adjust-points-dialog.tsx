@@ -4,7 +4,6 @@ import { TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -123,14 +122,14 @@ export function AdjustPointsDialog({
   const [pending, startTransition] = useTransition();
 
   /*
-    THE AMOUNT AND THE REASON ARE ERROR SLOTS; EVERYTHING ELSE IS THE ALERT.
+    THE AMOUNT AND THE REASON ARE ERROR SLOTS; EVERYTHING ELSE IS TOASTED.
 
     This read `reason`, `amount` and `email` in turn and showed the first — and
     the API's balance refusal is filed under `delta`, which it never read, so a
     deduction refused because the balance moved while the dialog was open read
     "The adjustment was not saved. Please try again." (FR-016b, 2026-09-17). The
     action now maps `delta` onto `amount`, and a name with no input here — the
-    visitor's `email` — lands in the alert inside the form rather than nowhere.
+    visitor's `email` — is toasted rather than lost (amended 2026-09-24).
   */
   const errors = useFormErrors({ rendered: ["amount", "reason"] });
 
@@ -221,8 +220,6 @@ export function AdjustPointsDialog({
           aria-label="Adjust visitor points"
           className="space-y-4"
         >
-          <FormErrorAlert errors={errors.unplaced} />
-
           <div className="flex gap-3">
             <Field label="Action" className="w-40 shrink-0">
               {/*

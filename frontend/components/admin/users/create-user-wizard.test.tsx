@@ -47,6 +47,9 @@ const { CreateUserWizard } = await import("./create-user-wizard");
 const toast = vi.hoisted(() => ({
   success: vi.fn(),
   error: vi.fn(),
+  dismiss: vi.fn(),
+  info: vi.fn(),
+  warning: vi.fn(),
 }));
 /*
   Sonner portals to <body> and is mounted by the workspace shell, not by this
@@ -74,6 +77,7 @@ beforeEach(() => {
   createUser.mockClear();
   toast.success.mockClear();
   toast.error.mockClear();
+  toast.dismiss.mockClear();
   written.length = 0;
   // Routed by URL: a blanket stub answered the EVENTS endpoint with the
   // username shape too, so `events.data` stopped being an array and the event
@@ -452,13 +456,10 @@ describe("CreateUserWizard", () => {
     );
   });
 
-  /**
-   * A FAILED create is the one branch that still keeps the dialog. The reader
-   * stays on Confirm with the reason, so the answers they would otherwise have
-   * to retype are still on screen — and `onCreated` must not fire, or the roster
-   * would refresh and close over an account that was never written.
-   */
-  it("keeps the dialog open, with its reason, when the create fails", async () => {
+  // A FAILED create keeps the dialog open, on Confirm, with the reason TOASTED
+  // (FR-016b, amended 2026-09-24) — so the answers survive, and `onCreated`
+  // must not fire, or the roster would refresh over an account never written.
+  it("keeps the dialog open, and toasts the reason, when the create fails", async () => {
     createUser.mockImplementationOnce(async () => ({
       status: "error" as const,
       message: "That username is already taken.",
@@ -470,7 +471,10 @@ describe("CreateUserWizard", () => {
     await userEvent.click(next());
     await userEvent.click(screen.getByRole("button", { name: "Create User" }));
 
-    expect(screen.getByText("That username is already taken.")).toBeTruthy();
+    expect(toast.error).toHaveBeenCalledWith(
+      "That username is already taken.",
+      expect.anything(),
+    );
     expect(onCreated).not.toHaveBeenCalled();
     expect(screen.getByText(/Step 4 of 4/)).toBeTruthy();
   });

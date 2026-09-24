@@ -1,6 +1,14 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 
+import { Toaster } from "@/components/ui/sonner";
 import { PROOF_MAX_BYTES } from "@/schema/points/transaction";
 
 const mintProofUpload = vi.hoisted(() => vi.fn());
@@ -17,7 +25,21 @@ function fileOf(name: string, type: string, size: number): File {
   return file;
 }
 
+/** Renders the uploader beside a Toaster, since a rejection is toasted now. */
+function renderUploader(onChange: (file: File | null) => void) {
+  return render(
+    <>
+      <ProofUploader onChange={onChange} />
+      <Toaster />
+    </>,
+  );
+}
+
 afterEach(cleanup);
+beforeEach(() => {
+  // Sonner's queue is module-global and outlives `cleanup`.
+  toast.dismiss();
+});
 
 /**
  * Drops a file on the zone.
@@ -50,7 +72,7 @@ describe("ProofUploader", () => {
     const onChange = vi.fn();
     const sent = vi.fn();
     globalThis.fetch = sent as unknown as typeof fetch;
-    render(<ProofUploader onChange={onChange} />);
+    renderUploader(onChange);
 
     const file = fileOf("receipt.jpg", "image/jpeg", 1024);
     drop(file);
@@ -66,29 +88,31 @@ describe("ProofUploader", () => {
    * form is told there is nothing usable — otherwise the submit button would
    * come alive over a file the API is going to refuse.
    */
-  it("refuses the wrong kind of file and hands the form nothing", () => {
+  // FR-016b, amended 2026-09-24: a rejected pick is TOASTED rather than
+  // rendered under the drop zone.
+  it("refuses the wrong kind of file and hands the form nothing", async () => {
     const onChange = vi.fn();
-    render(<ProofUploader onChange={onChange} />);
+    renderUploader(onChange);
 
     drop(fileOf("contract.pdf", "application/pdf", 1024));
 
-    expect(screen.getByText(/JPG, JPEG or PNG/i)).toBeInTheDocument();
+    expect(await screen.findByText(/JPG, JPEG or PNG/i)).toBeInTheDocument();
     expect(onChange).toHaveBeenCalledWith(null);
   });
 
-  it("refuses a file over 5 MB, naming what it weighs", () => {
+  it("refuses a file over 5 MB, naming what it weighs", async () => {
     const onChange = vi.fn();
-    render(<ProofUploader onChange={onChange} />);
+    renderUploader(onChange);
 
     drop(fileOf("huge.jpg", "image/jpeg", PROOF_MAX_BYTES + 1));
 
-    expect(screen.getByText(/5\.0 MB/)).toBeInTheDocument();
+    expect(await screen.findByText(/5\.0 MB/)).toBeInTheDocument();
     expect(onChange).toHaveBeenCalledWith(null);
   });
 
   it("refuses an SVG", () => {
     const onChange = vi.fn();
-    render(<ProofUploader onChange={onChange} />);
+    renderUploader(onChange);
 
     drop(fileOf("logo.svg", "image/svg+xml", 1024));
 
@@ -96,36 +120,36 @@ describe("ProofUploader", () => {
   });
 
   /**
-   * The upload now fails during the SALE, not during the pick, so its message
-   * arrives from the till. It still has to appear on this panel: that is the
-   * control the operator has to act on.
+   * A second bad pick replaces the first toast rather than stacking beneath
+   * it (spec 026 FR-016b, amended 2026-09-24): `ProofUploader` carries one
+   * toast id for its whole lifetime.
    */
-  it("shows a failure the sale reports back", () => {
-    render(
-      <ProofUploader
-        onChange={vi.fn()}
-        error="The document did not upload. Check the connection and attach it again."
-      />,
-    );
-
-    expect(screen.getByText(/did not upload/i)).toBeInTheDocument();
-  });
-
-  /**
-   * A refusal of the file just picked describes the CURRENT choice; the sale's
-   * error describes the attempt before it. Showing the stale one over the fresh
-   * one tells the operator to check their connection when the real problem is
-   * that they picked a PDF.
-   */
-  it("lets a fresh refusal win over the sale's older complaint", () => {
-    render(
-      <ProofUploader onChange={vi.fn()} error="The document did not upload." />,
-    );
+  it("replaces an earlier rejection toast with the latest one", async () => {
+    const onChange = vi.fn();
+    renderUploader(onChange);
 
     drop(fileOf("contract.pdf", "application/pdf", 1024));
+    expect(await screen.findByText(/JPG, JPEG or PNG/i)).toBeInTheDocument();
 
-    expect(screen.getByText(/JPG, JPEG or PNG/i)).toBeInTheDocument();
-    expect(screen.queryByText(/did not upload/i)).toBeNull();
+    drop(fileOf("huge.jpg", "image/jpeg", PROOF_MAX_BYTES + 1));
+    expect(await screen.findByText(/5\.0 MB/)).toBeInTheDocument();
+    // The first is dismissed rather than rewritten, so it animates out.
+    await waitFor(() =>
+      expect(screen.queryByText(/JPG, JPEG or PNG/i)).toBeNull(),
+    );
+  });
+
+  it("dismisses the rejection toast once a good file is picked", async () => {
+    const onChange = vi.fn();
+    renderUploader(onChange);
+
+    drop(fileOf("contract.pdf", "application/pdf", 1024));
+    expect(await screen.findByText(/JPG, JPEG or PNG/i)).toBeInTheDocument();
+
+    drop(fileOf("receipt.jpg", "image/jpeg", 1024));
+    await waitFor(() =>
+      expect(screen.queryByText(/JPG, JPEG or PNG/i)).toBeNull(),
+    );
   });
 
   /**
@@ -169,8 +193,8 @@ describe("ProofUploader", () => {
    * the wrong file is left looking at the previous photo while the panel tells
    * them the file was refused.
    */
-  it("clears the preview when the next file is refused", () => {
-    render(<ProofUploader onChange={vi.fn()} />);
+  it("clears the preview when the next file is refused", async () => {
+    renderUploader(vi.fn());
 
     drop(fileOf("receipt.jpg", "image/jpeg", 1024));
     expect(screen.getByRole("presentation")).toBeInTheDocument();
@@ -178,6 +202,6 @@ describe("ProofUploader", () => {
     drop(fileOf("contract.pdf", "application/pdf", 1024));
 
     expect(screen.queryByRole("presentation")).toBeNull();
-    expect(screen.getByText(/JPG, JPEG or PNG/i)).toBeInTheDocument();
+    expect(await screen.findByText(/JPG, JPEG or PNG/i)).toBeInTheDocument();
   });
 });

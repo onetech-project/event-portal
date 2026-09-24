@@ -4,7 +4,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
 import { Controller, useForm } from "react-hook-form";
 
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -66,7 +65,7 @@ import { useStaffWorkspace } from "@/hooks/useStaffWorkspace";
   path beneath it — `components.0.quantity`, `components[1].ticket_type_id` — and
   the sales range shows `start ?? end`, so both of its names are rendered.
   `isActive` is not: the switch renders no error, so a refusal filed under it
-  goes to the dialog's alert.
+  is toasted.
 */
 const RENDERED = [
   "name",
@@ -164,7 +163,7 @@ export function PackageFormDialog({
     }
 
     // What lands on an input goes there; the message, and a field error under
-    // a name this dialog has no slot for, go to the alert below (FR-016b).
+    // a name this dialog has no slot for, are toasted (FR-016b).
     refusal.apply(result);
   });
 
@@ -181,8 +180,6 @@ export function PackageFormDialog({
             {isEditing ? `Edit ${pkg.name}` : "Create package"}
           </DialogTitle>
         </DialogHeader>
-
-        <FormErrorAlert errors={refusal.unplaced} />
 
         <form onSubmit={onSubmit} className="space-y-4">
           <Field label="Name" error={errors.name?.message}>

@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { toast } from "sonner";
 
 import { TermsDialogShell } from "@/components/terms/terms-dialog-shell";
 import { useTermsAgreement } from "@/hooks/useTermsAgreement";
@@ -14,9 +15,14 @@ import {
 } from "@/lib/ticket/availability";
 import { useEventTerms } from "@/hooks/event/useEventTerms";
 import { useAction } from "@/hooks/useAction";
+import { useToastSlot } from "@/hooks/useToastSlot";
+import { type Refusal, splitFormErrors } from "@/lib/form-errors";
 import { bookOrder, recordAgreement } from "@/services/order/book-order";
 import { checkoutItems } from "@/lib/ticket/selection";
 import type { SelectionLine } from "@/types/ticket/selection";
+
+const TERMS_CHANGED =
+  "The Terms & Conditions were updated. Please review the new version and agree again.";
 
 /**
  * The Terms & Conditions gate in front of booking (spec 008).
@@ -97,6 +103,8 @@ export function TermsDialog({
   // keeps the pending/error shape this dialog already reads, and guards the
   // double-submit synchronously — two clicks in one tick would otherwise book
   // two orders holding two sets of seats.
+  // The dialog's one refusal toast: a second refusal replaces the first.
+  const refusalToast = useToastSlot();
   const book = useAction(bookOrder);
   const agreement = useAction(recordAgreement);
 
@@ -108,6 +116,8 @@ export function TermsDialog({
   function handleOpenChange(next: boolean) {
     onOpenChange(next);
     if (!next) {
+      // A refusal toast describes this opening's attempt, not the next one's.
+      refusalToast.dismiss();
       // A booked-but-unagreed order left behind here is intentionally
       // abandoned: checkout refuses it and the hold sweeper reclaims it.
       setBookedOrderId(null);
@@ -128,10 +138,27 @@ export function TermsDialog({
   function handleTermsChanged() {
     handleOpenChange(false);
     void terms.refetch();
+    // Said AFTER the close, whose reset takes down any earlier toast: without it
+    // the dialog vanishes under the guest's press with no reason given.
+    toast.error(TERMS_CHANGED, { id: refusalToast.next() });
+  }
+
+  /**
+   * Toasts a refusal (spec 026 FR-016b, amended 2026-09-24). It used to render
+   * above the actions, inside the dialog, which grew it under the guest's
+   * pointer; the toast is seen over the open dialog and moves nothing.
+   */
+  function sayRefusal(result: Refusal) {
+    const said = agreementErrorMessage(
+      result,
+      splitFormErrors(result, []).unplaced.join(" ") || null,
+    );
+    if (said) toast.error(said, { id: refusalToast.next() });
   }
 
   async function handleAgree() {
     if (!terms.data || busy) return;
+    refusalToast.dismiss();
 
     let orderId = bookedOrderId;
 
@@ -157,7 +184,8 @@ export function TermsDialog({
           onAvailabilityRefusal(GENERAL_REFUSAL);
           return;
         }
-        // Other failures stay visible through the actions' error state.
+        // Other failures keep the dialog open, offering Retry.
+        sayRefusal(booked);
         return;
       }
       orderId = booked.order.order_id;
@@ -172,7 +200,11 @@ export function TermsDialog({
     if (!agreed) return;
     if (agreed.status === "error") {
       setNavigating(false);
-      if (agreed.code === API_CODES.termsChanged) handleTermsChanged();
+      if (agreed.code === API_CODES.termsChanged) {
+        handleTermsChanged();
+        return;
+      }
+      sayRefusal(agreed);
       return;
     }
 
@@ -185,10 +217,6 @@ export function TermsDialog({
     );
   }
 
-  const errorMessage =
-    agreementErrorMessage(book.result, book.error) ??
-    agreementErrorMessage(agreement.result, agreement.error);
-
   return (
     <TermsDialogShell
       open={open}
@@ -198,7 +226,6 @@ export function TermsDialog({
       agreed={agreed}
       onAgreedChange={setAgreed}
       onReachedEnd={onReachedEnd}
-      error={errorMessage}
       action={{
         // Booking places an order behind this press, so the label reports what
         // is happening. Registration has nothing to wait for and stays "Agree".
@@ -235,14 +262,12 @@ export function TermsDialog({
  */
 function agreementErrorMessage(
   result: { status: string; code?: number } | null,
-  /** The action host's own wording: the message AND any field errors (FR-016b). */
+  /** Everything the refusal says: the message AND any field errors (FR-016b). */
   error: string | null,
 ): string | null {
   if (result === null || result.status !== "error") return null;
 
-  if (result.code === API_CODES.termsChanged) {
-    return "The Terms & Conditions were updated. Please review the new version and agree again.";
-  }
+  if (result.code === API_CODES.termsChanged) return TERMS_CHANGED;
   // One sentence for a throttled request wherever it appears (spec 013 FR-012a),
   // which is only achievable if it is written once.
   if (result.code === API_CODES.rateLimited) {
@@ -251,7 +276,7 @@ function agreementErrorMessage(
 
   // The action already worded everything else — `actionFailure` passes the
   // server's own sentence through for the codes a guest can act on. Read from
-  // the host rather than `result.message`, which a refusal carrying field
+  // the split rather than `result.message`, which a refusal carrying field
   // errors could leave empty: the dialog then offered Retry and said nothing.
   return error;
 }

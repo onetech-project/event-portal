@@ -11,7 +11,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { GeneratedPasswordControl } from "@/components/shared/generated-password-control";
 import { PhoneInput } from "@/components/shared/phone-input";
 import { Field } from "@/components/ui/field";
@@ -115,7 +114,7 @@ export function EditUserDialog({
   // and refused. Meaningless while nothing is proposed.
   const [taken, setTaken] = useState(false);
   // The three inputs that show an error. A refusal naming anything else — the
-  // tenant or booth a move targets, or no field at all — is the dialog's alert.
+  // tenant or booth a move targets, or no field at all — is toasted.
   // No `clear()` on reopening: the caller's `key` remounts this per opening.
   const errors = useFormErrors({ rendered: ["username", "phone", "role_id"] });
   const [pending, startTransition] = useTransition();
@@ -192,8 +191,6 @@ export function EditUserDialog({
         </DialogHeader>
 
         <div className="space-y-4">
-          <FormErrorAlert errors={errors.unplaced} />
-
           <Field label="Username" error={errors.placed.username} required>
             <Input
               value={username}

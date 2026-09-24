@@ -15,6 +15,10 @@ import { cn } from "@/lib/utils";
  * a courtesy — `proofRejection` is what actually refuses, and the store's
  * upload policy refuses again after that.
  *
+ * It renders NO refusal. A rejected file is toasted by the caller (spec 026
+ * FR-016b, amended 2026-09-24): a line appearing under the panel pushed the
+ * confirm button down under the cashier's thumb.
+ *
  * The drag state is not decoration. Without a highlight there is no feedback
  * that the pointer is over a valid target, and a file dropped an inch outside
  * navigates the browser away from a half-finished sale.
@@ -23,7 +27,6 @@ export function ProofDropZone({
   fileName,
   attachedName,
   previewUrl,
-  error,
   disabled,
   onFile,
 }: Readonly<{
@@ -48,7 +51,6 @@ export function ProofDropZone({
    * the only check available before the sale is committed.
    */
   previewUrl?: string | null;
-  error: string | null;
   disabled: boolean;
   onFile: (file: File) => void;
 }>) {
@@ -148,12 +150,6 @@ export function ProofDropZone({
       <p aria-live="polite" className="sr-only">
         {attachedName ? `Attached: ${attachedName}` : ""}
       </p>
-
-      {error ? (
-        <p role="alert" className="mt-2 text-xs text-destructive">
-          {error}
-        </p>
-      ) : null}
     </div>
   );
 }

@@ -3,7 +3,6 @@
 import { AlertTriangle } from "lucide-react";
 import { type ReactNode } from "react";
 
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -35,6 +34,13 @@ import {
  * NOT in `components/ui/`, which holds generated shadcn primitives and earns its
  * lint exemptions by holding nothing else.
  *
+ * A REFUSAL IS NOT RENDERED HERE. The caller's `useFormErrors` toasts it
+ * (FR-016b, amended 2026-09-24), and the toast is seen over this dialog while it
+ * stays open: it used to render inside, growing the dialog under the pointer of
+ * the admin who had just pressed "Yes". Rendering it on the page BEHIND the
+ * dialog is the older failure that must not come back — under the backdrop, a
+ * pressed "Yes, deactivate" appeared to do nothing.
+ *
  * Distinct from `components/tenant/transaction/confirm-dialog.tsx`, which is the
  * till's last step before points move and whose copy is fixed by FR-083 and
  * FR-084. That one confirms a thing being DONE; this one confirms a thing being
@@ -47,7 +53,6 @@ export function ConfirmDestructiveDialog({
   confirmLabel,
   pendingLabel,
   pending = false,
-  error = [],
   onConfirm,
   onCancel,
 }: Readonly<{
@@ -67,15 +72,6 @@ export function ConfirmDestructiveDialog({
   confirmLabel: string;
   pendingLabel?: string;
   pending?: boolean;
-  /**
-   * Why the confirmed action was REFUSED — `useFormErrors().unplaced`, or `[]`.
-   *
-   * Shown INSIDE this dialog, because this dialog is still open when the refusal
-   * arrives: the tenant and booth headers rendered theirs on the page behind it,
-   * under the backdrop, where a pressed "Yes, deactivate" appeared to do nothing
-   * (FR-016b, 2026-09-17).
-   */
-  error?: readonly string[];
   onConfirm: () => void;
   onCancel: () => void;
 }>) {
@@ -100,7 +96,6 @@ export function ConfirmDestructiveDialog({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
-        <FormErrorAlert errors={error} className="mx-4 w-auto" />
         <DialogFooter className="mx-0 mb-0 gap-3 sm:justify-center">
           <Button
             type="button"

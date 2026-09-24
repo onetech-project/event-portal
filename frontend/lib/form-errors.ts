@@ -14,8 +14,9 @@ import { type ActionResult } from "@/lib/action-state";
  * message had been dropped for having field errors at all (2026-09-17).
  *
  * So a form declares the names it has an error slot for. A field error under one
- * of those is PLACED, on its input. Anything else is UNPLACED, and the form shows
- * it in its own alert. Nothing a refusal carries can fall between the two.
+ * of those is PLACED, on its input. Anything else is UNPLACED, and is toasted
+ * (`useFormErrors` does it — FR-016b, amended 2026-09-24). Nothing a refusal
+ * carries can fall between the two.
  *
  * The list is explicit rather than derived. A validation schema's keys are not
  * error slots — a switch has none, a date range shows one of its two — most
@@ -69,7 +70,7 @@ export function hasFieldErrors(result: Refusal | null | undefined): boolean {
 }
 
 /**
- * Splits a refusal into what lands on inputs and what the form's alert shows.
+ * Splits a refusal into what lands on inputs and what the toast says.
  *
  * THE DISPLAY RULE. The message is shown when anything is unplaced, or when
  * nothing was placed at all. When every field error landed on an input it is

@@ -1,12 +1,9 @@
-import {
-  cleanup,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+
+import { Toaster } from "@/components/ui/sonner";
 
 const replace = vi.hoisted(() => vi.fn());
 let search = new URLSearchParams();
@@ -32,6 +29,26 @@ vi.mock("@/services/auth/sign-in", () => ({
 
 const { StaffSignInForm } = await import("./staff-sign-in-form");
 
+/**
+ * The form, plus the Toaster it needs to show what it now toasts (FR-016b,
+ * amended 2026-09-24).
+ *
+ * THE TOASTER COMES FIRST, exactly as `SignInScreen` mounts it. Sonner's Toaster
+ * subscribes in an effect and replays nothing, and React runs effects child-first
+ * — so with the Toaster second, the `?reason=expired` notice the form raises from
+ * its own mount effect is published to nobody and lost. That was a real defect on
+ * the sign-in screen, not a testing artefact; this ordering is what reproduces the
+ * shipped tree rather than a friendlier one.
+ */
+function renderForm(subtitle = "Please log in to access your game master") {
+  return render(
+    <>
+      <Toaster />
+      <StaffSignInForm subtitle={subtitle} />
+    </>,
+  );
+}
+
 beforeEach(() => {
   // Reset per test: both are module state, so a scenario that sets
   // `reason=expired` or moves to another workspace would otherwise leak into
@@ -42,6 +59,7 @@ beforeEach(() => {
   signIn
     .mockReset()
     .mockResolvedValue({ status: "success", redirectTo: "/tenant" });
+  toast.dismiss(); // Sonner's queue is module-global and outlives cleanup
 });
 
 afterEach(() => {
@@ -60,9 +78,7 @@ describe("the credential field", () => {
    * workspaces were unreachable through the UI.
    */
   it("accepts the 12-character alphanumeric password the API issues", async () => {
-    render(
-      <StaffSignInForm subtitle="Please log in to access your game master" />,
-    );
+    renderForm();
     const user = userEvent.setup();
 
     const issued = "K7M2PQR9TXAB";
@@ -73,9 +89,7 @@ describe("the credential field", () => {
   });
 
   it("is an ordinary password box, with no digit-only entry left anywhere", () => {
-    render(
-      <StaffSignInForm subtitle="Please log in to access your game master" />,
-    );
+    renderForm();
 
     expect(screen.getByLabelText("Password")).toHaveAttribute(
       "type",
@@ -85,9 +99,7 @@ describe("the credential field", () => {
   });
 
   it("asks for a username", () => {
-    render(
-      <StaffSignInForm subtitle="Please log in to access your game master" />,
-    );
+    renderForm();
     expect(screen.getByLabelText("Username")).toBeInTheDocument();
   });
 });
@@ -103,9 +115,7 @@ describe("what the screen promises", () => {
     // rewritten on 2026-09-03 and pinning it verbatim made a copy edit look
     // like a regression; what must not change is that a human is named and no
     // self-service affordance is offered.
-    render(
-      <StaffSignInForm subtitle="Please log in to access your game master" />,
-    );
+    renderForm();
 
     expect(screen.getByText(/helpdesk/i)).toBeInTheDocument();
     expect(
@@ -123,7 +133,7 @@ describe("what the screen promises", () => {
    */
   it("omits the helpdesk note where there is nobody to escalate to", () => {
     pathname = "/super-admin/login";
-    render(<StaffSignInForm subtitle="Please log in to the console" />);
+    renderForm("Please log in to the console");
 
     expect(screen.queryByText(/helpdesk/i)).toBeNull();
     expect(
@@ -131,12 +141,13 @@ describe("what the screen promises", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("explains an expired session", () => {
+  it("toasts an expired session (FR-016b, amended 2026-09-24)", async () => {
+    // No more inline alert above the fields, which vanished the moment a
+    // refusal arrived and shifted the whole form up under the pointer of
+    // someone who had just pressed "Get Started".
     search = new URLSearchParams({ reason: "expired" });
-    render(
-      <StaffSignInForm subtitle="Please log in to access your game master" />,
-    );
-    expect(screen.getByText(/session expired/i)).toBeInTheDocument();
+    renderForm();
+    expect(await screen.findByText(/session expired/i)).toBeInTheDocument();
   });
 });
 
@@ -144,9 +155,7 @@ describe("submitting", () => {
   it("sends the typed credential and follows the destination", async () => {
     const user = userEvent.setup();
     search = new URLSearchParams({ next: "/tenant/scan" });
-    render(
-      <StaffSignInForm subtitle="Please log in to access your game master" />,
-    );
+    renderForm();
 
     await user.type(screen.getByLabelText("Username"), "tenant-01");
     await user.type(screen.getByLabelText("Password"), "123456");
@@ -166,9 +175,7 @@ describe("submitting", () => {
       message: "Those sign-in details are incorrect.",
     });
     const user = userEvent.setup();
-    render(
-      <StaffSignInForm subtitle="Please log in to access your game master" />,
-    );
+    renderForm();
 
     await user.type(screen.getByLabelText("Username"), "tenant-01");
     await user.type(screen.getByLabelText("Password"), "123456");
@@ -194,9 +201,7 @@ describe("submitting", () => {
       message: "Those sign-in details are incorrect.",
     });
     const user = userEvent.setup();
-    render(
-      <StaffSignInForm subtitle="Please log in to access your game master" />,
-    );
+    renderForm();
 
     await user.type(screen.getByLabelText("Username"), "tenant-01");
     await user.type(screen.getByLabelText("Password"), "Xy7Kp2Qm9Rt4");
@@ -228,9 +233,7 @@ describe("submitting", () => {
       fieldErrors: { username: "No such account." },
     });
     const user = userEvent.setup();
-    render(
-      <StaffSignInForm subtitle="Please log in to access your game master" />,
-    );
+    renderForm();
 
     await user.type(screen.getByLabelText("Username"), "tenant-01");
     await user.type(screen.getByLabelText("Password"), "123456");
@@ -242,28 +245,26 @@ describe("submitting", () => {
   });
 
   /*
-    FR-016b. No message, and a name neither box renders. The form used to hand
-    every name to `setError`, which filed this one where nothing shows it — so
-    the press re-rendered an unchanged form.
+    FR-016b, amended 2026-09-24. No message, and a name neither box renders.
+    The form used to hand every name to `setError`, which filed this one where
+    nothing shows it — so the press re-rendered an unchanged form. It is
+    toasted now rather than rendered in an alert inside the form.
   */
-  it("shows a field error neither box renders in the form's alert", async () => {
+  it("toasts a field error neither box renders", async () => {
     signIn.mockResolvedValue({
       status: "error",
       fieldErrors: { email: "Sign in with your username, not an address." },
     });
     const user = userEvent.setup();
-    render(
-      <StaffSignInForm subtitle="Please log in to access your game master" />,
-    );
+    renderForm();
 
     await user.type(screen.getByLabelText("Username"), "tenant-01");
     await user.type(screen.getByLabelText("Password"), "123456");
     await user.click(screen.getByRole("button", { name: /get started/i }));
 
-    const form = screen.getByRole("form", { name: "Sign in" });
-    expect(await within(form).findByRole("alert")).toHaveTextContent(
-      "Sign in with your username, not an address.",
-    );
+    expect(
+      await screen.findByText("Sign in with your username, not an address."),
+    ).toBeInTheDocument();
     expect(replace).not.toHaveBeenCalled();
   });
 
@@ -275,9 +276,7 @@ describe("submitting", () => {
       })
       .mockReturnValueOnce(new Promise(() => {}));
     const user = userEvent.setup();
-    render(
-      <StaffSignInForm subtitle="Please log in to access your game master" />,
-    );
+    renderForm();
 
     await user.type(screen.getByLabelText("Username"), "tenant-01");
     await user.type(screen.getByLabelText("Password"), "123456");
@@ -296,9 +295,7 @@ describe("submitting", () => {
 
   it("does not reach the API for a credential the schema already refuses", async () => {
     const user = userEvent.setup();
-    render(
-      <StaffSignInForm subtitle="Please log in to access your game master" />,
-    );
+    renderForm();
 
     await user.type(screen.getByLabelText("Username"), "tenant-01");
     await user.type(screen.getByLabelText("Password"), "12345");

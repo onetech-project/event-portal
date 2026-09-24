@@ -1,6 +1,9 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+
+import { Toaster } from "@/components/ui/sonner";
 
 const resendTicketEmail = vi.hoisted(() => vi.fn());
 
@@ -18,6 +21,8 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 beforeEach(() => {
+  // Sonner's queue is module-global and outlives `cleanup`.
+  toast.dismiss();
   resendTicketEmail.mockReset().mockResolvedValue({
     status: "success",
     message: "Tickets sent to ada@example.com.",
@@ -27,12 +32,15 @@ beforeEach(() => {
 /** One PAID order's menu, opened — the only state with anything to press. */
 async function openMenu() {
   render(
-    <OrderRowActions
-      orderId="o-1"
-      orderNumber="ORD-0001"
-      orderStatus="PAID"
-      isRegistration={false}
-    />,
+    <>
+      <OrderRowActions
+        orderId="o-1"
+        orderNumber="ORD-0001"
+        orderStatus="PAID"
+        isRegistration={false}
+      />
+      <Toaster />
+    </>,
   );
   const user = userEvent.setup();
   await user.click(
@@ -62,9 +70,9 @@ describe("OrderRowActions", () => {
 
     await user.click(screen.getByRole("menuitem", { name: /Resend email/ }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "That order has not been paid.",
-    );
+    expect(
+      await screen.findByText("That order has not been paid."),
+    ).toBeInTheDocument();
   });
 
   /*
@@ -83,9 +91,9 @@ describe("OrderRowActions", () => {
 
     await user.click(screen.getByRole("menuitem", { name: /Resend email/ }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "That order belongs to another event.",
-    );
+    expect(
+      await screen.findByText("That order belongs to another event."),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/sent again/i)).toBeNull();
   });
 
@@ -107,8 +115,8 @@ describe("OrderRowActions", () => {
       screen.getByRole("menuitem", { name: /Download e-ticket/ }),
     );
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "That order has not been paid.",
-    );
+    expect(
+      await screen.findByText("That order has not been paid."),
+    ).toBeInTheDocument();
   });
 });

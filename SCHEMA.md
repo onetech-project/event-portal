@@ -1357,11 +1357,13 @@ CREATE TABLE booth_ticket_awards (
 -- resolves a type by id, never by name.
 --
 -- It CLASSIFIES an upload; it does not CONFIGURE one. There is deliberately no
--- is_public, no prefix and no size column: whether an object is public follows
--- from its type in application code, because the object-key prefix is what the
--- bucket policy actually enforces. A flag here would be a second source of
--- truth whose disagreement with the first is silent until a payment proof is
--- served publicly.
+-- is_public, no folder and no size column. No object is public (spec 032,
+-- constitution 11.0.0): every read is a signed link. What the type still decides,
+-- in application code, is the key's top-level folder (tenant/, visitor/, event/)
+-- and from it the KIND of link -- a reusable one for a brand asset, a five-minute
+-- one per read for evidence. A flag here would be a second source of truth whose
+-- disagreement with the first is silent until a payment proof is handed out as a
+-- link every visitor can use.
 CREATE TABLE master_upload_type (
     id SMALLINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, -- seeded 1..6; the ids are a schema contract
     -- TENANT_PROOF, EVENT_BANNER, EVENT_LOGO (000021); STORY_FOLLOW_EVENT,
@@ -1369,7 +1371,9 @@ CREATE TABLE master_upload_type (
     -- STORY_FOLLOW_JIVE/_MANJO -- the ids did not move, only the code and the
     -- label, because the accounts became configuration in 000056 and those
     -- names were the last brand literals. Spec 029 -- the three proofs of
-    -- one story submission, all under the private stories/ prefix)
+    -- one story submission, all under the visitor/ folder, laid out by spec
+    -- 032 FR-025 as visitor/{eventID}/{YYYY-MM-DD}/{uuid}.{ext}. Older ones
+    -- sit under stories/ until the one-time move, FR-026, relocates them)
     code VARCHAR(30) NOT NULL UNIQUE,
     name VARCHAR(100) NOT NULL, -- display ONLY; nothing resolves a type by it
     is_active BOOLEAN NOT NULL DEFAULT TRUE, -- retire a type here, never by deleting the row
@@ -1392,11 +1396,18 @@ CREATE TABLE master_upload_type (
 --
 -- THERE IS NO event_id AND NO tenant_id COLUMN. A column that must point at a
 -- transaction OR an event cannot carry a foreign key to either, and three id
--- columns was one too many. Both values survive in the SERVER-CHOSEN object key
--- (proofs/{eventID}/{tenantID}/...), which is what the storage prefix policy
--- reads. Authorization RESOLVES the owning event -- for a brand asset ref_id IS
--- the event, for a proof it is reached through the transaction -- and must not
--- parse the key, or a naming change becomes a privilege change.
+-- columns was one too many. Both values survive in the SERVER-CHOSEN object
+-- key, laid out by spec 032 FR-025 (one date folder, a fresh UUID file name):
+--   tenant/{eventID}/{tenantID}/{YYYY-MM-DD}/{uuid}.{ext}   payment proof
+--   visitor/{eventID}/{YYYY-MM-DD}/{uuid}.{ext}             story proof
+--   event/{eventID}/{YYYY-MM-DD}/{uuid}.{ext}               banner or logo
+-- Older files sit under proofs/, stories/ and brand/ with a YYYY/MM/DD date
+-- until the one-time move (FR-026) copies each one and rewrites its object_key.
+-- Nothing reads an id back out of a key; only its TOP-LEVEL FOLDER carries
+-- meaning, and it decides how a link to the file is signed. Authorization
+-- RESOLVES the owning event -- for a brand asset ref_id IS the event, for a
+-- proof it is reached through the transaction -- and must not parse the key,
+-- or a naming change becomes a privilege change.
 --
 -- The price of the missing FK is stated rather than hidden: the old
 -- ON DELETE RESTRICT is gone, so the database no longer refuses to delete a

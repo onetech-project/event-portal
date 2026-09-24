@@ -1,7 +1,9 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 
+import { Toaster } from "@/components/ui/sonner";
 import type { Page } from "@/types/common/paging";
 import type { TenantSale } from "@/types/points/admin";
 
@@ -42,6 +44,7 @@ beforeEach(() => {
       },
     ],
   });
+  toast.dismiss(); // Sonner's queue is module-global and outlives cleanup
 });
 
 const sale = (over: Partial<TenantSale> = {}): TenantSale => ({
@@ -151,14 +154,19 @@ describe("TenantSalesTable", () => {
     expect(voidSale).not.toHaveBeenCalled();
   });
 
-  it("shows the API's refusal rather than swallowing it", async () => {
+  it("toasts the API's refusal rather than swallowing it (FR-016b, amended 2026-09-24)", async () => {
     voidSale.mockResolvedValue({
       status: "error",
       message:
         "That sale has already been voided. Its points were reversed then.",
     });
     const user = userEvent.setup();
-    render(<TenantSalesTable tenantID="t1" sales={page([sale()])} query="" />);
+    render(
+      <>
+        <TenantSalesTable tenantID="t1" sales={page([sale()])} query="" />
+        <Toaster />
+      </>,
+    );
 
     await user.click(screen.getByRole("button", { name: /void the sale of/i }));
     const dialog = await screen.findByRole("dialog");
@@ -170,7 +178,7 @@ describe("TenantSalesTable", () => {
     expect(await screen.findByText(/already been voided/i)).toBeInTheDocument();
   });
 
-  it("shows a refusal that carries only a field error (FR-016b)", async () => {
+  it("toasts a refusal that carries only a field error (FR-016b, amended 2026-09-24)", async () => {
     // No message, and a name no input here renders. This read the message alone
     // and showed nothing: the void was refused and the table looked unchanged.
     voidSale.mockResolvedValue({
@@ -178,7 +186,12 @@ describe("TenantSalesTable", () => {
       fieldErrors: { sale_id: "That sale belongs to another tenant." },
     });
     const user = userEvent.setup();
-    render(<TenantSalesTable tenantID="t1" sales={page([sale()])} query="" />);
+    render(
+      <>
+        <TenantSalesTable tenantID="t1" sales={page([sale()])} query="" />
+        <Toaster />
+      </>,
+    );
 
     await user.click(screen.getByRole("button", { name: /void the sale of/i }));
     const dialog = await screen.findByRole("dialog");
@@ -186,9 +199,9 @@ describe("TenantSalesTable", () => {
       within(dialog).getByRole("button", { name: /yes, void it/i }),
     );
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "That sale belongs to another tenant.",
-    );
+    expect(
+      await screen.findByText("That sale belongs to another tenant."),
+    ).toBeInTheDocument();
   });
 
   it("labels the action VOID, not delete, because nothing is removed", async () => {
@@ -281,10 +294,15 @@ describe("TenantSalesTable", () => {
     expect(within(dialog).queryByRole("button", { name: /next/i })).toBeNull();
   });
 
-  it("says so when a sale's proof is no longer stored", async () => {
+  it("toasts when a sale's proof is no longer stored", async () => {
     proofsForEntry.mockResolvedValue({ status: "success", proofs: [] });
     const user = userEvent.setup();
-    render(<TenantSalesTable tenantID="t1" sales={page([sale()])} query="" />);
+    render(
+      <>
+        <TenantSalesTable tenantID="t1" sales={page([sale()])} query="" />
+        <Toaster />
+      </>,
+    );
 
     await user.click(screen.getByRole("button", { name: /view receipt/i }));
 

@@ -7,6 +7,9 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+
+import { Toaster } from "@/components/ui/sonner";
 
 const refresh = vi.hoisted(() => vi.fn());
 const changeUsername = vi.hoisted(() => vi.fn());
@@ -36,6 +39,7 @@ function open(onClose = vi.fn()) {
         onClose={onClose}
         onIdentify={onIdentify}
       />
+      <Toaster />
     </QueryClientProvider>,
   );
   return { onClose };
@@ -47,6 +51,8 @@ beforeEach(() => {
   changeUsername
     .mockReset()
     .mockResolvedValue({ status: "success", username: "Arjuna" });
+  // Sonner's queue is module-global and outlives `cleanup`.
+  toast.dismiss();
 });
 
 afterEach(cleanup);
@@ -119,7 +125,7 @@ describe("ChangeUsernameDialog", () => {
     anything else — here a field the dialog does not render, beside the
     message — is the dialog's own alert, and does not mark the name invalid.
   */
-  it("shows what the box cannot carry in the dialog's own alert", async () => {
+  it("toasts what the box cannot carry", async () => {
     changeUsername.mockResolvedValue({
       status: "error",
       code: 400001,
@@ -132,10 +138,12 @@ describe("ChangeUsernameDialog", () => {
     fireEvent.change(box, { target: { value: "Arjuna" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Some fields are missing or invalid.");
-    expect(alert).toHaveTextContent("This event has no leaderboard.");
-    expect(screen.getByRole("dialog")).toContainElement(alert);
+    await waitFor(() =>
+      expect(document.body).toHaveTextContent("This event has no leaderboard."),
+    );
+    expect(document.body).toHaveTextContent(
+      "Some fields are missing or invalid.",
+    );
     expect(box).toHaveAttribute("aria-invalid", "false");
   });
 
@@ -154,7 +162,11 @@ describe("ChangeUsernameDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(onIdentify).toHaveBeenCalledTimes(1));
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      document.querySelectorAll(
+        '[data-sonner-toast]:not([data-removed="true"])',
+      ),
+    ).toHaveLength(0);
     expect(screen.queryByText(/something went wrong/i)).toBeNull();
     expect(refresh).not.toHaveBeenCalled();
     // Closing is the page's decision, made with opening identification.

@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 
+import { Toaster } from "@/components/ui/sonner";
 import { ImageDropzone } from "./image-dropzone";
 
 /**
@@ -13,6 +15,8 @@ const realRevoke = URL.revokeObjectURL;
 beforeEach(() => {
   URL.createObjectURL = vi.fn(() => "blob:chosen-file") as never;
   URL.revokeObjectURL = vi.fn(() => {}) as never;
+  // Sonner's queue is module-global and outlives `cleanup`.
+  toast.dismiss();
 });
 afterEach(() => {
   URL.createObjectURL = realCreate;
@@ -40,63 +44,79 @@ describe("ImageDropzone", () => {
    * The refusal happens HERE rather than on submit, so the operator loses one
    * click instead of a filled-in form.
    */
-  it("refuses a file over the size limit and names its size", () => {
+  // FR-016b, amended 2026-09-24: the refusal is a TOAST, not an alert
+  // rendered under the dropzone.
+  it("refuses a file over the size limit and names its size", async () => {
     const onFile = vi.fn(() => {});
     render(
-      <ImageDropzone
-        label="Banner"
-        file={null}
-        onFile={onFile}
-        maxBytes={5 * MB}
-      />,
+      <>
+        <ImageDropzone
+          label="Banner"
+          file={null}
+          onFile={onFile}
+          maxBytes={5 * MB}
+        />
+        <Toaster />
+      </>,
     );
 
     choose(fileOf("huge.png", "image/png", Math.round(8.4 * MB)));
 
-    expect(screen.getByRole("alert").textContent).toContain("8.4 MB");
-    expect(screen.getByRole("alert").textContent).toContain("limit is 5 MB");
+    const toastEl = await screen.findByText(/8\.4 MB/);
+    expect(toastEl.textContent).toContain("limit is 5 MB");
     // NOT handed to the form: a refused file must not be submittable.
     expect(onFile).toHaveBeenCalledWith(null);
   });
 
-  it("refuses a file that is not one of the accepted types", () => {
+  it("refuses a file that is not one of the accepted types", async () => {
     const onFile = vi.fn(() => {});
     render(
-      <ImageDropzone
-        label="Banner"
-        file={null}
-        onFile={onFile}
-        accept={["image/jpeg", "image/png"]}
-      />,
+      <>
+        <ImageDropzone
+          label="Banner"
+          file={null}
+          onFile={onFile}
+          accept={["image/jpeg", "image/png"]}
+        />
+        <Toaster />
+      </>,
     );
 
     choose(fileOf("notes.pdf", "application/pdf", 1024));
 
-    expect(screen.getByRole("alert").textContent).toContain(
-      "JPEG or PNG image",
-    );
+    expect(await screen.findByText(/JPEG or PNG image/)).toBeInTheDocument();
     expect(onFile).toHaveBeenCalledWith(null);
   });
 
-  it("refuses an empty file, which would upload as a broken image", () => {
+  it("refuses an empty file, which would upload as a broken image", async () => {
     const onFile = vi.fn(() => {});
-    render(<ImageDropzone label="Banner" file={null} onFile={onFile} />);
+    render(
+      <>
+        <ImageDropzone label="Banner" file={null} onFile={onFile} />
+        <Toaster />
+      </>,
+    );
 
     choose(fileOf("empty.png", "image/png", 0));
 
-    expect(screen.getByRole("alert").textContent).toContain("empty");
+    expect(await screen.findByText(/empty/)).toBeInTheDocument();
     expect(onFile).toHaveBeenCalledWith(null);
   });
 
-  it("hands an acceptable file to the form and shows no refusal", () => {
+  it("hands an acceptable file to the form and shows no refusal", async () => {
     const onFile = vi.fn(() => {});
-    render(<ImageDropzone label="Banner" file={null} onFile={onFile} />);
+    render(
+      <>
+        <ImageDropzone label="Banner" file={null} onFile={onFile} />
+        <Toaster />
+      </>,
+    );
 
     const good = fileOf("banner.png", "image/png", 2 * MB);
     choose(good);
 
     expect(onFile).toHaveBeenCalledWith(good);
-    expect(screen.queryAllByRole("alert").length).toBe(0);
+    expect(screen.queryByText(/different kind|the limit is|empty/i)).toBeNull();
   });
 
   /**

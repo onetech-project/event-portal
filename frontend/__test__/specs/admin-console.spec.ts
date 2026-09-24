@@ -42,6 +42,7 @@ import {
   waitForMail,
 } from "../support/mail";
 import { clientIdentity, config } from "../support/env";
+import { toasts, toastWith } from "../support/toast";
 
 // This file's own client identity, so its requests never draw on another
 // spec file's throttle allowance (frontend-architecture-refactor FR-038g-i).
@@ -82,7 +83,9 @@ test.describe("Admin console", () => {
       .fill("definitely-not-the-password");
     await form.getByRole("button", { name: /get started/i }).click();
 
-    await expect(page.getByRole("alert").first()).toBeVisible();
+    // Toasted (spec 026 FR-016b, amended 2026-09-24): the refusal names no
+    // field either box renders.
+    await expect(toasts(page).first()).toBeVisible();
     await expect(page).toHaveURL(/\/super-admin\/login/);
   });
 
@@ -604,16 +607,19 @@ test.describe("Admin console", () => {
     // THE CONSOLE SAYS WHY, in the API's words (spec 026 FR-019a, SC-064).
     // `EVENT_HAS_ORDERS` rendered 400000 until 2026-09-17 — not a speakable
     // number — so the refusal this whole guard exists to explain reached the
-    // operator as "Something went wrong". `/\S/` skips Next's permanently empty
-    // route announcer, which also carries `role="alert"`.
+    // operator as "Something went wrong". Read from the TOAST: a refusal is no
+    // longer rendered into the page (FR-016b, amended 2026-09-24).
     const admin = new AdminConsole(page);
     await admin.signIn(config.admin.username, config.admin.password);
     await admin.openEvent(event.id);
     await page.getByRole("button", { name: "Delete event" }).click();
     await page.getByRole("button", { name: /yes, delete it/i }).click();
-    await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveText(
-      "This event cannot be deleted because one of its ticket types has been ordered.",
-    );
+    await expect(
+      toastWith(
+        page,
+        "This event cannot be deleted because one of its ticket types has been ordered.",
+      ),
+    ).toBeVisible();
   });
 
   /**

@@ -10,7 +10,6 @@ import { ActivityBasePointsCard } from "@/components/admin/settings/activity-bas
 import { SettingsSection } from "@/components/admin/settings/settings-section";
 import { TenantRuleEditor } from "@/components/admin/settings/tenant-rule-editor";
 import { UnitInput } from "@/components/admin/settings/unit-input";
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useFormErrors } from "@/hooks/useFormErrors";
 import { settingsProblems } from "@/schema/points/settings";
@@ -70,9 +69,10 @@ export function PointSettingsForm({
     The rule editor draws ONE mode's inputs, so the other mode's paths are not
     rendered, and a condition row exists per condition. A refusal naming
     anything else — `tenant_rule.mode`, a row that is not there, or no field at
-    all — goes to the alert, at the top of the form AND beside Apply. It used to
-    be read by name alone, so an unmatched path rendered nowhere (FR-016b,
-    2026-09-17).
+    all — is toasted, which is on screen wherever the admin has scrolled to.
+    It used to be read by name alone, so an unmatched path rendered nowhere
+    (FR-016b, 2026-09-17), and then rendered at the top of the form and beside
+    Apply until toasts replaced both (amended 2026-09-24).
   */
   const errors = useFormErrors({
     rendered: [
@@ -154,8 +154,6 @@ export function PointSettingsForm({
       */
       className="space-y-6 pb-28"
     >
-      <FormErrorAlert errors={errors.unplaced} />
-
       <ActivityBasePointsCard form={form} patch={patch} problem={problem} />
 
       {/* ── 2. Social Media Validation ─────────────────────────────────── */}
@@ -275,7 +273,6 @@ export function PointSettingsForm({
         onDiscard={discard}
         pending={pending}
         ready={ready}
-        errors={errors.unplaced}
       />
     </form>
   );

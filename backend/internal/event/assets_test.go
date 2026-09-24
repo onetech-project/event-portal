@@ -67,16 +67,30 @@ func (r *recordingProofs) MintUpload(_ context.Context, spec objectstore.UploadS
 	}, nil
 }
 
-func (r *recordingProofs) PublicURL(key string) (string, bool) {
-	return "https://cdn.example/" + key, true
+// fakeLinks signs any key it is given without dialing anything. The folder gate
+// is objectstore.BrandLinks' job and is tested there; these tests only care
+// which event's asset a link was made for.
+type fakeLinks struct{}
+
+func (fakeLinks) Link(_ context.Context, key string) (string, bool, error) {
+	return "https://store.test/ticketing/" + key + "?X-Amz-Signature=fake", true, nil
+}
+
+func (f fakeLinks) Links(ctx context.Context, keys []string) (map[string]string, error) {
+	out := make(map[string]string, len(keys))
+	for _, k := range keys {
+		out[k], _, _ = f.Link(ctx, k)
+	}
+	return out, nil
 }
 
 // recordingAssets is the `uploads` hop, remembering who was recorded and what
 // was attached to which event.
 type recordingAssets struct {
-	recordedBy  []uuid.UUID
-	replacedFor []uuid.UUID
-	current     string
+	recordedBy   []uuid.UUID
+	replacedFor  []uuid.UUID
+	current      string
+	currentCalls int
 }
 
 func (r *recordingAssets) Record(_ context.Context, _ string, _ objectstore.Type, createdBy uuid.UUID, _ string) (uuid.UUID, error) {
@@ -84,17 +98,26 @@ func (r *recordingAssets) Record(_ context.Context, _ string, _ objectstore.Type
 	return uuid.New(), nil
 }
 
-func (r *recordingAssets) Replace(_ context.Context, _ objectstore.Type, eventID, _ uuid.UUID, _ *int64) error {
+func (r *recordingAssets) Replace(_ context.Context, _ objectstore.Type, eventID, _ uuid.UUID, _ *int64) (string, error) {
 	r.replacedFor = append(r.replacedFor, eventID)
 	r.current = fmt.Sprintf("brand/%s.png", eventID)
-	return nil
+	return r.current, nil
 }
 
 func (r *recordingAssets) Current(_ context.Context, _ objectstore.Type, _ uuid.UUID) (string, bool, error) {
+	r.currentCalls++
 	if r.current == "" {
 		return "", false, nil
 	}
 	return r.current, true, nil
+}
+
+func (r *recordingAssets) CurrentAll(context.Context, uuid.UUID) (map[objectstore.Type]string, error) {
+	return map[objectstore.Type]string{}, nil
+}
+
+func (r *recordingAssets) CurrentMany(context.Context, objectstore.Type, []uuid.UUID) (map[uuid.UUID]string, error) {
+	return map[uuid.UUID]string{}, nil
 }
 
 // brandAPI mounts the brand surfaces over the two fakes.
@@ -110,6 +133,12 @@ func (r *recordingAssets) Current(_ context.Context, _ objectstore.Type, _ uuid.
 // here as a test rather than as a memory.
 func brandAPI(t *testing.T, superAdmin bool) (*echo.Echo, *recordingProofs, *recordingAssets, uuid.UUID, uuid.UUID) {
 	t.Helper()
+	return brandAPIWith(t, superAdmin, fakeLinks{})
+}
+
+// brandAPIWith is brandAPI over a chosen producer of links.
+func brandAPIWith(t *testing.T, superAdmin bool, links event.BrandLinker) (*echo.Echo, *recordingProofs, *recordingAssets, uuid.UUID, uuid.UUID) {
+	t.Helper()
 
 	sessionEvent := uuid.New()
 	sessionActor := uuid.New()
@@ -119,8 +148,7 @@ func brandAPI(t *testing.T, superAdmin bool) (*echo.Echo, *recordingProofs, *rec
 	e := echo.New()
 	e.HTTPErrorHandler = httpx.ErrorHandler(logger.NewWithWriter(&bytes.Buffer{}, logger.LevelError))
 
-	h := event.NewHandler(event.NewService(nil, nil, nil, nil).
-		WithBrandAssets(assets, store))
+	h := event.NewHandler(quietService().WithBrandAssets(assets, store, links))
 
 	// The event ADMIN's actor: an event and a user.
 	actor := func(echo.Context) (uuid.UUID, uuid.UUID, bool) {
@@ -206,7 +234,8 @@ func TestTheSuperAdminAttachesAnAssetToTheEventInThePath(t *testing.T) {
 		Data event.BrandAssetResponse `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-	assert.Contains(t, body.Data.URL, other.String(),
+	require.NotNil(t, body.Data.URL)
+	assert.Contains(t, *body.Data.URL, other.String(),
 		"the address returned must be the one just written, not the session event's")
 }
 
@@ -222,7 +251,7 @@ func TestAMintWithNoSignedInAccountIsRefused(t *testing.T) {
 	e := echo.New()
 	e.HTTPErrorHandler = httpx.ErrorHandler(logger.NewWithWriter(&bytes.Buffer{}, logger.LevelError))
 	h := event.NewHandler(event.NewService(nil, nil, nil, nil).
-		WithBrandAssets(assets, store))
+		WithBrandAssets(assets, store, fakeLinks{}))
 	h.RegisterSuperAdminAssetRoutes(e.Group("/api/v1"),
 		func(echo.Context) (uuid.UUID, bool) { return uuid.Nil, false })
 
@@ -290,8 +319,8 @@ func TestTheSuperAdminReadsAnyEventsCurrentAsset(t *testing.T) {
 		"/api/v1/events/"+other.String()+"/brand/logo", "")
 	require.Equal(t, http.StatusOK, empty.Code, empty.Body.String())
 
-	require.NoError(t, assets.Replace(context.Background(),
-		objectstore.TypeEventLogo, other, uuid.New(), nil))
+	_, err := assets.Replace(context.Background(), objectstore.TypeEventLogo, other, uuid.New(), nil)
+	require.NoError(t, err)
 
 	rec := brandReq(t, e, http.MethodGet,
 		"/api/v1/events/"+other.String()+"/brand/logo", "")
@@ -301,7 +330,8 @@ func TestTheSuperAdminReadsAnyEventsCurrentAsset(t *testing.T) {
 		Data event.BrandAssetResponse `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-	assert.Contains(t, body.Data.URL, other.String())
+	require.NotNil(t, body.Data.URL)
+	assert.Contains(t, *body.Data.URL, other.String())
 }
 
 // TestTheSuperAdminBrandRouteRefusesAnUnknownKind mirrors the Admin surface's
@@ -345,4 +375,108 @@ func TestAttachingWithNoUploadIsRefused(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Empty(t, assets.replacedFor)
+}
+
+// urlOf is the address a brand response answered with, "" for a null one.
+func urlOf(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var body struct {
+		Data event.BrandAssetResponse `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body), rec.Body.String())
+	if body.Data.URL == nil {
+		return ""
+	}
+	return *body.Data.URL
+}
+
+// A save that committed is a save that happened. Signing the link it answers
+// with can still fail — a misconfigured signer, say — and that must cost the
+// console its preview, never a 500 for an image that is already live: the
+// organiser would upload again, for nothing.
+func TestASavedAssetWhoseLinkCannotBeSignedStillSucceeds(t *testing.T) {
+	for name, path := range map[string]string{
+		"admin":       "/api/v1/admin/brand/logo",
+		"super admin": "/api/v1/events/" + uuid.NewString() + "/brand/logo",
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, _, assets, _, _ := brandAPIWith(t, true, failingLinks{})
+
+			rec := brandReq(t, e, http.MethodPut, path, fmt.Sprintf(`{"upload_id":"%s"}`, uuid.New()))
+
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.Len(t, assets.replacedFor, 1)
+			assert.Empty(t, urlOf(t, rec), "no link could be made, so none is claimed")
+		})
+	}
+}
+
+// The same failure on a READ is "no image", exactly as the guest detail page
+// answers it (spec 032 FR-011) — not a 500 for a question that has an answer.
+func TestAnAssetWhoseLinkCannotBeSignedReadsAsNone(t *testing.T) {
+	for name, path := range map[string]string{
+		"admin":       "/api/v1/admin/brand/logo",
+		"super admin": "/api/v1/events/" + uuid.NewString() + "/brand/logo",
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, _, assets, _, _ := brandAPIWith(t, true, failingLinks{})
+			assets.current = "event/ev/2026-09-24/logo.png"
+
+			rec := brandReq(t, e, http.MethodGet, path, "")
+
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.Empty(t, urlOf(t, rec))
+		})
+	}
+}
+
+// Replace knows which file it attached. Reading the row back to find out again
+// costs a database round trip, and a replace landing in between would answer
+// with — or put the cache header on — a different file than the one just saved.
+func TestSavingAnAssetAnswersWithTheFileItAttachedWithoutReadingItBack(t *testing.T) {
+	e, _, assets, _, _ := brandAPI(t, true)
+	eventID := uuid.New()
+
+	rec := brandReq(t, e, http.MethodPut, "/api/v1/events/"+eventID.String()+"/brand/banner",
+		fmt.Sprintf(`{"upload_id":"%s"}`, uuid.New()))
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Zero(t, assets.currentCalls, "the save read its own row back")
+	assert.Equal(t, "https://store.test/ticketing/brand/"+eventID.String()+".png?X-Amz-Signature=fake", urlOf(t, rec))
+}
+
+// TestAnEventWithNoAssetAnswersNullRatherThanAnEmptyString pins the wire shape
+// contracts/http-payloads.md states: "`url` is a signed link, or `null`".
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// THE EMPTY STRING IS NOT THE SAME ANSWER, AND A CONSUMER PROVED IT.
+//
+// The field was a plain `string`, so an event with no asset answered `{"url":""}`.
+// The Super Admin event page reads it with `view.url ?? null` and hands the
+// result to the form as `bannerPreviewUrl ?? event?.banner_url ?? null` — and
+// `""` is falsy but NOT nullish, so both `??` short-circuit on it. An event with
+// no uploaded banner but an operator-typed `events.banner_url` therefore
+// previewed NOTHING, with the fallback the page's own comment promises never
+// firing. Its sibling read guarded with `||` and did not have the bug, which is
+// the tell: the shape was making each reader guess.
+//
+// Fixed at the source rather than at the three call sites, so a fourth consumer
+// cannot get it wrong. Asserted on the RAW BYTES: decoding into the struct would
+// pass against either shape and prove nothing.
+// ─────────────────────────────────────────────────────────────────────────────
+func TestAnEventWithNoAssetAnswersNullRatherThanAnEmptyString(t *testing.T) {
+	for name, path := range map[string]string{
+		"admin":       "/api/v1/admin/brand/logo",
+		"super admin": "/api/v1/events/" + uuid.NewString() + "/brand/logo",
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, _, _, _, _ := brandAPIWith(t, true, fakeLinks{})
+
+			rec := brandReq(t, e, http.MethodGet, path, "")
+
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.Contains(t, rec.Body.String(), `"url":null`)
+			assert.NotContains(t, rec.Body.String(), `"url":""`)
+		})
+	}
 }

@@ -3,10 +3,10 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Lock, User } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useEffect } from "react";
 import { useForm } from "react-hook-form";
+import { toast } from "sonner";
 
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
-import { StatusAlert } from "@/components/ui/feedback";
 import { PasswordInput } from "@/components/ui/password-input";
 import { useFormErrors } from "@/hooks/useFormErrors";
 import {
@@ -14,6 +14,12 @@ import {
   type StaffSignInForm as Values,
 } from "@/schema/auth";
 import { signIn } from "@/services/auth/sign-in";
+
+/**
+ * The expiry notice's toast id. Fixed, so a re-render — or React's doubled
+ * effect in development — updates the one toast rather than stacking a second.
+ */
+const EXPIRED_TOAST = "session-expired";
 
 type Props = {
   /**
@@ -79,8 +85,8 @@ export function StaffSignInForm({ subtitle }: Props) {
   });
 
   /*
-    THE TWO BOXES ARE THE ONLY PLACES A REFUSAL CAN LAND, AND THE ALERT TAKES
-    EVERYTHING ELSE (FR-016b).
+    THE TWO BOXES ARE THE ONLY PLACES A REFUSAL CAN LAND, AND THE TOAST TAKES
+    EVERYTHING ELSE (FR-016b, amended 2026-09-24).
 
     This looped over `fieldErrors` handing every name to `setError`, so a field
     error under any name but these two was filed where nothing renders it — and
@@ -92,7 +98,24 @@ export function StaffSignInForm({ subtitle }: Props) {
       setError(name as keyof Values, { type: "server", message: sentence }),
   });
 
+  /*
+    THE EXPIRY NOTICE IS A TOAST, raised once on arrival (2026-09-24). It used
+    to be an alert above the fields that VANISHED when a refusal arrived, which
+    shifted the whole form up under the pointer of someone who had just pressed
+    "Get Started".
+  */
+  useEffect(() => {
+    if (!sessionExpired) return;
+    toast.error("Your session expired. Please sign in again to continue.", {
+      id: EXPIRED_TOAST,
+    });
+  }, [sessionExpired]);
+
   const onSubmit = handleSubmit(async (values) => {
+    // Taken down on an attempt: telling someone their session expired beside
+    // "those details are incorrect" explains the wrong thing about the attempt
+    // they just made.
+    toast.dismiss(EXPIRED_TOAST);
     refusal.clear();
     const result = await signIn(values, next);
 
@@ -103,11 +126,6 @@ export function StaffSignInForm({ subtitle }: Props) {
 
     refusal.apply(result);
   });
-
-  // Suppressed once the alert has something to say: telling someone their
-  // session expired directly above "those details are incorrect" explains the
-  // wrong thing about the attempt they just made.
-  const showExpiry = sessionExpired && refusal.unplaced.length === 0;
 
   return (
     <div className="w-full max-w-lg rounded-[24px] border border-white/8 bg-[#151a26] px-6 py-8 shadow-[0_20px_20px_rgba(0,0,0,0.5)]">
@@ -140,14 +158,6 @@ export function StaffSignInForm({ subtitle }: Props) {
         className="pt-8"
       >
         <div className="flex flex-col gap-4">
-          {showExpiry ? (
-            <StatusAlert tone="error">
-              Your session expired. Please sign in again to continue.
-            </StatusAlert>
-          ) : null}
-
-          <FormErrorAlert errors={refusal.unplaced} />
-
           {/*
             Labelled "Username", and that is now the whole truth: spec 027
             FR-007 (2026-09-08) puts every role on a username, Super Admin

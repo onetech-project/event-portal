@@ -9,7 +9,6 @@ afterEach(cleanup);
 const base = {
   fileName: null,
   attachedName: null,
-  error: null,
   disabled: false,
   onFile: vi.fn(),
 };
@@ -56,17 +55,6 @@ describe("ProofDropZone", () => {
       />,
     );
     expect(screen.getByText("Attached: receipt.png")).toBeInTheDocument();
-  });
-
-  it("announces a rejection to a screen reader, not just visually", () => {
-    render(
-      <ProofDropZone
-        {...base}
-        error="That image is 8.2 MB. The limit is 5 MB."
-      />,
-    );
-
-    expect(screen.getByRole("alert")).toHaveTextContent("8.2 MB");
   });
 
   it("hands over a file chosen from the picker", async () => {

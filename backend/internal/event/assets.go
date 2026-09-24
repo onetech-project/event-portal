@@ -37,22 +37,48 @@ type BrandAssets interface {
 	Record(ctx context.Context, objectKey string, kind objectstore.Type, createdBy uuid.UUID, contentType string) (uuid.UUID, error)
 
 	// Replace makes an upload the event's asset of that kind, deleting whatever
-	// it supersedes in the same transaction and that object after the commit.
-	Replace(ctx context.Context, kind objectstore.Type, eventID, uploadID uuid.UUID, sizeBytes *int64) error
+	// it supersedes in the same transaction and that object after the commit. It
+	// returns the object key it attached, so nothing has to read it back.
+	Replace(ctx context.Context, kind objectstore.Type, eventID, uploadID uuid.UUID, sizeBytes *int64) (string, error)
 
 	// Current returns the object key of the event's live asset of that kind.
 	Current(ctx context.Context, kind objectstore.Type, eventID uuid.UUID) (key string, ok bool, err error)
+
+	// CurrentAll returns the event's live assets of every kind, keyed by kind, in
+	// ONE read — the detail page's logo and banner. A kind it has none of is
+	// absent from the map.
+	CurrentAll(ctx context.Context, eventID uuid.UUID) (map[objectstore.Type]string, error)
+
+	// CurrentMany returns the live asset of that kind for each event that has
+	// one, keyed by event, in ONE read — the guest listing's banners (spec 032
+	// FR-021a). An event with none is absent from the map.
+	CurrentMany(ctx context.Context, kind objectstore.Type, eventIDs []uuid.UUID) (map[uuid.UUID]string, error)
 }
 
-// WithBrandAssets supplies the uploads-table hop and the store.
+// BrandLinker produces the signed links a browser reads banners and logos
+// through (spec 032 FR-005). Satisfied by *objectstore.BrandLinks — the ONE
+// producer of brand links, so no surface of this domain signs on its own.
 //
-// Both are optional and nil means the same thing it means for proofs: brand
-// assets cannot be uploaded, reported as such. It must NOT mean the event
-// screens fail to load — an unconfigured object store is a missing feature, not
-// a broken event.
-func (s *Service) WithBrandAssets(assets BrandAssets, store objectstore.Proofs) *Service {
+// Link's ok is false, with no error, for a key that is not a brand asset: a
+// proof reaching here by any route gets no link (FR-006). Links returns the
+// links it could produce and an error naming the ones it could not; a caller
+// shows no image for those and logs (FR-011).
+type BrandLinker interface {
+	Link(ctx context.Context, key string) (url string, ok bool, err error)
+	Links(ctx context.Context, keys []string) (map[string]string, error)
+}
+
+// WithBrandAssets supplies the uploads-table hop, the store, and the producer of
+// brand links.
+//
+// All are optional and nil means the same thing it means for proofs: brand
+// assets cannot be uploaded, reported as such, and are not shown. It must NOT
+// mean the event screens fail to load — an unconfigured object store is a
+// missing feature, not a broken event.
+func (s *Service) WithBrandAssets(assets BrandAssets, store objectstore.Proofs, links BrandLinker) *Service {
 	s.brandAssets = assets
 	s.brandStore = store
+	s.brandLinks = links
 	return s
 }
 
@@ -105,39 +131,95 @@ func (s *Service) MintBrandUpload(ctx context.Context, eventID, actorID uuid.UUI
 	return cred, uploadID, nil
 }
 
-// SaveBrandAsset attaches an uploaded image to the event, replacing any it has.
+// SaveBrandAsset attaches an uploaded image to the event, replacing any it has,
+// and returns the signed link the console shows it through — "" when no link
+// could be made.
 //
 // The cached event lists are invalidated after the commit, the same duty
 // SetBrandColor carries and for the same reason: `events` is an enumerated
 // cacheable surface under Principle VII and this is a write path to it.
-func (s *Service) SaveBrandAsset(ctx context.Context, eventID, uploadID uuid.UUID, kind objectstore.Type, sizeBytes *int64) error {
+//
+// Once Replace has committed, the save HAS happened. Nothing after it — the
+// cache header, the link — may turn it into an error: the organiser would be
+// told an upload failed that is already live, and upload it again.
+func (s *Service) SaveBrandAsset(ctx context.Context, eventID, uploadID uuid.UUID, kind objectstore.Type, sizeBytes *int64) (string, error) {
 	if s.brandAssets == nil {
-		return apperr.New(http.StatusServiceUnavailable, apperr.CodeObjectStoreUnavailable,
+		return "", apperr.New(http.StatusServiceUnavailable, apperr.CodeObjectStoreUnavailable,
 			"Image uploads are not configured.")
 	}
-	if err := s.brandAssets.Replace(ctx, kind, eventID, uploadID, sizeBytes); err != nil {
-		return err
+	key, err := s.brandAssets.Replace(ctx, kind, eventID, uploadID, sizeBytes)
+	if err != nil {
+		return "", err
 	}
 	cache.InvalidateAfterCommit(ctx, s.cache, cache.Events(), cache.Event(eventID))
-	return nil
+	s.setBrandCacheControl(ctx, eventID, key)
+	url, _ := s.brandLink(ctx, eventID, key)
+	return url, nil
 }
 
-// BrandAssetURL returns the public address of the event's asset of that kind.
+// setBrandCacheControl gives the file just attached its long Cache-Control
+// (spec 031 FR-008b; spec 032 research R21), so a browser holding its reused
+// signed link keeps the image rather than downloading it again.
 //
-// Public, not presigned: these sit on the public-read prefix so a visitor's
-// browser can fetch them without a credential, which is the whole reason the
-// prefix exists. `PublicURL` resolves that from the key and refuses anything
-// private, so a proof key reaching here by any route yields no link.
+// HERE, because nowhere else ever did it. The header was set only when a file
+// was VERIFIED, and verification starts only from a store notification — which
+// brand files deliberately never get. So no banner or logo ever carried it.
+// Saving happens only after the browser's upload succeeded ("a failed push must
+// not be claimed", lib/event/upload-brand-asset.ts), so the file exists; and
+// Replace has committed, so this store call sits inside no transaction.
+//
+// An optimisation, never a failure: a store that refuses it, or cannot set
+// metadata at all, costs a browser its cached copy and nothing else.
+func (s *Service) setBrandCacheControl(ctx context.Context, eventID uuid.UUID, key string) {
+	setter, ok := s.brandStore.(objectstore.CacheControlSetter)
+	if !ok {
+		return
+	}
+	if err := setter.SetCacheControl(ctx, key, objectstore.BrandCacheControl); err != nil {
+		s.log.WarnContext(ctx, "brand asset cache-control not set",
+			"event_id", eventID.String(), "error", err.Error())
+	}
+}
+
+// BrandAssetURL returns the signed link a browser reads the event's asset of
+// that kind through, or false when it has none.
+//
+// SIGNED, not public (spec 032 FR-001): no folder of the bucket is readable
+// without a signature. The link is reused for days (FR-012) so a browser keeps
+// the image cached, and BrandLinks refuses anything that is not a brand asset, so
+// a proof key reaching here by any route yields no link (FR-006).
+//
+// Which object is the event's asset is read fresh, every call: that lookup is
+// never cached (spec 031 FR-003), so a replaced logo is served on the next read.
+//
+// A lookup that fails is an error — the question could not be answered. A link
+// that cannot be signed is "no image", as it is on the guest pages (FR-011).
 func (s *Service) BrandAssetURL(ctx context.Context, eventID uuid.UUID, kind objectstore.Type) (string, bool, error) {
-	if s.brandAssets == nil || s.brandStore == nil {
+	if s.brandAssets == nil || s.brandLinks == nil {
 		return "", false, nil
 	}
 	key, ok, err := s.brandAssets.Current(ctx, kind, eventID)
 	if err != nil || !ok {
 		return "", false, err
 	}
-	url, ok := s.brandStore.PublicURL(key)
+	url, ok := s.brandLink(ctx, eventID, key)
 	return url, ok, nil
+}
+
+// brandLink signs one brand key. ok is false when there is no producer, the key
+// is not a brand asset, or signing failed — the last logged, never returned: no
+// caller may fail over an image it can do without (spec 032 FR-011).
+func (s *Service) brandLink(ctx context.Context, eventID uuid.UUID, key string) (string, bool) {
+	if s.brandLinks == nil {
+		return "", false
+	}
+	url, ok, err := s.brandLinks.Link(ctx, key)
+	if err != nil {
+		s.log.WarnContext(ctx, "event brand image could not be signed",
+			"event_id", eventID.String(), "error", err.Error())
+		return "", false
+	}
+	return url, ok
 }
 
 // brandUploadError turns a store refusal into something an admin can act on.
@@ -204,16 +286,12 @@ func (h *Handler) RegisterAssetRoutes(g *echo.Group, actor BrandActor) {
 			return apperr.BadRequest(apperr.CodeValidation, "Upload an image first.")
 		}
 
-		if err := h.svc.SaveBrandAsset(
-			c.Request().Context(), eventID, req.UploadID, kind, req.SizeBytes); err != nil {
-			return err
-		}
-
-		url, _, err := h.svc.BrandAssetURL(c.Request().Context(), eventID, kind)
+		url, err := h.svc.SaveBrandAsset(
+			c.Request().Context(), eventID, req.UploadID, kind, req.SizeBytes)
 		if err != nil {
 			return err
 		}
-		return httpx.Respond(c, http.StatusOK, BrandAssetResponse{URL: url})
+		return httpx.Respond(c, http.StatusOK, brandAssetResponse(url))
 	})
 
 	g.GET("/admin/brand/:kind", func(c echo.Context) error {
@@ -227,7 +305,7 @@ func (h *Handler) RegisterAssetRoutes(g *echo.Group, actor BrandActor) {
 		}
 		// An event with no logo yet is a 200 with a null URL, not a 404: the
 		// caller asked what the branding is, and "none" is an answer.
-		return httpx.Respond(c, http.StatusOK, BrandAssetResponse{URL: url})
+		return httpx.Respond(c, http.StatusOK, brandAssetResponse(url))
 	})
 }
 
@@ -320,16 +398,12 @@ func (h *Handler) RegisterSuperAdminAssetRoutes(g *echo.Group, uploader BrandUpl
 			return apperr.BadRequest(apperr.CodeValidation, "Upload an image first.")
 		}
 
-		if err := h.svc.SaveBrandAsset(
-			c.Request().Context(), eventID, req.UploadID, kind, req.SizeBytes); err != nil {
-			return err
-		}
-
-		url, _, err := h.svc.BrandAssetURL(c.Request().Context(), eventID, kind)
+		url, err := h.svc.SaveBrandAsset(
+			c.Request().Context(), eventID, req.UploadID, kind, req.SizeBytes)
 		if err != nil {
 			return err
 		}
-		return httpx.Respond(c, http.StatusOK, BrandAssetResponse{URL: url})
+		return httpx.Respond(c, http.StatusOK, brandAssetResponse(url))
 	})
 
 	g.GET("/events/:id/brand/:kind", func(c echo.Context) error {
@@ -345,7 +419,7 @@ func (h *Handler) RegisterSuperAdminAssetRoutes(g *echo.Group, uploader BrandUpl
 		// caller asked what the branding is, and "none" is an answer. Same as
 		// the Admin's, deliberately — two surfaces answering one question must
 		// not disagree about what "no image" looks like.
-		return httpx.Respond(c, http.StatusOK, BrandAssetResponse{URL: url})
+		return httpx.Respond(c, http.StatusOK, brandAssetResponse(url))
 	})
 }
 
@@ -406,6 +480,25 @@ type BrandAssetRequest struct {
 }
 
 // BrandAssetResponse is the address the asset is served from, or null.
+//
+// A POINTER, so "no image" is JSON `null` and never `""`
+// (contracts/http-payloads.md: "`url` is a signed link, or `null`").
+//
+// A plain string encodes the absent case as the empty string, which reads as an
+// ANSWER to a client rather than as nothing: `view.url ?? null` keeps `""`,
+// which is falsy but not nullish, so a caller chaining a fallback —
+// `bannerPreviewUrl ?? event?.banner_url` — short-circuits on it and renders no
+// image at all. The three readers of this payload had disagreed about it, one
+// guarding with `||` and two with `??`, which is the tell that the shape was
+// making them guess.
 type BrandAssetResponse struct {
-	URL string `json:"url"`
+	URL *string `json:"url"`
+}
+
+// brandAssetResponse answers with a link, or with null when there is none.
+func brandAssetResponse(url string) BrandAssetResponse {
+	if url == "" {
+		return BrandAssetResponse{}
+	}
+	return BrandAssetResponse{URL: &url}
 }

@@ -6,6 +6,9 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+
+import { Toaster } from "@/components/ui/sonner";
 
 // Which workspace saves comes from the ADDRESS now (spec 030), so the pathname
 // is what a test sets to choose one.
@@ -80,6 +83,8 @@ afterEach(cleanup);
   image was chosen" passed alone and failed in the file.
 */
 beforeEach(() => {
+  // Sonner's queue is module-global and outlives `cleanup`.
+  toast.dismiss();
   createEvent.mockClear();
   updateEvent.mockClear();
   uploadBrandImage.mockClear().mockResolvedValue({ ok: true } as never);
@@ -350,18 +355,21 @@ describe("EventForm", () => {
    * picture failed would throw away everything else the operator typed, to fix
    * the least important field on the form.
    */
-  it("keeps the saved event and reports the failure when the upload fails", async () => {
+  it("keeps the saved event and toasts the failure when the upload fails", async () => {
     uploadBrandImage.mockResolvedValueOnce({
       ok: false,
       error: "The image did not upload.",
     } as never);
-    render(<EventForm event={event} />);
-
+    render(
+      <>
+        <EventForm event={event} />
+        <Toaster />
+      </>,
+    );
     fireEvent.change(screen.getByLabelText("Banner"), {
       target: { files: [new File(["x"], "b.png", { type: "image/png" })] },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-
     await waitFor(() =>
       expect(screen.getByText("The image did not upload.")).toBeDefined(),
     );
@@ -370,26 +378,28 @@ describe("EventForm", () => {
   });
 
   /**
-   * FR-016b: a refusal under a name this form has no slot for is shown anyway,
-   * in the alert at the TOP of the form. No message on purpose — a field map
-   * still arrives without one, and the sentence has to stand on its own.
+   * FR-016b, amended 2026-09-24: a refusal under a name this form has no slot
+   * for is TOASTED anyway, rather than lost. No message on purpose — a field
+   * map still arrives without one, and the sentence has to stand on its own.
    */
-  it("shows a field error under a name it does not render at the top of the form", async () => {
+  it("toasts a field error under a name it does not render", async () => {
     updateEvent.mockResolvedValueOnce({
       status: "error",
       fieldErrors: {
         ticket_types: "Two ticket types admit outside those dates.",
       },
     } as never);
-    render(<EventForm event={event} />);
-
+    render(
+      <>
+        <EventForm event={event} />
+        <Toaster />
+      </>,
+    );
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-
-    const form = screen.getByRole("form", { name: "Edit event" });
     await waitFor(() =>
-      expect(form.firstElementChild?.textContent).toBe(
-        "Two ticket types admit outside those dates.",
-      ),
+      expect(
+        screen.getByText("Two ticket types admit outside those dates."),
+      ).toBeDefined(),
     );
     expect(screen.queryAllByText("Changes saved.").length).toBe(0);
   });

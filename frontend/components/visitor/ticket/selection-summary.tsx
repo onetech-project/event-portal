@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { TermsDialog } from "@/components/visitor/order/terms-dialog";
 import { TicketNotch } from "@/components/ui/ticket-notch";
@@ -11,6 +11,8 @@ import {
 } from "@/lib/ticket/availability";
 import { formatCurrency } from "@/lib/format";
 import { useCheckAvailability } from "@/hooks/ticket/useCheckAvailability";
+import { useToastSlot } from "@/hooks/useToastSlot";
+import { toastRefusal } from "@/lib/client/toast-refusal";
 import {
   checkoutItems,
   selectionTotal,
@@ -18,9 +20,29 @@ import {
 } from "@/lib/ticket/selection";
 import type { SelectionLine } from "@/types/ticket/selection";
 import TicketIcon from "@/components/icons/ticket";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { AlertCircle } from "lucide-react";
+
+/**
+ * Says why this selection cannot be bought (spec 026 FR-016b, amended
+ * 2026-09-24).
+ *
+ * It used to be an alert above Buy Ticket, which pushed the button down under
+ * the guest's pointer the moment the answer arrived. A refusal is one message
+ * whose two lines are a heading and its explanation (the 2026-08-19
+ * amendment), so the heading is the toast's title and the body its description;
+ * a message with no heading is titled by its body.
+ *
+ * `id` is the panel's slot's next one, so a second refusal replaces the first
+ * rather than stacking under it.
+ */
+function sayRefusals(messages: readonly RefusalMessage[], id: string): void {
+  toastRefusal(
+    messages.flatMap((message) =>
+      message.title ? [message.title, message.body] : [message.body],
+    ),
+    { id },
+  );
+}
 
 /** Shared by the live trigger and its inert stand-in, so the two cannot drift. */
 const BUY_TICKET_CLASS =
@@ -59,28 +81,19 @@ export function SelectionSummary({
   // component that awaits the server's answer, and the answer is what decides
   // whether the dialog opens at all (spec 013 FR-001/FR-002).
   const [termsOpen, setTermsOpen] = useState(false);
-  const [refusals, setRefusals] = useState<RefusalMessage[]>([]);
   const check = useCheckAvailability();
 
   // A refusal describes ONE selection at one moment. The moment the guest
   // changes what they picked it is talking about something that no longer
-  // exists, so it is discarded here rather than left to be re-shown.
-  //
-  // Without this, emptying the selection only HID the message — the panel stops
-  // rendering it — and adding a row back brought the stale one straight back,
-  // still naming a shortfall for a selection the guest had already abandoned.
-  //
-  // Adjusted during render rather than in an effect: this is derived state
-  // catching up with a prop, and an effect would paint the stale message for a
-  // frame before clearing it.
+  // exists, so its toast is taken down rather than left naming a shortfall for
+  // a selection the guest has already abandoned.
   const selectionKey = lines
     .map((line) => `${line.kind}:${line.id}:${line.quantity}`)
     .join("|");
-  const [checkedSelection, setCheckedSelection] = useState(selectionKey);
-  if (checkedSelection !== selectionKey) {
-    setCheckedSelection(selectionKey);
-    if (refusals.length > 0) setRefusals([]);
-  }
+  const slot = useToastSlot();
+  useEffect(() => {
+    slot.dismiss();
+  }, [selectionKey, slot]);
 
   async function handleBuyTicket() {
     // FR-008: one check at a time. A guest pressing twice must not fire two.
@@ -88,7 +101,7 @@ export function SelectionSummary({
 
     // FR-009: a decision is never reused. Clearing here also means a refusal
     // from the previous press cannot linger next to a fresh answer.
-    setRefusals([]);
+    slot.dismiss();
 
     try {
       const decision = await check.mutateAsync({
@@ -104,11 +117,11 @@ export function SelectionSummary({
       // general message. The per-line detail is diagnostic and stays server-side
       // (FR-006). FR-007 is satisfied by omission — nothing here touches the
       // guest's quantities.
-      setRefusals(refusalMessages(decision.reasons));
+      sayRefusals(refusalMessages(decision.reasons), slot.next());
     } catch (error) {
       // Not a refusal: the check never got an answer, so the gate stays shut
       // rather than guessing in either direction (FR-002, FR-012).
-      setRefusals([failureMessage(error)]);
+      sayRefusals([failureMessage(error)], slot.next());
     }
   }
 
@@ -201,42 +214,6 @@ export function SelectionSummary({
           </span>
         ) : (
           <>
-            {/* Announced, not merely shown: a refusal arrives after the press
-                with no other visible change, so a screen reader user would
-                otherwise be left waiting on silence. */}
-            {refusals.length > 0 ? (
-              // The name goes on Alert, which already carries role="alert" — a
-              // second one nested a live region inside a live region and left
-              // two unnamed-vs-named alerts in the tree. The name itself is
-              // load-bearing: the App Router keeps its own always-present
-              // role="alert" route announcer in the DOM, and the page mounts an
-              // unnamed StatusAlert for a failed event load, so this is the only
-              // way to address this region unambiguously.
-              //
-              // A title-and-body pair rather than a list of peers: since the
-              // 2026-08-19 amendment a refusal is one message whose two lines are
-              // a heading and its explanation, not N sibling sentences. That also
-              // retires a duplicate-key bug — the server emits the same shortfall
-              // sentence once per contributing line.
-              <Alert
-                variant="destructive"
-                aria-label="Why this selection cannot be bought"
-              >
-                {refusals.map((message, index) => (
-                  <div key={`${message.title ?? ""}:${message.body}:${index}`}>
-                    {message.title ? (
-                      <AlertTitle className="inline-flex items-center gap-2 font-bold">
-                        <AlertCircle className="size-4" /> {message.title}
-                      </AlertTitle>
-                    ) : null}
-                    <AlertDescription className="text-destructive text-sm leading-5">
-                      {message.body}
-                    </AlertDescription>
-                  </div>
-                ))}
-              </Alert>
-            ) : null}
-
             {/* Booking is gated twice over: this press confirms the selection is
                 still buyable, and only then does the Terms & Conditions dialog
                 open. Agreement is what actually books the order. */}
@@ -259,7 +236,9 @@ export function SelectionSummary({
               // FR-013a: the dialog closes itself and hands the refusal here, so
               // an Agree-time race reads the same sentence in the same place as
               // one caught at the button.
-              onAvailabilityRefusal={(message) => setRefusals([message])}
+              onAvailabilityRefusal={(message) =>
+                sayRefusals([message], slot.next())
+              }
             />
           </>
         )}
