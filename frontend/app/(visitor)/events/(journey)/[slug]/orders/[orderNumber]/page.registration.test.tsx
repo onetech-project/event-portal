@@ -100,10 +100,14 @@ describe("order page — registration phase (payment not started)", () => {
     expect(screen.getAllByPlaceholderText("DD/MM/YYYY")[0]).toHaveValue(
       "09/10/1990",
     );
-    // FR-009 unchanged: valid on arrival means enabled on arrival.
-    expect(
-      screen.getByRole("button", { name: /continue to payment/i }),
-    ).toBeEnabled();
+    // FR-009 unchanged: valid on arrival means enabled on arrival. Awaited, as
+    // every other enabled check here is: the resolver settles `isValid` after
+    // mount, so a one-shot read races it and loses on a loaded machine.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /continue to payment/i }),
+      ).toBeEnabled(),
+    );
   });
 
   /**

@@ -1,9 +1,16 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 
+import { Toaster } from "@/components/ui/sonner";
 import { PROOF_MAX_BYTES } from "@/schema/points/transaction";
 
 import { ProofSlot } from "./proof-slot";
+
+beforeEach(() => {
+  // Sonner's queue is module-global and outlives `cleanup`.
+  toast.dismiss();
+});
 
 afterEach(cleanup);
 
@@ -60,37 +67,56 @@ describe("ProofSlot", () => {
     expect(input.hasAttribute("capture")).toBe(false);
   });
 
-  it("refuses a file that is not an image, at the gallery", () => {
+  it("refuses a file that is not an image, at the gallery", async () => {
     const onPick = vi.fn();
-    render(<ProofSlot label="Proof" file={null} onPick={onPick} />);
+    render(
+      <>
+        <ProofSlot label="Proof" file={null} onPick={onPick} />
+        <Toaster />
+      </>,
+    );
 
     pick(fileOf("receipt.pdf", "application/pdf"));
 
-    expect(screen.getByRole("alert")).toHaveTextContent(/JPG, JPEG or PNG/);
+    expect(await screen.findByText(/JPG, JPEG or PNG/)).toBeInTheDocument();
     expect(onPick).toHaveBeenCalledWith(null);
   });
 
   // The 5 MB rule runs on the ORIGINAL, before any re-encode: a visitor must be
   // told at the gallery rather than after an upload they cannot see.
-  it("refuses a file over five megabytes, naming its size", () => {
+  it("refuses a file over five megabytes, naming its size", async () => {
     const onPick = vi.fn();
-    render(<ProofSlot label="Proof" file={null} onPick={onPick} />);
+    render(
+      <>
+        <ProofSlot label="Proof" file={null} onPick={onPick} />
+        <Toaster />
+      </>,
+    );
 
     pick(fileOf("huge.jpg", "image/jpeg", PROOF_MAX_BYTES + 1));
 
-    expect(screen.getByRole("alert")).toHaveTextContent(/The limit is 5 MB/);
+    expect(await screen.findByText(/The limit is 5 MB/)).toBeInTheDocument();
     expect(onPick).toHaveBeenCalledWith(null);
   });
 
   it("hands an acceptable photo to the form", () => {
     const onPick = vi.fn();
-    render(<ProofSlot label="Proof" file={null} onPick={onPick} />);
+    render(
+      <>
+        <ProofSlot label="Proof" file={null} onPick={onPick} />
+        <Toaster />
+      </>,
+    );
     const chosen = fileOf("story.png", "image/png");
 
     pick(chosen);
 
     expect(onPick).toHaveBeenCalledWith(chosen);
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      document.querySelectorAll(
+        '[data-sonner-toast]:not([data-removed="true"])',
+      ),
+    ).toHaveLength(0);
   });
 
   /*

@@ -6,7 +6,6 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { ConfirmDestructiveDialog } from "@/components/shared/confirm-destructive-dialog";
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { SearchParamInput } from "@/components/super-admin/admin/search-param-input";
 import { Button } from "@/components/ui/button";
 import { ServerDataTable } from "@/components/ui/data-table/server-data-table";
@@ -59,8 +58,8 @@ export function BoothActivityTable({
   /*
     WHY A REMOVAL WAS REFUSED, IN FULL (FR-016b). This read the message alone,
     so a refusal carrying only field errors showed nothing. The bin is not an
-    input: no name is rendered, and every sentence the refusal carries is this
-    table's alert.
+    input: no name is rendered, and every sentence the refusal carries is
+    toasted — never rendered above the table, which pushed its rows down.
   */
   const refusal = useFormErrors({ rendered: [] });
 
@@ -95,7 +94,6 @@ export function BoothActivityTable({
 
   return (
     <div className="space-y-4">
-      <FormErrorAlert errors={refusal.unplaced} />
       <ConfirmDestructiveDialog
         open={removing !== null}
         title="Remove this award?"

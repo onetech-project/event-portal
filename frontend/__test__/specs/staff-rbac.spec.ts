@@ -3,6 +3,7 @@ import { type Page, expect, test } from "@playwright/test";
 import { adminLogin, request } from "../support/api";
 import { resetDatabase, seedAdmin } from "../support/db";
 import { clientIdentity } from "../support/env";
+import { toasts } from "../support/toast";
 import {
   admitHolder,
   createBooth,
@@ -167,7 +168,8 @@ test.describe("The sign-in password's show/hide control", () => {
 
     await form.getByRole("button", { name: /get started/i }).click();
 
-    await expect(page.getByRole("alert").first()).toBeVisible();
+    // The refusal is toasted (FR-016b, amended 2026-09-24).
+    await expect(toasts(page).first()).toBeVisible();
     await expect(page).toHaveURL(/\/tenant\/login/);
     await expect(field).toHaveAttribute("type", "password");
     await expect(

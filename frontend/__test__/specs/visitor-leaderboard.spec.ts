@@ -6,6 +6,7 @@ import {
   currentTermsUpdatedAt,
   isoHoursFromNow,
   request,
+  signedLinkTo,
   type SeededEvent,
 } from "../support/api";
 import {
@@ -16,6 +17,7 @@ import {
   waitFor,
 } from "../support/db";
 import { clientIdentity } from "../support/env";
+import { toastWith } from "../support/toast";
 import {
   adjustPoints,
   identifyVisitor,
@@ -764,7 +766,7 @@ test.describe("US6: an organiser changes the default-name prefix", () => {
     await organiser.goto("/admin/event?tab=others");
     await organiser.getByLabel("Visitor handle prefix").fill("JIVER");
     await organiser.getByRole("button", { name: /save prefix/i }).click();
-    await expect(organiser.getByText("Prefix saved.")).toBeVisible({ timeout: 15_000 });
+    await expect(toastWith(organiser, "Prefix saved")).toBeVisible({ timeout: 15_000 });
     await organiser.close();
 
     // FR-038: the open board follows within five seconds, keeping each name's
@@ -794,7 +796,7 @@ test.describe("US6: an organiser changes the default-name prefix", () => {
     await page.goto("/admin/event?tab=others");
     await page.getByLabel("Visitor handle prefix").fill("JIVER");
     await page.getByRole("button", { name: /save prefix/i }).click();
-    await expect(page.getByText("Prefix saved.")).toBeVisible({ timeout: 15_000 });
+    await expect(toastWith(page, "Prefix saved")).toBeVisible({ timeout: 15_000 });
 
     // A ticket registered after the change.
     const email = `after-prefix-${board.event.slug}@example.com`;
@@ -1064,20 +1066,20 @@ test.describe("the event's mark on the board", () => {  /*
   */
 
   test("the board wears the event's uploaded logo", async ({ page }) => {
-    const board = await scoredBoard("lb-logo", 3);
+    const board = await scoredBoard(token, "lb-logo", 3);
     const logoURL = await attachEventLogo(board.event.id, token);
 
     await page.goto(`/events/${board.event.slug}/leaderboard?view=board`);
 
     await expect(
       page.locator("header").getByRole("img").first(),
-    ).toHaveAttribute("src", logoURL);
+    ).toHaveAttribute("src", signedLinkTo(logoURL));
   });
 
   test("an event with no logo gets the icon mark and its name", async ({
     page,
   }) => {
-    const board = await scoredBoard("lb-logo-absent", 3);
+    const board = await scoredBoard(token, "lb-logo-absent", 3);
 
     await page.goto(`/events/${board.event.slug}/leaderboard?view=board`);
 

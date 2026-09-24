@@ -21,8 +21,7 @@ export function TermsEditorCard({
   // the page — a restatement of the URL can disagree with it.
   const workspace = useStaffWorkspace();
   const [draft, setDraft] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
-  const { run, pending, message } = useBlockAction();
+  const { run, pending } = useBlockAction();
 
   const value = draft ?? terms ?? "";
 
@@ -38,25 +37,22 @@ export function TermsEditorCard({
             they are published here.
           </StatusAlert>
         ) : null}
-        {message ? <StatusAlert>{message}</StatusAlert> : null}
-        {saved && !message ? (
-          <StatusAlert tone="success">Terms saved.</StatusAlert>
-        ) : null}
 
         <RichTextEditor
           value={value}
-          onChange={(html) => {
-            setDraft(html);
-            setSaved(false);
-          }}
+          onChange={setDraft}
           ariaLabel="Terms and conditions editor"
         />
 
         <Button
-          onClick={() => {
-            setSaved(true);
-            run(() => saveEventTerms(eventId, workspace, value));
-          }}
+          onClick={() =>
+            // Confirmed only once it has LANDED. It used to be set on the
+            // press, so "Terms saved." showed while the save was still in
+            // flight.
+            run(() => saveEventTerms(eventId, workspace, value), {
+              success: "Terms saved.",
+            })
+          }
           disabled={pending || value === ""}
         >
           {pending ? "Saving…" : "Save terms"}

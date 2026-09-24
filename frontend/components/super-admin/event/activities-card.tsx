@@ -8,7 +8,6 @@ import { ContentIcon } from "@/components/icons/content-icon";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
-import { StatusAlert } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
 import type { ActivityBlock } from "@/types/event/content-block";
 import {
@@ -34,7 +33,7 @@ export function ActivitiesCard({
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [icon, setIcon] = useState("");
-  const { run, pending, message } = useBlockAction();
+  const { run, pending } = useBlockAction();
   // FR-185: a content block is deleted by a `"use server"` action that persists
   // immediately — it is NOT an unsaved form edit undone by navigating away.
   const [confirming, setConfirming] = useState<{
@@ -59,8 +58,6 @@ export function ActivitiesCard({
         <CardTitle>Activities</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
-        {message ? <StatusAlert>{message}</StatusAlert> : null}
-
         <ul className="space-y-2">
           {blocks.map((block) => (
             <li

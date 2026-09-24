@@ -1,6 +1,9 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+
+import { Toaster } from "@/components/ui/sonner";
 
 const resetVisitorUsername = vi.hoisted(() => vi.fn());
 const refresh = vi.hoisted(() => vi.fn());
@@ -22,6 +25,8 @@ const { AttendeeRowActions } = await import("./attendee-row-actions");
 
 afterEach(cleanup);
 beforeEach(() => {
+  // Sonner's queue is module-global and outlives `cleanup`.
+  toast.dismiss();
   resetVisitorUsername.mockReset().mockResolvedValue({ status: "success" });
   refresh.mockReset();
 });
@@ -87,7 +92,12 @@ describe("AttendeeRowActions", () => {
       Enabled, it would reset SOME event's handle — whichever the API guessed —
       and nothing on screen would report which.
     */
-    render(<AttendeeRowActions name="Ada Lovelace" email="ada@example.com" />);
+    render(
+      <>
+        <AttendeeRowActions name="Ada Lovelace" email="ada@example.com" />
+        <Toaster />
+      </>,
+    );
     const user = await openMenu();
 
     const item = screen.getByRole("menuitem", { name: /Reset username/ });
@@ -127,9 +137,10 @@ describe("AttendeeRowActions", () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
-  it("reports a refusal that carries only a field error (FR-016b)", async () => {
+  it("toasts a refusal that carries only a field error (FR-016b)", async () => {
     // No message, and a name nothing here renders. This read the message or an
-    // empty string, which drew an alert with no words in it.
+    // empty string, which drew an alert with no words in it — it is now toasted
+    // regardless, since the menu item renders no field slot of its own.
     resetVisitorUsername.mockResolvedValue({
       status: "error",
       fieldErrors: { event_id: "That event has no visitor at this address." },
@@ -142,9 +153,9 @@ describe("AttendeeRowActions", () => {
       within(dialog).getByRole("button", { name: "Yes, reset it" }),
     );
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "That event has no visitor at this address.",
-    );
+    expect(
+      await screen.findByText("That event has no visitor at this address."),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/Username reset to/)).toBeNull();
     expect(refresh).not.toHaveBeenCalled();
   });
@@ -179,11 +190,14 @@ async function open(
   // still a prop, because this list is addressed by no event.
   pathname = scope === "admin" ? "/admin/attendees" : "/super-admin/attendees";
   render(
-    <AttendeeRowActions
-      name="Ada Lovelace"
-      email="ada@example.com"
-      eventId={scope === "admin" ? undefined : (props.eventId ?? "e-1")}
-    />,
+    <>
+      <AttendeeRowActions
+        name="Ada Lovelace"
+        email="ada@example.com"
+        eventId={scope === "admin" ? undefined : (props.eventId ?? "e-1")}
+      />
+      <Toaster />
+    </>,
   );
   return openMenu();
 }

@@ -3,9 +3,9 @@
 import { EllipsisVerticalIcon, UserXIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
+import { toast } from "sonner";
 
 import { ConfirmDestructiveDialog } from "@/components/shared/confirm-destructive-dialog";
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -13,7 +13,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { StatusAlert } from "@/components/ui/feedback";
 import { useFormErrors } from "@/hooks/useFormErrors";
 import {
   resetVisitorUsername,
@@ -65,12 +64,13 @@ export function AttendeeRowActions({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [confirming, setConfirming] = useState(false);
-  const [wasReset, setWasReset] = useState(false);
   /*
     WHY A RESET WAS REFUSED, IN FULL (FR-016b). This read the message or an
     empty string, so a refusal carrying only field errors rendered an EMPTY
     alert — a red box saying nothing. The menu item is not an input: no name is
-    rendered, and every sentence the refusal carries is the row's alert.
+    rendered, and every sentence the refusal carries is toasted — as is the
+    success, since either one rendered under the trigger grew the row and pushed
+    the rows below it down (2026-09-24).
   */
   const refusal = useFormErrors({ rendered: [] });
 
@@ -94,7 +94,6 @@ export function AttendeeRowActions({
 
   function reset() {
     if (surface === null) return;
-    setWasReset(false);
     refusal.clear();
     startTransition(async () => {
       const result = await resetVisitorUsername(surface, email);
@@ -105,7 +104,7 @@ export function AttendeeRowActions({
         refusal.apply(result);
         return;
       }
-      setWasReset(true);
+      toast.success("Username reset to the automatic handle.");
       // The leaderboard, the ledger and this list all read the handle from the
       // server. Refetching is how they stay agreed.
       router.refresh();
@@ -153,15 +152,6 @@ export function AttendeeRowActions({
         onConfirm={reset}
         onCancel={() => setConfirming(false)}
       />
-
-      {wasReset ? (
-        <div className="mt-2">
-          <StatusAlert tone="success">
-            Username reset to the automatic handle.
-          </StatusAlert>
-        </div>
-      ) : null}
-      <FormErrorAlert errors={refusal.unplaced} className="mt-2" />
     </>
   );
 }

@@ -30,9 +30,10 @@ import (
 // ─────────────────────────────────────────────────────────────────────────────
 
 // stubProofs mints credentials the way the real store does — a key under
-// `stories/<event>/…` — without a network. The KEY SHAPE matters: the claim
-// query matches on that prefix, so a stub with a different one would pass a
-// test the product fails.
+// `visitor/<event>/…` (spec 032 FR-025) — without a network. The KEY SHAPE
+// matters: the claim query matches on that folder, so a stub with a different
+// one would pass a test the product fails. It builds the key with the real
+// objectstore.ObjectKey for exactly that reason.
 type stubProofs struct{ disabled bool }
 
 func (s stubProofs) MintUpload(_ context.Context, spec objectstore.UploadSpec) (objectstore.UploadCredential, error) {
@@ -52,8 +53,6 @@ func (s stubProofs) MintUpload(_ context.Context, spec objectstore.UploadSpec) (
 func (stubProofs) PresignRead(context.Context, string, time.Duration) (string, error) {
 	return "https://objectstore.invalid/read", nil
 }
-
-func (stubProofs) PublicURL(string) (string, bool) { return "", false }
 
 func (stubProofs) Remove(context.Context, ...string) error { return nil }
 
@@ -413,4 +412,52 @@ func TestTheStoryCreditIsCountedByTheBoardAndTheStanding(t *testing.T) {
 	assert.True(t, standing.Points.Equal(decimal.RequireFromString("100")))
 	require.NotNil(t, standing.Rank)
 	assert.Equal(t, 1, *standing.Rank)
+}
+
+// relayer rewrites a visitor's minted proofs onto the pre-spec-032 layout,
+// stories/<event>/YYYY/MM/DD/<file>, the shape a credential minted by the
+// previous release still names when it is claimed after a deploy. Arranged in
+// SQL because nothing in this release mints that shape any more.
+func (f fixture) relayer(t *testing.T, credentials []points.StoryCredential, eventID uuid.UUID) {
+	t.Helper()
+	for _, c := range credentials {
+		_, err := f.pool.Exec(context.Background(), `
+			UPDATE uploads
+			   SET object_key = 'stories/' || $2::text || '/2026/09/24/' || regexp_replace(object_key, '^.*/', '')
+			 WHERE id = $1`, c.UploadID, eventID)
+		require.NoError(t, err)
+	}
+}
+
+// Spec 032: a proof minted by the previous release, still under the legacy
+// stories/ folder, is claimed exactly as before. The move (cmd/objectmove) only
+// carries files that are already claimed, so this is the window it cannot cover.
+func TestAProofUnderTheLegacyFolderCanStillBeClaimed(t *testing.T) {
+	f := newFixture(t, &noRanking{}).withPublishedEvent().withStore(t, false)
+	f.storySettings(t, "100", 5)
+	credentials := f.mintProofs(t, f.email)
+	f.relayer(t, credentials, f.eventID)
+
+	result, err := f.svc.SubmitStory(context.Background(), f.eventID, f.email, points.SubmitStoryRequest{
+		Link: "https://instagram.com/stories/jive.expo/legacy", Proofs: proofsOf(credentials),
+	})
+
+	require.NoError(t, err)
+	assert.True(t, result.PointsAwarded.Equal(decimal.RequireFromString("100")))
+}
+
+// The legacy clause still checks the EVENT: a legacy key naming another event is
+// refused, exactly as a new one would be.
+func TestALegacyProofForAnotherEventIsRefused(t *testing.T) {
+	f := newFixture(t, &noRanking{}).withPublishedEvent().withStore(t, false)
+	f.storySettings(t, "100", 5)
+	credentials := f.mintProofs(t, f.email)
+	f.relayer(t, credentials, uuid.New())
+
+	_, err := f.svc.SubmitStory(context.Background(), f.eventID, f.email, points.SubmitStoryRequest{
+		Link: "https://instagram.com/stories/jive.expo/legacy-elsewhere", Proofs: proofsOf(credentials),
+	})
+
+	requireStoryRefusal(t, err, apperr.CodeStoryProofMissing)
+	assert.Equal(t, 0, f.storyEntries(t))
 }

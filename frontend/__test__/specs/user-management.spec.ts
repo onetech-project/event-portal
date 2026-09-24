@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import { adminLogin, createRegistrationEvent, request } from "../support/api";
 import { resetDatabase, seedAdmin } from "../support/db";
 import { clientIdentity } from "../support/env";
+import { toastWith } from "../support/toast";
 import {
   admitHolder,
   createBooth,
@@ -814,10 +815,9 @@ test.describe("user management", () => {
     await expect(dialog).toBeVisible();
     // FORBIDDEN, not NOT_FOUND: a user who no longer exists is deliberately
     // indistinguishable from one this admin may not reach (spec 027 FR-029).
-    // Its sentence is speakable since spec 026 FR-019a.
-    await expect(dialog.getByRole("alert")).toHaveText(
-      "That user is not available to you.",
-    );
+    // Its sentence is speakable since spec 026 FR-019a, and toasted over the
+    // open dialog since FR-016b was amended 2026-09-24.
+    await expect(toastWith(page, "That user is not available to you.")).toBeVisible();
   });
 
   test("a finished wizard closes and announces the account", async ({

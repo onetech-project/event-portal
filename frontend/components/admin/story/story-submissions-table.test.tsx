@@ -9,7 +9,9 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
+import { toast } from "sonner";
 
+import { Toaster } from "@/components/ui/sonner";
 import type { Page } from "@/types/common/paging";
 import type { StorySubmissionRow } from "@/types/points/visitor";
 
@@ -70,6 +72,7 @@ function show(ui: ReactElement) {
 beforeEach(() => {
   reverseStorySubmission.mockReset().mockResolvedValue({ status: "success" });
   copy.mockReset().mockResolvedValue(true);
+  toast.dismiss(); // Sonner's queue is module-global and outlives cleanup
 });
 
 afterEach(cleanup);
@@ -201,13 +204,18 @@ describe("StorySubmissionsTable", () => {
     );
   });
 
-  it("repeats the API's refusal when the removal is refused", async () => {
+  it("toasts the API's refusal when the removal is refused (FR-016b, amended 2026-09-24)", async () => {
     reverseStorySubmission.mockResolvedValue({
       status: "error",
       message:
         "That submission has already been removed. Its points were deducted then.",
     });
-    render(<StorySubmissionsTable submissions={page([row()])} query="" />);
+    render(
+      <>
+        <StorySubmissionsTable submissions={page([row()])} query="" />
+        <Toaster />
+      </>,
+    );
 
     fireEvent.click(
       screen.getByRole("button", {
@@ -220,19 +228,26 @@ describe("StorySubmissionsTable", () => {
       }),
     );
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "That submission has already been removed.",
-    );
+    expect(
+      await screen.findByText(
+        "That submission has already been removed. Its points were deducted then.",
+      ),
+    ).toBeInTheDocument();
   });
 
-  it("shows a refusal that carries only a field error (FR-016b)", async () => {
+  it("toasts a refusal that carries only a field error (FR-016b, amended 2026-09-24)", async () => {
     // No message, and a name no input here renders. This read the message alone
     // and rendered nothing, so the delete looked like it had not been pressed.
     reverseStorySubmission.mockResolvedValue({
       status: "error",
       fieldErrors: { submission_id: "That submission is not in this event." },
     });
-    render(<StorySubmissionsTable submissions={page([row()])} query="" />);
+    render(
+      <>
+        <StorySubmissionsTable submissions={page([row()])} query="" />
+        <Toaster />
+      </>,
+    );
 
     fireEvent.click(
       screen.getByRole("button", {
@@ -245,8 +260,8 @@ describe("StorySubmissionsTable", () => {
       }),
     );
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "That submission is not in this event.",
-    );
+    expect(
+      await screen.findByText("That submission is not in this event."),
+    ).toBeInTheDocument();
   });
 });

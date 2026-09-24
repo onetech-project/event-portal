@@ -6,7 +6,10 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { Toaster } from "@/components/ui/sonner";
 
 // Typed with its real signature AND its real return union, so `mock.calls` is a
 // typed tuple and an error implementation type-checks. Declared bare, `.calls[0]`
@@ -43,6 +46,7 @@ beforeEach(() => {
   // case first "failed", asserting against a create it never made.
   saveTenant.mockClear();
   saveTenant.mockImplementation(async () => ({ status: "success" }));
+  toast.dismiss(); // Sonner's queue is module-global and outlives cleanup
 });
 
 const noop = () => {};
@@ -111,28 +115,34 @@ describe("TenantForm", () => {
   });
 
   /*
-    A REFUSAL STAYS IN THE DIALOG (FR-016b, 2026-09-17).
+    A REFUSAL NEVER GOES SILENT (FR-016b, amended 2026-09-24).
 
     It used to be handed to the caller through `onFailed`, which rendered it on
     the page BEHIND this dialog — under the backdrop, where nobody could read
-    it. The prop is gone; the sentence is asserted INSIDE the dialog.
+    it. The prop is gone; the message is not on `name`'s slot, so it toasts
+    instead, and the dialog stays open with what was typed.
   */
-  it("shows a refusal inside the dialog rather than handing it out", async () => {
+  it("toasts a refusal rather than handing it out or dropping it", async () => {
     saveTenant.mockImplementation(async () => ({
       status: "error",
       message: "That code is already taken.",
     }));
     const onSaved = vi.fn();
 
-    render(<TenantForm open tenant={null} onSaved={onSaved} onCancel={noop} />);
+    render(
+      <>
+        <TenantForm open tenant={null} onSaved={onSaved} onCancel={noop} />
+        <Toaster />
+      </>,
+    );
     await userEvent.type(screen.getByLabelText(/name/i), "Kopi Kita");
     await userEvent.click(screen.getByRole("button", { name: /create/i }));
 
-    const dialog = screen.getByRole("dialog");
     expect(
-      await within(dialog).findByText("That code is already taken."),
+      await screen.findByText("That code is already taken."),
     ).toBeInTheDocument();
     expect(onSaved).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
   it("puts a refused name under the name box", async () => {
@@ -150,7 +160,7 @@ describe("TenantForm", () => {
     );
   });
 
-  it("shows a field error no input carries in the dialog's alert", async () => {
+  it("toasts a field error no input carries", async () => {
     // `code` has no box here (FR-183), so a refusal filed under it would have
     // vanished — no message rides beside a field map.
     saveTenant.mockImplementation(async () => ({
@@ -158,13 +168,17 @@ describe("TenantForm", () => {
       fieldErrors: { code: "That code is already taken." },
     }));
 
-    render(<TenantForm open tenant={null} onSaved={noop} onCancel={noop} />);
+    render(
+      <>
+        <TenantForm open tenant={null} onSaved={noop} onCancel={noop} />
+        <Toaster />
+      </>,
+    );
     await userEvent.type(screen.getByLabelText(/name/i), "Kopi Kita");
     await userEvent.click(screen.getByRole("button", { name: /create/i }));
 
-    const dialog = screen.getByRole("dialog");
     expect(
-      await within(dialog).findByText("That code is already taken."),
+      await screen.findByText("That code is already taken."),
     ).toBeInTheDocument();
     expect(
       screen.getByText("Tenant name").closest("label")?.textContent,

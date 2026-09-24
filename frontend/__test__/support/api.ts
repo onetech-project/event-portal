@@ -185,6 +185,12 @@ export async function createSellableEvent(
     /** The ticket's admission window. Defaults to the event's own dates. */
     eventStart?: string;
     eventEnd?: string;
+    /**
+     * The stored `events.banner_url` text column. Omitted, it is the seeded
+     * banner; `null` stores none at all, so a guest page falls back to its
+     * placeholder (spec 032 FR-021).
+     */
+    bannerUrl?: string | null;
   },
 ): Promise<{ event: SeededEvent; ticketType: SeededTicketType }> {
   const startDate = options.startDate ?? isoDaysFromNow(30);
@@ -196,6 +202,7 @@ export async function createSellableEvent(
     status: options.status ?? "PUBLISHED",
     startDate,
     endDate,
+    bannerUrl: options.bannerUrl,
   });
 
   await putTerms(token, event.id, "<p>These are the UAT terms and conditions.</p>");
@@ -228,6 +235,8 @@ export async function createEvent(
     status?: "PUBLISHED" | "DRAFT" | "COMPLETED";
     startDate?: string;
     endDate?: string;
+    /** Omitted: the seeded banner. `null`: no banner column at all. */
+    bannerUrl?: string | null;
   },
 ): Promise<SeededEvent> {
   const { status, data } = await request<SeededEvent>("/super-admin/events", {
@@ -241,7 +250,8 @@ export async function createEvent(
       address: "1 Test Street",
       start_date: options.startDate ?? isoDaysFromNow(30),
       end_date: options.endDate ?? isoDaysFromNow(31),
-      banner_url: SEEDED_BANNER_URL,
+      banner_url:
+        options.bannerUrl === undefined ? SEEDED_BANNER_URL : options.bannerUrl,
       status: options.status ?? "PUBLISHED",
     }),
   });
@@ -1231,6 +1241,27 @@ export async function setSocialPlatformActive(
 }
 
 /**
+ * The object an image link names, without its signature (spec 032).
+ *
+ * Every image the store serves is a SIGNED link, and a signature embeds the moment
+ * it was made — so two reads of the same logo can carry two different URLs. With the
+ * read cache on, the API hands out one link for days and the two agree; with it off
+ * (`E2E_CACHE_ENABLED=false`, the maintainer's second full run), every read signs
+ * afresh and they do not. A scenario that compares whole URLs therefore passes in one
+ * cache mode and fails in the other. Compare the OBJECT instead: origin plus path.
+ */
+export function objectAddress(url: string): string {
+  const u = new URL(url);
+  return `${u.origin}${u.pathname}`;
+}
+
+/** Matches a signed link to the same object as `url`, whatever its signature. */
+export function signedLinkTo(url: string): RegExp {
+  const escaped = objectAddress(url).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^${escaped}\\?.*X-Amz-Signature=`);
+}
+
+/**
  * Puts a logo on an event and returns the public address it is served from
  * (spec 031).
  *
@@ -1248,7 +1279,8 @@ export async function setSocialPlatformActive(
  * Content-Type header is set by hand (fetch derives the multipart boundary, and
  * setting the header without one makes the store refuse the request).
  */
-export async function attachEventLogo(
+export async function attachBrandAsset(
+  kind: "logo" | "banner",
   eventID: string,
   token: string,
   bytes: Buffer = Buffer.from(PNG_64, "base64"),
@@ -1258,7 +1290,7 @@ export async function attachEventLogo(
     upload_id: string;
     url: string;
     fields: Record<string, string>;
-  }>(`/super-admin/events/${eventID}/brand/logo/upload`, {
+  }>(`/super-admin/events/${eventID}/brand/${kind}/upload`, {
     method: "POST",
     token,
     body: JSON.stringify({ content_type: contentType }),
@@ -1273,12 +1305,12 @@ export async function attachEventLogo(
   const upload = await fetch(credential.url, { method: "POST", body: form });
   if (!upload.ok) {
     throw new Error(
-      `the object store refused the logo: ${upload.status} ${await upload.text()}`,
+      `the object store refused the ${kind}: ${upload.status} ${await upload.text()}`,
     );
   }
 
   const { data: saved } = await request<{ url: string }>(
-    `/super-admin/events/${eventID}/brand/logo`,
+    `/super-admin/events/${eventID}/brand/${kind}`,
     {
       method: "PUT",
       token,
@@ -1286,4 +1318,47 @@ export async function attachEventLogo(
     },
   );
   return saved.url;
+}
+
+/** Uploads and attaches an event's logo; returns the signed link it is served at. */
+export async function attachEventLogo(
+  eventID: string,
+  token: string,
+  bytes: Buffer = Buffer.from(PNG_64, "base64"),
+  contentType = "image/png",
+): Promise<string> {
+  return attachBrandAsset("logo", eventID, token, bytes, contentType);
+}
+
+/**
+ * Uploads and attaches an event's banner (spec 032 FR-021); returns the signed
+ * link it is served at.
+ */
+export async function attachEventBanner(
+  eventID: string,
+  token: string,
+  bytes: Buffer = Buffer.from(PNG_64, "base64"),
+  contentType = "image/png",
+): Promise<string> {
+  return attachBrandAsset("banner", eventID, token, bytes, contentType);
+}
+
+/**
+ * Adds one guideline to an event through the Super Admin's content API. The
+ * venue guidelines card, which also wears the banner, renders nothing for an
+ * event without one.
+ */
+export async function createGuideline(
+  token: string,
+  eventID: string,
+  description = "Bring a photo ID.",
+): Promise<void> {
+  const { status, data } = await request(`/super-admin/events/${eventID}/guidelines`, {
+    method: "POST",
+    token,
+    body: JSON.stringify({ description, icon: null, position: 0 }),
+  });
+  if (status !== 201 && status !== 200) {
+    throw new Error(`create guideline failed with ${status}: ${JSON.stringify(data)}`);
+  }
 }

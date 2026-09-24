@@ -32,9 +32,12 @@ import type { EventAdminView } from "@/types/event/event";
 export function EventDetailsTab({
   event,
   content,
+  bannerPreviewUrl = null,
 }: Readonly<{
   event: EventAdminView;
   content: EventContent;
+  /** The uploaded banner's signed link, shown by the form (spec 032 FR-021b). */
+  bannerPreviewUrl?: string | null;
 }>) {
   return (
     <div className="space-y-6">
@@ -51,7 +54,7 @@ export function EventDetailsTab({
           <p className="mb-4 text-xs text-muted-foreground">
             These fields are saved together when you press Save changes.
           </p>
-          <EventForm event={event} />
+          <EventForm event={event} bannerPreviewUrl={bannerPreviewUrl} />
         </CardContent>
       </Card>
 

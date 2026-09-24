@@ -1,7 +1,9 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { Toaster } from "@/components/ui/sonner";
 import type { Leaderboard, Standing } from "@/types/points/admin";
 
 vi.mock("@/services/points/adjust-visitor-points", () => ({
@@ -30,6 +32,7 @@ afterEach(cleanup);
 beforeEach(() => {
   resetVisitorUsername.mockReset().mockResolvedValue({ status: "success" });
   refresh.mockReset();
+  toast.dismiss(); // Sonner's queue is module-global and outlives cleanup
 });
 
 function standing(
@@ -303,18 +306,21 @@ describe("LeaderboardTable", () => {
     expect(refresh).toHaveBeenCalled();
   });
 
-  it("reports a refusal in place and refetches nothing", async () => {
+  it("toasts a refusal and refetches nothing", async () => {
     resetVisitorUsername.mockResolvedValue({
       status: "error",
       message: "Email address not registered.",
     });
     const user = userEvent.setup();
     render(
-      <LeaderboardTable
-        leaderboard={board(CHOSEN)}
-        searching={false}
-        query=""
-      />,
+      <>
+        <LeaderboardTable
+          leaderboard={board(CHOSEN)}
+          searching={false}
+          query=""
+        />
+        <Toaster />
+      </>,
     );
 
     await user.click(
@@ -332,20 +338,25 @@ describe("LeaderboardTable", () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
-  it("reports a refusal that carries only a field error (FR-016b)", async () => {
+  it("toasts a refusal that carries only a field error (FR-016b)", async () => {
     // No message, and a name nothing here renders. This read the message alone
-    // and showed nothing beside a board that had not changed.
+    // and showed nothing beside a board that had not changed. `rendered: []`
+    // means every sentence, field errors included, is toasted rather than
+    // placed (amended 2026-09-24).
     resetVisitorUsername.mockResolvedValue({
       status: "error",
       fieldErrors: { event_id: "That visitor is not at this event." },
     });
     const user = userEvent.setup();
     render(
-      <LeaderboardTable
-        leaderboard={board(CHOSEN)}
-        searching={false}
-        query=""
-      />,
+      <>
+        <LeaderboardTable
+          leaderboard={board(CHOSEN)}
+          searching={false}
+          query=""
+        />
+        <Toaster />
+      </>,
     );
 
     await user.click(
@@ -357,9 +368,9 @@ describe("LeaderboardTable", () => {
       within(dialog).getByRole("button", { name: /yes, reset it/i }),
     );
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "That visitor is not at this event.",
-    );
+    expect(
+      await screen.findByText("That visitor is not at this event."),
+    ).toBeInTheDocument();
     expect(refresh).not.toHaveBeenCalled();
   });
 });

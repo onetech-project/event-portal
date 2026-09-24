@@ -1,11 +1,12 @@
 "use client";
 
 import { ImageIcon, X } from "lucide-react";
-import { useState } from "react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { useDropZone } from "@/hooks/upload/useDropZone";
 import { useObjectUrl } from "@/hooks/upload/useObjectUrl";
+import { useToastSlot } from "@/hooks/useToastSlot";
 import { cn } from "@/lib/utils";
 
 /**
@@ -20,6 +21,10 @@ import { cn } from "@/lib/utils";
  * the moment the file is chosen costs one click, and the message can name the
  * file's own size — "8.4 MB, the limit is 5 MB" sends them to a different file,
  * where "too large" sends them back to the same one.
+ *
+ * The refusal is a TOAST (spec 026 FR-016b, amended 2026-09-24), one per
+ * control so a second bad pick replaces the first. A line under the dropzone
+ * pushed the rest of the form down the moment a file was dropped.
  *
  * This is a COURTESY, not the enforcement. The store's upload policy pins the
  * content type and the size ceiling into the credential, so an oversized object
@@ -53,7 +58,7 @@ export function ImageDropzone({
   disabled?: boolean;
   label?: string;
 }>) {
-  const [refusal, setRefusal] = useState<string | null>(null);
+  const rejection = useToastSlot();
   const chosenUrl = useObjectUrl(file);
   // The NEW file wins over the saved one: once something is picked, that is
   // what Save is about to write, and showing the old image would be a lie.
@@ -62,13 +67,13 @@ export function ImageDropzone({
   const take = (candidate: File) => {
     const reason = rejectionFor(candidate, accept, maxBytes);
     if (reason) {
-      setRefusal(reason);
+      toast.error(reason, { id: rejection.next() });
       // The previous choice is DROPPED. Keeping it beside a refusal message
       // would leave the operator unsure which of the two Save would use.
       onFile(null);
       return;
     }
-    setRefusal(null);
+    rejection.dismiss();
     onFile(candidate);
   };
 
@@ -126,19 +131,13 @@ export function ImageDropzone({
           size="sm"
           className="self-start"
           onClick={() => {
-            setRefusal(null);
+            rejection.dismiss();
             onFile(null);
           }}
         >
           <X aria-hidden className="size-3.5" />
           Remove
         </Button>
-      ) : null}
-
-      {refusal ? (
-        <span role="alert" className="text-xs text-destructive">
-          {refusal}
-        </span>
       ) : null}
     </div>
   );

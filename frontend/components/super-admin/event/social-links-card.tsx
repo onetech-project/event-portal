@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
-import { EmptyState, StatusAlert } from "@/components/ui/feedback";
+import { EmptyState } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { linkHost } from "@/lib/url";
@@ -127,7 +127,7 @@ export function SocialLinksCard({
   const [username, setUsername] = useState("");
   const [leaderboard, setLeaderboard] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
-  const { run, pending, message } = useBlockAction();
+  const { run, pending } = useBlockAction();
   // FR-185: a content block is deleted by a `"use server"` action that persists
   // immediately — it is NOT an unsaved form edit undone by navigating away.
   const [confirming, setConfirming] = useState<{
@@ -188,8 +188,6 @@ export function SocialLinksCard({
           These appear in the footer of this event&apos;s pages. A WhatsApp link
           also becomes the header&apos;s Help destination for this event.
         </p>
-
-        {message ? <StatusAlert>{message}</StatusAlert> : null}
 
         {links.length === 0 ? (
           <EmptyState>No social links yet.</EmptyState>

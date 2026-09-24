@@ -58,6 +58,43 @@ content type, and making one interface answer two unrelated requirements is how
 a boundary rots. Neither the frontend build nor the route layout changed to
 deliver this.
 
+**Worked example — every image a browser shows is a signed link (spec 032).** No
+folder of the bucket is public. Four pieces carry that, and each sits where the rules
+above already put it:
+
+- **One signing point, `objectstore.BrandLinks`** (`pkg/objectstore/links.go`). It is the
+  only code that produces a brand link. It composes the signer, the `brand_links` cache
+  (§3.6a), the lifetime and the reuse window, and it refuses any key outside a brand
+  folder, so a proof or story key that reaches it yields no link. The event domain
+  receives it through `WithBrandAssets` and reaches it from
+  `event.Service.BrandAssetURL`, which the detail page, the leaderboard and the brand
+  reads all resolve through; the guest listing signs its page of banners with one batched
+  `Links` call from the same service. `PublicURL` is gone from `objectstore.Proofs`, so
+  the compiler, not a review, proves nothing builds an unsigned address.
+- **`BrandAssets.CurrentMany`, a batch method on the existing port.** The listing needs
+  every card's uploaded banner and `uploads` belongs to `points`, so the event domain's
+  own `BrandAssets` port gains `CurrentMany(ctx, kind, eventIDs)`, satisfied by the same
+  `eventBrandAssetsAdapter` over one indexed query. Widening is right here where spec
+  031 declined it: this answers the port's own requirement for many events instead of
+  one. It runs inside the listing's cached loader, so the banner KEY rides in the cached
+  entry and a hit costs no database read. The signed LINK is attached after the cache
+  read and never stored in the list.
+- **The folder layout** (`specs/032-private-object-store/contracts/object-layout.md`).
+  Files live under `tenant/`, `visitor/` and `event/`, each with one UTC date folder.
+  Only the top-level folder means anything to the application: it alone decides whether
+  a key is evidence, signed per read, or brand, signed and reused. `objectstore.KeyFor`
+  is the one builder of those paths, for a new upload and for the move alike. The legacy
+  `proofs/`, `stories/` and `brand/` folders are still read and signed, and never
+  written, until the move reports nothing left.
+- **The move is a command, not a route.** `cmd/objectmove` relocates existing files once,
+  and ships in the backend image beside `seedadmin`. Its logic lives in
+  `internal/points/move.go`, on a small `points.Mover` built from the repository and a
+  logger. It is not a `points.Service` method, which would make the command build a
+  tickets dependency and a ranking cache it never uses. `points` owns `uploads`,
+  `tenant_transactions` and `story_submissions`, so resolving a file's owner is a join
+  within one domain and needs no port. The event lists are cleared through `pkg/cache`
+  scopes in an `OnBrandMoved` callback the command wires, never by importing `event`.
+
 Rule: where a port is satisfied **structurally** rather than through an adapter, its method
 signatures MUST use builtin types only. `order.Repository` satisfies `event.OrderChecker` this
 way — `cmd/api/main.go` wires it in directly — so naming a struct owned by either domain in
@@ -119,10 +156,13 @@ replays the `up` files in order and ignores the `down` ones.
 
 **3.6a. Read Cache (Redis)**
 
-Rule: Redis is a disposable read accelerator in front of the list endpoints and
-nothing else (Constitution Principle VII). PostgreSQL remains the single source of
-truth; nothing exists only in Redis, and `FLUSHDB` costs latency and nothing else.
-Redis MUST NOT be used for writes, sessions, locks, queues, or pub/sub.
+Rule: Redis is a disposable read accelerator in front of the list endpoints and of
+the few non-list surfaces the constitution admits by name — the session record, the
+point totals and ranking, and the signed-link surface below — and nothing else
+(Constitution Principle VII).
+PostgreSQL remains the single source of truth; nothing exists only in Redis, and
+`FLUSHDB` costs latency and nothing else. Redis MUST NOT be used for writes, sessions,
+locks, queues, or pub/sub.
 
 *What is cached* — a closed set of eleven list reads. Nine in both their public and
 admin projections: the event catalogue, per-event ticket-type and package lists,
@@ -146,6 +186,44 @@ uncached is what means a link edit needs no invalidation at all. Nothing else: n
 detail reads, not ticket lookup by code, not payment status, not the QRIS image. The
 set is enforced by the key-constructor registry in `pkg/cache/surfaces.go`, and
 extending it requires a constitution amendment.
+
+*The signed-link surface* — **`brand_links`**, admitted by constitution v11.0.0
+(spec 032). It holds the signed link to one brand object, keyed
+`link:<signerIdentity>:<objectKey>` with the value `{url, expires_at}`, so every viewer of an
+event image gets the byte-identical address and the browser downloads it once per reuse
+window. The signer identity (`objectstore.MinIO.Identity`) is a short hash of everything a
+link depends on: browser-facing host and scheme, bucket, region, credentials. A rotated
+credential or corrected public address therefore never serves a link the old configuration
+signed. It is a single-record surface whose
+correctness ends by TIME rather than by a write, which is the sentence Principle VII
+otherwise forbids, so it is fenced by name:
+
+- **Checked on every read.** An entry is served only while `expires_at − now` is at least
+  the minimum remaining life (`OBJECTSTORE_BRAND_LINK_TTL − OBJECTSTORE_BRAND_LINK_REUSE`,
+  1 day by default). Below that it is a miss, and a fresh link is signed and put. The Redis
+  TTL evicts at that same point and only removes entries nobody reads again; it is never
+  what keeps a served link valid.
+- **Never invalidated, and in no scope.** Object keys are unique per upload, so a replaced
+  or moved asset is a new key and the old entry is simply never asked for again. A new
+  signer identity is a new key in the same way. `Trusted()`
+  does not apply to it, because it goes false only after a failed invalidation.
+- **Never inside another payload.** The link is attached to a response after the list it
+  belongs to has been read. The cached event list may carry WHICH object is a card's
+  banner, which a brand write already invalidates, but never the link.
+- **Brand objects only.** Proof and story links are signed per read for one staff member
+  and are never reused or cached. `objectstore.BrandLinks` is the only writer and refuses
+  any other key.
+- **Shared infrastructure's value, not a domain DTO.** `cache.SignedLink` is written by
+  `pkg/objectstore` with no domain involved. The DTO rule's purpose, keeping storage
+  schemas out of the cache, still holds.
+
+It uses the read-cache connection behind its own interface, `cache.Links`, not
+`cache.Lists`: one `MGET` serves a listing page, and concurrent misses on different
+instances converge on one link through `SET NX`. It fails open, since any Redis error is a
+miss and the link is signed fresh. It is refused inside a transaction like every other
+cache call. `CACHE_ENABLED=false` substitutes a `NoOp` that signs per read, so reuse is the
+only thing lost. Its hits, misses and bypasses appear on the existing counters under
+`FamilyBrandLinks` in `pkg/cache/surfaces.go`.
 
 *How it stays fresh* — refresh-on-event, never expiry. Each scope owns a
 generation counter in Redis and cache keys embed its current value, so a write

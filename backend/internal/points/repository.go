@@ -1396,3 +1396,104 @@ func (r *Repository) BoothAwardForReversal(
 	}
 	return award, nil
 }
+
+// --- The one-time move (spec 032 FR-026) ------------------------------------
+
+// LegacyUpload is one row still under a folder spec 032 replaced, with its
+// owner's columns RAW and nullable. Owner() resolves them by type, in Go,
+// because sqlc cannot type a CASE and the NULL that marks an unresolvable owner
+// has to survive (the `resolveLimit` precedent).
+type LegacyUpload struct {
+	ID           uuid.UUID
+	ObjectKey    string
+	Type         objectstore.Type
+	CreatedAt    time.Time
+	RefID        uuid.NullUUID
+	ScanState    int16
+	TxEventID    uuid.NullUUID
+	TxTenantID   uuid.NullUUID
+	StoryEventID uuid.NullUUID
+}
+
+// Owner is the event, and for a tenant proof the tenant, the row belongs to — read
+// from the DATABASE, never parsed out of the key (spec 028 FR-094). ok is false
+// when a column the type needs is NULL: an unclaimed row, or a claim naming a
+// transaction or submission that cannot be found. The move then leaves the row
+// alone rather than write a zero UUID into a key.
+func (u LegacyUpload) Owner() (eventID, tenantID uuid.UUID, ok bool) {
+	switch u.Type {
+	case objectstore.TypeEventBanner, objectstore.TypeEventLogo:
+		if !u.RefID.Valid {
+			return uuid.Nil, uuid.Nil, false
+		}
+		return u.RefID.UUID, uuid.Nil, true
+	case objectstore.TypeTenantProof:
+		if !u.TxEventID.Valid || !u.TxTenantID.Valid {
+			return uuid.Nil, uuid.Nil, false
+		}
+		return u.TxEventID.UUID, u.TxTenantID.UUID, true
+	case objectstore.TypeStoryFollowEvent, objectstore.TypeStoryFollowPlatform, objectstore.TypeStoryProof:
+		if !u.StoryEventID.Valid {
+			return uuid.Nil, uuid.Nil, false
+		}
+		return u.StoryEventID.UUID, uuid.Nil, true
+	default:
+		return uuid.Nil, uuid.Nil, false
+	}
+}
+
+// LegacyUploads returns the next page of legacy rows after afterID, in id order.
+func (r *Repository) LegacyUploads(ctx context.Context, afterID uuid.UUID, limit int32) ([]LegacyUpload, error) {
+	rows, err := r.queries.ListLegacyUploads(ctx, pointssql.ListLegacyUploadsParams{
+		Folders:  objectstore.LegacyFolders(),
+		AfterID:  afterID,
+		RowLimit: limit,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list legacy uploads: %w", err)
+	}
+	out := make([]LegacyUpload, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, LegacyUpload{
+			ID:           row.ID,
+			ObjectKey:    row.ObjectKey,
+			Type:         objectstore.Type(row.TypeID),
+			CreatedAt:    row.CreatedAt,
+			RefID:        row.RefID,
+			ScanState:    row.ScanState,
+			TxEventID:    row.TxEventID,
+			TxTenantID:   row.TxTenantID,
+			StoryEventID: row.StoryEventID,
+		})
+	}
+	return out, nil
+}
+
+// RekeyUpload points a row at its moved copy. False means the row no longer
+// matches — something moved it, or its verification verdict changed — and the
+// caller must not delete the original.
+func (r *Repository) RekeyUpload(ctx context.Context, id uuid.UUID, oldKey, newKey string) (bool, error) {
+	n, err := r.queries.RekeyUpload(ctx, pointssql.RekeyUploadParams{ID: id, OldKey: oldKey, NewKey: newKey})
+	if err != nil {
+		return false, fmt.Errorf("rekey upload: %w", err)
+	}
+	return n == 1, nil
+}
+
+// UploadKeyExists reports whether any row in THIS database references key.
+func (r *Repository) UploadKeyExists(ctx context.Context, key string) (bool, error) {
+	ok, err := r.queries.UploadKeyExists(ctx, key)
+	if err != nil {
+		return false, fmt.Errorf("upload key exists: %w", err)
+	}
+	return ok, nil
+}
+
+// CountLegacyUploads is how many rows still sit under a replaced folder.
+func (r *Repository) CountLegacyUploads(ctx context.Context) (int64, error) {
+	n, err := r.queries.CountLegacyUploads(ctx, objectstore.LegacyFolders())
+	if err != nil {
+		return 0, fmt.Errorf("count legacy uploads: %w", err)
+	}
+	return n, nil
+}

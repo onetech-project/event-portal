@@ -2,7 +2,6 @@
 
 import { useId, useState, useTransition } from "react";
 
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -158,8 +157,8 @@ export function BoothForm({
 
     The award box exists only while "Use Special Points" is on and the limit row
     only while its own switch is, so a refusal of either while its control is
-    hidden has no input to show it — it goes to the alert at the top of the
-    dialog instead, and moves onto its input if the switch is thrown back on.
+    hidden has no input to show it — it is toasted instead, and moves onto its
+    input if the switch is thrown back on.
     The limit row is ONE slot over three API names (see below).
   */
   const errors = useFormErrors({
@@ -259,7 +258,6 @@ export function BoothForm({
           </DialogHeader>
 
           <div className="space-y-5 p-5 bg-card">
-            <FormErrorAlert errors={errors.unplaced} />
             <Field label="Booth name" required error={errors.placed.name}>
               <Input
                 value={name}

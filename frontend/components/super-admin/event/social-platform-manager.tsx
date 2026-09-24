@@ -7,7 +7,6 @@ import { ContentIcon } from "@/components/icons/content-icon";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
-import { StatusAlert } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
 import { useBlockAction } from "@/hooks/useBlockAction";
 import {
@@ -56,7 +55,7 @@ export function SocialPlatformManager() {
   const [editing, setEditing] = useState<number | null>(null);
   const [name, setName] = useState("");
   const [icon, setIcon] = useState("");
-  const { run, pending, message } = useBlockAction();
+  const { run, pending } = useBlockAction();
 
   // Absent only if the hydrated entry was evicted and the refetch is still in
   // flight; on a normal load the cache is primed before the first render.
@@ -104,8 +103,6 @@ export function SocialPlatformManager() {
         <CardTitle>Platforms</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
-        {message ? <StatusAlert>{message}</StatusAlert> : null}
-
         <ul className="divide-y rounded-md border">
           {platforms.map((platform) => (
             <li key={platform.id} className="flex items-center gap-3 p-3">

@@ -2,12 +2,11 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
+import { toast } from "sonner";
 
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
-import { StatusAlert } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
 import { useFormErrors } from "@/hooks/useFormErrors";
 import { savePrefix } from "@/services/event/save-prefix";
@@ -37,7 +36,7 @@ import { useStaffEventSurface } from "@/hooks/useStaffEventSurface";
 
 /*
   The one name this card has an error slot for (FR-016b). The API's message, and
-  a refusal under any other name, go to the card's alert instead of being
+  a refusal under any other name, are toasted instead of being
   dropped — reading one key and falling back to the message lost the rest.
 */
 const RENDERED = ["username_prefix"] as const;
@@ -50,16 +49,14 @@ export function PrefixForm({ prefix }: { prefix: string }) {
   const router = useRouter();
   const [value, setValue] = useState(prefix);
   const refusal = useFormErrors({ rendered: RENDERED });
-  const [saved, setSaved] = useState(false);
   const [pending, startTransition] = useTransition();
 
   function submit() {
     refusal.clear();
-    setSaved(false);
     startTransition(async () => {
       const result = await savePrefix(surface, value);
       if (result.status === "success") {
-        setSaved(true);
+        toast.success("Prefix saved");
         router.refresh();
         return;
       }
@@ -85,10 +82,7 @@ export function PrefixForm({ prefix }: { prefix: string }) {
             id="username-prefix"
             value={value}
             maxLength={20}
-            onChange={(e) => {
-              setValue(e.target.value);
-              setSaved(false);
-            }}
+            onChange={(e) => setValue(e.target.value)}
           />
         </Field>
 
@@ -103,9 +97,6 @@ export function PrefixForm({ prefix }: { prefix: string }) {
           </strong>{" "}
           Names visitors chose themselves are not changed.
         </p>
-
-        <FormErrorAlert errors={refusal.unplaced} />
-        {saved ? <StatusAlert tone="success">Prefix saved.</StatusAlert> : null}
 
         <Button onClick={submit} disabled={pending || value.trim() === prefix}>
           {pending ? "Saving…" : "Save prefix"}

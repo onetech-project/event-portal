@@ -295,7 +295,12 @@ describe("AwardPanel", () => {
       code: 500000,
       message: "Something went wrong. Please try again.",
     });
-    render(<AwardPanel scan={SCAN} />);
+    render(
+      <>
+        <AwardPanel scan={SCAN} />
+        <Toaster />
+      </>,
+    );
 
     await user.click(
       screen.getByRole("button", { name: "GIVE POINTS & FINISH" }),
@@ -308,9 +313,11 @@ describe("AwardPanel", () => {
   /*
     FR-016b. No message, and a name the panel renders nothing for. This read the
     message, else a fallback, so the operator was told only that the award was
-    not recorded — and would retry into the same unstated refusal.
+    not recorded — and would retry into the same unstated refusal. The panel has
+    no inputs of its own, so the whole sentence is the toast (no inline alert
+    any more).
   */
-  it("shows a refusal that carries only a field error, in the panel and the toast", async () => {
+  it("toasts a refusal that carries only a field error", async () => {
     const user = userEvent.setup();
     awardPoints.mockResolvedValue({
       status: "error",
@@ -327,13 +334,10 @@ describe("AwardPanel", () => {
       screen.getByRole("button", { name: "GIVE POINTS & FINISH" }),
     );
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "That ticket belongs to another event.",
-    );
     expect(await screen.findByText("Award not recorded")).toBeInTheDocument();
     expect(
-      screen.getAllByText("That ticket belongs to another event."),
-    ).toHaveLength(2);
+      screen.getByText("That ticket belongs to another event."),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/was not recorded\. Try again/)).toBeNull();
   });
 

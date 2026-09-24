@@ -1,9 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import { toast } from "sonner";
 
 import { ProofDropZone } from "@/components/operator/proof-drop-zone";
 import { useObjectUrl } from "@/hooks/upload/useObjectUrl";
+import { useToastSlot } from "@/hooks/useToastSlot";
 
 import { proofRejection } from "@/schema/points/transaction";
 
@@ -28,23 +30,18 @@ import { proofRejection } from "@/schema/points/transaction";
  * The file is checked HERE, before anything is minted or sent (FR-082). The
  * credential carries the same limits into the store, which is what actually
  * enforces them — this check exists so the operator is told what is wrong while
- * they are still holding the phone.
+ * they are still holding the phone. It is TOLD IN A TOAST (spec 026 FR-016b,
+ * amended 2026-09-24), one per uploader so a second bad pick replaces the first.
  */
 export function ProofUploader({
   onChange,
-  error,
   disabled = false,
 }: Readonly<{
   /** Called with the chosen file, or null when there is no usable one. */
   onChange: (file: File | null) => void;
-  /**
-   * A failure from the SALE's upload attempt. Owned by the till because that is
-   * where the upload now happens, but shown here because this is the control
-   * the operator has to act on.
-   */
-  error?: string | null;
   disabled?: boolean;
 }>) {
+  const rejectionToast = useToastSlot();
   const [name, setName] = useState<string | null>(null);
   const [rejection, setRejection] = useState<string | null>(null);
   // The accepted file, kept ONLY to render its preview (FR-158). The till holds
@@ -59,11 +56,13 @@ export function ProofUploader({
     const refusal = proofRejection(file);
     if (refusal) {
       setRejection(refusal);
+      toast.error(refusal, { id: rejectionToast.next() });
       setPreview(null);
       onChange(null);
       return;
     }
     setRejection(null);
+    rejectionToast.dismiss();
     setPreview(file);
     onChange(file);
   };
@@ -72,10 +71,7 @@ export function ProofUploader({
     <ProofDropZone
       fileName={rejection ? null : name}
       attachedName={rejection ? null : name}
-      // A refusal of THIS file wins: it is about what the operator just picked,
-      // while the sale's error refers to the attempt before it.
       previewUrl={previewUrl}
-      error={rejection ?? error ?? null}
       disabled={disabled}
       onFile={choose}
     />

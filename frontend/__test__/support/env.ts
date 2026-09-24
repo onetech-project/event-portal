@@ -446,6 +446,7 @@ export const CLIENT_SUBNETS = {
   "story-mission": 33,
   "staff-session-refresh": 34,
   "super-admin-leaderboard": 35,
+  "object-store-privacy": 36,
 } as const;
 
 /** Scenarios issued so far per file, so each gets its own fourth octet. */

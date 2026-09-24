@@ -4,7 +4,6 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { ConfirmDestructiveDialog } from "@/components/shared/confirm-destructive-dialog";
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import { useFormErrors } from "@/hooks/useFormErrors";
 import { applyInvalidations } from "@/lib/client/apply-invalidations";
@@ -42,7 +41,7 @@ export function DeleteEventButton({
 }) {
   const router = useRouter();
   // A delete renders no field, so every sentence a refusal carries — its
-  // message AND any field errors — is unplaced, and shown (FR-016b).
+  // message AND any field errors — is unplaced, and toasted (FR-016b).
   const refusal = useFormErrors({ rendered: [] });
   const [pending, startTransition] = useTransition();
   const [confirming, setConfirming] = useState(false);
@@ -81,12 +80,6 @@ export function DeleteEventButton({
       >
         Delete event
       </Button>
-
-      {refusal.unplaced.length > 0 ? (
-        <div className="mt-3 w-full">
-          <FormErrorAlert errors={refusal.unplaced} />
-        </div>
-      ) : null}
 
       <ConfirmDestructiveDialog
         open={confirming}

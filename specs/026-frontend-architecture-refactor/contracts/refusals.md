@@ -117,6 +117,11 @@ numeric key itself, with the same shape of refusal.
 
 ## 3. The form
 
+> **Amended 2026-09-24 (FR-016b).** What the form cannot place is TOASTED, not rendered in an
+> alert inside it: every in-form alert was a layout shift. `FormErrorAlert` is deleted,
+> `useFormErrors` raises the toast itself from `apply`, and `unplaced` is no longer returned.
+> The display rule, the split and the gate are unchanged. Sections below are updated in place.
+
 ### 3a. The shared piece
 
 ```ts
@@ -131,41 +136,46 @@ export function splitFormErrors<N extends string>(
 export function useFormErrors<N extends string>(options: {
   rendered: readonly N[];
   place?: (name: N, message: string) => void;   // e.g. RHF setError
+  title?: string;                               // names what failed: "Sale not recorded"
 }): {
-  apply(result: Refusal): void;
-  clear(): void;
+  apply(result: Refusal): void;      // places, and TOASTS the unplaced sentences
+  clear(): void;                     // forgets the refusal and dismisses its toast
   placed: Partial<Record<N, string>>;
-  unplaced: readonly string[];       // already includes the message, per the display rule
 };
 
-// components/shared/form-error-alert.tsx
-export function FormErrorAlert(props: { errors: readonly string[]; className?: string }): ReactElement | null;
+// lib/client/toast-refusal.ts
+export function toastRefusal(
+  sentences: readonly string[],
+  options?: { id?: string | number; title?: string },
+): string | number | null;
 ```
 
-Signatures are the contract; bodies are the implementation's. `FormErrorAlert` renders through
-`StatusAlert`.
+Signatures are the contract; bodies are the implementation's. The toast's title is the first
+unplaced sentence (the message, when shown) and its description the rest; with a `title`, every
+sentence is the description. One toast id per hook, so a second refusal REPLACES the first.
 
 **Display rule** (data-model §18): unplaced errors always; the message when anything is
 unplaced or nothing was placed. **An identical sentence is shown once** — several API sites
-repeat the field sentence as the message (`points/ranking.go:489-494`), and the alert must not
+repeat the field sentence as the message (`points/ranking.go:489-494`), and the toast must not
 print it twice.
 
-**Placement**: the alert renders **inside** the open form or dialog. A form MUST NOT pass a
-refusal to its parent to render — the `onFailed` props on the tenant, booth, edit-user and
-delete-user dialogs are removed for failures (a success callback is unaffected).
+**Placement**: a toast (amended 2026-09-24; it was an alert **inside** the open form or
+dialog). A form MUST NOT pass a refusal to its parent to render — the `onFailed` props on the
+tenant, booth, edit-user and delete-user dialogs stay removed for failures (a success callback
+is unaffected). A success confirmation is a toast as well.
 
-**Hosts**: `hooks/useAction.ts` and `hooks/useBlockAction.ts` derive their `error` from
-`splitFormErrors(result, [])`, so non-form writes and content-block cards obey the same rule
-without importing the hook.
+**Hosts**: `hooks/useAction.ts` derives its `error` from `splitFormErrors(result, [])`, and
+`hooks/useBlockAction.ts` toasts the same split, so non-form writes and content-block cards
+obey the same rule without importing the hook.
 
 ### 3b. Per-surface obligations
 
 | Surface | Obligation |
 |---|---|
 | Create-user wizard | Passes the current step's names; a placed error on an earlier step moves the wizard back to that step |
-| Point settings form | `rendered` is its dotted API paths (`tenant_rule.multiply.amount`); the alert renders beside the Apply bar, not only at the top of the form |
+| Point settings form | `rendered` is its dotted API paths (`tenant_rule.multiply.amount`); what it cannot place is toasted, which is on screen wherever the Apply bar is (it rendered at the top of the form and beside the Apply bar until 2026-09-24) |
 | Free registration form | Places `name`, `email`, `phone`, `dob`, `gender` on its holder fields |
-| Visitor holder forms | Keep reading `data` for `attendees[n].x`; `attendees` and `attendees[i].id` refusals, which no input carries, go to the alert |
+| Visitor holder forms | Keep reading `data` for `attendees[n].x`; `attendees` and `attendees[i].id` refusals, which no input carries, are toasted |
 | Change-username dialog | `onIdentify` prop; on `identify: true` the page closes the dialog and opens identification |
 | Social links card | Maps `409023` to its own copy; `409008` unchanged |
 | Operator scan pages (gate keeper, till, booth) | One mapping in `lib/server/scan-refusal.ts`: `404001` → not recognised; `401001` → a new `signed_out` refusal worded on the workspace home ("Your session has ended, so nothing was checked. Sign out and sign in again to keep scanning."); the leaderboard-window and not-admitted refusals unchanged; anything else rethrown to an `error.tsx` added to each operator route group. *(Amended at implementation, 2026-09-17: `401001` was planned as a redirect to the sign-in screen, but the browser still holds the session cookie and the gatekeeper sends anyone holding one away from sign-in, so the redirect would loop. A GET route clearing the cookie was rejected as a sign-out anyone could link to.)* |

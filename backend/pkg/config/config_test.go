@@ -664,3 +664,96 @@ func TestRenewalReportsItsProblemsAlongsideEveryOther(t *testing.T) {
 	assert.Contains(t, err.Error(), "JWT_TTL")
 	assert.Contains(t, err.Error(), "SESSION_SWEEP_INTERVAL")
 }
+
+// Spec 032 FR-010: a signed brand link lives OBJECTSTORE_BRAND_LINK_TTL and is
+// reused for OBJECTSTORE_BRAND_LINK_REUSE, so every link handed out keeps at least
+// the difference. The defaults are the clarified 7 days and 6 days.
+func TestLoadDefaultsTheBrandLinkLifetimes(t *testing.T) {
+	setRequired(t)
+
+	cfg, err := config.Load()
+
+	require.NoError(t, err)
+	assert.Equal(t, 168*time.Hour, cfg.ObjectStoreBrandLinkTTL)
+	assert.Equal(t, 144*time.Hour, cfg.ObjectStoreBrandLinkReuse)
+}
+
+// A reuse window that is not shorter than the lifetime would hand out links with
+// no life left, and a lifetime past 7 days is one no store will sign — minio-go
+// refuses it at request time, on a guest's page. Both are refused at startup.
+func TestLoadRefusesUnusableBrandLinkLifetimes(t *testing.T) {
+	cases := map[string]struct{ ttl, reuse string }{
+		"reuse equals lifetime":  {"168h", "168h"},
+		"reuse beyond lifetime":  {"24h", "48h"},
+		"reuse zero":             {"168h", "0s"},
+		"reuse negative":         {"168h", "-1h"},
+		"lifetime beyond 7 days": {"169h", "144h"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv("OBJECTSTORE_BRAND_LINK_TTL", tc.ttl)
+			t.Setenv("OBJECTSTORE_BRAND_LINK_REUSE", tc.reuse)
+
+			_, err := config.Load()
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "OBJECTSTORE_BRAND_LINK")
+		})
+	}
+}
+
+// Spec 032 research R1: a signature covers the host, so the browser-facing base
+// is what every signed GET is made for. It must be a bare origin — minio-go's
+// endpoint takes no path — but a trailing slash is accepted because New has
+// always trimmed it, and refusing a value that worked yesterday would take down
+// a deployment on the strength of a cosmetic character.
+func TestLoadValidatesTheBrowserFacingStoreAddress(t *testing.T) {
+	accepted := []string{
+		"",
+		"http://localhost:9100",
+		"https://storage-hwc-api.manjo.co.id",
+		"https://storage-hwc-api.manjo.co.id/",
+	}
+	for _, v := range accepted {
+		t.Run("accepts "+v, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv("OBJECTSTORE_PUBLIC_BASE_URL", v)
+
+			_, err := config.Load()
+
+			require.NoError(t, err)
+		})
+	}
+
+	refused := []string{
+		"https://storage-hwc-api.manjo.co.id/uat-jive",
+		"https://storage-hwc-api.manjo.co.id/?x=1",
+		"https://storage-hwc-api.manjo.co.id/#frag",
+		"ftp://storage-hwc-api.manjo.co.id",
+		"storage-hwc-api.manjo.co.id",
+	}
+	for _, v := range refused {
+		t.Run("refuses "+v, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv("OBJECTSTORE_PUBLIC_BASE_URL", v)
+
+			_, err := config.Load()
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "OBJECTSTORE_PUBLIC_BASE_URL")
+		})
+	}
+}
+
+// The address is only meaningful when the store is on; a leftover value on a
+// deployment that switched the store off must not stop it starting.
+func TestLoadIgnoresTheStoreAddressWhenTheStoreIsOff(t *testing.T) {
+	setRequired(t)
+	t.Setenv("OBJECTSTORE_ENABLED", "false")
+	t.Setenv("OBJECTSTORE_PUBLIC_BASE_URL", "https://example.test/a/path")
+
+	_, err := config.Load()
+
+	require.NoError(t, err)
+}

@@ -263,9 +263,9 @@ journey and confirm it completes and the email arrives.
 
 #### The public payload
 
-- **FR-001**: `EventDetail` MUST carry the event's logo address as a nullable
-  field, resolved from the event's live `uploads` row through the existing
-  public-URL path. Null means the event has no logo and is not an error.
+- **FR-001** *(amended by spec 032)*: `EventDetail` MUST carry the event's logo
+  address as a nullable field, resolved from the event's live `uploads` row
+  through a signed link. Null means the event has no logo and is not an error.
 - **FR-002**: That resolution MUST NOT fail the detail read. A store that cannot
   answer yields a null logo and a complete event.
 - **FR-003**: The detail read MUST remain outside the cacheable set, so an
@@ -369,9 +369,10 @@ journey and confirm it completes and the email arrives.
   domains. It declares the port it needs and `cmd/api` satisfies it, as
   `eventBrandAssetsAdapter` already does — Principle II, enforced by
   `cmd/api/architecture_test.go`.
-- **FR-018**: Brand assets MUST remain on the public-read prefix. The browser
-  fetches them without a credential, which is what that prefix exists for. The
-  document path reads the same objects server-side.
+- **FR-018** *(amended by spec 032)*: ~~Brand assets MUST remain on the
+  public-read prefix. The browser fetches them without a credential, which is what
+  that prefix exists for. The document path reads the same objects server-side.~~
+  **Withdrawn** in favour of spec 032 FR-001. Server-side reads are unchanged.
 
 ### Key Entities
 
@@ -414,8 +415,9 @@ No new stored data. No migration. The feature reads the `uploads` row that
   already reads the full event detail server-side. Both resolve the mark with no
   client fetch, and neither sits inside the guest chrome — the leaderboard is a
   route group of its own precisely because it draws none of it.
-- **SC-007**: A visitor who has already loaded an event's logo once does not
-  download it again while it is unchanged (FR-008b).
+- **SC-007** *(amended by spec 032)*: A visitor who has already loaded an event's
+  logo once does not download it again within one 6-day reuse window (FR-008b;
+  spec 032 FR-010).
 
 ## Governance Amendments
 
@@ -469,6 +471,17 @@ guessed:
   Help link through `getByRole("banner")`. Both survive because FR-008a moves no
   chrome and keeps one banner landmark. Under the rejected relocation they would
   have broken — five assertions across two files.
+
+  **Correction (2026-09-24).** One did break. `dead-ends.spec.ts`'s order dead end
+  sits under a REAL event, so FR-004 puts the event's mark in its header. For a
+  logo-less event that is the icon and the event's name (FR-007). The scenario
+  still asserted the JIVE mark, which is only the server-rendered state before the
+  brand read lands. It passed while that read was slower than the assertions above
+  it, and failed in a full run once the read got quicker. Probes confirmed it: the
+  JIVE mark is gone every time once the read lands, and visible only while the
+  read is held back. The scenario now asserts the settled header, the event's name
+  with no platform mark. The unknown-event scenario was right all along: its brand
+  read 404s, so the platform mark IS its settled state.
 - `admin-event.spec.ts`'s "a logo is stored byte for byte what was chosen" must
   keep passing. FR-008d exists to say so, and FR-008b's header is metadata, not
   content — the byte comparison must not start reading headers.

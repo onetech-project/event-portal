@@ -2,8 +2,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import { stubGlobal } from "@/lib/test/globals";
 
+import { Toaster } from "@/components/ui/sonner";
 import { API_CODES } from "@/lib/api-client";
 import { THROTTLED } from "@/lib/ticket/availability";
 import type { RegistrationPrereqs } from "@/types/ticket/registration";
@@ -51,6 +53,7 @@ function show() {
   render(
     <QueryClientProvider client={client}>
       <RegistrationForm slug="jive-2026" ticketId="tt-1" prereqs={PREREQS} />
+      <Toaster />
     </QueryClientProvider>,
   );
 }
@@ -83,18 +86,11 @@ async function submit() {
   );
 }
 
-const form = () =>
-  screen.getByRole("form", { name: /invitation registration/i });
-
-/** The form's own alert, as distinct from a field's. */
-const formAlert = () =>
-  within(form())
-    .queryAllByRole("alert")
-    .find((node) => node.closest("label") === null);
-
 beforeEach(() => {
   push.mockReset();
   submitRegistration.mockReset();
+  // Sonner's queue is module-global and outlives `cleanup`.
+  toast.dismiss();
   stubGlobal(
     "fetch",
     vi.fn().mockResolvedValue(
@@ -125,11 +121,10 @@ describe("RegistrationForm — a refused submission", () => {
     expect(await within(dob).findByRole("alert")).toHaveTextContent(
       "Date of birth cannot be in the future.",
     );
-    expect(formAlert()).toBeUndefined();
     expect(screen.queryByText(/something went wrong/i)).toBeNull();
   });
 
-  it("shows a field error no holder field renders in the form's own alert", async () => {
+  it("toasts a field error no holder field renders", async () => {
     submitRegistration.mockResolvedValue({
       status: "error",
       code: API_CODES.validation,
@@ -140,10 +135,9 @@ describe("RegistrationForm — a refused submission", () => {
 
     await submit();
 
-    await screen.findByText("This invitation is not open for registration.");
-    expect(formAlert()).toHaveTextContent(
-      "This invitation is not open for registration.",
-    );
+    expect(
+      await screen.findByText("This invitation is not open for registration."),
+    ).toBeInTheDocument();
   });
 
   it("words a throttled submission with the one shared sentence", async () => {
@@ -156,6 +150,5 @@ describe("RegistrationForm — a refused submission", () => {
     await submit();
 
     expect(await screen.findByText(THROTTLED.body)).toBeInTheDocument();
-    expect(formAlert()).toHaveTextContent(THROTTLED.body);
   });
 });

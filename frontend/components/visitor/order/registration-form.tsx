@@ -7,7 +7,6 @@ import { useState, type ReactNode } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { HolderFields } from "@/components/visitor/order/holder-fields";
 import { TermsDialogShell } from "@/components/terms/terms-dialog-shell";
 import { useEventTerms } from "@/hooks/event/useEventTerms";
@@ -70,7 +69,7 @@ type RegistrationValues = z.infer<typeof registrationSchema>;
 /*
   The names this form has an error SLOT for (FR-016b): the five holder fields,
   under the same flat names the API files them by. Anything else a refusal
-  carries goes to the form's own alert.
+  carries is toasted.
 
   Until 2026-09-17 a refusal was read for its message alone, and a date of birth
   the API refused arrived as a field map with no message — so the guest was told
@@ -272,10 +271,6 @@ export function RegistrationForm({
               if (canReview) setReviewOpen(true);
             }}
           >
-            {/* INSIDE the form (FR-016b). The review dialog closes on a refusal,
-                so this is where the guest is looking when it lands. */}
-            <FormErrorAlert errors={refusal.unplaced} />
-
             {/*
               The SAME holder fields the booking flow renders (spec 022,
               clarified 2026-08-20). Sharing the markup — not just the validators

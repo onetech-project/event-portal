@@ -10,6 +10,8 @@
 
 import { expect, type Locator, type Page } from "@playwright/test";
 
+import { toasts } from "./toast";
+
 /** One holder's details. The first form is the buyer (Constitution 3.0.0). */
 export type Holder = {
   name: string;
@@ -164,14 +166,16 @@ export class GuestJourney {
   }
 
   /**
-   * The refusal panel the availability gate renders (spec 013).
+   * Why the availability gate refused the selection (spec 013).
    *
-   * Named rather than located by bare role: the App Router keeps its own
-   * always-present `role="alert"` route announcer in the DOM, so an unqualified
-   * getByRole("alert") is a strict-mode violation on every page.
+   * A TOAST since 2026-09-24 (spec 026 FR-016b, amended): the panel it used to
+   * render above Buy Ticket pushed the button down under the guest's pointer.
+   * The selection panel raises ONE toast under one id, so a second refusal
+   * replaces the first and this matches exactly one — which is what lets a
+   * scenario still count "once, not once per broken line" from its text.
    */
   refusals() {
-    return this.page.getByRole("alert", { name: /why this selection cannot be bought/i });
+    return toasts(this.page);
   }
 
   /**

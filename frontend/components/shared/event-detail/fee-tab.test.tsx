@@ -5,8 +5,10 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { Toaster } from "@/components/ui/sonner";
 import type { Page } from "@/types/common/paging";
 import type { FeeAdminView } from "@/types/payment/fee";
 
@@ -34,6 +36,11 @@ vi.mock("@/lib/client/apply-invalidations", () => ({
 }));
 
 const { FeeTab } = await import("./fee-tab");
+
+// Sonner's queue is module-global and outlives `cleanup`.
+beforeEach(() => {
+  toast.dismiss();
+});
 
 afterEach(() => {
   cleanup();
@@ -195,16 +202,22 @@ describe("FeeTab", () => {
   });
 
   /**
-   * FR-016b: a delete's refusal is shown whole. The tab renders no field, so a
-   * refusal that arrives as field errors — which reading `message` alone
-   * replaced with the generic line — reaches the alert as its own sentence.
+   * FR-016b, amended 2026-09-24: a delete's refusal is shown whole. The tab
+   * renders no field, so a refusal that arrives as field errors — which
+   * reading `message` alone replaced with the generic line — reaches the
+   * toast as its own sentence.
    */
-  it("shows a delete refusal's field errors in its alert", async () => {
+  it("shows a delete refusal's field errors in a toast", async () => {
     deleteEventFee.mockResolvedValueOnce({
       status: "error",
       fieldErrors: { id: "That fee has already been deleted." },
     } as never);
-    render(<FeeTab fees={page([fee()])} onEdit={() => {}} />);
+    render(
+      <>
+        <FeeTab fees={page([fee()])} onEdit={() => {}} />
+        <Toaster />
+      </>,
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Delete Service fee" }));
     fireEvent.click(screen.getByRole("button", { name: /yes, delete it/i }));
@@ -212,6 +225,6 @@ describe("FeeTab", () => {
     const sentence = await screen.findByText(
       "That fee has already been deleted.",
     );
-    expect(sentence.closest('[data-slot="alert"]')).not.toBeNull();
+    expect(sentence.closest("[data-sonner-toast]")).not.toBeNull();
   });
 });

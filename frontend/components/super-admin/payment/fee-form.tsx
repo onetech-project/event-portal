@@ -3,7 +3,6 @@
 import { useRouter } from "next/navigation";
 import { Controller, useForm, useWatch } from "react-hook-form";
 
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -36,7 +35,7 @@ export function trimPercent(value: string): string {
 /*
   The names this form has an error SLOT for (FR-016b). `is_active` is a checkbox
   with none, and `position` is not on the form at all, so a refusal under either
-  — or under any name the API spells differently — goes to the form's alert.
+  — or under any name the API spells differently — is toasted.
 */
 const RENDERED = ["name", "fee_type", "value"] as const;
 
@@ -115,7 +114,7 @@ export function FeeForm({
     }
 
     // What lands on an input goes there; the message, and a field error under
-    // a name this form has no slot for, go to the alert below (FR-016b).
+    // a name this form has no slot for, are toasted (FR-016b).
     refusal.apply(result);
   });
 
@@ -132,8 +131,6 @@ export function FeeForm({
       </CardHeader>
       <CardContent>
         <form onSubmit={onSubmit} className="space-y-4">
-          <FormErrorAlert errors={refusal.unplaced} />
-
           <Field label="Name" error={errors.name?.message}>
             <Input placeholder="PPN" {...register("name")} />
           </Field>

@@ -6220,11 +6220,12 @@ untouched; switch to the draft and confirm its board works and offers no public 
   constrained credential the payment proofs use — no second upload mechanism — and MUST be
   recorded in the **same `uploads` table**, distinguished only by their `type_id`. One table,
   one lifecycle, one sweeper (FR-091).
-- **FR-061**: Brand assets MUST be readable without a credential, from a **public-read prefix**
-  that is scoped to brand assets alone. The grant MUST be **read-only** and MUST NOT include
-  listing: an enumerable bucket would expose every payment proof, which FR-086 forbids. Keys
-  MUST be unguessable, and the content type MUST be pinned at upload so the prefix cannot serve
-  markup or script from the product's own origin.
+- **FR-061** *(amended by spec 032, 2026-09-24)*: Brand assets MUST be readable only through a
+  signed link; the bucket grants no anonymous access. The link MUST be **read-only** and MUST
+  NOT include listing: an enumerable bucket would expose every payment proof, which FR-086
+  forbids. Keys MUST be unguessable, and the content type MUST be pinned at upload so the store
+  cannot serve markup or script from the product's own origin. *This replaces a public-read
+  prefix scoped to brand assets alone, which spec 032 FR-001 withdraws.*
 - **FR-062**: A guest-facing page MAY reference a brand asset, but MUST NOT **fail** when the
   object store is unavailable. The event detail page and the event grid already render a
   placeholder when no banner is authored; an unreachable store MUST degrade to that same
@@ -6493,13 +6494,15 @@ untouched; switch to the draft and confirm its board works and offers no public 
   rather than read: for a brand asset `ref_id` is the event; for a proof the event is reached
   through the transaction. It MUST NOT be parsed out of the object key — the key exists to be
   unguessable and to select a storage prefix, and treating it as a parseable authorization record
-  would make a naming change a privilege change. Now that one table holds objects under two access regimes — proofs private,
-  brand assets public-read (FR-061) — **which regime applies MUST be derived from the upload's
-  type in application code, and MUST NOT be stored on the row or configured in
-  `master_upload_type`.** The type selects the object-key prefix at mint time and the bucket
-  policy on that prefix is the actual enforcement; a stored flag would be a second source of
-  truth whose disagreement with the first is silent until a payment proof is served publicly. The
-  mapping lives in application code, where a database row cannot edit it.
+  would make a naming change a privilege change. Now that one table holds objects under two access regimes — proofs
+  read through a per-read, five-minute signed link, brand assets through a reusable one (FR-061)
+  — **which regime applies MUST be derived from the upload's type in application code, and MUST
+  NOT be stored on the row or configured in `master_upload_type`.** The type selects the
+  object key's top-level folder at mint time, and the folder decides which kind of link a
+  file gets; a stored flag would be a second source of truth whose disagreement with the first
+  is silent until a payment proof is handed out as a shared link. The mapping lives in
+  application code, where a database row cannot edit it. *(amended by spec 032, 2026-09-24: no
+  bucket policy grants anonymous access any more, so the folder no longer selects a policy.)*
 - **FR-095**: An object whose `uploads` row has a NULL `ref_id` MUST be unreachable from every
   application surface, and MUST be deleted by a sweep after a bounded period. **`ref_id IS NULL`
   is the single orphan test, for every type**: a row is minted NULL, the object is uploaded, and

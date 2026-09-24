@@ -36,11 +36,13 @@ type Service struct {
 	cache  cache.Lists
 
 	// brandAssets is the `uploads` table, which this domain does not own
-	// (Principle II). brandStore is the object store itself. Both nil means
-	// brand images cannot be uploaded, reported as such — it must never mean
-	// the event screens fail to load.
+	// (Principle II). brandStore is the object store itself. brandLinks signs
+	// the links a browser reads banners and logos through (spec 032). All nil
+	// means brand images cannot be uploaded or shown, reported as such — it must
+	// never mean the event screens fail to load.
 	brandAssets BrandAssets
 	brandStore  objectstore.Proofs
+	brandLinks  BrandLinker
 
 	// points seeds a new event's point configuration. An interface satisfied in
 	// cmd/api, because `event_point_settings` belongs to the points domain and
@@ -102,12 +104,102 @@ func (s *Service) WithCache(c cache.Lists) *Service {
 // This is the highest-traffic read in the product — every guest starts here — and
 // it changes only when an admin edits an event, so it is cached. Freshness comes
 // from the admin write path invalidating the events scope on commit, not from
-// expiry: a newly published event is visible on the very next request.
+// expiry: a newly published event is visible on the very next request. That
+// includes a banner upload: SaveBrandAsset invalidates the same scope.
+//
+// Each card shows its event's UPLOADED banner when it has one (spec 032 FR-021),
+// resolved for the whole page in one lookup inside the cached loader, so a cache
+// hit costs no database read at all (FR-021a). What the cache holds is the
+// banner's object KEY; the signed link is made AFTER the cache read, so a list's
+// own lifetime never decides when a link expires (FR-015).
 func (s *Service) ListPublishedEvents(ctx context.Context) ([]EventSummary, error) {
-	return cache.Through(ctx, s.cache, cache.EventsPublicKey(),
-		func(ctx context.Context) ([]EventSummary, error) {
-			return s.repo.ListPublishedEvents(ctx)
+	entries, err := cache.Through(ctx, s.cache, cache.EventsPublicKey(),
+		func(ctx context.Context) ([]catalogEntry, error) {
+			events, err := s.repo.ListPublishedEvents(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return s.withBannerKeys(ctx, events), nil
 		})
+	if err != nil {
+		return nil, err
+	}
+	return s.resolveBanners(ctx, entries), nil
+}
+
+// catalogEntry is one cached listing card: the wire summary plus the object key
+// of the event's uploaded banner, if any. Never serialised to the wire.
+//
+// EMBEDDED, NOT WRAPPED, and that is load-bearing (spec 032 research R5). An
+// embedded struct flattens on encode, so an entry cached by the previous release
+// — a plain EventSummary array — decodes into this with an empty key, and an
+// entry written here decodes into a plain EventSummary on an instance still
+// running the previous release. A wrapper would decode the old shape
+// SUCCESSFULLY into zero values, and cache.Through only treats a decode ERROR as
+// a miss: the listing would be a page of blank events until the entry expired.
+type catalogEntry struct {
+	EventSummary
+	BannerKey string `json:"banner_key,omitempty"`
+}
+
+// withBannerKeys attaches each event's uploaded-banner key, in ONE read. A lookup
+// that fails costs the banners, never the listing (FR-011): the cards keep the
+// text column.
+func (s *Service) withBannerKeys(ctx context.Context, events []EventSummary) []catalogEntry {
+	entries := make([]catalogEntry, len(events))
+	ids := make([]uuid.UUID, len(events))
+	for i, e := range events {
+		entries[i] = catalogEntry{EventSummary: e}
+		ids[i] = e.ID
+	}
+	if s.brandAssets == nil || len(ids) == 0 {
+		return entries
+	}
+	keys, err := s.brandAssets.CurrentMany(ctx, objectstore.TypeEventBanner, ids)
+	if err != nil {
+		s.log.WarnContext(ctx, "event banners could not be resolved; the listing shows the stored banner URLs",
+			"events", len(ids), "error", err.Error())
+		return entries
+	}
+	for i := range entries {
+		entries[i].BannerKey = keys[entries[i].ID]
+	}
+	return entries
+}
+
+// resolveBanners turns cached entries into wire summaries: the uploaded banner's
+// signed link when there is one and it could be signed, the text column
+// otherwise. One signing call for the page.
+//
+// It never modifies entries: on a cache miss every concurrent caller shares the
+// loader's result, so each card is copied before its banner is set.
+func (s *Service) resolveBanners(ctx context.Context, entries []catalogEntry) []EventSummary {
+	var links map[string]string
+	if s.brandLinks != nil {
+		keys := make([]string, 0, len(entries))
+		for _, e := range entries {
+			if e.BannerKey != "" {
+				keys = append(keys, e.BannerKey)
+			}
+		}
+		if len(keys) > 0 {
+			var err error
+			links, err = s.brandLinks.Links(ctx, keys)
+			if err != nil {
+				s.log.WarnContext(ctx, "event banner links could not be signed; those cards show the stored banner URL",
+					"banners", len(keys), "error", err.Error())
+			}
+		}
+	}
+	out := make([]EventSummary, len(entries))
+	for i, e := range entries {
+		summary := e.EventSummary
+		if link, ok := links[e.BannerKey]; ok && e.BannerKey != "" {
+			summary.BannerURL = &link
+		}
+		out[i] = summary
+	}
+	return out
 }
 
 // PublishedEventByID reads a published event by id for another domain, through
@@ -207,29 +299,60 @@ func (s *Service) GetPublishedEventBySlug(ctx context.Context, slug string) (Eve
 	// also NOT cached — Principle VII keeps single-record detail reads outside
 	// the cacheable set — so an organiser's upload is visible on the very next
 	// guest request with no invalidation anywhere.
-	detail.LogoURL = s.brandAssetURLOrNil(ctx, detail.ID)
+	//
+	// The BANNER rides along (spec 032 FR-021): the uploaded one's signed link
+	// wins, the text column is the fallback — the same rule as the listing, and
+	// the venue guidelines card reads the same field.
+	detail.LogoURL, detail.BannerURL = s.brandImages(ctx, detail.ID, detail.BannerURL)
 
 	return detail, nil
 }
 
-// brandAssetURLOrNil resolves the event's logo address, or nil for any reason.
+// brandImages resolves the detail page's logo and banner: the logo's signed link
+// or nil, and the uploaded banner's signed link or bannerColumn. Both are looked
+// up in ONE read and signed in ONE call, so a detail read costs one database
+// round trip and one cache round trip for its images, not two of each.
 //
-// The three "no logo" causes — the event has none, the store is switched off,
-// the store could not answer — collapse to one value on purpose, so every
-// consumer has a single case. The error is swallowed rather than returned
-// because no caller may fail a page over it; it is logged so the cause is still
-// visible to an operator.
-func (s *Service) brandAssetURLOrNil(ctx context.Context, eventID uuid.UUID) *string {
-	url, ok, err := s.BrandAssetURL(ctx, eventID, objectstore.TypeEventLogo)
+// Every "no image" cause — the event has none, the store is switched off, a
+// lookup or a signature failed — collapses to the same value on purpose, so each
+// consumer has a single case (spec 031 FR-002, spec 032 FR-011). Errors are
+// swallowed because no caller may fail a page over a decorative image; they are
+// logged so the cause is still visible to an operator.
+func (s *Service) brandImages(ctx context.Context, eventID uuid.UUID, bannerColumn *string) (logo, banner *string) {
+	banner = bannerColumn
+	if s.brandAssets == nil || s.brandLinks == nil {
+		return nil, banner
+	}
+	current, err := s.brandAssets.CurrentAll(ctx, eventID)
 	if err != nil {
-		s.log.WarnContext(ctx, "event logo could not be resolved",
+		s.log.WarnContext(ctx, "event brand images could not be resolved",
 			"event_id", eventID.String(), "error", err.Error())
-		return nil
+		return nil, banner
 	}
-	if !ok || url == "" {
-		return nil
+	logoKey := current[objectstore.TypeEventLogo]
+	bannerKey := current[objectstore.TypeEventBanner]
+
+	keys := make([]string, 0, 2)
+	for _, k := range []string{logoKey, bannerKey} {
+		if k != "" {
+			keys = append(keys, k)
+		}
 	}
-	return &url
+	if len(keys) == 0 {
+		return nil, banner
+	}
+	links, err := s.brandLinks.Links(ctx, keys)
+	if err != nil {
+		s.log.WarnContext(ctx, "event brand images could not be signed",
+			"event_id", eventID.String(), "error", err.Error())
+	}
+	if link, ok := links[logoKey]; ok && logoKey != "" {
+		logo = &link
+	}
+	if link, ok := links[bannerKey]; ok && bannerKey != "" {
+		banner = &link
+	}
+	return logo, banner
 }
 
 // TermsForEventSlug returns the published event's current Terms & Conditions

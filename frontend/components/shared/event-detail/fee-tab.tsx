@@ -5,7 +5,6 @@ import { useState, useTransition } from "react";
 
 import { ConfirmDestructiveDialog } from "@/components/shared/confirm-destructive-dialog";
 import { FeeScopeBadge } from "@/components/shared/event-detail/fee-scope-badge";
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { trimPercent } from "@/components/super-admin/payment/fee-form";
 import { Pencil, Trash2 } from "lucide-react";
 
@@ -128,8 +127,6 @@ export function FeeTab({
 
   return (
     <>
-      <FormErrorAlert errors={refusal.unplaced} />
-
       {incomplete ? (
         <StatusAlert tone="info">
           This event has more fees than one page holds, so the search above

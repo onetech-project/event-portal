@@ -1,12 +1,14 @@
 "use client";
 
 import { Check, UploadCloud } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useId, useRef } from "react";
+import { toast } from "sonner";
 
 import {
   PROOF_CONTENT_TYPES,
   proofRejection,
 } from "@/schema/points/transaction";
+import { useToastSlot } from "@/hooks/useToastSlot";
 import { cn } from "@/lib/utils";
 
 /**
@@ -33,6 +35,11 @@ import { cn } from "@/lib/utils";
  * with the till's own rule (`proofRejection`) — a visitor must be told at the
  * gallery, not after three uploads. The browser re-encodes afterwards, which
  * shrinks what is sent but never widens what may be picked.
+ *
+ * They are told in a TOAST naming the slot (spec 026 FR-016b, amended
+ * 2026-09-24): a line under the drop area pushed the next proof down the page
+ * the moment a file was picked. One toast per slot, so a second bad pick
+ * replaces the first.
  */
 export function ProofSlot({
   label,
@@ -60,12 +67,16 @@ export function ProofSlot({
   const inputId = useId();
   const labelId = useId();
   const input = useRef<HTMLInputElement>(null);
-  const [rejection, setRejection] = useState<string | null>(null);
+  const rejection = useToastSlot();
 
   function choose(picked: File | undefined) {
     if (picked === undefined) return;
     const refusal = proofRejection(picked);
-    setRejection(refusal);
+    if (refusal === null) {
+      rejection.dismiss();
+    } else {
+      toast.error(refusal, { id: rejection.next(), description: label });
+    }
     onPick(refusal === null ? picked : null);
   }
 
@@ -148,12 +159,6 @@ export function ProofSlot({
         disabled={disabled}
         onChange={(event) => choose(event.target.files?.[0])}
       />
-
-      {rejection !== null ? (
-        <p role="alert" className="text-xs text-destructive">
-          {rejection}
-        </p>
-      ) : null}
     </div>
   );
 }

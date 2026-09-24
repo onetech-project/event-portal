@@ -3,7 +3,6 @@
 import { useState, useTransition } from "react";
 
 import { ConfirmDestructiveDialog } from "@/components/shared/confirm-destructive-dialog";
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { TicketFormDialog } from "@/components/shared/event-detail/ticket-form-dialog";
 import { TicketTypesTable } from "@/components/shared/event-detail/ticket-types-table";
 import { Button } from "@/components/ui/button";
@@ -120,8 +119,6 @@ export function TicketsPanel({
           window falls inside the event.
         </StatusAlert>
       ) : null}
-
-      <FormErrorAlert errors={refusal.unplaced} />
 
       {editedRowMoved && editingNow ? (
         <StatusAlert tone="info">

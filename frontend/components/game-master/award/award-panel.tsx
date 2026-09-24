@@ -7,11 +7,10 @@ import { Button } from "@/components/ui/button";
 import { Gift } from "lucide-react";
 import { toast } from "sonner";
 import { BackHeading } from "@/components/operator/back-heading";
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { SuccessModal } from "@/components/shared/success-modal";
 import { VisitorCard } from "@/components/operator/visitor-card";
 import { Card, CardContent } from "@/components/ui/card";
-import { useFormErrors } from "@/hooks/useFormErrors";
+import { useToastSlot } from "@/hooks/useToastSlot";
 import { splitFormErrors } from "@/lib/form-errors";
 import { isLeaderboardWindowRefusal } from "@/lib/ticket/scan-refusal";
 import { awardPoints } from "@/services/points/award-points";
@@ -53,14 +52,8 @@ const NOT_RECORDED = "The award was not recorded. Try again.";
 export function AwardPanel({ scan }: Readonly<{ scan: BoothScan }>) {
   const router = useRouter();
   const [granted, setGranted] = useState<AwardRecorded | null>(null);
-  /*
-    WHY AN AWARD FAILED, IN FULL (FR-016b). This read the message, else a
-    fallback, so a refusal carrying only field errors was reported as the
-    generic line and its reason dropped. The panel has no inputs: no name is
-    rendered, and every sentence the refusal carries is the panel's alert and
-    its toast alike.
-  */
-  const refusal = useFormErrors({ rendered: [] });
+  // One toast for the panel: a second refusal replaces the first, never stacks.
+  const refusalToast = useToastSlot();
   const [pending, startTransition] = useTransition();
 
   /*
@@ -75,7 +68,7 @@ export function AwardPanel({ scan }: Readonly<{ scan: BoothScan }>) {
   */
   const grant = () => {
     startTransition(async () => {
-      refusal.clear();
+      refusalToast.dismiss();
 
       const outcome = await awardPoints(scan.ticket.id);
       if (outcome.status === "success" && outcome.award) {
@@ -90,8 +83,16 @@ export function AwardPanel({ scan }: Readonly<{ scan: BoothScan }>) {
         router.refresh();
         return;
       }
-      // What the refusal says, as the alert would say it. The fixed sentences
-      // below stand in only for a refusal that carries no words at all.
+      /*
+        WHY AN AWARD FAILED, IN FULL (FR-016b). This read the message, else a
+        fallback, so a refusal carrying only field errors was reported as the
+        generic line and its reason dropped. The panel has no inputs: no name is
+        rendered, and every sentence the refusal carries is its toast. The
+        fixed sentences below stand in only for a refusal with no words at all.
+
+        No `useFormErrors` here, deliberately: its own toast would be the
+        second one saying this, under a title that does not say what failed.
+      */
       const said = splitFormErrors(outcome, []).unplaced.join(" ");
       // 409010 is the allowance, and its message names the booth and the limit.
       // Anything else is a fault and must not be dressed up as a rule — so the
@@ -99,15 +100,16 @@ export function AwardPanel({ scan }: Readonly<{ scan: BoothScan }>) {
       // their turn" and "the award did not save" call for different next steps.
       if (outcome.code === 409010) {
         toast.warning("Award not available", {
+          id: refusalToast.next(),
           description:
             said || "This visitor has already had this booth's award.",
         });
         return;
       }
-      refusal.apply(
-        said ? outcome : { status: "error", message: NOT_RECORDED },
-      );
-      toast.error("Award not recorded", { description: said || NOT_RECORDED });
+      toast.error("Award not recorded", {
+        id: refusalToast.next(),
+        description: said || NOT_RECORDED,
+      });
     });
   };
 
@@ -144,8 +146,6 @@ export function AwardPanel({ scan }: Readonly<{ scan: BoothScan }>) {
           </p>
         </CardContent>
       </Card>
-
-      <FormErrorAlert errors={refusal.unplaced} />
 
       <Button
         type="button"

@@ -59,8 +59,10 @@ export function TransactionForm({ scan }: Readonly<{ scan: TicketScan }>) {
   const [amount, setAmount] = useState("");
   // The FILE, not a landed upload. Nothing has been sent yet — see below.
   const [proof, setProof] = useState<File | null>(null);
-  const [proofError, setProofError] = useState<string | null>(null);
-  const refusal = useFormErrors({ rendered: RENDERED });
+  const refusal = useFormErrors({
+    rendered: RENDERED,
+    title: "Sale not recorded",
+  });
   const [sale, setSale] = useState<SaleRecorded | null>(null);
   const [pending, startTransition] = useTransition();
 
@@ -92,11 +94,9 @@ export function TransactionForm({ scan }: Readonly<{ scan: TicketScan }>) {
 
     startTransition(async () => {
       refusal.clear();
-      setProofError(null);
 
       const attached = await uploadProof(proof);
       if ("error" in attached) {
-        setProofError(attached.error);
         toast.error("Proof not attached", { description: attached.error });
         return;
       }
@@ -126,22 +126,22 @@ export function TransactionForm({ scan }: Readonly<{ scan: TicketScan }>) {
       // A problem WITH THE AMOUNT stays beside the amount box and nowhere
       // else: it points at a control the operator has to change, and a toast
       // that scrolls away would leave them looking at an unexplained field.
-      refusal.apply(outcome);
-      const { placed, unplaced } = splitFormErrors(outcome, RENDERED);
-
+      //
       // Everything else is about the SALE, and the operator is looking at the
       // button they just pressed — which is at the bottom of a form long
-      // enough to have scrolled the top out of view. The toast says what the
-      // form's alert would: the message, and every field error no box shows.
-      if (unplaced.length > 0) {
-        toast.error("Sale not recorded", { description: unplaced.join(" ") });
-      } else if (Object.keys(placed).length === 0) {
-        // A refusal carrying no words at all still must not look like nothing
-        // happened.
-        toast.error("Sale not recorded", {
-          description: "The sale was not recorded. Please try again.",
-        });
-      }
+      // enough to have scrolled the top out of view. `useFormErrors` toasts it
+      // under "Sale not recorded": the message, and every field error no box
+      // shows. A refusal carrying no words at all still must not look like
+      // nothing happened, so it is given some.
+      const { placed, unplaced } = splitFormErrors(outcome, RENDERED);
+      refusal.apply(
+        unplaced.length === 0 && Object.keys(placed).length === 0
+          ? {
+              ...outcome,
+              message: "The sale was not recorded. Please try again.",
+            }
+          : outcome,
+      );
     });
   };
 
@@ -173,11 +173,7 @@ export function TransactionForm({ scan }: Readonly<{ scan: TicketScan }>) {
         </CardContent>
       </Card>
 
-      <ProofUploader
-        onChange={setProof}
-        error={proofError}
-        disabled={pending}
-      />
+      <ProofUploader onChange={setProof} disabled={pending} />
 
       <div className="space-y-4">
         <ConfirmSaleDialog

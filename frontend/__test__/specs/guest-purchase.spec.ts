@@ -21,6 +21,7 @@ import {
   putLongTerms,
   putTerms,
   resendTicketEmail,
+  signedLinkTo,
   updateTicketTypeWindow,
 } from "../support/api";
 import {
@@ -1732,7 +1733,12 @@ test.describe("Agreeing to the terms", () => {
       region.evaluate((el) => el.scrollHeight > el.clientHeight + 4);
 
     // Short area: the document overflows, and sitting at the top is not the end.
-    expect(await overflows()).toBe(true);
+    // POLLED, like the two measurements below. The region is visible from the
+    // moment the dialog opens, holding "Loading terms…" until the document
+    // arrives, and a placeholder does not overflow. A one-shot read measured
+    // whichever it caught. Measured 2026-09-24: with the terms read held back
+    // 2s, the one-shot read failed and this poll passed.
+    await expect.poll(overflows).toBe(true);
     await expect(dialog.getByRole("checkbox")).not.toBeChecked();
 
     // GROW until the whole document fits. The guest still has not agreed to
@@ -2189,12 +2195,12 @@ test.describe("the event's brand mark", () => {
 
     // FR-004: the detail page, which is where a shared link lands.
     await page.goto(`/events/${event.slug}`);
-    await expect(markOf(page)).toHaveAttribute("src", logoURL);
+    await expect(markOf(page)).toHaveAttribute("src", signedLinkTo(logoURL));
 
     // …and it persists into the selection step rather than being a property of
     // one page. The rail and countdown remount around it; the header does not.
     await page.goto(`/events/${event.slug}/tickets`);
-    await expect(markOf(page)).toHaveAttribute("src", logoURL);
+    await expect(markOf(page)).toHaveAttribute("src", signedLinkTo(logoURL));
   });
 
   /*
@@ -2258,8 +2264,15 @@ test.describe("the event's brand mark", () => {
     });
     await attachEventLogo(event.id, token);
 
-    // Every request for the stored object fails, the header included.
-    await page.route("**/ticketing/brand/**", (route) => route.abort());
+    // Every request for the stored object fails, the header included. New logos
+    // land under event/ (spec 032 FR-025): a pattern naming the old brand/ folder
+    // would match nothing, the image would load, and this would test nothing —
+    // so the scenario RECORDS what it aborted, and fails if that was nothing.
+    const aborted: string[] = [];
+    await page.route("**/ticketing/event/**", (route) => {
+      aborted.push(route.request().url());
+      return route.abort();
+    });
 
     await page.goto(`/events/${event.slug}`);
 
@@ -2268,6 +2281,9 @@ test.describe("the event's brand mark", () => {
       page.getByRole("heading", { name: "Store Down" }).first(),
     ).toBeVisible();
     await expect(page.getByRole("banner")).toBeVisible();
+    // …and the outage really happened: the logo's signed request was refused.
+    await expect.poll(() => aborted.length).toBeGreaterThan(0);
+    expect(aborted[0]).toContain("X-Amz-Signature=");
   });
 });
 

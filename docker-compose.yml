@@ -225,7 +225,8 @@ services:
       # process DIALS, and the host forms part of the signature. It therefore
       # cannot be swapped afterwards: rewrite the host and the store rejects the
       # upload as a signature mismatch. OBJECTSTORE_PUBLIC_BASE_URL below does
-      # NOT do this — it reaches `PublicURL` (brand assets) and nothing else.
+      # NOT change uploads — it is the host every signed READ link is made for
+      # (spec 032), and nothing else.
       #
       # So a device that is not on this compose network cannot upload while this
       # stays `objectstore:9000`. It is handed a URL naming a host it cannot
@@ -250,15 +251,16 @@ services:
       OBJECTSTORE_EVENT_TOKEN: ${OBJECTSTORE_EVENT_TOKEN:-}
       UPLOAD_SCAN_INTERVAL: ${UPLOAD_SCAN_INTERVAL:-1m}
       #
-      # BRAND ASSETS ONLY. This does NOT affect uploads.
+      # The host every signed READ link is made for (spec 032 FR-009): banners,
+      # logos, payment proofs, story proofs. It does NOT affect uploads.
       #
-      # It is used by `PublicURL` to address a public-read object under
-      # `brand/*` — an unsigned, anonymous GET, which is why its host is free to
-      # differ from the dial endpoint. Presigned URLs cannot use it; see the
-      # note on OBJECTSTORE_ENDPOINT above for why.
+      # A signature covers the host, so a link cannot be re-hosted after it is
+      # signed — it has to be made for the address a BROWSER reaches the store at,
+      # which under compose is not the `objectstore:9000` this API dials. The API
+      # signs with a second, never-dialing client aimed here.
       #
       # Empty falls back to the dial endpoint, which is wrong under compose:
-      # a browser cannot resolve `objectstore:9000`, so every event logo 404s.
+      # a browser cannot resolve `objectstore:9000`, so every image would fail.
       OBJECTSTORE_PUBLIC_BASE_URL: ${OBJECTSTORE_PUBLIC_BASE_URL:-http://localhost:${OBJECTSTORE_PORT:-9100}}
       # Empty by default: without the observability stack up there is no
       # collector to export to, and the service must not block waiting for one.
@@ -322,8 +324,9 @@ services:
 
   # Object store (Constitution v6.11.0, Technology Stack). Single node, two
   # purposes and no others: evidence the database deliberately does not hold
-  # (payment proofs, visitor submissions) on a PRIVATE prefix, and an event's
-  # brand assets on a PUBLIC-READ one.
+  # (payment proofs, visitor submissions), and an event's brand assets. Nothing
+  # in it is public — every read is a signed link (spec 032, Constitution
+  # v11.0.0).
   #
   # Soft dependency: the API starts and serves without it, /healthz reports
   # degraded rather than failing, and no guest path may FAIL for its absence —
@@ -351,10 +354,25 @@ services:
   # same reason `migrate` does: the bucket POLICY is not a detail the
   # application can be trusted to assert at runtime.
   #
-  # The policy is the whole safety argument for the public prefix (Constitution
-  # v6.11.0): read-only, scoped to brand/* alone, and WITHOUT s3:ListBucket.
-  # A bucket-wide or listable grant would expose every payment proof under
-  # proofs/, turning a branding feature into a data breach.
+  # The bucket grants NO anonymous access, to anything (spec 032 FR-001,
+  # Constitution v11.0.0). Every browser read — a banner, a logo, a payment
+  # proof, a story screenshot — goes through a signed link the API makes. There
+  # is no policy left to get wrong, which was the point: the public brand/
+  # prefix this used to grant was safe only while one hand-maintained policy
+  # stayed exactly right.
+  #
+  # The grant is REMOVED, not merely not granted, so a volume initialised by an
+  # older release ends up the same as a fresh one (FR-002).
+  #
+  # `mc anonymous set none` IS NOT ENOUGH, and must not come back. It clears only
+  # the canned policies mc itself writes; the old grant was a custom JSON
+  # statement scoped to brand/*, and — measured 2026-09-24 — it survived
+  # `set none` on the bucket AND on the brand prefix, with the unsigned probe
+  # still answering 404 (granted, key missing) instead of 403. Replacing the
+  # whole policy with an EMPTY one removes every statement, whatever wrote it,
+  # on a fresh bucket and an old one alike. The check after it refuses to finish
+  # while any anonymous statement survives, so a rig can never come up quietly
+  # still public.
   objectstore-init:
     image: quay.io/minio/mc:latest
     container_name: ticketing-objectstore-init
@@ -369,21 +387,18 @@ services:
         mc alias set local http://objectstore:9000 \
           "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}"
         mc mb --ignore-existing local/ticketing
-        cat >/tmp/brand-policy.json <<'POLICY'
-        {
-          "Version": "2012-10-17",
-          "Statement": [
-            {
-              "Effect": "Allow",
-              "Principal": {"AWS": ["*"]},
-              "Action": ["s3:GetObject"],
-              "Resource": ["arn:aws:s3:::ticketing/brand/*"]
-            }
-          ]
-        }
-        POLICY
-        mc anonymous set-json /tmp/brand-policy.json local/ticketing
-        echo "bucket ready: brand/* public-read (GetObject only, no ListBucket); proofs/* and stories/* private"
+        printf '%s' '{"Version":"2012-10-17","Statement":[]}' > /tmp/no-anonymous.json
+        mc anonymous set-json /tmp/no-anonymous.json local/ticketing
+        # A shell `case`, not grep: the mc image ships no grep, and a pipe into a
+        # missing command would make this check pass without ever running.
+        policy="$$(mc anonymous get-json local/ticketing)"
+        case "$$policy" in
+          *Principal*)
+            echo "REFUSING: an anonymous grant survived on local/ticketing: $$policy"
+            exit 1
+            ;;
+        esac
+        echo "bucket ready: no anonymous access; every read is a signed link"
 
         # Upload verification (spec 027 FR-156/FR-157).
         #
@@ -402,14 +417,25 @@ services:
           # against a server that has not reloaded its configuration.
           mc admin service restart local
           mc ready local
-          # Scoped to the evidence prefixes and to creation: proofs/ (tenant
-          # payment proofs) and stories/ (visitor story proofs, spec 029). Brand
-          # assets are uploaded by an admin through a path that already knows what
-          # it sent, and a delete event would re-notify the API about the very
-          # object it just removed when rejecting an upload.
+          # Scoped to the evidence folders and to creation: tenant/ (tenant
+          # payment proofs) and visitor/ (visitor story proofs), the layout spec
+          # 032 FR-025 writes every new upload to. proofs/ and stories/ are KEPT:
+          # a credential minted by the old code during a deploy still lands there,
+          # and it must be verified too. Brand assets (event/, and the old brand/)
+          # are uploaded by an admin through a path that already knows what it
+          # sent, and a delete event would re-notify the API about the very object
+          # it just removed when rejecting an upload.
+          #
+          # The one-time move (cmd/objectmove) COPIES files into tenant/ and
+          # visitor/, which fires a creation event too. That is harmless: the
+          # enqueue only touches rows still awaiting their first notification
+          # (MarkUploadLanded, scan_state = 0), so a verified proof is never sent
+          # back through verification.
+          mc event add local/ticketing arn:minio:sqs::uploads:webhook             --event put --prefix tenant/ --ignore-existing
+          mc event add local/ticketing arn:minio:sqs::uploads:webhook             --event put --prefix visitor/ --ignore-existing
           mc event add local/ticketing arn:minio:sqs::uploads:webhook             --event put --prefix proofs/ --ignore-existing
           mc event add local/ticketing arn:minio:sqs::uploads:webhook             --event put --prefix stories/ --ignore-existing
-          echo "upload notifications: proofs/* and stories/* -> $${OBJECTSTORE_EVENT_ENDPOINT}"
+          echo "upload notifications: tenant/*, visitor/* (and legacy proofs/*, stories/*) -> $${OBJECTSTORE_EVENT_ENDPOINT}"
         else
           echo "upload notifications DISABLED: set OBJECTSTORE_EVENT_TOKEN to verify uploads"
         fi

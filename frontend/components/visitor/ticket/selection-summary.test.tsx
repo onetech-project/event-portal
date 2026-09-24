@@ -3,8 +3,10 @@ import { render as rtlRender, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import { stubGlobal } from "@/lib/test/globals";
 
+import { Toaster } from "@/components/ui/sonner";
 import { SelectionSummary } from "./selection-summary";
 import { GENERAL_REFUSAL } from "@/lib/ticket/availability";
 import type {
@@ -23,10 +25,27 @@ function render(ui: ReactElement) {
     defaultOptions: { queries: { retry: false } },
   });
   const Wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    <QueryClientProvider client={client}>
+      {children}
+      <Toaster />
+    </QueryClientProvider>
   );
   Wrapper.displayName = "TestQueryWrapper";
   return rtlRender(ui, { wrapper: Wrapper });
+}
+
+/**
+ * The panel's own toast, standing in for the `<Alert
+ * aria-label="Why this selection cannot be bought">` that was removed (spec
+ * 026 FR-016b, amended 2026-09-24). Its title and description are separate
+ * elements, so the combined text is what a query against "the alert" used to
+ * see in one node.
+ */
+function refusalToastText(): string | null {
+  const toastEl = document.querySelector(
+    '[data-sonner-toast]:not([data-removed="true"])',
+  );
+  return toastEl?.textContent ?? null;
 }
 
 const DAY1 = "11111111-1111-1111-1111-111111111111";
@@ -103,6 +122,8 @@ const pressBuyTicket = () =>
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  // Sonner's queue is module-global and outlives `cleanup`.
+  toast.dismiss();
 });
 
 describe("SelectionSummary", () => {
@@ -235,12 +256,9 @@ describe("SelectionSummary availability gate", () => {
     await pressBuyTicket();
 
     await waitFor(() => {
-      const alert =
-        screen.getByRole("alert", {
-          name: /why this selection cannot be bought/i,
-        }).textContent ?? "";
-      expect(alert).toContain(String(GENERAL_REFUSAL.title));
-      expect(alert).toContain(String(GENERAL_REFUSAL.body));
+      const toastText = refusalToastText() ?? "";
+      expect(toastText).toContain(String(GENERAL_REFUSAL.title));
+      expect(toastText).toContain(String(GENERAL_REFUSAL.body));
     });
     // The whole point: the guest never reaches the document.
     expect(screen.queryByText(/i agree to terms/i)).toBeNull();
@@ -266,25 +284,16 @@ describe("SelectionSummary availability gate", () => {
 
     await pressBuyTicket();
 
-    await waitFor(() =>
-      expect(
-        screen.getByRole("alert", {
-          name: /why this selection cannot be bought/i,
-        }),
-      ).toBeTruthy(),
-    );
-    const alert =
-      screen.getByRole("alert", {
-        name: /why this selection cannot be bought/i,
-      }).textContent ?? "";
+    await waitFor(() => expect(refusalToastText()).toBeTruthy());
+    const toastText = refusalToastText() ?? "";
 
-    expect(alert).toContain(String(GENERAL_REFUSAL.body));
+    expect(toastText).toContain(String(GENERAL_REFUSAL.body));
     // Said once, not once per line.
-    expect(alert.split("Someone was a bit faster!").length - 1).toBe(1);
+    expect(toastText.split("Someone was a bit faster!").length - 1).toBe(1);
     // FR-013: no server sentence, and above all no quota figure.
-    expect(alert).not.toContain("Only fewer than 2 ticket(s) remain.");
-    expect(alert).not.toMatch(/is not currently on sale/i);
-    expect(alert).not.toMatch(/fewer than/i);
+    expect(toastText).not.toContain("Only fewer than 2 ticket(s) remain.");
+    expect(toastText).not.toMatch(/is not currently on sale/i);
+    expect(toastText).not.toMatch(/fewer than/i);
   });
 
   it("keeps the terms carve-out worded separately (FR-012a)", async () => {
@@ -303,11 +312,9 @@ describe("SelectionSummary availability gate", () => {
     await pressBuyTicket();
 
     await waitFor(() => {
-      const alert = screen.getByRole("alert", {
-        name: /why this selection cannot be bought/i,
-      }).textContent;
-      expect(alert).toContain("no Terms & Conditions to agree to yet");
-      expect(alert).not.toContain(GENERAL_REFUSAL.title);
+      const toastText = refusalToastText();
+      expect(toastText).toContain("no Terms & Conditions to agree to yet");
+      expect(toastText).not.toContain(GENERAL_REFUSAL.title);
     });
   });
 
@@ -316,31 +323,22 @@ describe("SelectionSummary availability gate", () => {
     renderSelection([{ ...day1, quantity: 2 }]);
 
     await pressBuyTicket();
-    await waitFor(() =>
-      expect(
-        screen.getByRole("alert", {
-          name: /why this selection cannot be bought/i,
-        }),
-      ).toBeTruthy(),
-    );
+    await waitFor(() => expect(refusalToastText()).toBeTruthy());
 
     // Still the guest's own choice, to adjust as they see fit (FR-007).
     expect(screen.getByText("2 Tickets")).toBeTruthy();
     expect(screen.getByText("Total 2 Tickets")).toBeTruthy();
   });
 
+  // A press or a change of selection dismisses the toast (spec 026 FR-016b,
+  // amended 2026-09-24) — it used to stop RENDERING the alert; now it is taken
+  // down by its own id.
   it("drops the refusal as soon as the guest changes the selection", async () => {
     stubAvailability({ available: false, reasons: [refusal()] });
     const { rerender } = renderSelection([day1]);
 
     await pressBuyTicket();
-    await waitFor(() =>
-      expect(
-        screen.getByRole("alert", {
-          name: /why this selection cannot be bought/i,
-        }),
-      ).toBeTruthy(),
-    );
+    await waitFor(() => expect(refusalToastText()).toBeTruthy());
 
     // The guest edits the selection. The message described the old one.
     rerender(
@@ -352,11 +350,13 @@ describe("SelectionSummary availability gate", () => {
       />,
     );
 
-    expect(
-      screen.queryByRole("alert", {
-        name: /why this selection cannot be bought/i,
-      }),
-    ).toBeNull();
+    await waitFor(() =>
+      expect(
+        document.querySelectorAll(
+          '[data-sonner-toast]:not([data-removed="true"])',
+        ),
+      ).toHaveLength(0),
+    );
   });
 
   it("does not resurrect a refusal after the selection is emptied and rebuilt", async () => {
@@ -364,13 +364,7 @@ describe("SelectionSummary availability gate", () => {
     const { rerender } = renderSelection([day1]);
 
     await pressBuyTicket();
-    await waitFor(() =>
-      expect(
-        screen.getByRole("alert", {
-          name: /why this selection cannot be bought/i,
-        }),
-      ).toBeTruthy(),
-    );
+    await waitFor(() => expect(refusalToastText()).toBeTruthy());
 
     const show = (lines: SelectionLine[]) =>
       rerender(
@@ -382,18 +376,25 @@ describe("SelectionSummary availability gate", () => {
         />,
       );
 
-    // Remove every row: the panel returns to its placeholder, which merely
-    // stops RENDERING the refusal...
+    // Remove every row: the panel returns to its placeholder, which also
+    // dismisses the toast (the selection key changes to empty)...
     show([]);
     expect(screen.getByText(/selected ticket will appear here/i)).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        document.querySelectorAll(
+          '[data-sonner-toast]:not([data-removed="true"])',
+        ),
+      ).toHaveLength(0),
+    );
 
     // ...and pressing Add again must not bring the old message back with it.
     show([day1]);
     expect(
-      screen.queryByRole("alert", {
-        name: /why this selection cannot be bought/i,
-      }),
-    ).toBeNull();
+      document.querySelectorAll(
+        '[data-sonner-toast]:not([data-removed="true"])',
+      ),
+    ).toHaveLength(0);
   });
 
   it("issues no second check while one is in flight", async () => {
@@ -435,13 +436,7 @@ describe("SelectionSummary availability gate", () => {
     renderSelection();
 
     await pressBuyTicket();
-    await waitFor(() =>
-      expect(
-        screen.getByRole("alert", {
-          name: /why this selection cannot be bought/i,
-        }),
-      ).toBeTruthy(),
-    );
+    await waitFor(() => expect(refusalToastText()).toBeTruthy());
 
     await pressBuyTicket();
 
@@ -461,11 +456,7 @@ describe("SelectionSummary availability gate", () => {
     await pressBuyTicket();
 
     await waitFor(() =>
-      expect(
-        screen.getByRole("alert", {
-          name: /why this selection cannot be bought/i,
-        }).textContent,
-      ).toContain("could not check availability"),
+      expect(refusalToastText()).toContain("could not check availability"),
     );
     // A failed check is not a passing one.
     expect(screen.queryByText(/i agree to terms/i)).toBeNull();

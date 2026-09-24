@@ -1,6 +1,9 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { Toaster } from "@/components/ui/sonner";
 
 /**
  * The camera, stubbed at the library boundary.
@@ -48,12 +51,15 @@ async function scan(text: string) {
 function renderScanner(props: Partial<{ onSubmit: ReturnType<typeof vi.fn> }>) {
   const onSubmit = props.onSubmit ?? vi.fn();
   render(
-    <TicketScanner
-      onSubmit={onSubmit}
-      formLabel="Find ticket"
-      submitLabel="Look up"
-      scanLabel="SCAN TICKET NOW"
-    />,
+    <>
+      <TicketScanner
+        onSubmit={onSubmit}
+        formLabel="Find ticket"
+        submitLabel="Look up"
+        scanLabel="SCAN TICKET NOW"
+      />
+      <Toaster />
+    </>,
   );
   return onSubmit;
 }
@@ -62,6 +68,8 @@ beforeEach(() => {
   stop.mockReset();
   decode = null;
   startFails = false;
+  // Sonner's queue is module-global and outlives `cleanup`.
+  toast.dismiss();
 });
 
 afterEach(cleanup);
@@ -158,16 +166,18 @@ describe("TicketScanner", () => {
     expect(screen.getByRole("textbox")).toHaveValue("ABC234DEFG");
   });
 
-  it("degrades to the keyboard when the camera will not start", async () => {
+  // A camera that fails to start toasts, rather than rendering a StatusAlert
+  // (FR-016b, amended 2026-09-24).
+  it("toasts and degrades to the keyboard when the camera will not start", async () => {
     const user = userEvent.setup();
     startFails = true;
     renderScanner({});
 
     await user.click(screen.getByRole("button", { name: "SCAN TICKET NOW" }));
 
-    await waitFor(() =>
-      expect(screen.getByText(/type the code instead/i)).toBeInTheDocument(),
-    );
+    expect(
+      await screen.findByText(/type the code instead/i),
+    ).toBeInTheDocument();
     // The field is still there and still usable — a refused camera must not
     // take the till down with it.
     expect(screen.getByRole("textbox")).toBeEnabled();

@@ -986,8 +986,16 @@ func (a eventBrandAssetsAdapter) Record(ctx context.Context, objectKey string, k
 	return a.repo.CreateUpload(ctx, objectKey, kind, createdBy, contentType)
 }
 
-func (a eventBrandAssetsAdapter) Replace(ctx context.Context, kind objectstore.Type, eventID, uploadID uuid.UUID, sizeBytes *int64) error {
+func (a eventBrandAssetsAdapter) Replace(ctx context.Context, kind objectstore.Type, eventID, uploadID uuid.UUID, sizeBytes *int64) (string, error) {
 	return a.svc.ReplaceBrandAsset(ctx, kind, eventID, uploadID, sizeBytes)
+}
+
+func (a eventBrandAssetsAdapter) CurrentAll(ctx context.Context, eventID uuid.UUID) (map[objectstore.Type]string, error) {
+	return a.repo.BrandAssetsOf(ctx, eventID)
+}
+
+func (a eventBrandAssetsAdapter) CurrentMany(ctx context.Context, kind objectstore.Type, eventIDs []uuid.UUID) (map[uuid.UUID]string, error) {
+	return a.repo.BrandAssetsFor(ctx, kind, eventIDs)
 }
 
 func (a eventBrandAssetsAdapter) Current(ctx context.Context, kind objectstore.Type, eventID uuid.UUID) (string, bool, error) {

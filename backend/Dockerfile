@@ -38,7 +38,9 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/api ./cmd/api && \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
-    go build -trimpath -ldflags="-s -w" -o /out/seedadmin ./cmd/seedadmin
+    go build -trimpath -ldflags="-s -w" -o /out/seedadmin ./cmd/seedadmin && \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags="-s -w" -o /out/objectmove ./cmd/objectmove
 
 # ---- Stage 2: runtime -------------------------------------------------------
 FROM gcr.io/distroless/static-debian12:nonroot AS runtime
@@ -51,6 +53,9 @@ WORKDIR /app
 
 COPY --from=builder /out/api /app/api
 COPY --from=builder /out/seedadmin /app/seedadmin
+# The one-time move into spec 032's layout, run by an operator with the API's own
+# environment: docker compose run --rm --entrypoint /app/objectmove api -apply
+COPY --from=builder /out/objectmove /app/objectmove
 
 # The migrations are deliberately NOT shipped here. Nothing in this image could
 # apply them — no shell, no psql, no migrate binary — and the schema is owned by

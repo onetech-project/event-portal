@@ -6,7 +6,6 @@ import { toast } from "sonner";
 
 import { GeneratedPasswordControl } from "@/components/shared/generated-password-control";
 import { ConfirmDestructiveDialog } from "@/components/shared/confirm-destructive-dialog";
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -69,7 +68,7 @@ export function ChangePasswordForm({
     `changePassword` files a wrong current password under `currentPassword` and
     an empty proposal under `newPassword`; anything else it passes through —
     the API's own `current_password` or `new_password`, say — has no slot here,
-    and used to be kept in state that nothing rendered. It is the alert's now.
+    and used to be kept in state that nothing rendered. It is toasted now.
   */
   const refusal = useFormErrors({ rendered: RENDERED });
   const [pending, startTransition] = useTransition();
@@ -132,7 +131,6 @@ export function ChangePasswordForm({
         aria-label="Change password"
         className="space-y-4"
       >
-        <FormErrorAlert errors={refusal.unplaced} />
         <Field label="Current password" error={refusal.placed.currentPassword}>
           <Input
             type="password"

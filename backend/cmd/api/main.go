@@ -148,9 +148,14 @@ func main() {
 // The caller defers what comes back.
 // ─────────────────────────────────────────────────────────────────────────────
 func buildCaches(startupCtx context.Context, cfg *config.Config, log *logger.Logger) (
-	cache.Lists, cache.Ranking, *prometheus.Registry, func(),
+	cache.Lists, cache.Ranking, cache.Links, *prometheus.Registry, func(),
 ) {
 	var closeFns []func()
+	// The reusable signed brand-image links (spec 032, surface `brand_links`),
+	// on the READ-CACHE connection when the cache is on — never the ranking one:
+	// an entry is derived and flush-safe, the read cache's disposability. NoOp
+	// otherwise, so with the cache off every read signs afresh (FR-014, killable).
+	var linkCache cache.Links = cache.NoOpLinks{}
 	//
 	// A read cache in front of the list endpoints, and nothing more (Constitution
 	// Principle VII). It is a SOFT dependency by design: a dial failure here logs
@@ -185,6 +190,7 @@ func buildCaches(startupCtx context.Context, cfg *config.Config, log *logger.Log
 		} else {
 			closeFns = append(closeFns, func() { _ = rc.Close() })
 			listCache = rc
+			linkCache = rc.Links()
 
 			/*
 				A SECOND connection, on its own database (spec 027).
@@ -263,7 +269,7 @@ func buildCaches(startupCtx context.Context, cfg *config.Config, log *logger.Log
 		log.Info("cache disabled by configuration; every list read goes to the database")
 	}
 
-	return listCache, rankingCache, metricsRegistry, func() {
+	return listCache, rankingCache, linkCache, metricsRegistry, func() {
 		// Reverse order, the way the deferred closes this replaced ran.
 		for i := len(closeFns) - 1; i >= 0; i-- {
 			closeFns[i]()
@@ -272,11 +278,14 @@ func buildCaches(startupCtx context.Context, cfg *config.Config, log *logger.Log
 }
 
 // buildObjectStore wires the proof/brand object store, or the NoOp that refuses
-// in its place.
+// in its place, and the producer of signed brand links.
+//
+// The links are nil when the store is off: there is nothing to sign, and every
+// brand surface then shows its placeholder (spec 032 FR-018).
 //
 // It opens nothing that needs closing — the MinIO client is stateless over
 // HTTP — so unlike buildCaches it returns no cleanup.
-func buildObjectStore(startupCtx context.Context, cfg *config.Config, log *logger.Logger) objectstore.Proofs {
+func buildObjectStore(startupCtx context.Context, cfg *config.Config, log *logger.Logger, links cache.Links) (objectstore.Proofs, *objectstore.BrandLinks) {
 	//
 	// Built on the same shape as the cache above: a NoOp by default, replaced
 	// only when the configuration is complete, so the kill switch is a
@@ -289,6 +298,7 @@ func buildObjectStore(startupCtx context.Context, cfg *config.Config, log *logge
 	// would take the guest journey down to protect a staff one — but the
 	// failure is logged at Error rather than Warn, because someone has to know.
 	var proofStore objectstore.Proofs = objectstore.NoOp{}
+	var brandLinks *objectstore.BrandLinks
 	if cfg.ObjectStoreActive() {
 		store, err := objectstore.New(objectstore.Options{
 			Endpoint:  cfg.ObjectStoreEndpoint,
@@ -298,13 +308,17 @@ func buildObjectStore(startupCtx context.Context, cfg *config.Config, log *logge
 			Region:    cfg.ObjectStoreRegion,
 			UseTLS:    cfg.ObjectStoreUseTLS,
 			// The address a BROWSER uses, which under Docker is not the one
-			// this process dials.
+			// this process dials. Every signed GET link is made for it.
 			PublicBase: cfg.ObjectStorePublicBaseURL,
 		})
 		if err != nil {
 			log.Error("object store disabled: it could not be configured", "error", err.Error())
 		} else {
 			proofStore = store
+			// The ONE producer of brand-image links (spec 032 FR-005): a week-long
+			// link, handed out again for six days, through the read cache.
+			brandLinks = objectstore.NewBrandLinks(store, links,
+				cfg.ObjectStoreBrandLinkTTL, cfg.ObjectStoreBrandLinkReuse, time.Now)
 			pingCtx, cancelPing := context.WithTimeout(startupCtx, 2*time.Second)
 			if err := store.Ping(pingCtx); err != nil {
 				log.Error("object store is not reachable at startup; tenant sales will refuse until it appears",
@@ -318,7 +332,7 @@ func buildObjectStore(startupCtx context.Context, cfg *config.Config, log *logge
 		log.Info("object store disabled by configuration; tenant sales requiring a proof will refuse")
 	}
 
-	return proofStore
+	return proofStore, brandLinks
 }
 
 func run(log *logger.Logger) error {
@@ -375,10 +389,17 @@ func run(log *logger.Logger) error {
 	// they open must live as long as the server, so a builder cannot defer its
 	// own Close — doing so would shut Redis down at the bottom of the builder
 	// and leave every later read falling through to the database, silently.
-	listCache, rankingCache, metricsRegistry, closeCaches := buildCaches(startupCtx, cfg, log)
+	listCache, rankingCache, linkCache, metricsRegistry, closeCaches := buildCaches(startupCtx, cfg, log)
 	defer closeCaches()
 
-	proofStore := buildObjectStore(startupCtx, cfg, log)
+	proofStore, brandLinks := buildObjectStore(startupCtx, cfg, log, linkCache)
+	// An untyped nil when the store is off. A nil *BrandLinks inside the
+	// interface would be a non-nil interface, and the first logo read would
+	// dereference it.
+	var eventBrandLinks event.BrandLinker
+	if brandLinks != nil {
+		eventBrandLinks = brandLinks
+	}
 	// --- Repositories -----------------------------------------------------
 
 	authRepo := auth.NewRepository(pool)
@@ -806,7 +827,7 @@ func run(log *logger.Logger) error {
 	// The event's banner and logo: an event feature whose metadata lives in the
 	// points domain's `uploads` table. Principle II is why this is an adapter.
 	eventSvc.WithBrandAssets(
-		eventBrandAssetsAdapter{repo: pointsRepo, svc: pointsSvc}, proofStore)
+		eventBrandAssetsAdapter{repo: pointsRepo, svc: pointsSvc}, proofStore, eventBrandLinks)
 	// The same brand logo, on the buyer's DOCUMENTS (spec 031 FR-009). Wired
 	// here rather than in NewService because `pointsRepo` does not exist yet at
 	// that point — the same late-wiring every other With… above uses, and well

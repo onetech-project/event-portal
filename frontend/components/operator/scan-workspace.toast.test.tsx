@@ -11,6 +11,22 @@ import { toast } from "sonner";
 
 import { Toaster } from "@/components/ui/sonner";
 
+/*
+ * THE TOASTER IS RENDERED BEFORE THE WORKSPACE IN EVERY SCENARIO BELOW, exactly
+ * as `StaffTheme` mounts it.
+ *
+ * Sonner's Toaster subscribes to the toast queue in an effect and replays
+ * nothing, and React runs effects child-first — so with the Toaster second, a
+ * toast raised from the workspace's OWN mount effect is published before anyone
+ * is listening and is lost. Both of this component's toasts are raised that way:
+ * the bounce-back notice (`?refused=`) and the camera fault.
+ *
+ * That was a real defect in `StaffTheme`, not a testing artefact: a HARD load
+ * onto a refusal URL said nothing, while a soft navigation within an
+ * already-mounted layout worked, which is what made it read as intermittent.
+ * Both are fixed; this ordering keeps the harness honest about the shipped tree.
+ */
+
 // Where a scanned code lands comes from the ADDRESS now (spec 030 FR-035).
 const pathname = "/tenant";
 vi.mock("next/navigation", () => ({
@@ -82,8 +98,8 @@ describe("ScanWorkspace — the bounce-back notice", () => {
 
     render(
       <>
-        <ScanWorkspace {...props} />
         <Toaster position="top-center" />
+        <ScanWorkspace {...props} />
       </>,
     );
 
@@ -98,8 +114,8 @@ describe("ScanWorkspace — the bounce-back notice", () => {
   it("says nothing on an ordinary arrival", async () => {
     render(
       <>
-        <ScanWorkspace {...props} />
         <Toaster position="top-center" />
+        <ScanWorkspace {...props} />
       </>,
     );
 
@@ -116,16 +132,16 @@ describe("ScanWorkspace — the bounce-back notice", () => {
 
     const { rerender } = render(
       <>
-        <ScanWorkspace {...props} />
         <Toaster position="top-center" />
+        <ScanWorkspace {...props} />
       </>,
     );
     await screen.findByText("Ticket not recognised");
 
     rerender(
       <>
-        <ScanWorkspace {...props} />
         <Toaster position="top-center" />
+        <ScanWorkspace {...props} />
       </>,
     );
 
@@ -148,8 +164,8 @@ describe("ScanWorkspace — the bounce-back notice", () => {
 
     render(
       <>
-        <ScanWorkspace {...props} />
         <Toaster position="top-center" />
+        <ScanWorkspace {...props} />
       </>,
     );
 
@@ -173,8 +189,8 @@ describe("ScanWorkspace — the bounce-back notice", () => {
 
     render(
       <>
-        <ScanWorkspace {...props} />
         <Toaster position="top-center" />
+        <ScanWorkspace {...props} />
       </>,
     );
 
@@ -195,8 +211,8 @@ describe("ScanWorkspace — the bounce-back notice", () => {
     search = refusal("not_found", { t: "1" });
     const first = render(
       <>
-        <ScanWorkspace {...props} />
         <Toaster position="top-center" />
+        <ScanWorkspace {...props} />
       </>,
     );
     await screen.findByText("Ticket not recognised");
@@ -205,8 +221,8 @@ describe("ScanWorkspace — the bounce-back notice", () => {
     search = refusal("not_found", { t: "2" });
     render(
       <>
-        <ScanWorkspace {...props} />
         <Toaster position="top-center" />
+        <ScanWorkspace {...props} />
       </>,
     );
 
@@ -225,8 +241,8 @@ describe("ScanWorkspace — what each refusal says", () => {
   function renderWithToaster() {
     render(
       <>
-        <ScanWorkspace {...props} />
         <Toaster position="top-center" />
+        <ScanWorkspace {...props} />
       </>,
     );
   }
@@ -284,8 +300,8 @@ describe("ScanWorkspace — the camera's own failures", () => {
     scanner = { state: "failed", fault: "busy" };
     render(
       <>
-        <ScanWorkspace {...props} />
         <Toaster />
+        <ScanWorkspace {...props} />
       </>,
     );
 
@@ -309,8 +325,8 @@ describe("ScanWorkspace — the camera's own failures", () => {
   it("says nothing while the camera is working", async () => {
     render(
       <>
-        <ScanWorkspace {...props} />
         <Toaster />
+        <ScanWorkspace {...props} />
       </>,
     );
 

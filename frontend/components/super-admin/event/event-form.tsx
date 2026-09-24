@@ -4,11 +4,11 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
+import { toast } from "sonner";
 
 import { EventSlugField } from "@/components/super-admin/event/event-slug-field";
 import { EventStatusField } from "@/components/super-admin/event/event-status-field";
 import { RichTextEditor } from "@/components/super-admin/event/rich-text-editor";
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import { DatePicker } from "@/components/ui/date-picker";
 import { ImageDropzone } from "@/components/ui/image-dropzone";
@@ -66,7 +66,7 @@ const EMPTY: EventValues = {
 
 // The names this form has an error SLOT for (FR-016b); the range shows either
 // date, so both. Anything else a refusal names — and a banner that did not
-// upload after a good save — goes to the alert at the top of the form.
+// upload after a good save — is toasted.
 const RENDERED = [
   "name",
   "slug",
@@ -100,11 +100,17 @@ function toValues(event: EventAdminView): EventValues {
 
 export function EventForm({
   event,
+  bannerPreviewUrl,
   onCancel,
   onDone,
 }: Readonly<{
   /** Present when editing; absent when creating. */
   event?: EventAdminView;
+  /**
+   * The uploaded banner's SIGNED link, for the preview only (spec 032 FR-021b).
+   * Never the `bannerUrl` value: saved to `events.banner_url`, it dies in 7 days.
+   */
+  bannerPreviewUrl?: string | null;
   /** Given by a surface that can close, such as the create dialog. */
   onCancel?: () => void;
   onDone?: () => void;
@@ -118,7 +124,6 @@ export function EventForm({
   */
   const workspace = useStaffWorkspace();
   const router = useRouter();
-  const [saved, setSaved] = useState(false);
 
   const defaults = event ? toValues(event) : EMPTY;
 
@@ -167,14 +172,14 @@ export function EventForm({
 
   /*
     ═══════════════════════════════════════════════════════════════════════════
-    THE FORM OWNS FOUR THINGS `reset()` CANNOT REACH, AND THIS PUTS THEM BACK.
+    THE FORM OWNS THREE THINGS `reset()` CANNOT REACH, AND THIS PUTS THEM BACK.
 
-    `reset()` knows only about REGISTERED fields. `customSlug`, `banner`, the
-    refusal and `saved` are component state beside the form, so a Cancel wired
-    to `reset` alone visibly restores the text boxes and silently leaves the
-    rest (FR-252).
+    `reset()` knows only about REGISTERED fields. `customSlug`, `banner` and the
+    refusal are component state beside the form, so a Cancel wired to `reset`
+    alone visibly restores the text boxes and silently leaves the rest
+    (FR-252).
 
-    THE BANNER IS THE ONE THAT MATTERS. The other three are visible — an
+    THE BANNER IS THE ONE THAT MATTERS. The other two are visible — an
     operator can see a toggle flip back. A banner left behind is not: it is
     still uploaded and attached by the NEXT Save, which is a change the operator
     was already told was cancelled, and nothing on screen says so.
@@ -188,7 +193,6 @@ export function EventForm({
   const resetOwnState = () => {
     setBanner(null);
     refusal.clear();
-    setSaved(false);
     // Back to where THIS form began: off for a create, on for an edit, because
     // an existing slug is already a decision someone made.
     setCustomSlug(Boolean(event));
@@ -217,7 +221,6 @@ export function EventForm({
 
   const onSubmit = handleSubmit(async (values) => {
     refusal.clear();
-    setSaved(false);
 
     const result = event
       ? await updateEvent(event.id, workspace, values)
@@ -262,7 +265,7 @@ export function EventForm({
       // A create empties the form; an edit keeps what was typed, because the
       // form is still showing the record that was just saved.
       if (event) {
-        setSaved(true);
+        toast.success("Changes saved.");
       } else {
         reset(EMPTY);
         resetOwnState();
@@ -302,12 +305,6 @@ export function EventForm({
       */
       className="@container grid gap-4 @2xl:grid-cols-2 [&>*]:min-w-0"
     >
-      <FormErrorAlert errors={refusal.unplaced} className="@2xl:col-span-2" />
-      {saved && refusal.unplaced.length === 0 ? (
-        <div className="@2xl:col-span-2">
-          <StatusAlert tone="success">Changes saved.</StatusAlert>
-        </div>
-      ) : null}
       {slugRenameWarning ? (
         <div className="@2xl:col-span-2">
           <StatusAlert tone="warning">
@@ -429,7 +426,10 @@ export function EventForm({
           label="Banner"
           file={banner}
           onFile={setBanner}
-          currentUrl={event?.banner_url ?? null}
+          // `||`, not `??`: an absent preview has reached here as `""`, and a
+          // nullish-only guard passes that through and shows no banner at all
+          // for an event whose `banner_url` column is set.
+          currentUrl={bannerPreviewUrl || event?.banner_url || null}
         />
         {errors.bannerUrl?.message ? (
           <span role="alert" className="text-xs text-destructive">

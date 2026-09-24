@@ -5,7 +5,10 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { Toaster } from "@/components/ui/sonner";
 
 // Typed at the action's own shape rather than inferred from the first mock: an
 // inferred `{status:"success"}` cannot then return a refusal, and the refusal
@@ -35,6 +38,11 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/services/event/save-prefix", () => ({ savePrefix }));
 
 const { PrefixForm } = await import("./prefix-form");
+
+// Sonner's queue is module-global and outlives `cleanup`.
+beforeEach(() => {
+  toast.dismiss();
+});
 
 afterEach(cleanup);
 
@@ -111,16 +119,21 @@ describe("PrefixForm", () => {
   });
 
   /**
-   * FR-016b: a refusal under a name this form has no input for is shown anyway,
-   * in the card's own alert rather than dropped. No message on purpose — a
-   * field map still arrives without one.
+   * FR-016b, amended 2026-09-24: a refusal under a name this form has no input
+   * for is shown anyway, in a toast rather than dropped. No message on
+   * purpose — a field map still arrives without one.
    */
-  it("shows a field error under a name it does not render in its alert", async () => {
+  it("toasts a field error under a name it does not render", async () => {
     savePrefix.mockImplementationOnce(async () => ({
       status: "error" as const,
       fieldErrors: { event_id: "That event no longer exists." },
     }));
-    render(<PrefixForm prefix="jive" />);
+    render(
+      <>
+        <PrefixForm prefix="jive" />
+        <Toaster />
+      </>,
+    );
 
     fireEvent.change(screen.getByRole("textbox"), {
       target: { value: "jazz" },
@@ -128,6 +141,6 @@ describe("PrefixForm", () => {
     fireEvent.click(screen.getByRole("button", { name: /save prefix/i }));
 
     const sentence = await screen.findByText("That event no longer exists.");
-    expect(sentence.closest('[data-slot="alert"]')).not.toBeNull();
+    expect(sentence.closest("[data-sonner-toast]")).not.toBeNull();
   });
 });

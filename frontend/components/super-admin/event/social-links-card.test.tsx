@@ -1,8 +1,10 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 
 import { SocialLinksCard } from "@/components/super-admin/event/social-links-card";
+import { Toaster } from "@/components/ui/sonner";
 import type { EventSocialLink, SocialPlatform } from "@/types/event/event";
 
 // The link writes are server actions now (frontend-architecture-refactor FR-014a). Mocked here so
@@ -76,7 +78,10 @@ function renderCard(
     at === "admin" ? "/admin/event" : "/super-admin/events/e-1";
   routeState.params = at === "admin" ? {} : { id: "e-1" };
   return render(
-    <SocialLinksCard eventId={EVENT_ID} links={links} platforms={PLATFORMS} />,
+    <>
+      <SocialLinksCard eventId={EVENT_ID} links={links} platforms={PLATFORMS} />
+      <Toaster />
+    </>,
   );
 }
 
@@ -92,6 +97,8 @@ async function choosePlatform(name: string) {
 }
 
 beforeEach(() => {
+  // Sonner's queue is module-global and outlives `cleanup`.
+  toast.dismiss();
   createContentBlock.mockClear();
   createContentBlock.mockResolvedValue({ status: "success" });
 });

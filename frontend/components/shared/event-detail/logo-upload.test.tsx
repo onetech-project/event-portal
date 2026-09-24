@@ -5,7 +5,10 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { Toaster } from "@/components/ui/sonner";
 
 // The address the control is rendered at: which workspace's upload endpoint it
 // calls comes from there now rather than from a prop. Super Admin is the
@@ -36,6 +39,8 @@ beforeEach(() => {
   URL.createObjectURL = vi.fn(() => "blob:chosen") as never;
   URL.revokeObjectURL = vi.fn(() => {}) as never;
   uploadBrandImage.mockClear().mockResolvedValue({ ok: true } as never);
+  // Sonner's queue is module-global and outlives `cleanup`.
+  toast.dismiss();
 });
 afterEach(() => {
   URL.createObjectURL = realCreate;
@@ -90,19 +95,26 @@ describe("LogoUpload", () => {
     expect(save.disabled).toBe(true);
   });
 
+  // Both outcomes are toasts (FR-016b, amended 2026-09-24): a failure toasts
+  // "Logo not saved" with the API's own sentence as its description, and a
+  // success toasts "Logo updated."
   it("reports a failed upload rather than claiming success", async () => {
     uploadBrandImage.mockResolvedValue({
       ok: false,
       error: "The image did not upload.",
     } as never);
-    render(<LogoUpload eventId="e-1" currentUrl={null} />);
+    render(
+      <>
+        <LogoUpload eventId="e-1" currentUrl={null} />
+        <Toaster />
+      </>,
+    );
 
     choose();
     fireEvent.click(screen.getByRole("button", { name: "Save logo" }));
 
-    await waitFor(() =>
-      expect(screen.getByText("The image did not upload.")).toBeDefined(),
-    );
+    expect(await screen.findByText("Logo not saved")).toBeInTheDocument();
+    expect(screen.getByText("The image did not upload.")).toBeInTheDocument();
     expect(screen.queryAllByText("Logo updated.").length).toBe(0);
   });
 

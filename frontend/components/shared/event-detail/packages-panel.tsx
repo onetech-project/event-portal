@@ -3,7 +3,6 @@
 import { useState, useTransition } from "react";
 
 import { ConfirmDestructiveDialog } from "@/components/shared/confirm-destructive-dialog";
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { PackageFormDialog } from "@/components/shared/event-detail/package-form-dialog";
 import { PackagesTable } from "@/components/shared/event-detail/packages-table";
 import { Button } from "@/components/ui/button";
@@ -79,8 +78,6 @@ export function PackagesPanel({
 
   return (
     <div className="space-y-4">
-      <FormErrorAlert errors={refusal.unplaced} />
-
       <div className="flex flex-wrap items-center justify-end gap-2">
         <Button size="sm" onClick={() => setCreating(true)}>
           New package

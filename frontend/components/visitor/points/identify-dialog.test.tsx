@@ -6,6 +6,9 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+
+import { Toaster } from "@/components/ui/sonner";
 
 const onIdentified = vi.hoisted(() => vi.fn());
 const identifyVisitor = vi.hoisted(() => vi.fn());
@@ -19,18 +22,23 @@ beforeEach(() => {
   onIdentified.mockClear();
   identifyVisitor.mockReset();
   identifyVisitor.mockResolvedValue({ status: "success" });
+  // Sonner's queue is module-global and outlives `cleanup`.
+  toast.dismiss();
 });
 
 afterEach(cleanup);
 
 function open(onClose = vi.fn()) {
   render(
-    <IdentifyDialog
-      eventId="ev-1"
-      open
-      onClose={onClose}
-      onIdentified={onIdentified}
-    />,
+    <>
+      <IdentifyDialog
+        eventId="ev-1"
+        open
+        onClose={onClose}
+        onIdentified={onIdentified}
+      />
+      <Toaster />
+    </>,
   );
   return { onClose };
 }
@@ -115,7 +123,7 @@ describe("IdentifyDialog", () => {
     fix an address that was fine — or, as a field error under another name,
     not shown at all. It is the dialog's own alert now.
   */
-  it("shows what the box cannot carry in the dialog's own alert", async () => {
+  it("toasts what the box cannot carry", async () => {
     identifyVisitor.mockResolvedValue({
       status: "error",
       code: 400001,
@@ -128,11 +136,14 @@ describe("IdentifyDialog", () => {
     fireEvent.change(input, { target: { value: "arjuna@gmail.com" } });
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Some fields are missing or invalid.");
-    expect(alert).toHaveTextContent("This event has no leaderboard.");
-    // Inside the dialog, not behind it, and the address is not blamed.
-    expect(screen.getByRole("dialog")).toContainElement(alert);
+    // Toasted, not written under the address (spec 026 FR-016b, amended
+    // 2026-09-24) — the Toaster outranks the open dialog, so it is still seen.
+    await waitFor(() =>
+      expect(document.body).toHaveTextContent("This event has no leaderboard."),
+    );
+    expect(document.body).toHaveTextContent(
+      "Some fields are missing or invalid.",
+    );
     expect(input).toHaveAttribute("aria-invalid", "false");
   });
 

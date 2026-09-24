@@ -16,6 +16,7 @@ import { StatusAlert } from "@/components/ui/feedback";
 import { getQueryClient } from "@/lib/query-client";
 import { queryKeys } from "@/lib/query-key";
 import { API_CODES, ApiError, adminFetch } from "@/lib/server/api";
+import type { BrandKind } from "@/services/event/brand-upload";
 import type { Page } from "@/types/common/paging";
 import type {
   ActivityBlock,
@@ -104,12 +105,13 @@ export default async function AdminEventDetailPage({
   // them on a focus-refetching query would replace the record that EventForm
   // and the ticket-type form are open forms OVER.
   const queryClient = getQueryClient();
-  const [, content, fees, prefix, logoUrl] = await Promise.all([
+  const [, content, fees, prefix, logoUrl, bannerUrl] = await Promise.all([
     prefetchInventory(queryClient, id),
     loadContent(id),
     loadFees(id),
     loadPrefix(id),
-    loadLogo(id),
+    loadBrandAsset(id, "logo"),
+    loadBrandAsset(id, "banner"),
   ]);
 
   return (
@@ -130,7 +132,11 @@ export default async function AdminEventDetailPage({
       }
     >
       {tab === "edit" ? (
-        <EventDetailsTab event={event} content={content} />
+        <EventDetailsTab
+          event={event}
+          content={content}
+          bannerPreviewUrl={bannerUrl}
+        />
       ) : null}
       {tab === "content" ? (
         <EventContentTab eventId={event.id} content={content} />
@@ -235,20 +241,30 @@ async function loadPrefix(eventId: string): Promise<string> {
 }
 
 /**
- * The event's current logo, or null.
+ * The event's current uploaded logo or banner, as a signed link, or null.
  *
- * A read the Super Admin did not have until migration 000050: the event payload
- * carries neither object key, so without this the logo control could offer no
- * current value and the only sign an upload had worked was that it did not
- * error. Failure is NULL rather than an error — a missing logo must not stop
- * the tab rendering.
+ * The event payload carries neither object key, so without this read (which the
+ * Super Admin did not have until migration 000050) the logo control could offer
+ * no current value, and the form's banner preview showed `events.banner_url` —
+ * the old text column — rather than the banner just uploaded through it (spec
+ * 032 FR-021b). Failure is NULL rather than an error: a missing image must not
+ * stop the tab rendering, and the banner preview then falls back to the column.
+ *
+ * `||`, not `??`, and the difference is the fallback. The API answers `null` for
+ * an event with no asset — but a reader that only rejects nullish would pass an
+ * empty string through, and `""` short-circuits the `?? event?.banner_url`
+ * chain this feeds, so the typed column would never be previewed. Both guards
+ * agree now; neither alone is load-bearing.
  */
-async function loadLogo(eventId: string): Promise<string | null> {
+async function loadBrandAsset(
+  eventId: string,
+  kind: BrandKind,
+): Promise<string | null> {
   try {
     const view = await adminFetch<{ url: string | null }>(
-      `/super-admin/events/${eventId}/brand/logo`,
+      `/super-admin/events/${eventId}/brand/${kind}`,
     );
-    return view.url ?? null;
+    return view.url || null;
   } catch {
     return null;
   }

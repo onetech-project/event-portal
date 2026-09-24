@@ -1,9 +1,16 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { Toaster } from "@/components/ui/sonner";
 
 import { ConfirmDestructiveDialog } from "./confirm-destructive-dialog";
 
+// Sonner's queue is module-global and outlives `cleanup`.
+beforeEach(() => {
+  toast.dismiss();
+});
 afterEach(cleanup);
 
 const props = {
@@ -134,30 +141,15 @@ describe("ConfirmDestructiveDialog", () => {
   });
 
   /*
-    A REFUSAL IS SHOWN IN THE DIALOG THAT ASKED (FR-016b, 2026-09-17).
+    A REFUSAL IS TOASTED OVER THE DIALOG THAT ASKED (FR-016b, amended
+    2026-09-24).
 
-    The dialog is still open when the confirmed action is refused, so that is
-    where the reason goes. Two headers rendered theirs on the page behind it,
-    under the backdrop.
+    The dialog renders no alert of its own any more — one that appeared inside
+    it grew the dialog under the pointer. The caller's toast has to be SEEN over
+    the open dialog, and pressing it must not dismiss the dialog underneath:
+    a modal closes on a press of its own backdrop, and nothing else outside it.
   */
-  it("shows the refusal of the confirmed action inside itself", async () => {
-    render(
-      <ConfirmDestructiveDialog
-        {...props}
-        open
-        error={["That fee is used by a paid order."]}
-        onConfirm={() => {}}
-        onCancel={() => {}}
-      />,
-    );
-
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("alert")).toHaveTextContent(
-      "That fee is used by a paid order.",
-    );
-  });
-
-  it("shows no alert while nothing has been refused", async () => {
+  it("renders no refusal of its own", async () => {
     render(
       <ConfirmDestructiveDialog
         {...props}
@@ -169,6 +161,32 @@ describe("ConfirmDestructiveDialog", () => {
 
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).queryByRole("alert")).toBeNull();
+  });
+
+  it("stays open under a refusal toast, and when the toast is pressed", async () => {
+    const user = userEvent.setup();
+    const onCancel = vi.fn();
+    render(
+      <>
+        <ConfirmDestructiveDialog
+          {...props}
+          open
+          onConfirm={() => {}}
+          onCancel={onCancel}
+        />
+        <Toaster closeButton />
+      </>,
+    );
+    await screen.findByRole("dialog");
+
+    act(() => {
+      toast.error("That fee is used by a paid order.");
+    });
+    const said = await screen.findByText("That fee is used by a paid order.");
+    await user.click(said);
+
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
   it("offers no third way out — the two labelled controls are the only exits", async () => {

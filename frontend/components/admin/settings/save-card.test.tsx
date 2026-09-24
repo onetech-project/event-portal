@@ -166,26 +166,15 @@ describe("SaveCard", () => {
   });
 
   /*
-    A REFUSED APPLY IS EXPLAINED WHERE APPLY WAS PRESSED (FR-016b, 2026-09-17).
-    The form's alert sits at the top of a long page, off screen from this card.
-  */
-  it("shows a refusal inside the card, and nothing when there is none", () => {
-    const { rerender } = render(
-      <SaveCard visible onDiscard={vi.fn()} pending={false} ready />,
-    );
-    expect(screen.queryByRole("alert")).toBeNull();
+    THE CARD RENDERS NO REFUSAL OF ITS OWN (FR-016b, amended 2026-09-24).
 
-    rerender(
-      <SaveCard
-        visible
-        onDiscard={vi.fn()}
-        pending={false}
-        ready
-        errors={["The request body could not be parsed."]}
-      />,
-    );
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "The request body could not be parsed.",
-    );
+    It lost its `errors` prop: a refused Apply used to grow this card upward
+    over the form, and the form's own `useFormErrors` toasts the refusal now —
+    on screen wherever the admin has scrolled to, and moving nothing here.
+  */
+  it("renders no refusal of its own", () => {
+    render(<SaveCard visible onDiscard={vi.fn()} pending={false} ready />);
+
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

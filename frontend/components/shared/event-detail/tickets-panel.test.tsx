@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { Toaster } from "@/components/ui/sonner";
 import type { TicketTypeAdminView } from "@/types/ticket/ticket-type";
 
 let ticketTypes: TicketTypeAdminView[] = [];
@@ -27,6 +29,11 @@ vi.mock("@/lib/client/apply-invalidations", () => ({
 }));
 
 const { TicketsPanel } = await import("./tickets-panel");
+
+// Sonner's queue is module-global and outlives `cleanup`.
+beforeEach(() => {
+  toast.dismiss();
+});
 
 afterEach(() => {
   cleanup();
@@ -132,14 +139,19 @@ describe("TicketsPanel", () => {
    * FR-019: the API's own sentence, not a generic line. It is the difference
    * between understanding you are being protected and thinking the button broke.
    */
-  it("shows the API's own refusal rather than a generic message", async () => {
+  it("toasts the API's own refusal rather than a generic message", async () => {
     ticketTypes = [ticketType()];
     deleteTicketType.mockResolvedValueOnce({
       status: "error",
       message: "Orders reference this ticket type.",
     } as never);
 
-    render(<TicketsPanel event={event()} />);
+    render(
+      <>
+        <TicketsPanel event={event()} />
+        <Toaster />
+      </>,
+    );
     await openDelete();
     fireEvent.click(screen.getByRole("button", { name: /yes, delete it/i }));
 
@@ -149,24 +161,30 @@ describe("TicketsPanel", () => {
   });
 
   /**
-   * FR-016b: a refusal that arrives as field errors is still shown. A delete
-   * renders no field, so every sentence belongs in the alert.
+   * FR-016b, amended 2026-09-24: a refusal that arrives as field errors is
+   * still shown. A delete renders no field, so every sentence belongs in the
+   * toast.
    */
-  it("shows a refusal's field errors, which it has no field to put on", async () => {
+  it("shows a refusal's field errors in a toast, which it has no field to put them on", async () => {
     ticketTypes = [ticketType()];
     deleteTicketType.mockResolvedValueOnce({
       status: "error",
       fieldErrors: { id: "That ticket type has already been deleted." },
     } as never);
 
-    render(<TicketsPanel event={event()} />);
+    render(
+      <>
+        <TicketsPanel event={event()} />
+        <Toaster />
+      </>,
+    );
     await openDelete();
     fireEvent.click(screen.getByRole("button", { name: /yes, delete it/i }));
 
     const sentence = await screen.findByText(
       "That ticket type has already been deleted.",
     );
-    expect(sentence.closest('[data-slot="alert"]')).not.toBeNull();
+    expect(sentence.closest("[data-sonner-toast]")).not.toBeNull();
   });
 
   it("passes its workspace to the delete", async () => {

@@ -37,8 +37,10 @@ export function EventGrid() {
               needs the same, or it floats below the card's top padding. */}
           <Card className="h-full overflow-hidden pt-0 transition hover:ring-foreground/25">
             {event.banner_url !== null ? (
-              // A plain admin-supplied URL: the platform never uploads or hosts
-              // banner images, so this is rendered as an ordinary remote image.
+              // Either a signed link to the uploaded banner or the URL an
+              // operator typed (spec 032 FR-021) — an ordinary remote image
+              // both ways. A signed link expires, so this render is never
+              // cached (FR-017).
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={event.banner_url}

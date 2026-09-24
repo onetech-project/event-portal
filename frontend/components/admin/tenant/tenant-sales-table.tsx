@@ -3,10 +3,10 @@
 import { createColumnHelper } from "@tanstack/react-table";
 import { Receipt, Trash2 } from "lucide-react";
 import { useState, useTransition } from "react";
+import { toast } from "sonner";
 
 import { ReceiptDialog } from "@/components/admin/tenant/receipt-dialog";
 import { ConfirmDestructiveDialog } from "@/components/shared/confirm-destructive-dialog";
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { SearchParamInput } from "@/components/super-admin/admin/search-param-input";
 import { Button } from "@/components/ui/button";
 import { ServerDataTable } from "@/components/ui/data-table/server-data-table";
@@ -50,11 +50,9 @@ export function TenantSalesTable({
 
     This read the message alone, so a refusal carrying only field errors
     showed nothing at all. A row action has no inputs, so no name is rendered
-    and every sentence the refusal carries is this table's alert.
+    and every sentence the refusal carries is toasted.
   */
   const refusal = useFormErrors({ rendered: [] });
-  // Not a refusal: the API answered, and there was nothing stored to show.
-  const [receiptGone, setReceiptGone] = useState(false);
 
   const [receipt, setReceipt] = useState<ProofLink[] | null>(null);
   /*
@@ -67,7 +65,6 @@ export function TenantSalesTable({
 
   const openReceipt = (entryID: string) => {
     refusal.clear();
-    setReceiptGone(false);
     startTransition(async () => {
       // Minted WHEN ASKED, for this one row (FR-094). A presigned read is
       // time-limited by design, so issuing one per row of a page would hand out
@@ -79,7 +76,8 @@ export function TenantSalesTable({
       }
       const proofs = result.proofs ?? [];
       if (proofs.length === 0) {
-        setReceiptGone(true);
+        // Not a refusal: the API answered, and there was nothing stored to show.
+        toast.error("That sale's receipt is no longer stored.");
         return;
       }
       // EVERY proof, not the first (FR-180). A sale may carry several photos of
@@ -91,7 +89,6 @@ export function TenantSalesTable({
 
   const reverse = (saleID: string) => {
     refusal.clear();
-    setReceiptGone(false);
     startTransition(async () => {
       const result = await voidSale(tenantID, saleID);
       setVoiding(null);
@@ -105,13 +102,6 @@ export function TenantSalesTable({
 
   return (
     <div className="space-y-4">
-      <FormErrorAlert
-        errors={
-          receiptGone
-            ? ["That sale's receipt is no longer stored."]
-            : refusal.unplaced
-        }
-      />
       <ReceiptDialog proofs={receipt} onClose={() => setReceipt(null)} />
       <ConfirmDestructiveDialog
         open={voiding !== null}

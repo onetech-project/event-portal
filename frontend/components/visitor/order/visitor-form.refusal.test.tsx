@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import { stubGlobal } from "@/lib/test/globals";
 
+import { Toaster } from "@/components/ui/sonner";
 import { OrderForms } from "./visitor-form";
 import { API_CODES } from "@/lib/api-client";
 import { queryKeys } from "@/lib/query-key";
@@ -98,6 +100,7 @@ function show(detail: TicketOrderDetail) {
   render(
     <QueryClientProvider client={client}>
       <OrderForms order={detail} />
+      <Toaster />
     </QueryClientProvider>,
   );
 }
@@ -108,15 +111,10 @@ async function continueToPayment() {
   );
 }
 
-/** The alert the form renders for itself — not a field's own. */
-async function formAlert() {
-  const form = screen.getByRole("form", { name: "Visitor registration" });
-  const alerts = await within(form).findAllByRole("alert");
-  return alerts.find((node) => node.tagName !== "SPAN");
-}
-
 beforeEach(() => {
   vi.restoreAllMocks();
+  // Sonner's queue is module-global and outlives `cleanup`.
+  toast.dismiss();
 });
 
 describe("OrderForms — a refused checkout", () => {
@@ -124,7 +122,7 @@ describe("OrderForms — a refused checkout", () => {
     The two refusals no input carries. Until 2026-09-17 the form set them as
     errors on paths nothing renders, returned, and the guest saw nothing at all.
   */
-  it("shows a refusal about a slot, which no input carries, in the form's alert", async () => {
+  it("toasts a refusal about a slot, which no input carries", async () => {
     refuseCheckout(400, {
       code: API_CODES.validation,
       message: "The visitor forms do not match the order's tickets.",
@@ -134,9 +132,9 @@ describe("OrderForms — a refused checkout", () => {
 
     await continueToPayment();
 
-    expect(await formAlert()).toHaveTextContent(
-      "This slot does not belong to the order.",
-    );
+    expect(
+      await screen.findByText("This slot does not belong to the order."),
+    ).toBeInTheDocument();
   });
 
   it("places a holder refusal on the card that produced the payload entry", async () => {
@@ -158,8 +156,12 @@ describe("OrderForms — a refused checkout", () => {
     expect(dob).toHaveLength(1);
     const cards = screen.getAllByText("Date of birth");
     expect(cards[1].closest("label")).toContainElement(dob[0]);
-    // Every field error landed, so there is nothing for the form to add.
-    expect(await formAlert()).toBeUndefined();
+    // Every field error landed, so there is nothing left to toast.
+    expect(
+      document.querySelectorAll(
+        '[data-sonner-toast]:not([data-removed="true"])',
+      ),
+    ).toHaveLength(0);
   });
 
   it("words a throttled checkout with the one shared sentence", async () => {
@@ -172,6 +174,6 @@ describe("OrderForms — a refused checkout", () => {
 
     await continueToPayment();
 
-    expect(await formAlert()).toHaveTextContent(THROTTLED.body);
+    expect(await screen.findByText(THROTTLED.body)).toBeInTheDocument();
   });
 });

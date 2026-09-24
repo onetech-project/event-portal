@@ -3,7 +3,6 @@
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { PhoneInput } from "@/components/shared/phone-input";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,8 +39,8 @@ import { WizardStepBar } from "./wizard-step-bar";
 
   So the current step's names are what is rendered, and a refusal naming an
   input on an EARLIER step moves the wizard back to that step, where the
-  sentence sits under the input it is about. Whatever no step renders stays in
-  the alert.
+  sentence sits under the input it is about. Whatever no step renders is
+  toasted.
 
   `displayName`, not `display_name`: the action maps the API's name onto the
   form's, and this list is the form's. The slot used to read `display_name`,
@@ -293,8 +292,6 @@ export function CreateUserWizard({
 
         <div className="space-y-4">
           <WizardStepBar steps={steps} at={step} />
-
-          <FormErrorAlert errors={errors.unplaced} />
 
           {current.key === "info" ? (
             <>

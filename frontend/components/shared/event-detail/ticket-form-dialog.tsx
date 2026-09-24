@@ -4,7 +4,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
 import { Controller, useForm } from "react-hook-form";
 
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -74,7 +73,7 @@ import { useStaffWorkspace } from "@/hooks/useStaffWorkspace";
   The names this dialog has an error SLOT for (FR-016b), and nothing else. Each
   range shows `start ?? end`, so both of its names are rendered; `isVisible` is
   not, because the switch renders no error. A refusal under any other name —
-  `event_start_date` on 2026-09-17 — goes to the dialog's own alert.
+  `event_start_date` on 2026-09-17 — is toasted.
 */
 /** The three names a window refusal lands on, which read the event's dates. */
 const WINDOW_FIELDS: ReadonlySet<string> = new Set<WindowField>([
@@ -183,8 +182,8 @@ export function TicketFormDialog({
     }
 
     // What lands on an input goes there; everything else — the message, and a
-    // field error under a name this dialog has no slot for — goes to the alert
-    // below, so no refusal leaves the dialog unchanged (FR-016b).
+    // field error under a name this dialog has no slot for — is toasted, so no
+    // refusal leaves the dialog looking unchanged (FR-016b).
     refusal.apply(result);
   });
 
@@ -201,8 +200,6 @@ export function TicketFormDialog({
             {isEditing ? `Edit ${ticketType.name}` : "Create ticket"}
           </DialogTitle>
         </DialogHeader>
-
-        <FormErrorAlert errors={refusal.unplaced} />
 
         <form onSubmit={onSubmit} className="space-y-4">
           <Field label="Name" error={errors.name?.message}>

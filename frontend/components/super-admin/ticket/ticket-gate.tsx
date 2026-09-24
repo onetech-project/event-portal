@@ -2,12 +2,13 @@
 
 import { useCallback, useState, useTransition } from "react";
 
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { TicketScanner } from "@/components/shared/ticket-scanner";
 import { ValidationResultCard } from "@/components/super-admin/ticket/validation-result-card";
 import { Card, CardContent } from "@/components/ui/card";
 import type { ValidationResult } from "@/types/ticket/ticket";
+import { useToastSlot } from "@/hooks/useToastSlot";
 import { applyInvalidations } from "@/lib/client/apply-invalidations";
+import { toastRefusal } from "@/lib/client/toast-refusal";
 import { splitFormErrors } from "@/lib/form-errors";
 import {
   markTicketUsed,
@@ -17,8 +18,9 @@ import {
 /*
   The one name the door has an error SLOT for (FR-016b): the scanner's code
   field. Everything else a refusal says — its message, and a field error under
-  any other name — is the alert below the scanner. It used to read `code` and
-  the message alone, so a refusal filed under another name said nothing.
+  any other name — is toasted (FR-016b, amended 2026-09-24), rather than an
+  alert pushing the result card down. It used to read `code` and the message
+  alone, so a refusal filed under another name said nothing.
 */
 const RENDERED = ["code"] as const;
 
@@ -39,7 +41,8 @@ const RENDERED = ["code"] as const;
  */
 export function TicketGate() {
   const [result, setResult] = useState<ValidationResult | null>(null);
-  const [messages, setMessages] = useState<readonly string[]>([]);
+  // One toast for the door: a second refusal replaces the first.
+  const slot = useToastSlot();
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
@@ -49,7 +52,7 @@ export function TicketGate() {
     ): Promise<void> =>
       new Promise((resolve) => {
         startTransition(async () => {
-          setMessages([]);
+          slot.dismiss();
           setFieldError(null);
 
           const outcome = await run();
@@ -58,13 +61,13 @@ export function TicketGate() {
           applyInvalidations(outcome);
           if (outcome.result) setResult(outcome.result);
           const { placed, unplaced } = splitFormErrors(outcome, RENDERED);
-          setMessages(unplaced);
+          if (unplaced.length > 0) toastRefusal(unplaced, { id: slot.next() });
           setFieldError(placed.code ?? null);
 
           resolve();
         });
       }),
-    [],
+    [slot],
   );
 
   const check = useCallback(
@@ -100,12 +103,6 @@ export function TicketGate() {
           />
         </CardContent>
       </Card>
-
-      {messages.length > 0 ? (
-        <div className="mt-4">
-          <FormErrorAlert errors={messages} />
-        </div>
-      ) : null}
 
       {result ? (
         <div className="mt-4">

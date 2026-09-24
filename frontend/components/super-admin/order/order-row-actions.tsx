@@ -7,8 +7,8 @@ import {
   HistoryIcon,
   MailIcon,
 } from "lucide-react";
+import { toast } from "sonner";
 
-import { FormErrorAlert } from "@/components/shared/form-error-alert";
 import { OrderPaymentPanel } from "@/components/super-admin/payment/order-payment-panel";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,7 +18,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { StatusAlert } from "@/components/ui/feedback";
 import { useFormErrors } from "@/hooks/useFormErrors";
 import {
   type DocumentKind,
@@ -53,14 +52,17 @@ export function OrderRowActions({
 }: Props) {
   const [inspecting, setInspecting] = useState(false);
   // Who the tickets went to, once a resend lands.
-  const [sent, setSent] = useState<string | null>(null);
   /*
     WHY A RESEND OR A DOWNLOAD WAS REFUSED, IN FULL (FR-016b).
 
     The resend showed the message, else "The tickets were sent again.", for
     BOTH outcomes, so a refusal carrying only field errors was announced in the
     refusal colour as a confirmation that the tickets had gone. A menu item is
-    not an input: no name is rendered, and every sentence is the row's alert.
+    not an input: no name is rendered, and every sentence is toasted.
+
+    BOTH OUTCOMES ARE TOASTS (2026-09-24). They used to render under the
+    trigger, inside the table cell, which grew the row and pushed every row
+    below it down under the pointer.
   */
   const refusal = useFormErrors({ rendered: [] });
   const [pending, startTransition] = useTransition();
@@ -71,7 +73,6 @@ export function OrderRowActions({
   const [downloading, setDownloading] = useState<DocumentKind | null>(null);
 
   function resend() {
-    setSent(null);
     refusal.clear();
     startTransition(async () => {
       const result = await resendTicketEmail(orderId);
@@ -81,13 +82,12 @@ export function OrderRowActions({
       }
       // The action names the recipient; the fallback covers only a success
       // that somehow arrived without words.
-      setSent(result.message || "The tickets were sent again.");
+      toast.success(result.message || "The tickets were sent again.");
     });
   }
 
   function download(kind: DocumentKind) {
     if (downloading) return;
-    setSent(null);
     refusal.clear();
     setDownloading(kind);
     startTransition(async () => {
@@ -96,7 +96,7 @@ export function OrderRowActions({
         if (!result.ok) {
           // FR-019. A download that fails says so and leaves no file behind — a
           // half-written PDF an operator carries to the door is worse than none.
-          // Through the same alert as the resend, so one row never shows two.
+          // Through the same toast as the resend, so one row never shows two.
           refusal.apply({
             status: "error",
             code: result.code,
@@ -111,7 +111,7 @@ export function OrderRowActions({
           downloadFilename(result.filename, `${kind}-${orderNumber}.pdf`),
         );
         // Deliberately no success notice: the browser's own download indicator
-        // already confirms it, and an alert would be the second thing saying so.
+        // already confirms it, and a toast would be the second thing saying so.
       } finally {
         setDownloading(null);
       }
@@ -189,13 +189,6 @@ export function OrderRowActions({
           ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
-
-      {sent ? (
-        <div className="mt-2">
-          <StatusAlert tone="success">{sent}</StatusAlert>
-        </div>
-      ) : null}
-      <FormErrorAlert errors={refusal.unplaced} className="mt-2" />
 
       {inspecting ? (
         <OrderPaymentPanel

@@ -4,9 +4,11 @@ import {
   render,
   screen,
   waitFor,
-  within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { Toaster } from "@/components/ui/sonner";
 
 // The workspace comes from the ADDRESS now, not from a prop, so the path this
 // dialog is displayed at is what picks the API route it saves through.
@@ -31,6 +33,11 @@ vi.mock("@/lib/client/apply-invalidations", () => ({
 }));
 
 const { PackageFormDialog } = await import("./package-form-dialog");
+
+// Sonner's queue is module-global and outlives `cleanup`.
+beforeEach(() => {
+  toast.dismiss();
+});
 
 afterEach(() => {
   cleanup();
@@ -75,13 +82,16 @@ const pkg = {
 
 function open(props: Record<string, unknown> = {}) {
   render(
-    <PackageFormDialog
-      event={event}
-      ticketTypes={ticketTypes}
-      open
-      onClose={() => {}}
-      {...props}
-    />,
+    <>
+      <PackageFormDialog
+        event={event}
+        ticketTypes={ticketTypes}
+        open
+        onClose={() => {}}
+        {...props}
+      />
+      <Toaster />
+    </>,
   );
 }
 
@@ -158,14 +168,15 @@ describe("PackageFormDialog", () => {
 
   /**
    * ═══════════════════════════════════════════════════════════════════════════
-   * A REFUSAL THIS DIALOG CANNOT PLACE IS STILL SHOWN, INSIDE IT (FR-016b).
+   * A REFUSAL THIS DIALOG CANNOT PLACE IS STILL SHOWN, IN A TOAST (FR-016b,
+   * amended 2026-09-24).
    *
    * `isActive` is a switch with no error slot, so a refusal filed under it has
-   * nowhere to land but the dialog's alert. No message on purpose: a field map
-   * still arrives without one, and the sentence must stand on its own.
+   * nowhere to land but the toast. No message on purpose: a field map still
+   * arrives without one, and the sentence must stand on its own.
    * ═══════════════════════════════════════════════════════════════════════════
    */
-  it("shows a field error under a name it does not render in its own alert", async () => {
+  it("toasts a field error under a name it does not render", async () => {
     savePackage.mockResolvedValueOnce({
       status: "error",
       fieldErrors: {
@@ -176,10 +187,10 @@ describe("PackageFormDialog", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    const sentence = await within(screen.getByRole("dialog")).findByText(
+    const sentence = await screen.findByText(
       "A package with no sellable tickets cannot be active.",
     );
-    expect(sentence.closest('[data-slot="alert"]')).not.toBeNull();
+    expect(sentence.closest("[data-sonner-toast]")).not.toBeNull();
   });
 
   /**
@@ -202,7 +213,7 @@ describe("PackageFormDialog", () => {
     const sentence = await screen.findByText(
       "Each ticket needs a quantity of at least 1.",
     );
-    expect(sentence.closest('[data-slot="alert"]')).toBeNull();
+    expect(sentence.closest("[data-sonner-toast]")).toBeNull();
   });
 
   /**

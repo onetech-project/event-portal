@@ -1,8 +1,10 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import { stubGlobal } from "@/lib/test/globals";
 
+import { Toaster } from "@/components/ui/sonner";
 import {
   apiEnvelope,
   envelope,
@@ -15,8 +17,21 @@ import {
 /**
  * Resending the ticket email, split from `page.test.tsx` at the 500-line ceiling
  * (frontend-architecture-refactor FR-033b). Its neighbour covers the rest of the screen.
+ *
+ * Every answer is a toast now (spec 026 FR-016b, amended 2026-09-24), so a
+ * `<Toaster />` is mounted alongside the page — `renderDone()` renders the page
+ * alone, and Sonner's queue is module-global and outlives `cleanup`, hence the
+ * `toast.dismiss()` below.
  */
-beforeEach(resetSuccessPage);
+beforeEach(() => {
+  resetSuccessPage();
+  toast.dismiss();
+});
+
+/** Mounts the toaster beside whatever `renderDone()` already put on screen. */
+function mountToaster() {
+  render(<Toaster />);
+}
 
 describe("confirmation — resending the email", () => {
   /** Routes the order read one way and the resend the other. */
@@ -66,6 +81,7 @@ describe("confirmation — resending the email", () => {
     stubResend(accepted(60));
 
     await renderDone();
+    mountToaster();
     await pressResend();
 
     expect(await screen.findByText(/sent again/i)).toBeInTheDocument();
@@ -75,6 +91,7 @@ describe("confirmation — resending the email", () => {
     const fetchSpy = stubResend(accepted(60));
 
     await renderDone();
+    mountToaster();
     await pressResend();
 
     await waitFor(() => {
@@ -97,6 +114,7 @@ describe("confirmation — resending the email", () => {
     const fetchSpy = stubResend(accepted(60));
 
     await renderDone();
+    mountToaster();
     await pressResend();
 
     await waitFor(() => {
@@ -110,17 +128,19 @@ describe("confirmation — resending the email", () => {
   });
 
   // FR-021j: the countdown is seeded by the server on the *acceptance*, so it
-  // starts from a send rather than waiting for a refusal to reveal it.
+  // starts from a send rather than waiting for a refusal to reveal it. The
+  // ticking seconds now live in the disabled BUTTON's own label rather than a
+  // line beside it (spec 026 FR-016b, amended 2026-09-24).
   it("counts down from the seconds the accepted response carries", async () => {
     stubResend(accepted(45));
 
     await renderDone();
+    mountToaster();
     await pressResend();
 
-    expect(await screen.findByText(/ask again in 4[45]s/i)).toBeInTheDocument();
-    expect(
-      await screen.findByRole("button", { name: /resend email/i }),
-    ).toBeDisabled();
+    const button = await screen.findByRole("button", { name: /resend/i });
+    expect(button).toHaveTextContent(/resend in 4[45]s/i);
+    expect(button).toBeDisabled();
   });
 
   // A 429 is "too soon", not "broken" — opposite remedies, so they must not read
@@ -130,11 +150,15 @@ describe("confirmation — resending the email", () => {
     stubResend(refused(37));
 
     await renderDone();
+    mountToaster();
     await pressResend();
 
     expect(await screen.findByText(/just sent/i)).toBeInTheDocument();
     expect(await screen.findByText(/ask again in 3[67]s/i)).toBeInTheDocument();
     expect(screen.queryByText(/could not send/i)).not.toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: /resend/i }),
+    ).toHaveTextContent(/resend in 3[67]s/i);
   });
 
   // FR-021o: the button comes back on its own. Before this, a single 429
@@ -144,9 +168,10 @@ describe("confirmation — resending the email", () => {
     stubResend(refused(1));
 
     await renderDone();
+    mountToaster();
     await pressResend();
 
-    const button = await screen.findByRole("button", { name: /resend email/i });
+    const button = await screen.findByRole("button", { name: /resend/i });
     await waitFor(() => expect(button).toBeDisabled());
 
     // Waited out directly, NOT inside `waitFor` — while `waitFor` polls, this
@@ -154,7 +179,9 @@ describe("confirmation — resending the email", () => {
     await act(async () => new Promise((r) => setTimeout(r, 2500)));
 
     expect(button).toBeEnabled();
-    expect(screen.queryByText(/just sent/i)).not.toBeInTheDocument();
+    // The cooldown toast is Sonner's own timer now, not a line tied to
+    // `secondsLeft` — it is the BUTTON that re-arms itself here (FR-021o).
+    expect(button).toHaveTextContent(/resend email/i);
   }, 20000);
 
   // A server that names no wait must still not leave the button live. Without a
@@ -170,11 +197,12 @@ describe("confirmation — resending the email", () => {
     );
 
     await renderDone();
+    mountToaster();
     await pressResend();
 
-    const button = await screen.findByRole("button", { name: /resend email/i });
+    const button = await screen.findByRole("button", { name: /resend/i });
     await waitFor(() => expect(button).toBeDisabled());
-    expect(screen.getByText(/ask again in [1-5]s/i)).toBeInTheDocument();
+    expect(button).toHaveTextContent(/resend in [1-5]s/i);
   });
 
   // The same floor applies to an acceptance that omits the field, so an older
@@ -187,12 +215,11 @@ describe("confirmation — resending the email", () => {
     );
 
     await renderDone();
+    mountToaster();
     await pressResend();
 
     await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: /resend email/i }),
-      ).toBeDisabled(),
+      expect(screen.getByRole("button", { name: /resend/i })).toBeDisabled(),
     );
   });
 
@@ -205,9 +232,14 @@ describe("confirmation — resending the email", () => {
     stubResend(accepted(60));
 
     await renderDone();
+    mountToaster();
     await pressResend();
 
-    await screen.findByText(/ask again in/i);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /resend/i })).toHaveTextContent(
+        /resend in \d+s/i,
+      ),
+    );
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.length).toBe(0);
   });

@@ -6,8 +6,10 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { Toaster } from "@/components/ui/sonner";
 import type { BoothRow, LimitMode } from "@/types/points/admin";
 
 /*
@@ -76,6 +78,7 @@ beforeEach(() => {
   // across tests and `mock.calls[0]` is the previous test's submission.
   saveBooth.mockClear();
   saveBooth.mockImplementation(async () => ({ status: "success" }));
+  toast.dismiss(); // Sonner's queue is module-global and outlives cleanup
 });
 
 const noop = () => {};
@@ -97,7 +100,10 @@ const booth = (over: Partial<BoothRow> = {}): BoothRow => ({
 
 function open(existing: BoothRow | null = null) {
   return render(
-    <BoothForm open booth={existing} onSaved={noop} onCancel={noop} />,
+    <>
+      <BoothForm open booth={existing} onSaved={noop} onCancel={noop} />
+      <Toaster />
+    </>,
   );
 }
 
@@ -430,12 +436,13 @@ describe("BoothForm", () => {
   });
 
   /*
-    A REFUSAL STAYS INSIDE THE DIALOG (FR-016b, 2026-09-17). It used to go to
-    the caller through `onFailed`, which rendered it on the page behind the
-    backdrop. The message and a field no input carries both land in the alert
-    at the top of the dialog; a field the dialog does render keeps its own slot.
+    A REFUSAL STAYS ON SCREEN, NEVER SILENT (FR-016b, amended 2026-09-24). It
+    used to go to the caller through `onFailed`, which rendered it on the page
+    behind the backdrop. The message and a field no input carries — `code` is
+    not in `rendered` — are now TOASTED; a field the dialog does render (`name`
+    is in `rendered`) keeps its own inline slot.
   */
-  it("shows a refusal inside the dialog, and the field it names on its input", async () => {
+  it("toasts the message and an unrendered field, and places the field it renders", async () => {
     saveBooth.mockImplementation(async () => ({
       status: "error",
       message: "A booth here already carries that name.",
@@ -446,24 +453,21 @@ describe("BoothForm", () => {
     await userEvent.type(nameBox(), "Ring Toss");
     await submit(/^create$/i);
 
+    expect(
+      await screen.findByText("A booth here already carries that name."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("That number is in use.")).toBeInTheDocument();
     const dialog = screen.getByRole("dialog");
-    expect(
-      await within(dialog).findByText(
-        "A booth here already carries that name.",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      within(dialog).getByText("That number is in use."),
-    ).toBeInTheDocument();
     const label = within(dialog).getByText("Booth name").closest("label");
     expect(within(label!).getByRole("alert")).toHaveTextContent(
       "Already taken.",
     );
   });
 
-  it("puts a limit refusal in the alert while its control is hidden", async () => {
+  it("toasts a limit refusal while its control is hidden", async () => {
     // The limit row exists only while both switches are on. With "Use Special
-    // Points" off there is no input to carry it, so it must not vanish.
+    // Points" off there is no input to carry it, so `award_limit` is not in
+    // `rendered` and the sentence is toasted rather than vanishing.
     saveBooth.mockImplementation(async () => ({
       status: "error",
       message: "",
@@ -475,9 +479,7 @@ describe("BoothForm", () => {
     await submit(/^create$/i);
 
     expect(
-      await within(screen.getByRole("dialog")).findByText(
-        "Set a limit of at least 1.",
-      ),
+      await screen.findByText("Set a limit of at least 1."),
     ).toBeInTheDocument();
   });
 });

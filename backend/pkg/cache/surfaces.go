@@ -60,6 +60,16 @@ const (
 	// Principle VII keeps outside the cacheable set — and leaving them uncached
 	// is precisely why a link edit needs no invalidation anywhere.
 	FamilySocialPlatformsMaster Family = "social_platforms_master"
+
+	// The signed brand-image links (spec 032; constitution 11.0.0, Principle
+	// VII). NOT A LIST, and unlike every family above in three stated ways: it is
+	// single-record, keyed by object key and signer; it is never invalidated,
+	// because a replaced or moved file is a new key; and an entry goes stale by
+	// TIME, which the reader checks on every read rather than trusting the TTL.
+	// Its value is shared-infrastructure data, not a domain DTO. Registered here
+	// so its hits and misses reach the same counters as every other surface. See
+	// links.go.
+	FamilyBrandLinks Family = "brand_links"
 )
 
 // Families is the registry. Anything not listed here cannot be cached: the key
@@ -77,6 +87,7 @@ var Families = []Family{
 	FamilyPackagesByEvent,
 	FamilyGendersMaster,
 	FamilySocialPlatformsMaster,
+	FamilyBrandLinks,
 }
 
 // --- Paging -----------------------------------------------------------------

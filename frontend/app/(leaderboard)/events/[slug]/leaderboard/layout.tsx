@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 
+import { Toaster } from "@/components/ui/sonner";
 import { ApiError, API_CODES, apiFetch } from "@/lib/server/api";
 import type { EventDetail } from "@/types/event/event";
 
@@ -20,6 +21,18 @@ import type { EventDetail } from "@/types/event/event";
  * `leaderboard-theme` in `app/globals.css`, declared on `body` through `:has` so
  * the portalled dialogs wear it too — a `dark` class here would reach only what
  * renders inside this div.
+ *
+ * The Toaster is DARK for the same reason, and mounted here because this group
+ * sits outside `(visitor)` and so outside that group's: every action's feedback
+ * is a toast (spec 026 FR-016b, amended 2026-09-24), and without one here the
+ * mission form's and the dialogs' refusals would render nowhere.
+ *
+ * It is mounted BEFORE `children`: Sonner's Toaster subscribes in an effect and
+ * replays nothing, and React runs effects child-first, so a toast raised from a
+ * child's own mount effect would be published before it is listening and lost.
+ * Nothing under this layout toasts on mount today; the order costs nothing and
+ * the failure it prevents is silent. (It cost `StaffTheme` its bounce-back
+ * notice on a hard load — measured 2026-09-24.)
  */
 export default async function LeaderboardLayout({
   children,
@@ -30,6 +43,7 @@ export default async function LeaderboardLayout({
 
   return (
     <div className="leaderboard-theme flex min-h-full flex-1 flex-col bg-background text-foreground">
+      <Toaster theme="dark" position="top-center" richColors closeButton />
       {children}
     </div>
   );

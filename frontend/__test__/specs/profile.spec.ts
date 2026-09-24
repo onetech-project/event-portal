@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import { adminLogin, request } from "../support/api";
 import { resetDatabase, seedAdmin } from "../support/db";
 import { clientIdentity } from "../support/env";
+import { toastWith } from "../support/toast";
 import {
   createEventAdmin,
   createTenant,
@@ -195,9 +196,8 @@ test.describe("The profile page", () => {
       .getByRole("button", { name: /change password/i })
       .click();
 
-    await expect(
-      page.getByRole("form", { name: "Change password" }).getByRole("alert"),
-    ).toHaveText("Sign in to continue.");
+    // Toasted: the refusal names neither field (FR-016b, amended 2026-09-24).
+    await expect(toastWith(page, "Sign in to continue.")).toBeVisible();
   });
 
   test("ends other sessions at the endpoint, with no browser involved", async () => {

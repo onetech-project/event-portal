@@ -1,5 +1,100 @@
 <!--
 Sync Impact Report
+Version change: 10.0.0 -> 11.0.0 (MAJOR - an admission is withdrawn. Technology Stack's
+public-read prefix for brand assets, admitted by 6.11.0, is no longer permitted: a bucket
+carrying that grant was compliant under 10.0.0 and is non-compliant under 11.0.0. Behaviour the
+previous version permitted is now forbidden. The two principle changes that travel with it are
+admissions and would be MINOR on their own; the withdrawal sets the level.)
+
+Trigger: 2026-09-24, specification 032 (a private object store, every image read through a
+signed link). The feature removes the bucket's anonymous grant, signs every browser read, and
+reuses a brand link so a browser can cache the image. The spec records this amendment under
+Governance Amendments, and its plan's Constitution Check passes only on condition that it lands
+in the same change, the C1 and M5 clauses included.
+
+Modified sections:
+- Technology Stack Requirements, "Object storage, admitted narrowly" - brand assets stay the
+  second admitted purpose; the public-read prefix is WITHDRAWN. No folder is public, the bucket
+  grants no anonymous access of any kind, and every browser read of any object goes through a
+  server-minted, time-limited signed link. Pinned content type and unguessable keys stay as
+  MUSTs, and the text says neither is load-bearing for brand safety any more. Rationale: the
+  6.11.0 report called "prefix-scoped, read-only, no-list" the whole of the safety argument, and
+  a policy that opens one prefix is one mistaken edit from opening every payment proof. A bucket
+  with no grant has no such argument to keep true.
+- Principle VII, cacheable-surfaces bullet - the SIGNED BRAND-IMAGE LINK (`brand_links`) is
+  admitted as a third further surface, placed after the session record. It is the second
+  single-record surface, and the first whose entry stops being correct by time alone, when its
+  signature expires, with no write to invalidate on; both facts are stated plainly. Bounded by
+  MUSTs: keyed by object key; correctness is a read-time expiry check (served only with at least
+  the minimum remaining life left, a stale entry replaced rather than served, the TTL evicting
+  only); never invalidated, because keys are unique per upload; derived and flush-safe; fails
+  open; killable; never used inside a transaction; evidence links excluded by name. It also
+  states (analysis C1) that the value, `{url, expires_at}`, is shared-infrastructure data rather
+  than a domain DTO, and that the DTO rule's purpose, keeping the storage schema out of the
+  cache, still holds. Rationale: a signed link embeds the moment it was signed, so without reuse
+  every page view downloads every image again and spec 031's long browser cache lifetime on
+  brand objects stops working.
+- Principle X, first bullet - the per-operation credential clause now separates two kinds
+  (analysis M5). An upload credential is bound to one object key, one content type and one
+  maximum size; a read credential to one object key, `GET` only, and a time limit. It then
+  admits one exception to "per operation": a read credential for a BRAND object MAY be served
+  to many viewers for up to its reuse window, never beyond 7 days. Evidence stays minted per
+  operation.
+  Rationale: content type and size bound what an upload may write, and a read has nothing to
+  bound there, so read literally the old clause failed every existing proof link. A link reused
+  across viewers is not per-operation, and the old clause admitted no exception.
+
+Removed sections: none.
+
+Checked and deliberately UNCHANGED, so the amendment is not read wider than it is:
+- Evidence. Proof and story links are still signed per read, for the staff member who asked,
+  and are never cached or reused (spec 028 FR-094).
+- Upload credentials. The signed POST keeps its pinned key, content type and size range; the M5
+  split names what it already did.
+- Server-side reads. The ticket email, the e-ticket PDF and upload verification read with the
+  application's own store credentials. Principle X governs the browser, not the API.
+- The guest rule. A guest-facing page still MUST NOT fail without the store, and the purchase
+  journey still MUST complete with it disabled.
+- Principle VII's other surfaces. Single-record detail reads stay barred; which object is an
+  event's current brand asset stays an uncached PostgreSQL read (spec 031 FR-003); every other
+  surface is still invalidated on commit.
+- QR images and `tickets.qr_code_url`, `events.banner_url` as a fallback, and "no CDN".
+
+Governance propagation, per the Governance section's sync requirement:
+- PRD.md - the object-storage scope paragraph drops "public-read prefix" and its four-MUST
+  sentence. It states that no folder is public, that every image a browser shows is a signed
+  link valid for 7 days and reused for 6, that uploaded banners reach the guest listing, detail
+  page and venue card, and that files live under `tenant/`, `visitor/` and `event/`, each with
+  one date folder.
+- ARCHITECTURE.md - the `brand_links` cache surface; the one signing point,
+  `objectstore.BrandLinks`, reached through `event.Service.BrandAssetURL`; the
+  `BrandAssets.CurrentMany` port; the folder layout; the `cmd/objectmove` command.
+- SCHEMA.md - comments only: the two comments describing the key layout move to the new folder
+  layout. There is no migration, so no DDL changes, on the standing rule that SCHEMA.md moves
+  with the migration that realises a change.
+- Also amended in the same change, because each states the withdrawn rule as binding: spec 028
+  FR-061, and spec 031 FR-001, FR-018 (withdrawn) and SC-007.
+
+Cost recorded rather than elided. A brand link is a bearer credential for up to 7 days: whoever
+copies one keeps the image for the rest of that week, and nothing the application does ends it
+early. That is accepted only because brand images are public by intent, and it is why the
+exception is fenced to brand objects by name. And the amendment is realised by an operator, not
+by a merge: the code ships first and the grant is revoked afterwards (spec 032 FR-022, FR-024),
+so each deployment stays non-compliant until its grant is revoked.
+
+Two failure modes this amendment creates, named so they are not discovered:
+1. A link read without the check. Principle VII now holds an entry whose correctness rests on a
+   check every READER performs, not on a write every writer makes. A code path that reads the
+   entry and skips the minimum-life check serves a link that can expire on an open page, and
+   nothing structural stops it.
+2. A link carried inside another cached payload. A signed link stored in a cached event list
+   would expire on the list's schedule, out of reach of the read-time check. The closed-surface
+   rule already forbids it, since only this surface is admitted to hold a link, and spec 032
+   FR-015 says so directly.
+-->
+
+<!--
+Sync Impact Report
 Version change: 9.0.0 -> 10.0.0 (MAJOR - an existing NON-NEGOTIABLE principle's rule is
 redefined in a backward-incompatible direction. Principle XIII's "a valid, unexpired,
 correctly-signed token whose session was revoked MUST be refused" no longer holds without
@@ -1698,6 +1793,29 @@ subject to all of the following rules. Every rule is a MUST.
   row would reopen precisely the zero-window revocation guarantee Principle XIII exists to
   give; and the cache is never consulted for authorization data beyond the session's own
   existence and expiry — roles and permissions are read fresh, every time, forever.
+  A THIRD further surface is admitted by amendment 11.0.0: the **signed brand-image link**
+  (`brand_links`), the reusable read credential for one brand asset that Principle X admits.
+  It is single-record, the second after the session record, and it is keyed by the **object
+  key**, never by event. It is also the first surface whose entry stops being correct by TIME
+  alone — its signature expires whatever PostgreSQL does, with no write for the invalidation
+  rule below to trigger on — and that is stated plainly rather than smuggled in. Its
+  constraints are all MUSTs. **Correctness is a read-time expiry check**: an entry is served
+  only while its link has at least the minimum remaining life left, checked on every read, and
+  an entry below that is treated as absent and replaced, never served; the entry's TTL only
+  evicts entries nobody reads again and MUST NOT be what keeps a served link valid. It is
+  **never invalidated**, because object keys are unique per upload: a replaced asset is a new
+  key with a new entry on its next read, and which object is an event's current asset stays an
+  uncached PostgreSQL read. It is **derived and flush-safe** — any entry can be signed again
+  from its key, and a flush costs one fresh signature and one re-download per viewer; it
+  **fails open**, a cache error meaning a fresh signature and a read that succeeds; it is
+  **killable** with the rest of the cache, losing reuse and nothing else; and it is **never
+  read or written inside a transaction** of any kind. **Evidence links — payment proofs and
+  story screenshots — are excluded by name**: they are signed per read for the one staff
+  member who asked, and MUST NOT be cached or reused. Its value, `{url, expires_at}`, is
+  **shared-infrastructure data, not a domain DTO**: the object store's shared package writes
+  it and no domain is involved, so the DTO rule below does not describe it. That rule's
+  purpose — keeping `sqlc` structs, and with them the storage schema, out of the cache —
+  still holds, because nothing of the schema is in it.
   ONE further surface is admitted by amendment 6.9.0: the **per-email point totals of
   Principle XI, and the ranking read over them**. It is admitted on a rationale unlike any
   above and the difference is the point — every other entry is a list the database can
@@ -1939,9 +2057,19 @@ cross between them. Every rule below is a MUST.
   ONE further destination is admitted, added by amendment 6.8.0 and bounded to it: the
   browser MAY transfer a file directly to and from the object store admitted in Technology
   Stack Requirements, using a credential the application server mints per operation. That
-  credential MUST be time-limited, single-purpose, and constrained to one object key, one
-  content type and one maximum size; the application server MUST NOT hand the browser a
-  standing credential, a bucket-wide one, or the store's own keys. This admits a byte
+  credential MUST be time-limited, single-purpose, and constrained to one object key, and its
+  other bounds depend on which of two kinds it is *(v11.0.0; until then one clause bound both
+  kinds, and read literally no read credential could satisfy it)*: an **upload** credential
+  MUST also be constrained to one content type and one maximum size, and a **read** credential
+  MUST also be constrained to `GET` alone. The application server MUST NOT hand the browser a
+  standing credential, a bucket-wide one, or the store's own keys.
+  The one exception to "per operation" is admitted by amendment 11.0.0, for brand objects
+  alone: a read credential for a **brand asset** MAY be served to many viewers for up to its
+  reuse window, and its lifetime MUST NOT exceed 7 days. It is reused only through Principle
+  VII's signed brand-image link surface, and the content it opens is public by intent; a
+  browser caches by address, so only a reused link lets it cache the image at all. An
+  **evidence** read credential — a payment proof or a story screenshot — MUST still be minted
+  per operation, for the one staff member who asked, and MUST NOT be reused. This admits a byte
   transfer, never an API: the object store MUST NOT be reachable from the browser for
   anything but the specific object that credential names, and the ticketing API's address
   and credentials remain unembeddable in delivered JavaScript exactly as above. Rationale:
@@ -2307,13 +2435,18 @@ moment either of the first two stops being true.
   time-limited, single-purpose credentials per Principle X, on a private prefix, never a
   standing browser credential. **Second**, added by amendment 6.11.0, holding an event's
   **brand assets** — its banner and its logo.
-  The brand assets are the only content that may sit on a **public-read prefix**, and that
-  relaxation is bounded in four ways, all MUSTs: the grant is **read-only** and scoped to the
-  brand-asset prefix alone, never bucket-wide; **listing MUST be disabled**, because an
-  enumerable bucket would expose every payment proof and turn a branding feature into a data
-  breach; keys MUST be unguessable; and the content type MUST be pinned at upload, so the
-  prefix can never serve markup or script from the product's own origin. Uploads stay
-  server-mediated — nothing is publicly writable — and no CDN is admitted.
+  **No folder is public** *(amendment 11.0.0, withdrawing the public-read brand-asset prefix
+  that 6.11.0 admitted)*. The bucket MUST grant no anonymous access of any kind — no read, no
+  list, no write — to any object in any folder, and every browser read of any object MUST go
+  through a server-minted, time-limited signed link per Principle X: a brand link MAY be
+  reused under Principle VII, and an evidence link MUST NOT. A policy that opens one prefix is
+  one mistaken edit from opening every payment proof; a bucket that opens nothing has nothing
+  to misconfigure. Two rules from 6.11.0 stay, both MUSTs: keys MUST be unguessable, and the
+  content type MUST be pinned at upload, so no folder can ever serve markup or script from the
+  product's own origin. Neither is load-bearing for brand safety any more, because nothing is
+  readable without a signature; each is defence in depth, and neither may be relaxed on the
+  strength of this paragraph. Uploads stay server-mediated — nothing is publicly writable —
+  and no CDN is admitted.
   What the old rule protected and this does NOT relax: QR images MUST still be generated on
   demand from `ticket_code` at render time, and `tickets.qr_code_url` MUST still be left empty.
   `events.banner_url` is retained as a fallback for events whose banner is still a plain URL,
@@ -2470,4 +2603,4 @@ Versioning policy (semantic versioning for governance):
 - MINOR: New principle or materially expanded guidance added.
 - PATCH: Wording clarifications and non-semantic fixes.
 
-**Version**: 10.0.0 | **Ratified**: 2026-07-31 | **Last Amended**: 2026-09-18
+**Version**: 11.0.0 | **Ratified**: 2026-07-31 | **Last Amended**: 2026-09-24

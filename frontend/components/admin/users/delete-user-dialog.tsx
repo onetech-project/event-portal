@@ -26,9 +26,9 @@ import type { StaffRow } from "@/types/points/admin";
  * REUSES FR-185's one shared dialog. A second confirmation component for the
  * same job is what that requirement exists to prevent.
  *
- * A REFUSED DELETE IS SHOWN IN THIS DIALOG, which is still open when it arrives
- * (FR-016b, 2026-09-17). It used to go to the roster through `onFailed` and sit
- * on the page behind the backdrop.
+ * A REFUSED DELETE IS TOASTED OVER THIS DIALOG, which is still open when it
+ * arrives (FR-016b, amended 2026-09-24). It used to go to the roster through
+ * `onFailed` and sit on the page behind the backdrop.
  */
 export function DeleteUserDialog({
   user,
@@ -43,7 +43,7 @@ export function DeleteUserDialog({
   onCancel: () => void;
 }>) {
   const [pending, startTransition] = useTransition();
-  // No input here, so nothing is placed: the whole refusal is the alert.
+  // No input here, so nothing is placed: the whole refusal is toasted.
   const errors = useFormErrors({ rendered: [] });
 
   const confirm = () => {
@@ -80,7 +80,6 @@ export function DeleteUserDialog({
       confirmLabel="Delete"
       pendingLabel="Deleting…"
       pending={pending}
-      error={errors.unplaced}
       onConfirm={confirm}
       onCancel={cancel}
     />
