@@ -1067,6 +1067,85 @@ test.describe("Guest purchase, end to end", () => {
     ).toBeDisabled();
   });
 
+  /**
+   * "Apply these details to all tickets" on the first card (spec 011 FR-037):
+   * the guest fills one card and every ticket is issued to that holder.
+   *
+   * Three tickets, so the fan-out is shown reaching past the card next door.
+   * The first card is edited AFTER the switch is turned on, and it is the edited
+   * name that must reach every ticket — a one-off copy taken at that moment would pass
+   * a check made only against what was typed before it.
+   */
+  test("one holder's details applied to every ticket reach every issued ticket", async ({
+    page,
+  }) => {
+    const { event, ticketType } = await createSellableEvent(token, {
+      slug: "uat-apply-to-all",
+      quota: 4,
+    });
+
+    const guest = new GuestJourney(page);
+    await guest.openTicketSelection(event.slug);
+    await guest.selectQuantity(ticketType.name, 3);
+    const orderNumber = await guest.agreeToTermsAndBook();
+
+    const form = page.locator('form[aria-label="Visitor registration"]');
+    await expect(form.getByLabel(/full name/i)).toHaveCount(3);
+
+    await guest.fillHolder(0, defaultHolder);
+    await form.getByRole("switch", { name: /apply these details to all tickets/i }).click();
+
+    // The copies are shown, and cannot be edited while the switch is on.
+    for (const index of [1, 2]) {
+      await expect(form.getByLabel(/full name/i).nth(index)).toHaveValue(defaultHolder.name);
+      await expect(form.getByLabel(/full name/i).nth(index)).toBeDisabled();
+      await expect(form.getByLabel(/email address/i).nth(index)).toHaveValue(
+        defaultHolder.email,
+      );
+      await expect(form.getByPlaceholder("DD/MM/YYYY").nth(index)).toHaveValue(
+        defaultHolder.dob,
+      );
+      // Anchored: "Male" is a substring of "Female".
+      await expect(
+        page.getByRole("combobox", { name: "Gender" }).nth(index),
+      ).toHaveText(new RegExp(`^${defaultHolder.gender}`));
+    }
+
+    // A live mirror, not a one-off copy.
+    const renamed = "Budi Santoso Putra";
+    await form.getByLabel(/full name/i).nth(0).fill(renamed);
+    await expect(form.getByLabel(/full name/i).nth(2)).toHaveValue(renamed);
+
+    await guest.payWithQris();
+    await guest.expectAwaitingPayment();
+
+    // Stored per slot: every ticket holds the first card's holder.
+    const stored = await publicOrder(orderNumber);
+    expect(stored.slots).toHaveLength(3);
+    const holderOf = ({ name, email, phone, dob, gender_id }: (typeof stored.slots)[number]) => ({
+      name,
+      email,
+      phone,
+      dob,
+      gender_id,
+    });
+    expect(holderOf(stored.slots[0]).name).toBe(renamed);
+    expect(holderOf(stored.slots[0]).email).toBe(defaultHolder.email);
+    for (const slot of stored.slots) {
+      expect(holderOf(slot)).toEqual(holderOf(stored.slots[0]));
+    }
+
+    // And issued: three tickets, one per slot, to the same holder.
+    expect(await settleOrder(orderNumber)).toBe(200);
+    await guest.expectConfirmation();
+    const codes = await waitFor(
+      () => ticketCodesFor(orderNumber),
+      (c) => c.length === 3,
+      { what: "three tickets to be issued" },
+    );
+    expect(new Set(codes).size).toBe(3);
+  });
+
   test("a callback with a bad token is rejected and changes nothing", async ({ page }) => {
     const { event, ticketType } = await createSellableEvent(token, {
       slug: "uat-bad-token",

@@ -63,6 +63,10 @@
 - Q: Should the value a holder form submits for gender be the master entry's identifier rather than its display name? → A: **Yes — the form submits the IDENTIFIER, and the order readback carries BOTH the identifier and the name.** This reverses FR-027's stated rationale for genders (the order status is unaffected and still resolves by name). The readback carrying both is not redundancy: today the name is *self-sufficient*, serving as the submitted value AND the display label, which is exactly why FR-031's retired-gender case works — the name comes back, the card widens its list with it, and the same name goes back out. Identifiers break that self-sufficiency, and the break is asymmetric. If the readback carried only the name, a client would have to resolve name → identifier to submit, which it cannot do for a retired entry absent from the active master list. If it carried only the identifier, the client would have to resolve identifier → name to render a label, which fails for the same reason and in the same case. Carrying both leaves a restored form holding a retired gender displayable *and* submittable with no lookup surface added and no widening of the master list.
 - Q: Does the order-status master list change with it? → A: **No.** The status NAME remains what every interface exchanges (FR-026), and FR-027's by-name resolution still holds for it. Only the gender half of that rationale is withdrawn.
 
+### Session 2026-09-27
+
+- Q: A guest buying several tickets for one person types the same details into every card. Should the first card offer to apply its details to the others, and how should the others behave? → A: **Yes — a switch on the first card, "Apply these details to all tickets", acting as a live mirror (FR-037).** While it is on, every other card holds a copy of the first, follows it as the guest types, and cannot be edited; turning it off unlocks them and leaves the copied values as a starting point. A one-off copy at the moment it is turned on was rejected because a guest who turns it on first and types second gets empty copies; collapsing the other cards was rejected because the guest could no longer see what each ticket will hold. It is a client convenience only: duplicate holder details were already accepted (see Assumptions), so no server rule changes.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - One Form per Ticket Holder, No Separate Buyer Form (Priority: P1)
@@ -346,6 +350,17 @@ that continuing again needs no retyping.
   screen. The holder cards MUST continue to carry exactly one notice — the delivery chip on
   the first card (FR-011) — and the restored fields MUST be presented no differently from
   fields the guest has just typed.
+- **FR-037**: When the order has more than one holder card, the first card MUST offer an
+  "Apply these details to all tickets" switch, off on arrival — including when the cards
+  were restored (FR-030). Turning it on MUST copy all five holder fields into every other
+  card; while it stays on, edits to the first card MUST be carried into the others as they
+  are made, and the other cards MUST NOT be editable. Turning it off MUST make them editable
+  again, holding the copied values. The copies are ordinary form values: they are validated
+  and submitted exactly as typed ones, one payload entry per slot as before. A locked card
+  MUST NOT show its own field errors — the first card shows the same message for the same
+  value — and a server refusal of a locked card's entry MUST be shown on the first card,
+  where it can be corrected. The case that needs this is FR-031's: a first card restored
+  holding a since-retired gender is accepted for its own slot and refused for every copy.
 
 ### Key Entities
 
