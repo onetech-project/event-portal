@@ -39,6 +39,7 @@ export function PhoneInput({
   onBlur,
   name,
   className,
+  disabled,
   ref,
 }: Readonly<{
   value: string;
@@ -47,6 +48,7 @@ export function PhoneInput({
   onBlur?: () => void;
   name?: string;
   className?: string;
+  disabled?: boolean;
   ref?: React.Ref<HTMLInputElement>;
 }>) {
   return (
@@ -61,6 +63,7 @@ export function PhoneInput({
       onChange={(event) => onChange(phoneDigits(event.target.value))}
       onBlur={onBlur}
       name={name}
+      disabled={disabled}
       ref={ref}
     />
   );

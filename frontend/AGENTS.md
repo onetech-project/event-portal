@@ -531,7 +531,7 @@ boundary should sit as low in the tree as it can.
 - `registration-summary.tsx` — an event handler
 - `resend-row.tsx` — state, an effect
 - `terms-dialog.tsx` — state, the router
-- `visitor-form.tsx` — form state, a query
+- `visitor-form.tsx` — form state, a query, state and an effect: the first card's "Apply these details to all tickets" switch (spec 011 FR-037) is local state, and while it is on an effect holds a SUBSCRIPTION to the form's store that carries the first card's edits into the others. A subscription rather than an effect over watched values, because nothing renders from it
 
 **`components/visitor/payment/`**
 

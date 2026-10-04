@@ -3,8 +3,8 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
 import { Info } from "lucide-react";
-import { useMemo } from "react";
-import { useForm } from "react-hook-form";
+import { useEffect, useMemo, useState } from "react";
+import { useForm, type UseFormReturn } from "react-hook-form";
 
 import { GroupTitle } from "@/components/visitor/order/group-title";
 import { HolderFields } from "@/components/visitor/order/holder-fields";
@@ -12,6 +12,7 @@ import { RegistrationSummary } from "@/components/visitor/order/registration-sum
 import { groupOrderSlots } from "@/components/visitor/order/slot-groups";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Switch } from "@/components/ui/switch";
 import { useGenders } from "@/hooks/ticket/useGenders";
 import { useFormErrors } from "@/hooks/useFormErrors";
 import { hasFieldErrors } from "@/lib/form-errors";
@@ -43,6 +44,13 @@ import type { TicketOrderDetail } from "@/types/order/order";
  * slot, so every ticket in the unit stores the same visitor and the wire
  * contract stays per-slot.
  *
+ * The first card can apply its details to every other card (FR-037, clarified
+ * 2026-09-27). It is a live mirror, not a one-off copy: while the switch is
+ * on the other cards follow the first as the guest types and are locked, and
+ * turning it off hands them back holding what was copied. The copies are real
+ * form state, so validation, the fan-out below and the payload need no special
+ * case.
+ *
  * The pieces this used to hold inline now sit beside it, one per file
  * (frontend-architecture-refactor FR-033a): the schema in `schema/order/visitor.ts`, the four field
  * and heading components in `components/order/`, and the date and phone
@@ -62,6 +70,8 @@ export type { OrderFormsValues };
   are toasted now.
 */
 const HOLDER_SLOTS = ["name", "email", "phone", "dob", "gender"] as const;
+
+type HolderField = (typeof HOLDER_SLOTS)[number];
 
 export function OrderForms({ order }: { order: TicketOrderDetail }) {
   // The action cannot refresh this: the order's live state is a client query,
@@ -102,7 +112,10 @@ export function OrderForms({ order }: { order: TicketOrderDetail }) {
   const {
     control,
     handleSubmit,
+    getValues,
     setError,
+    setValue,
+    subscribe,
     trigger,
     // mode "onTouched" keeps isValid live for the button gate (FR-009) while
     // only showing a field's error once the guest has actually been in it.
@@ -139,12 +152,52 @@ export function OrderForms({ order }: { order: TicketOrderDetail }) {
     },
   });
 
+  // "Apply these details to all tickets", offered on the first card.
+  const [applyToAll, setApplyToAll] = useState(false);
+
+  // While on, the first card's edits are carried into the others as they
+  // happen. A subscription to the form's store rather than an effect over
+  // watched values: nothing here renders from it.
+  useEffect(() => {
+    if (!applyToAll) return;
+    return subscribe({
+      name: "attendees.0",
+      formState: { values: true },
+      // Only a NAMED change to a first-card field. The store also signals
+      // validation updates with no name at all, and the copy's own validation
+      // is one of them — reacting to those would copy forever.
+      callback: ({ name }) => {
+        const field = /^attendees\.0\.(\w+)$/.exec(name ?? "")?.[1];
+        if (isHolderField(field))
+          copyFirstCard({ getValues, setValue }, [field]);
+      },
+    });
+  }, [applyToAll, subscribe, getValues, setValue]);
+
+  function handleApplyToAll(next: boolean) {
+    setApplyToAll(next);
+    // Turning it off leaves the copies where they are, as a starting point.
+    if (next) copyFirstCard({ getValues, setValue }, HOLDER_SLOTS);
+  }
+
   const refusal = useFormErrors({
     rendered,
     // Server paths index the fanned-out payload (attendees[3].dob) — remap onto
     // the visible card, then rewrite to RHF's attendees.0.dob.
+    //
+    // While the other cards mirror the first, everything lands on the first:
+    // a locked card cannot be edited, and the first card is where the fix is
+    // made. The case that needs it is real — the first card restored holding a
+    // gender retired since, which the server accepts only on the slot that
+    // already holds it (FR-031), so every copy of it is refused.
     place: (field, message) =>
-      setError(cardPath(field, payloadGroupIndex), { type: "server", message }),
+      setError(
+        cardPath(
+          field,
+          applyToAll ? payloadGroupIndex.map(() => 0) : payloadGroupIndex,
+        ),
+        { type: "server", message },
+      ),
   });
 
   const onSubmit = handleSubmit(async (values) => {
@@ -211,43 +264,67 @@ export function OrderForms({ order }: { order: TicketOrderDetail }) {
     >
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         <div className="space-y-6">
-          {groups.map((group, index) => (
-            <Card key={group.key}>
-              <CardHeader className="flex flex-wrap-reverse items-center justify-between gap-2 min-w-0">
-                <GroupTitle group={group} />
-                {/* FR-011 (clarified 2026-08-06): the delivery notice rides the
+          {groups.map((group, index) => {
+            const locked = applyToAll && index > 0;
+            return (
+              <Card key={group.key}>
+                <CardHeader className="flex flex-wrap-reverse items-center justify-between gap-2 min-w-0">
+                  <GroupTitle group={group} />
+                  {/* FR-011 (clarified 2026-08-06): the delivery notice rides the
                   FIRST card only, top right of its header (Figma 206-1804). */}
-                {index === 0 ? (
-                  <Badge className="ml-auto h-fit bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-700">
-                    <Info aria-hidden className="size-3.5" />
-                    The invoice and e-ticket will be sent via email
-                  </Badge>
-                ) : null}
-              </CardHeader>
-              <CardContent className="grid gap-4 sm:grid-cols-2">
-                <HolderFields
-                  control={control}
-                  fields={{
-                    name: `attendees.${index}.name`,
-                    email: `attendees.${index}.email`,
-                    phone: `attendees.${index}.phone`,
-                    gender: `attendees.${index}.gender`,
-                    dob: `attendees.${index}.dob`,
-                  }}
-                  errors={{
-                    name: errors.attendees?.[index]?.name?.message,
-                    email: errors.attendees?.[index]?.email?.message,
-                    phone: errors.attendees?.[index]?.phone?.message,
-                    gender: errors.attendees?.[index]?.gender?.message,
-                    dob: errors.attendees?.[index]?.dob?.message,
-                  }}
-                  genders={genders}
-                  gendersLoading={gendersLoading}
-                  heldGender={group.seed.heldGender}
-                />
-              </CardContent>
-            </Card>
-          ))}
+                  {index === 0 ? (
+                    <Badge className="ml-auto h-fit bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-700">
+                      <Info aria-hidden className="size-3.5" />
+                      The invoice and e-ticket will be sent via email
+                    </Badge>
+                  ) : null}
+                </CardHeader>
+                <CardContent className="grid gap-4 sm:grid-cols-2">
+                  <HolderFields
+                    control={control}
+                    fields={{
+                      name: `attendees.${index}.name`,
+                      email: `attendees.${index}.email`,
+                      phone: `attendees.${index}.phone`,
+                      gender: `attendees.${index}.gender`,
+                      dob: `attendees.${index}.dob`,
+                    }}
+                    // A locked copy says nothing: the first card holds the same
+                    // value and shows the same message, once.
+                    errors={
+                      locked
+                        ? {}
+                        : {
+                            name: errors.attendees?.[index]?.name?.message,
+                            email: errors.attendees?.[index]?.email?.message,
+                            phone: errors.attendees?.[index]?.phone?.message,
+                            gender: errors.attendees?.[index]?.gender?.message,
+                            dob: errors.attendees?.[index]?.dob?.message,
+                          }
+                    }
+                    genders={genders}
+                    gendersLoading={gendersLoading}
+                    // A copy of a retired gender needs the first card's (id, name)
+                    // pair to be labelled at all (FR-031, FR-035).
+                    heldGender={
+                      locked ? groups[0].seed.heldGender : group.seed.heldGender
+                    }
+                    locked={locked}
+                  />
+                  {index === 0 && groups.length > 1 ? (
+                    <label className="flex items-center gap-3 text-sm cursor-pointer sm:col-span-2">
+                      <Switch
+                        checked={applyToAll}
+                        onCheckedChange={handleApplyToAll}
+                        className="data-checked:bg-brand"
+                      />
+                      <span>Apply these details to all tickets</span>
+                    </label>
+                  ) : null}
+                </CardContent>
+              </Card>
+            );
+          })}
         </div>
 
         <RegistrationSummary
@@ -259,6 +336,35 @@ export function OrderForms({ order }: { order: TicketOrderDetail }) {
       </div>
     </form>
   );
+}
+
+/**
+ * Writes the first card's values into every other card. Skips a value the card
+ * already holds, so an edit costs one validation per card that actually changed.
+ *
+ * `shouldValidate` so a copy leaves each card's errors describing its values:
+ * they are hidden while the card is locked, and truthful once it is unlocked.
+ */
+function copyFirstCard(
+  {
+    getValues,
+    setValue,
+  }: Pick<UseFormReturn<OrderFormsValues>, "getValues" | "setValue">,
+  fields: readonly HolderField[],
+) {
+  const [first, ...others] = getValues("attendees");
+  others.forEach((card, offset) => {
+    for (const field of fields) {
+      if (card[field] === first[field]) continue;
+      setValue(`attendees.${offset + 1}.${field}`, first[field], {
+        shouldValidate: true,
+      });
+    }
+  });
+}
+
+function isHolderField(field: string | undefined): field is HolderField {
+  return HOLDER_SLOTS.some((slot) => slot === field);
 }
 
 /**

@@ -39,6 +39,12 @@ import type { GenderOption } from "@/types/order/visitor";
  * `register`. Uniformity is the point: the phone and DOB inputs MUST be
  * controlled — their masks are what RHF validates and submits — and a mixed
  * approach invites the next field to be added the wrong way.
+ *
+ * `locked` disables the INPUTS, not the fields. RHF's own `disabled` (on a
+ * Controller or in `register`) drops the field from the submitted values, and a
+ * locked card is one whose values are being written for it — the booking flow's
+ * "apply to all tickets" mirror — so they must still be submitted. The DOM
+ * attribute stops the guest editing and leaves the form state alone.
  */
 export function HolderFields<T extends FieldValues>({
   control,
@@ -47,6 +53,7 @@ export function HolderFields<T extends FieldValues>({
   genders,
   gendersLoading = false,
   heldGender,
+  locked = false,
 }: {
   control: Control<T>;
   /** Where each value lives in the caller's own form shape. */
@@ -74,6 +81,8 @@ export function HolderFields<T extends FieldValues>({
    * so its display name cannot be looked up (spec 011 FR-031, FR-035).
    */
   heldGender?: { id: number; name: string };
+  /** Shown but not editable: the card's values are being written for it. */
+  locked?: boolean;
 }) {
   return (
     <>
@@ -90,6 +99,7 @@ export function HolderFields<T extends FieldValues>({
                 onChange={field.onChange}
                 onBlur={field.onBlur}
                 name={field.name}
+                disabled={locked}
                 ref={field.ref}
               />
             )}
@@ -109,6 +119,7 @@ export function HolderFields<T extends FieldValues>({
               onChange={field.onChange}
               onBlur={field.onBlur}
               name={field.name}
+              disabled={locked}
               ref={field.ref}
             />
           )}
@@ -116,7 +127,7 @@ export function HolderFields<T extends FieldValues>({
       </Field>
 
       <Field label="Phone number" required error={errors.phone}>
-        <PhoneField control={control} name={fields.phone} />
+        <PhoneField control={control} name={fields.phone} locked={locked} />
       </Field>
 
       <Field label="Gender" required error={errors.gender}>
@@ -126,11 +137,12 @@ export function HolderFields<T extends FieldValues>({
           options={genders}
           loading={gendersLoading}
           held={heldGender}
+          locked={locked}
         />
       </Field>
 
       <Field label="Date of birth" required error={errors.dob}>
-        <DobInput control={control} name={fields.dob} />
+        <DobInput control={control} name={fields.dob} locked={locked} />
       </Field>
     </>
   );
@@ -162,6 +174,7 @@ function GenderSelect<T extends FieldValues>({
   options,
   loading = false,
   held,
+  locked = false,
 }: {
   control: Control<T>;
   name: FieldPath<T>;
@@ -173,6 +186,7 @@ function GenderSelect<T extends FieldValues>({
    */
   loading?: boolean;
   held?: { id: number; name: string };
+  locked?: boolean;
 }) {
   return (
     <Controller
@@ -185,7 +199,7 @@ function GenderSelect<T extends FieldValues>({
           <Select value={value} onValueChange={(v) => field.onChange(v ?? "")}>
             <SelectTrigger
               aria-label="Gender"
-              disabled={loading}
+              disabled={loading || locked}
               data-loading={loading ? "" : undefined}
               className="px-3 py-4 w-full data-[size=default]:h-fit "
             >
@@ -259,9 +273,11 @@ function optionsIncluding(
 function PhoneField<T extends FieldValues>({
   control,
   name,
+  locked = false,
 }: {
   control: Control<T>;
   name: FieldPath<T>;
+  locked?: boolean;
 }) {
   return (
     <Controller
@@ -274,6 +290,7 @@ function PhoneField<T extends FieldValues>({
           onChange={field.onChange}
           onBlur={field.onBlur}
           name={field.name}
+          disabled={locked}
           ref={field.ref}
         />
       )}
@@ -301,9 +318,11 @@ function PhoneField<T extends FieldValues>({
 function DobInput<T extends FieldValues>({
   control,
   name,
+  locked = false,
 }: {
   control: Control<T>;
   name: FieldPath<T>;
+  locked?: boolean;
 }) {
   return (
     <Controller
@@ -320,6 +339,7 @@ function DobInput<T extends FieldValues>({
           onChange={(event) => field.onChange(maskDob(event.target.value))}
           onBlur={field.onBlur}
           name={field.name}
+          disabled={locked}
           ref={field.ref}
         />
       )}
