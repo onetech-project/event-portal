@@ -58,13 +58,13 @@ func TestAResetVisitorFollowsLaterPrefixChanges(t *testing.T) {
 
 	// The prefix change, as the event domain performs it.
 	_, err = f.pool.Exec(context.Background(), `
-		UPDATE attendees a SET username = 'JIVER_' || right(a.username, 8)
+		UPDATE attendees a SET username = 'MANJOR_' || right(a.username, 8)
 		  FROM ticket_types tt
 		 WHERE tt.id = a.ticket_type_id AND tt.event_id = $1 AND a.username ~ '_[0-9]{8}$'`,
 		f.eventID)
 	require.NoError(t, err)
 
-	assert.Equal(t, "JIVER_04817263", f.standing(t, f.email).Username)
+	assert.Equal(t, "MANJOR_04817263", f.standing(t, f.email).Username)
 }
 
 func TestResettingTwiceIsTheStateTheCallerAskedFor(t *testing.T) {

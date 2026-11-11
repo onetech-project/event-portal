@@ -40,7 +40,7 @@ const member = (over: Partial<StaffRow> = {}): StaffRow => ({
   assignment: "Kopi Kita",
   last_login_at: "2026-09-07T09:30:00Z",
   event_id: "e1",
-  event_name: "JIVE Jakarta",
+  event_name: "MANJO Jakarta",
   can_edit: true,
   can_delete: true,
   ...over,
@@ -349,7 +349,7 @@ describe("UserManagement", () => {
 
     roster({ scope: "super-admin" });
     expect(screen.getByText("Event")).toBeTruthy();
-    expect(screen.getByText("JIVE Jakarta")).toBeTruthy();
+    expect(screen.getByText("MANJO Jakarta")).toBeTruthy();
   });
 
   /**

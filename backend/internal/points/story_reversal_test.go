@@ -33,7 +33,7 @@ import (
 // test is about.
 func (f fixture) creditedSubmission(t *testing.T) uuid.UUID {
 	t.Helper()
-	result, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/"+uuid.NewString())
+	result, err := f.submitStory(t, "https://instagram.com/stories/manjo.expo/"+uuid.NewString())
 	require.NoError(t, err)
 	return result.SubmissionID
 }

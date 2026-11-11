@@ -124,13 +124,34 @@ export class GuestJourney {
     // appears to time out fifteen seconds later with a misleading message.
     const add = this.page.getByRole("button", { name: `Add ${ticketName}` });
     await expect(add).toBeVisible();
-    await add.click();
 
     // The counter is an aria-live <span>, not an input, so its text is the
     // assertion — and reading it after each click keeps the loop from racing
     // ahead of React's re-render.
     const stepper = this.page.getByLabel(`Quantity for ${ticketName}`);
-    await expect(stepper).toHaveText("1");
+
+    /*
+      CLICKED UNTIL IT TAKES, because the first press can land before hydration.
+
+      The row is server-rendered, so "Add" is visible and clickable the moment
+      the HTML and CSS have painted — but its handler only exists once React has
+      hydrated, and a press before that does nothing at all: React does not
+      replay a click that arrived before it was listening. On a cold server the
+      JS chunks arrive late enough for the first scenario of a run to hit this
+      (measured 2026-11-11: "an expired payment returns the seats to the pool"
+      failed with the stepper never appearing, and passed every warm re-run).
+      Reproduced deterministically by holding the JS chunks while letting the
+      CSS through — the single click failed exactly as the real run did.
+
+      SAFE TO REPEAT: "Add" sets the quantity to 1 (`onChange(1)`), it does not
+      increment, so a press that DID take followed by another cannot make 2. And
+      once it takes the button is replaced by the stepper, so the loop stops
+      clicking.
+    */
+    await expect(async () => {
+      if (await add.isVisible()) await add.click();
+      await expect(stepper).toHaveText("1", { timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
 
     const increase = this.page.getByRole("button", { name: `Increase ${ticketName}` });
     for (let i = 1; i < quantity; i++) {

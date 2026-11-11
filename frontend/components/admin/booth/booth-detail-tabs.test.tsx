@@ -40,7 +40,7 @@ const awards = page<BoothAward>([
     created_at: "2026-09-06T09:30:00Z",
     points: "25",
     email: "ada@example.com",
-    username: "jive_04812345",
+    username: "manjo_04812345",
   },
 ]);
 
@@ -108,7 +108,7 @@ describe("BoothDetailTabs", () => {
     */
     renderTabs();
 
-    expect(await screen.findByText("jive_04812345")).toBeInTheDocument();
+    expect(await screen.findByText("manjo_04812345")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Activity" })).toHaveAttribute(
       "aria-selected",
       "true",

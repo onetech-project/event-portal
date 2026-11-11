@@ -69,8 +69,8 @@ function Harness({
     <TermsDialogShell
       open
       onOpenChange={() => {}}
-      eventSlug="jive-2026"
-      eventName="Jive Indonesia 2026"
+      eventSlug="manjo-2026"
+      eventName="Manjo Indonesia 2026"
       agreed={agreed}
       onAgreedChange={setAgreed}
       onReachedEnd={() => {}}

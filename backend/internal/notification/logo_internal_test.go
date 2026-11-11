@@ -205,7 +205,7 @@ func (f *fakeLogos) LogoBytes(context.Context, string) ([]byte, error) {
 }
 
 func logoService(l EventLogos) *Service {
-	svc := NewService(nil, nil, nil, Branding{SiteName: "JIVE"}, testLogger())
+	svc := NewService(nil, nil, nil, Branding{SiteName: "MANJO"}, testLogger())
 	if l == nil {
 		return svc
 	}
@@ -213,7 +213,7 @@ func logoService(l EventLogos) *Service {
 }
 
 func orderFor(eventID uuid.UUID) OrderDelivery {
-	return OrderDelivery{Event: DeliveryEvent{ID: eventID, Name: "JIVE 2026"}}
+	return OrderDelivery{Event: DeliveryEvent{ID: eventID, Name: "MANJO 2026"}}
 }
 
 func TestBrandForCarriesTheEventsMark(t *testing.T) {
@@ -297,7 +297,7 @@ func TestBrandForFallsBackToThePlatformMarkOnEveryFailure(t *testing.T) {
 			brand := svc.brandFor(context.Background(), orderFor(uuid.New()))
 
 			assert.Empty(t, brand.Logo, "the platform mark is what a failure produces")
-			assert.Equal(t, "JIVE", brand.SiteName, "the rest of the branding is untouched")
+			assert.Equal(t, "MANJO", brand.SiteName, "the rest of the branding is untouched")
 		})
 	}
 }

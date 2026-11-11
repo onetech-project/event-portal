@@ -41,13 +41,13 @@ func (f fixture) marksForLeaderboard(t *testing.T, platformID int, handle string
 func TestTheMissionNamesTheEventsChosenAccountAndManjosOwn(t *testing.T) {
 	f := newFixture(t, &noRanking{}).withPublishedEvent()
 	f.svc.WithPlatform(points.Platform{Name: "Manjo", Instagram: "manjoindonesia"})
-	f.marksForLeaderboard(t, 2, "jive.expo")
+	f.marksForLeaderboard(t, 2, "manjo.expo")
 
 	accounts := f.followAccounts(t)
 
 	// The EVENT's account is a row its organiser marked; Manjo's is the
 	// environment's, the same at every event.
-	assert.Equal(t, "jive.expo", accounts["follow_event"])
+	assert.Equal(t, "manjo.expo", accounts["follow_event"])
 	assert.Equal(t, "manjoindonesia", accounts["follow_platform"])
 	assert.Equal(t, "Manjo", accounts["platform_name"])
 	// WITHOUT the '@', on both: the sigil is punctuation the page adds, and

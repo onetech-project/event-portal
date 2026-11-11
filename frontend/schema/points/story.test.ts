@@ -40,14 +40,14 @@ describe("storyLinkSchema", () => {
       not. Nothing is verified from the link (FR-050).
     */
     for (const link of [
-      "https://instagram.com/stories/jive.expo/324",
-      "https://www.instagram.com/stories/jive.expo/324/",
-      "https://www.instagram.com/stories/jive.expo/324?igsh=MzRlODBiNWFlZA==",
-      "  https://instagram.com/stories/jive.expo/324  ",
+      "https://instagram.com/stories/manjo.expo/324",
+      "https://www.instagram.com/stories/manjo.expo/324/",
+      "https://www.instagram.com/stories/manjo.expo/324?igsh=MzRlODBiNWFlZA==",
+      "  https://instagram.com/stories/manjo.expo/324  ",
       "https://l.instagram.com/?u=abc",
       "https://instagram.com/p/Cxyz/",
-      "http://instagram.com/stories/jive.expo/324",
-      "https://www.tiktok.com/@jive/video/7",
+      "http://instagram.com/stories/manjo.expo/324",
+      "https://www.tiktok.com/@manjo/video/7",
     ]) {
       expect(storyLinkSchema.safeParse(link).success, link).toBe(true);
     }
@@ -61,7 +61,7 @@ describe("storyLinkSchema", () => {
   it("refuses what is not a link at all, with the fixed sentence", () => {
     for (const link of [
       "not a url",
-      "instagram.com/stories/jive.expo/324",
+      "instagram.com/stories/manjo.expo/324",
       "https://",
       "javascript:alert(1)",
       "file:///etc/passwd",
@@ -84,7 +84,7 @@ describe("storySubmissionSchema", () => {
   it("takes the three proofs and a link", () => {
     expect(
       storySubmissionSchema.safeParse({
-        story_link: "https://instagram.com/stories/jive.expo/1",
+        story_link: "https://instagram.com/stories/manjo.expo/1",
         ...proofs,
       }).success,
     ).toBe(true);
@@ -109,7 +109,7 @@ describe("storySubmissionSchema", () => {
       "story",
     ] as const) {
       const claim: Record<string, string> = {
-        story_link: "https://instagram.com/stories/jive.expo/1",
+        story_link: "https://instagram.com/stories/manjo.expo/1",
         ...proofs,
       };
       claim[missing] = "";

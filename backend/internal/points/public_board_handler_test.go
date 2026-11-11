@@ -36,7 +36,7 @@ func (s stubEvents) PublishedEvent(_ context.Context, id uuid.UUID) (points.Even
 
 func (f fixture) withPublishedEvent() fixture {
 	f.svc.WithEvents(stubEvents{ref: points.EventRef{
-		ID: f.eventID, Name: "JIVE 2026", Slug: "jive-2026",
+		ID: f.eventID, Name: "MANJO 2026", Slug: "manjo-2026",
 		EndDate: time.Date(2026, 9, 21, 15, 0, 0, 0, time.UTC),
 	}})
 	f.svc.WithVisitorTokens(points.NewVisitorTokens(testVisitorSecret))

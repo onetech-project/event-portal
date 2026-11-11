@@ -57,14 +57,14 @@ describe("SidebarShell", () => {
   it("renders the workspace name, and the context line only when given one", () => {
     renderShell("/super-admin");
     expect(screen.getByText("Super Admin")).toBeInTheDocument();
-    expect(screen.queryByText("Jive Festival 2026")).not.toBeInTheDocument();
+    expect(screen.queryByText("Manjo Festival 2026")).not.toBeInTheDocument();
 
     cleanup();
     pathname = "/super-admin";
     render(
       <SidebarShell
         workspace="Ring Toss"
-        context="Jive Festival 2026"
+        context="Manjo Festival 2026"
         links={LINKS}
         signOut={() => {}}
       >
@@ -72,7 +72,7 @@ describe("SidebarShell", () => {
       </SidebarShell>,
     );
     expect(screen.getByText("Ring Toss")).toBeInTheDocument();
-    expect(screen.getByText("Jive Festival 2026")).toBeInTheDocument();
+    expect(screen.getByText("Manjo Festival 2026")).toBeInTheDocument();
   });
 
   it("renders whatever page it is wrapping", () => {

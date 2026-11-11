@@ -336,7 +336,7 @@ func TestARetiredPlatformCannotBeChosenForANewLinkButKeepsResolving(t *testing.T
 	created := createPlatform(t, e, "Plurk", "lucide:link-2")
 
 	rec := doJSON(t, e, http.MethodPost, base,
-		`{"platform_id":`+itoa(created.ID)+`,"url":"https://plurk.com/jive"}`)
+		`{"platform_id":`+itoa(created.ID)+`,"url":"https://plurk.com/manjo"}`)
 	require.Equal(t, http.StatusCreated, rec.Code)
 
 	rec = doJSON(t, e, http.MethodPut, "/api/v1/super-admin/social-media/"+itoa(created.ID)+"/active",
@@ -535,12 +535,12 @@ func TestOnlyOneAccountPerEventMayBeTheLeaderboardsIs409(t *testing.T) {
 	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/social-media"
 
 	rec := doJSON(t, e, http.MethodPost, base,
-		`{"platform_id":2,"url":"https://instagram.com/jive","username":"jive.expo","leaderboard":true}`)
+		`{"platform_id":2,"url":"https://instagram.com/manjo","username":"manjo.expo","leaderboard":true}`)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 
 	// A second account, on a different platform, asking for the same place.
 	rec = doJSON(t, e, http.MethodPost, base,
-		`{"platform_id":5,"url":"https://tiktok.com/@jive","username":"jive.tiktok","leaderboard":true}`)
+		`{"platform_id":5,"url":"https://tiktok.com/@manjo","username":"manjo.tiktok","leaderboard":true}`)
 	assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
 	// Its OWN number (spec 026 FR-019b): 409008 is the duplicate-platform
 	// refusal, and the console words that one as a platform already linked.
@@ -556,7 +556,7 @@ func TestOnlyOneAccountPerEventMayBeTheLeaderboardsIs409(t *testing.T) {
 	require.NoError(t, json.Unmarshal(testsupport.UnwrapData(t, rec.Body.Bytes()), &links))
 	require.Len(t, links, 1)
 	assert.True(t, links[0].Leaderboard)
-	assert.Equal(t, "jive.expo", links[0].Username)
+	assert.Equal(t, "manjo.expo", links[0].Username)
 }
 
 func TestTheLeaderboardsAccountCanBeMovedToAnotherPlatform(t *testing.T) {
@@ -568,34 +568,34 @@ func TestTheLeaderboardsAccountCanBeMovedToAnotherPlatform(t *testing.T) {
 	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/social-media"
 
 	rec := doJSON(t, e, http.MethodPost, base,
-		`{"platform_id":2,"url":"https://instagram.com/jive","username":"jive.expo","leaderboard":true}`)
+		`{"platform_id":2,"url":"https://instagram.com/manjo","username":"manjo.expo","leaderboard":true}`)
 	require.Equal(t, http.StatusCreated, rec.Code)
 	var first socialLinkView
 	require.NoError(t, json.Unmarshal(testsupport.UnwrapData(t, rec.Body.Bytes()), &first))
 
 	rec = doJSON(t, e, http.MethodPut, base+"/"+first.ID.String(),
-		`{"platform_id":2,"url":"https://instagram.com/jive","username":"jive.expo","leaderboard":false}`)
+		`{"platform_id":2,"url":"https://instagram.com/manjo","username":"manjo.expo","leaderboard":false}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	rec = doJSON(t, e, http.MethodPost, base,
-		`{"platform_id":5,"url":"https://tiktok.com/@jive","username":"jive.tiktok","leaderboard":true}`)
+		`{"platform_id":5,"url":"https://tiktok.com/@manjo","username":"manjo.tiktok","leaderboard":true}`)
 	assert.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 }
 
 func TestAUsernameIsStoredWithoutItsAtSign(t *testing.T) {
-	// Typing the '@' is what anybody naming an account does, and "@jive.expo"
-	// and "jive.expo" must not become two spellings of one account.
+	// Typing the '@' is what anybody naming an account does, and "@manjo.expo"
+	// and "manjo.expo" must not become two spellings of one account.
 	e, pool := newPlatformAPI(t, nil)
 	ev := testsupport.SeedEvent(t, pool, "social-handle-sigil", "PUBLISHED")
 	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/social-media"
 
 	rec := doJSON(t, e, http.MethodPost, base,
-		`{"platform_id":2,"url":"https://instagram.com/jive","username":"  @jive.expo "}`)
+		`{"platform_id":2,"url":"https://instagram.com/manjo","username":"  @manjo.expo "}`)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 
 	var created socialLinkView
 	require.NoError(t, json.Unmarshal(testsupport.UnwrapData(t, rec.Body.Bytes()), &created))
-	assert.Equal(t, "jive.expo", created.Username)
+	assert.Equal(t, "manjo.expo", created.Username)
 }
 
 func TestAnAccountWithoutAUsernameCannotBeTheLeaderboards(t *testing.T) {
@@ -606,7 +606,7 @@ func TestAnAccountWithoutAUsernameCannotBeTheLeaderboards(t *testing.T) {
 	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/social-media"
 
 	rec := doJSON(t, e, http.MethodPost, base,
-		`{"platform_id":2,"url":"https://instagram.com/jive","leaderboard":true}`)
+		`{"platform_id":2,"url":"https://instagram.com/manjo","leaderboard":true}`)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Contains(t, rec.Body.String(), "username")
 }
@@ -616,9 +616,9 @@ func TestAMalformedUsernameIsRefusedBeforeItReachesAVisitor(t *testing.T) {
 	ev := testsupport.SeedEvent(t, pool, "social-handle-shape", "PUBLISHED")
 	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/social-media"
 
-	for _, handle := range []string{"jive expo", "jive/expo", strings.Repeat("j", 31)} {
+	for _, handle := range []string{"manjo expo", "manjo/expo", strings.Repeat("j", 31)} {
 		rec := doJSON(t, e, http.MethodPost, base,
-			`{"platform_id":2,"url":"https://instagram.com/jive","username":"`+handle+`"}`)
+			`{"platform_id":2,"url":"https://instagram.com/manjo","username":"`+handle+`"}`)
 		assert.Equal(t, http.StatusBadRequest, rec.Code, handle)
 	}
 }
@@ -632,7 +632,7 @@ func TestAnEventWithNoMarkedAccountIsAnOrdinaryState(t *testing.T) {
 	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/social-media"
 
 	rec := doJSON(t, e, http.MethodPost, base,
-		`{"platform_id":2,"url":"https://instagram.com/jive"}`)
+		`{"platform_id":2,"url":"https://instagram.com/manjo"}`)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 
 	var created socialLinkView

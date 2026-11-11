@@ -10,7 +10,7 @@ import {
 import "./globals.css";
 import { QueryProviders } from "../providers/query-providers";
 
-// The three families the JIVE designs use across the guest journey and the
+// The three families the Manjo designs use across the guest journey and the
 // staff console: Inter for headings and chrome, Source Sans 3 for ticket-card
 // copy, Open Sans for prices. The visitor leaderboard adds two of its own below.
 const inter = Inter({

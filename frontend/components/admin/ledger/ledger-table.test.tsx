@@ -20,7 +20,7 @@ afterEach(cleanup);
 const entry = (over: Partial<LedgerEntry> = {}): LedgerEntry => ({
   id: "e-1",
   email: "ada@example.com",
-  username: "jive_04812345",
+  username: "manjo_04812345",
   source: "TENANT_SALE",
   delta: "20",
   balance_after: "120",

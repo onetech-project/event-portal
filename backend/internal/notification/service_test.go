@@ -573,8 +573,8 @@ func TestSendTicketEmailBodyCollapsesTheSummaryWithoutASubtotal(t *testing.T) {
 // are distinctive so an assertion cannot pass on a coincidence.
 func testBrand() notification.Branding {
 	return notification.Branding{
-		SiteName:     "JIVE",
-		SiteURL:      "https://www.jive.co.id",
+		SiteName:     "MANJO",
+		SiteURL:      "https://www.manjo.co.id",
 		SupportEmail: "help@manjo.com",
 		LegalEntity:  "PT Manjo Teknologi Indonesia",
 		Attribution:  "Powered By Manjo",
@@ -887,12 +887,21 @@ func TestEmailHeaderDoesNotPinTheMarksHeight(t *testing.T) {
 // override for the operator's site, and the platform mark is "Manjo".
 // ═════════════════════════════════════════════════════════════════════════════
 
+// The site name is set to something that is NOT "Manjo" on purpose. The shipped
+// default is "Manjo" too, and with the two equal these tests could not tell
+// "named by the rung" from "named by the configured site name" — which is the
+// whole of what they assert.
+const operatorSiteName = "OPERATOR SITE"
+
 func TestEmailHeaderNamesThePlatformMarkManjo(t *testing.T) {
-	body, inline := notification.BuildEmailBody(sampleOrder(), sampleTickets(1), sampleBrand())
+	brand := sampleBrand()
+	brand.SiteName = operatorSiteName
+
+	body, inline := notification.BuildEmailBody(sampleOrder(), sampleTickets(1), brand)
 
 	assert.Contains(t, body, `src="cid:manjo.png"`)
 	assert.Contains(t, body, `alt="Manjo"`)
-	assert.NotContains(t, body, `alt="JIVE"`,
+	assert.NotContains(t, body, `alt="`+operatorSiteName+`"`,
 		"the platform mark is Manjo's; the configured site name must not describe it")
 	require.NotEmpty(t, inline)
 	assert.Equal(t, "manjo.png", inline[0].Filename)
@@ -913,10 +922,11 @@ func TestEmailHeaderNamesAnEventLogoByTheEvent(t *testing.T) {
 
 func TestEmailHeaderNamesAnOverrideBySiteName(t *testing.T) {
 	brand := brandFile(t, "override.png", pngBytes(t))
+	brand.SiteName = operatorSiteName
 
 	body, _ := notification.BuildEmailBody(sampleOrder(), sampleTickets(1), brand)
 
-	assert.Contains(t, body, `alt="JIVE"`,
+	assert.Contains(t, body, `alt="`+operatorSiteName+`"`,
 		"an operator's own platform mark is the operator's to name")
 	assert.NotContains(t, body, `alt="Manjo"`)
 }

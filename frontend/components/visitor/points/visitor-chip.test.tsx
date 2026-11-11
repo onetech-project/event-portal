@@ -10,7 +10,7 @@ afterEach(cleanup);
 function standing(overrides: Partial<VisitorStanding> = {}): VisitorStanding {
   return {
     entry_id: "3f9c",
-    username: "JIVE_star",
+    username: "MANJO_star",
     username_is_default: false,
     points: "18120",
     gap: { kind: "first", points: "6060" },
@@ -21,7 +21,7 @@ function standing(overrides: Partial<VisitorStanding> = {}): VisitorStanding {
       used_today: 0,
       daily_limit: 5,
       accounts: {
-        follow_event: "jive.expo",
+        follow_event: "manjo.expo",
         follow_platform: "manjoindonesia",
         platform_name: "Manjo",
       },
@@ -34,9 +34,9 @@ describe("VisitorChip", () => {
   it("names the visitor and their place when they hold one", () => {
     render(<VisitorChip standing={standing({ rank: 8 })} onEdit={vi.fn()} />);
 
-    expect(screen.getByText("JIVE_star")).toBeInTheDocument();
+    expect(screen.getByText("MANJO_star")).toBeInTheDocument();
     expect(screen.getByText("Rank 8")).toBeInTheDocument();
-    expect(screen.getByText("JS")).toBeInTheDocument();
+    expect(screen.getByText("MS")).toBeInTheDocument();
   });
 
   /*
@@ -47,7 +47,7 @@ describe("VisitorChip", () => {
   it("says nothing about a rank the visitor does not have", () => {
     render(<VisitorChip standing={standing()} onEdit={vi.fn()} />);
 
-    expect(screen.getByText("JIVE_star")).toBeInTheDocument();
+    expect(screen.getByText("MANJO_star")).toBeInTheDocument();
     expect(screen.queryByText(/rank/i)).toBeNull();
   });
 

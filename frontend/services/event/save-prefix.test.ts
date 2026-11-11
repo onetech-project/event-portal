@@ -12,7 +12,7 @@ vi.mock("@/lib/server/action-result", () => ({
 vi.mock("@/lib/server/api", () => ({
   adminFetch: async (path: string, init?: Record<string, unknown>) => {
     calls.push({ path, init });
-    return { username_prefix: "jive" };
+    return { username_prefix: "manjo" };
   },
 }));
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
@@ -30,7 +30,7 @@ const { savePrefix } = await import("./save-prefix");
 describe("savePrefix", () => {
   it("writes the Admin's own event without naming one", async () => {
     calls.length = 0;
-    const result = await savePrefix({ workspace: "admin" }, "jive");
+    const result = await savePrefix({ workspace: "admin" }, "manjo");
 
     expect(result.status).toBe("success");
     expect(calls[0].path).toBe("/admin/event/prefix");
@@ -38,16 +38,16 @@ describe("savePrefix", () => {
 
   it("names the event on the Super Admin's route", async () => {
     calls.length = 0;
-    await savePrefix({ workspace: "super-admin", eventId: "e-1" }, "jive");
+    await savePrefix({ workspace: "super-admin", eventId: "e-1" }, "manjo");
 
     expect(calls[0].path).toBe("/super-admin/events/e-1/prefix");
   });
 
   it("trims before sending", async () => {
     calls.length = 0;
-    await savePrefix({ workspace: "admin" }, "  jive  ");
+    await savePrefix({ workspace: "admin" }, "  manjo  ");
 
-    expect(calls[0].init?.body).toHaveProperty("username_prefix", "jive");
+    expect(calls[0].init?.body).toHaveProperty("username_prefix", "manjo");
   });
 
   it.each([
@@ -65,7 +65,7 @@ describe("savePrefix", () => {
   });
 
   it("accepts the characters the column's CHECK admits", async () => {
-    for (const value of ["jive", "JIVE_2026", "a-b_c", "x"]) {
+    for (const value of ["manjo", "MANJO_2026", "a-b_c", "x"]) {
       calls.length = 0;
       const result = await savePrefix({ workspace: "admin" }, value);
       expect(result.status).toBe("success");

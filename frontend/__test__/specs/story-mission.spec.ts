@@ -157,7 +157,7 @@ test.describe("US3: a visitor claims the Instagram Story mission", () => {
     // it was optional.
     await page
       .getByPlaceholder("https://instagram.com/stories/...")
-      .fill("https://instagram.com/stories/jive.expo/credited");
+      .fill("https://instagram.com/stories/manjo.expo/credited");
     await page.getByRole("button", { name: "SUBMIT YOUR DATA" }).click();
 
     // FR-048: a confirmation with nothing to press, then the board.
@@ -258,7 +258,7 @@ test.describe("US3: a visitor claims the Instagram Story mission", () => {
   }) => {
     /*
       RELAXED 2026-09-16 (FR-045). This scenario used to paste
-      `https://example.com/stories/jive/1` and assert a REFUSAL — the rule was
+      `https://example.com/stories/manjo/1` and assert a REFUSAL — the rule was
       "an Instagram Story address". A visitor pastes what their share sheet
       gives them, and nothing is verified from the link (FR-050), so what is
       checked now is only that it is a link.
@@ -274,7 +274,7 @@ test.describe("US3: a visitor claims the Instagram Story mission", () => {
     // Refused at the field: nothing is uploaded over a venue's signal first.
     await expect(submit).toBeDisabled();
 
-    await field.fill("https://example.com/stories/jive/1");
+    await field.fill("https://example.com/stories/manjo/1");
     await expect(submit).toBeEnabled();
   });
 
@@ -314,7 +314,7 @@ test.describe("US3: a visitor claims the Instagram Story mission", () => {
 
     // Typed and then cleared SAYS WHY, rather than only going dead — a visitor
     // facing an unpressable button has no other way to learn what is missing.
-    await field.fill("https://instagram.com/stories/jive.expo/7");
+    await field.fill("https://instagram.com/stories/manjo.expo/7");
     await field.fill("");
     await expect(page.getByText("Please enter your story link.")).toBeVisible();
     await expect(submit).toBeDisabled();
@@ -340,7 +340,7 @@ test.describe("US3: a visitor claims the Instagram Story mission", () => {
 
   test("refuses a story somebody has already claimed", async ({ page }) => {
     const at = await mission("sm-duplicate");
-    const link = "https://instagram.com/stories/jive.expo/9001";
+    const link = "https://instagram.com/stories/manjo.expo/9001";
     // Arranged through the API: the browser half is proved by the scenario
     // above, and driving it twice would cost a minute to prove it again.
     await submitStoryViaApi(await visitorApiToken(at.event.id, at.email), at.event.id, {
@@ -414,7 +414,7 @@ test.describe("US3: a visitor claims the Instagram Story mission", () => {
 
     // FR-042: the board asks the question, rather than a second page asking it.
     await expect(page).toHaveURL(/\/leaderboard/);
-    await expect(page.getByText("Welcome to the JIVE Challenge!")).toBeVisible();
+    await expect(page.getByText("Welcome to the Manjo Challenge!")).toBeVisible();
   });
 });
 
@@ -429,10 +429,10 @@ test.describe("US4: staff review and remove story submissions", () => {
 
     const visitorToken = await visitorApiToken(at.event.id, at.email);
     await submitStoryViaApi(visitorToken, at.event.id, {
-      link: "https://instagram.com/stories/jive.expo/1",
+      link: "https://instagram.com/stories/manjo.expo/1",
     });
     await submitStoryViaApi(visitorToken, at.event.id, {
-      link: "https://instagram.com/stories/jive.expo/2",
+      link: "https://instagram.com/stories/manjo.expo/2",
     });
     return at;
   }

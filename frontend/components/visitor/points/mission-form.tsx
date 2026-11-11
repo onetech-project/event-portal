@@ -65,7 +65,7 @@ export function MissionForm({
   slug: string;
   state: MissionState;
   pointsPerUpload: string;
-  /** The event's own name — the "Jive" half of "Must tag Jive and Manjo". */
+  /** The event's own name — the event's half of "Must tag <event> and Manjo". */
   eventName: string;
   /** Who to follow and tag, from the mission's payload (FR-080). */
   accounts: MissionAccounts;

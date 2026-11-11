@@ -98,7 +98,7 @@ export function clampToBounds(
  *
  * With a range applied it names the range — "3 Sep – 10 Sep". With none applied
  * it names the CURRENT MONTH rather than saying nothing, because the caption is
- * a sentence ("Total Registrations — JIVE Jakarta — September 2026") and a
+ * a sentence ("Total Registrations — MANJO Jakarta — September 2026") and a
  * sentence with a hole in it reads as a bug. The unfiltered list is still every
  * row, whatever month it is; the month is context for the reader, not a claim
  * about what is shown.

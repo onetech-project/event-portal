@@ -10,13 +10,13 @@ describe("LeaderboardHeader", () => {
     render(
       <LeaderboardHeader
         event={{
-          name: "JIVE 2026",
+          name: "MANJO 2026",
           logo_url: "https://store.example/brand/logo.png",
         }}
       />,
     );
 
-    const logo = screen.getByRole("img", { name: "JIVE 2026" });
+    const logo = screen.getByRole("img", { name: "MANJO 2026" });
     expect(logo).toHaveAttribute("src", "https://store.example/brand/logo.png");
   });
 
@@ -33,30 +33,32 @@ describe("LeaderboardHeader", () => {
   */
   it("falls back to the Manjo mark alone when there is no logo", () => {
     const { container } = render(
-      <LeaderboardHeader event={{ name: "JIVE 2026", logo_url: "" }} />,
+      <LeaderboardHeader event={{ name: "MANJO 2026", logo_url: "" }} />,
     );
 
     expect(screen.getByRole("img", { name: "Manjo" })).toHaveAttribute(
       "src",
       "/brand/manjo.png",
     );
-    expect(screen.queryByText("JIVE 2026")).toBeNull();
+    expect(screen.queryByText("MANJO 2026")).toBeNull();
     expect(container.querySelector("svg")).toBeNull();
   });
 
   // `null` as well as `""`. `EventDetail.logo_url` is nullable and the board's
   // payload is not, so one component has to take either.
   it("treats a null logo as no logo", () => {
-    render(<LeaderboardHeader event={{ name: "JIVE 2026", logo_url: null }} />);
+    render(
+      <LeaderboardHeader event={{ name: "MANJO 2026", logo_url: null }} />,
+    );
 
     expect(screen.getByRole("img", { name: "Manjo" })).toBeInTheDocument();
-    expect(screen.queryByText("JIVE 2026")).toBeNull();
+    expect(screen.queryByText("MANJO 2026")).toBeNull();
   });
 
   it("renders what it is given on the right", () => {
     render(
       <LeaderboardHeader
-        event={{ name: "JIVE 2026", logo_url: "" }}
+        event={{ name: "MANJO 2026", logo_url: "" }}
         right={<button type="button">COME JOIN US!</button>}
       />,
     );

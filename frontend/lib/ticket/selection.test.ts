@@ -29,7 +29,7 @@ const NOW = new Date("2026-04-01T00:00:00Z").getTime();
 function ticket(overrides: Partial<TicketTypeSummary> = {}): TicketTypeSummary {
   return {
     id: DAY1,
-    name: "Jive (Day 1) - 26 Apr 2026",
+    name: "Manjo (Day 1) - 26 Apr 2026",
     description: null,
     price: "35000.00",
     quota_remaining: 100,
@@ -41,7 +41,7 @@ function ticket(overrides: Partial<TicketTypeSummary> = {}): TicketTypeSummary {
 function bundle(overrides: Partial<PackageSummary> = {}): PackageSummary {
   return {
     id: BUNDLE,
-    name: "Jive (Day 1 and 2) - 26 - 27 Apr 2026",
+    name: "Manjo (Day 1 and 2) - 26 - 27 Apr 2026",
     description: null,
     price: "50000.00",
     ...OPEN,
@@ -68,7 +68,7 @@ function event(overrides: Partial<Catalog> = {}): Catalog {
   return {
     ticket_types: [
       ticket(),
-      ticket({ id: DAY2, name: "Jive (Day 2) - 27 Apr 2026" }),
+      ticket({ id: DAY2, name: "Manjo (Day 2) - 27 Apr 2026" }),
     ],
     packages: [bundle()],
     ...overrides,

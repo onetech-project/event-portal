@@ -76,9 +76,9 @@ function board(standings: Standing[], over = 12): Leaderboard {
 }
 
 const ROWS = [
-  standing(4, "jive_04812345", "12050"),
-  standing(5, "jive_77120099", "9800"),
-  standing(6, "jive_31005522", "7400"),
+  standing(4, "manjo_04812345", "12050"),
+  standing(5, "manjo_77120099", "9800"),
+  standing(6, "manjo_31005522", "7400"),
 ];
 
 /** One row whose visitor CHOSE their name — the only kind US7 can reset. */
@@ -92,9 +92,9 @@ describe("LeaderboardTable", () => {
 
     const table = await screen.findByRole("table");
     expect(within(table).getByText("#4")).toBeInTheDocument();
-    expect(within(table).getByText("jive_04812345")).toBeInTheDocument();
+    expect(within(table).getByText("manjo_04812345")).toBeInTheDocument();
     expect(
-      within(table).getByText("jive_04812345@example.com"),
+      within(table).getByText("manjo_04812345@example.com"),
     ).toBeInTheDocument();
     expect(within(table).getByText("12,050")).toBeInTheDocument();
   });
@@ -104,14 +104,14 @@ describe("LeaderboardTable", () => {
   it("lists a participant on zero points as 0", async () => {
     render(
       <LeaderboardTable
-        leaderboard={board([standing(4, "jive_00000001", "0")])}
+        leaderboard={board([standing(4, "manjo_00000001", "0")])}
         searching={false}
         query=""
       />,
     );
 
     const table = await screen.findByRole("table");
-    const row = within(table).getByText("jive_00000001").closest("tr");
+    const row = within(table).getByText("manjo_00000001").closest("tr");
     expect(row).not.toBeNull();
     expect(within(row as HTMLElement).getByText("0")).toBeInTheDocument();
   });
@@ -141,7 +141,7 @@ describe("LeaderboardTable", () => {
     // The address appears exactly once — in the Email column — and not as a
     // display name in the Username column.
     expect(
-      within(table).getAllByText("jive_04812345@example.com"),
+      within(table).getAllByText("manjo_04812345@example.com"),
     ).toHaveLength(1);
   });
 
@@ -218,14 +218,14 @@ describe("LeaderboardTable", () => {
     // NAMES THE VISITOR: a page of these announces itself identically to a
     // screen reader otherwise.
     const menu = await screen.findByRole("button", {
-      name: /actions for jive_04812345/i,
+      name: /actions for manjo_04812345/i,
     });
     await user.click(menu);
     await user.click(screen.getByRole("menuitem", { name: /adjust points/i }));
 
     expect(await screen.findByText(/edit visitor points/i)).toBeTruthy();
     // And it is about the visitor whose row was used.
-    expect(screen.getAllByText("jive_04812345").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("manjo_04812345").length).toBeGreaterThan(0);
   });
 
   it("offers no reset for a name the visitor never chose (FR-041)", async () => {
@@ -243,7 +243,9 @@ describe("LeaderboardTable", () => {
     );
 
     await user.click(
-      await screen.findByRole("button", { name: /actions for jive_04812345/i }),
+      await screen.findByRole("button", {
+        name: /actions for manjo_04812345/i,
+      }),
     );
 
     expect(

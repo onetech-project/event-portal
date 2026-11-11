@@ -6,7 +6,7 @@ import * as actualReactQuery from "@tanstack/react-query";
 const askedPaths = () => apiFetch.mock.calls as unknown as [string][];
 
 const apiFetch = vi.hoisted(() =>
-  vi.fn(async () => [{ id: "e1", name: "JIVE Jakarta" }]),
+  vi.fn(async () => [{ id: "e1", name: "MANJO Jakarta" }]),
 );
 vi.mock("@/lib/client/api", () => ({ apiFetch }));
 

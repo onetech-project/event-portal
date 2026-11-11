@@ -746,7 +746,7 @@ func (s *Service) WithLeaderboardNotifier(n LeaderboardNotifier) *Service {
 //
 // The old rule read well — "a display name already shown to a visitor must not
 // change under them" — and produced a leaderboard showing two shapes at once,
-// `JAVER_04817263` beside `JIVER_00918822`, which nobody could read as anything
+// `JAVER_04817263` beside `MANJOR_00918822`, which nobody could read as anything
 // but a fault. An organiser renaming their event's prefix means all of it.
 //
 // ONE TRANSACTION, because FR-038 makes the re-issue all-or-nothing for the

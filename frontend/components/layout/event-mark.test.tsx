@@ -72,9 +72,9 @@ describe("the platform mark asset", () => {
 
 describe("EventMark", () => {
   it("shows the event's logo, named for the event", () => {
-    render(<EventMark name="JIVE 2026" logoUrl="https://cdn.example/l.png" />);
+    render(<EventMark name="MANJO 2026" logoUrl="https://cdn.example/l.png" />);
 
-    expect(screen.getByRole("img", { name: "JIVE 2026" })).toHaveAttribute(
+    expect(screen.getByRole("img", { name: "MANJO 2026" })).toHaveAttribute(
       "src",
       "https://cdn.example/l.png",
     );
@@ -90,13 +90,13 @@ describe("EventMark", () => {
     back, so its absence is asserted rather than merely not checked.
   */
   it("falls back to the Manjo mark alone", () => {
-    render(<EventMark name="JIVE 2026" logoUrl={null} />);
+    render(<EventMark name="MANJO 2026" logoUrl={null} />);
 
     expect(screen.getByRole("img", { name: "Manjo" })).toHaveAttribute(
       "src",
       "/brand/manjo.png",
     );
-    expect(screen.queryByText("JIVE 2026")).toBeNull();
+    expect(screen.queryByText("MANJO 2026")).toBeNull();
   });
 
   /*
@@ -106,19 +106,19 @@ describe("EventMark", () => {
     <img src=""> that resolves to the current page.
   */
   it("treats an empty logo address as no logo", () => {
-    render(<EventMark name="JIVE 2026" logoUrl="" />);
+    render(<EventMark name="MANJO 2026" logoUrl="" />);
 
     expect(screen.getByRole("img", { name: "Manjo" })).toHaveAttribute(
       "src",
       "/brand/manjo.png",
     );
-    expect(screen.queryByText("JIVE 2026")).toBeNull();
+    expect(screen.queryByText("MANJO 2026")).toBeNull();
   });
 
   // FR-012: the surface's height cap governs the fallback exactly as it governs
   // an event's logo, so neither can grow a bar.
   it("applies the caller's sizing to the Manjo mark too", () => {
-    render(<EventMark name="JIVE 2026" logoUrl={null} className="h-12" />);
+    render(<EventMark name="MANJO 2026" logoUrl={null} className="h-12" />);
 
     expect(screen.getByRole("img", { name: "Manjo" })).toHaveClass("h-12");
   });
@@ -134,15 +134,15 @@ describe("EventMark", () => {
     ═══════════════════════════════════════════════════════════════════════════
   */
   it("falls back to Manjo when the event's logo errors", () => {
-    render(<EventMark name="JIVE 2026" logoUrl="https://cdn.example/l.png" />);
+    render(<EventMark name="MANJO 2026" logoUrl="https://cdn.example/l.png" />);
 
-    fireEvent.error(screen.getByRole("img", { name: "JIVE 2026" }));
+    fireEvent.error(screen.getByRole("img", { name: "MANJO 2026" }));
 
     expect(screen.getByRole("img", { name: "Manjo" })).toHaveAttribute(
       "src",
       "/brand/manjo.png",
     );
-    expect(screen.queryByRole("img", { name: "JIVE 2026" })).toBeNull();
+    expect(screen.queryByRole("img", { name: "MANJO 2026" })).toBeNull();
   });
 
   /*
@@ -163,20 +163,20 @@ describe("EventMark", () => {
     const restore = brokenImagesExcept("/brand/manjo.png");
     try {
       render(
-        <EventMark name="JIVE 2026" logoUrl="https://cdn.example/l.png" />,
+        <EventMark name="MANJO 2026" logoUrl="https://cdn.example/l.png" />,
       );
 
       expect(screen.getByRole("img", { name: "Manjo" })).toBeInTheDocument();
-      expect(screen.queryByRole("img", { name: "JIVE 2026" })).toBeNull();
+      expect(screen.queryByRole("img", { name: "MANJO 2026" })).toBeNull();
     } finally {
       restore();
     }
   });
 
   it("ends at the word Manjo when the Manjo mark also fails, and stays there", () => {
-    render(<EventMark name="JIVE 2026" logoUrl="https://cdn.example/l.png" />);
+    render(<EventMark name="MANJO 2026" logoUrl="https://cdn.example/l.png" />);
 
-    fireEvent.error(screen.getByRole("img", { name: "JIVE 2026" }));
+    fireEvent.error(screen.getByRole("img", { name: "MANJO 2026" }));
     fireEvent.error(screen.getByRole("img", { name: "Manjo" }));
 
     expect(screen.queryByRole("img")).toBeNull();
@@ -187,9 +187,9 @@ describe("EventMark", () => {
   // late error event — must step down ONCE. Otherwise a single broken logo would
   // skip the Manjo mark and land on text.
   it("steps down once for one failure, however many times it is reported", () => {
-    render(<EventMark name="JIVE 2026" logoUrl="https://cdn.example/l.png" />);
+    render(<EventMark name="MANJO 2026" logoUrl="https://cdn.example/l.png" />);
 
-    const logo = screen.getByRole("img", { name: "JIVE 2026" });
+    const logo = screen.getByRole("img", { name: "MANJO 2026" });
     fireEvent.error(logo);
     fireEvent.error(logo);
 
@@ -199,16 +199,16 @@ describe("EventMark", () => {
   // A new upload is a new address, and deserves a fresh attempt.
   it("starts again from the event's logo when the address changes", () => {
     const { rerender } = render(
-      <EventMark name="JIVE 2026" logoUrl="https://cdn.example/old.png" />,
+      <EventMark name="MANJO 2026" logoUrl="https://cdn.example/old.png" />,
     );
-    fireEvent.error(screen.getByRole("img", { name: "JIVE 2026" }));
+    fireEvent.error(screen.getByRole("img", { name: "MANJO 2026" }));
     expect(screen.getByRole("img", { name: "Manjo" })).toBeInTheDocument();
 
     rerender(
-      <EventMark name="JIVE 2026" logoUrl="https://cdn.example/new.png" />,
+      <EventMark name="MANJO 2026" logoUrl="https://cdn.example/new.png" />,
     );
 
-    expect(screen.getByRole("img", { name: "JIVE 2026" })).toHaveAttribute(
+    expect(screen.getByRole("img", { name: "MANJO 2026" })).toHaveAttribute(
       "src",
       "https://cdn.example/new.png",
     );
@@ -217,12 +217,12 @@ describe("EventMark", () => {
   it("applies the caller's sizing to the logo", () => {
     render(
       <EventMark
-        name="JIVE 2026"
+        name="MANJO 2026"
         logoUrl="https://cdn.example/l.png"
         className="h-12"
       />,
     );
 
-    expect(screen.getByRole("img", { name: "JIVE 2026" })).toHaveClass("h-12");
+    expect(screen.getByRole("img", { name: "MANJO 2026" })).toHaveClass("h-12");
   });
 });

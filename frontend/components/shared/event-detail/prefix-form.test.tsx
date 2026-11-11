@@ -51,8 +51,8 @@ const surface = { workspace: "admin" } as const;
 
 describe("PrefixForm", () => {
   it("shows what a handle will look like", () => {
-    render(<PrefixForm prefix="jive" />);
-    expect(screen.getByText(/jive_04817263/)).toBeInTheDocument();
+    render(<PrefixForm prefix="manjo" />);
+    expect(screen.getByText(/manjo_04817263/)).toBeInTheDocument();
   });
 
   /**
@@ -65,7 +65,7 @@ describe("PrefixForm", () => {
    * a visitor chose is theirs and does not move.
    */
   it("says every default name changes and chosen names do not", () => {
-    render(<PrefixForm prefix="jive" />);
+    render(<PrefixForm prefix="manjo" />);
     expect(
       screen.getByText(/renames every visitor still on a default name/i),
     ).toBeInTheDocument();
@@ -77,7 +77,7 @@ describe("PrefixForm", () => {
 
   /** Nothing to save is not a save. */
   it("disables saving until the value changes", () => {
-    render(<PrefixForm prefix="jive" />);
+    render(<PrefixForm prefix="manjo" />);
     const save = screen.getByRole("button", { name: /save prefix/i });
     expect(save).toBeDisabled();
 
@@ -89,7 +89,7 @@ describe("PrefixForm", () => {
 
   it("sends the new prefix on its own surface", async () => {
     savePrefix.mockClear();
-    render(<PrefixForm prefix="jive" />);
+    render(<PrefixForm prefix="manjo" />);
 
     fireEvent.change(screen.getByRole("textbox"), {
       target: { value: "jazz" },
@@ -106,7 +106,7 @@ describe("PrefixForm", () => {
       status: "error" as const,
       fieldErrors: { username_prefix: "Use 1–20 letters." },
     }));
-    render(<PrefixForm prefix="jive" />);
+    render(<PrefixForm prefix="manjo" />);
 
     fireEvent.change(screen.getByRole("textbox"), {
       target: { value: "no good" },
@@ -130,7 +130,7 @@ describe("PrefixForm", () => {
     }));
     render(
       <>
-        <PrefixForm prefix="jive" />
+        <PrefixForm prefix="manjo" />
         <Toaster />
       </>,
     );

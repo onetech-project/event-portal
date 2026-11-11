@@ -37,8 +37,8 @@ beforeEach(() => {
       ok: true,
       json: () =>
         Promise.resolve([
-          { id: "t1", name: "Kopi Kita", event_name: "JIVE Jakarta" },
-          { id: "t2", name: "Sate Pak Budi", event_name: "JIVE Bandung" },
+          { id: "t1", name: "Kopi Kita", event_name: "MANJO Jakarta" },
+          { id: "t2", name: "Sate Pak Budi", event_name: "MANJO Bandung" },
         ]),
     });
   }) as unknown as typeof fetch;
@@ -115,7 +115,7 @@ describe("OrganisationFilter", () => {
   /**
    * FR-174: the choice lives in the address, and a new filter starts at page 1.
    *
-   * The option reads "Kopi Kita — JIVE Jakarta": unscoped, each row is qualified
+   * The option reads "Kopi Kita — MANJO Jakarta": unscoped, each row is qualified
    * by its event, because two events may each have a booth called "Ring Toss"
    * and a picker showing that name twice cannot be used to choose between them
    * (FR-203).

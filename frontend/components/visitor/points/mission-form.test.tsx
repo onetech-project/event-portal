@@ -17,7 +17,7 @@ const submitStory = vi.hoisted(() => vi.fn());
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace, push: vi.fn(), refresh: vi.fn() }),
-  usePathname: () => "/events/jive-2026/leaderboard/mission",
+  usePathname: () => "/events/manjo-2026/leaderboard/mission",
   useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock("@/lib/points/upload-story-proofs", () => ({
@@ -51,12 +51,12 @@ function show(
     <>
       <MissionForm
         eventId="ev-1"
-        slug="jive-2026"
+        slug="manjo-2026"
         state={state}
         pointsPerUpload="100"
-        eventName="JIVE 2026"
+        eventName="MANJO 2026"
         accounts={{
-          follow_event: "jive.expo",
+          follow_event: "manjo.expo",
           follow_platform: "manjoindonesia",
           platform_name: "Manjo",
         }}
@@ -87,7 +87,7 @@ function attachAll() {
  * with three proofs and nothing else. They call this as well now — a claim that
  * names no story is refused before any of them gets to the thing it is about.
  */
-function fillLink(value = "https://instagram.com/stories/jive.expo/1") {
+function fillLink(value = "https://instagram.com/stories/manjo.expo/1") {
   fireEvent.change(screen.getByPlaceholderText(/instagram.com\/stories/), {
     target: { value },
   });
@@ -132,7 +132,7 @@ describe("MissionForm", () => {
       screen.getByText("OBJECTIVE 01: FOLLOW ACCOUNTS"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("1. Proof of Following @jive.expo"),
+      screen.getByText("1. Proof of Following @manjo.expo"),
     ).toBeInTheDocument();
     expect(
       screen.getByText("2. Proof of Following @manjoindonesia"),
@@ -145,12 +145,14 @@ describe("MissionForm", () => {
     // THE EVENT NAMES ITSELF (FR-080): "Jive" was a literal here until
     // 2026-09-16 and is now the event's own name, with Manjo's half from the
     // environment — so this product can be sold to a second event.
-    expect(screen.getAllByText(/Must tag JIVE 2026 and Manjo/)).toHaveLength(2);
+    expect(screen.getAllByText(/Must tag MANJO 2026 and Manjo/)).toHaveLength(
+      2,
+    );
     // The hints derived from the labels (clarified 2026-09-16): a visitor is
     // never pointed at an account the line above does not name.
     expect(
       screen.getByText(
-        "Screenshot showing you have followed Instagram @jive.expo.",
+        "Screenshot showing you have followed Instagram @manjo.expo.",
       ),
     ).toBeInTheDocument();
   });
@@ -166,10 +168,10 @@ describe("MissionForm", () => {
     render(
       <MissionForm
         eventId="ev-1"
-        slug="jive-2026"
+        slug="manjo-2026"
         state="open"
         pointsPerUpload="100"
-        eventName="JIVE 2026"
+        eventName="MANJO 2026"
         accounts={{
           follow_event: "",
           follow_platform: "manjoindonesia",
@@ -217,7 +219,7 @@ describe("MissionForm", () => {
     expect(
       screen.getAllByText(/Must tag Another Expo and SomePlatform/),
     ).toHaveLength(2);
-    expect(screen.queryByText(/jive/i)).toBeNull();
+    expect(screen.queryByText(/manjo/i)).toBeNull();
   });
 
   it("will not submit until all three proofs are attached", () => {
@@ -335,7 +337,7 @@ describe("MissionForm", () => {
       vi.advanceTimersByTime(3000);
     });
     expect(replace).toHaveBeenCalledWith(
-      "/events/jive-2026/leaderboard?view=board",
+      "/events/manjo-2026/leaderboard?view=board",
     );
   });
 
@@ -420,7 +422,7 @@ describe("MissionForm", () => {
 
     await waitFor(() =>
       expect(replace).toHaveBeenCalledWith(
-        "/events/jive-2026/leaderboard?view=board&identify=1",
+        "/events/manjo-2026/leaderboard?view=board&identify=1",
       ),
     );
   });

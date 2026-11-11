@@ -173,7 +173,7 @@ test.describe("Guest purchase, end to end", () => {
     const mail = await waitForMail(defaultHolder.email);
 
     // FR-005a / SC-022: the subject names the order and the event it belongs to.
-    // event.name is "UAT Full Journey" here, not "JIVE 2026", so this assertion
+    // event.name is "UAT Full Journey" here, not "MANJO 2026", so this assertion
     // also fails a hardcoded event name — which is what makes FR-005a's "read it
     // from the order" genuinely covered rather than merely stated.
     expect(mail.Subject).toBe(`[${orderNumber}] E-receipt & E-Ticket for ${event.name}`);

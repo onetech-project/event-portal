@@ -15,17 +15,17 @@ import (
 // submission. Both directions are wrong, which is why every case below is here.
 
 func TestAStoryLinkNormalisesToWhatIdentifiesTheStory(t *testing.T) {
-	same := "instagram.com/stories/jive.expo/3241234567890123456"
+	same := "instagram.com/stories/manjo.expo/3241234567890123456"
 
 	for name, raw := range map[string]string{
-		"plain":            "https://instagram.com/stories/jive.expo/3241234567890123456",
-		"with www":         "https://www.instagram.com/stories/jive.expo/3241234567890123456",
-		"host in capitals": "https://WWW.Instagram.COM/stories/jive.expo/3241234567890123456",
+		"plain":            "https://instagram.com/stories/manjo.expo/3241234567890123456",
+		"with www":         "https://www.instagram.com/stories/manjo.expo/3241234567890123456",
+		"host in capitals": "https://WWW.Instagram.COM/stories/manjo.expo/3241234567890123456",
 		// The share parameter differs EVERY time the same story is shared, so a
 		// key that kept it would let one story be claimed over and over.
-		"share parameter": "https://www.instagram.com/stories/jive.expo/3241234567890123456?igsh=MzRlODBiNWFlZA==",
-		"fragment":        "https://instagram.com/stories/jive.expo/3241234567890123456#top",
-		"trailing slash":  "https://instagram.com/stories/jive.expo/3241234567890123456/",
+		"share parameter": "https://www.instagram.com/stories/manjo.expo/3241234567890123456?igsh=MzRlODBiNWFlZA==",
+		"fragment":        "https://instagram.com/stories/manjo.expo/3241234567890123456#top",
+		"trailing slash":  "https://instagram.com/stories/manjo.expo/3241234567890123456/",
 	} {
 		t.Run(name, func(t *testing.T) {
 			key, err := normaliseStoryLink(raw)
@@ -39,9 +39,9 @@ func TestTheStoryPathKeepsItsCase(t *testing.T) {
 	// Usernames in a story path are case-insensitive, but story IDS are not.
 	// Folding the path would merge two different stories into one key and
 	// refuse the second visitor's genuine claim.
-	lower, err := normaliseStoryLink("https://instagram.com/stories/jive.expo/abc")
+	lower, err := normaliseStoryLink("https://instagram.com/stories/manjo.expo/abc")
 	require.NoError(t, err)
-	upper, err := normaliseStoryLink("https://instagram.com/stories/jive.expo/ABC")
+	upper, err := normaliseStoryLink("https://instagram.com/stories/manjo.expo/ABC")
 	require.NoError(t, err)
 
 	assert.NotEqual(t, lower, upper)
@@ -54,7 +54,7 @@ func TestWhatIsNotALinkIsRefused(t *testing.T) {
 	for name, raw := range map[string]string{
 		"empty":                          "",
 		"not a URL at all":               "stories",
-		"no scheme":                      "instagram.com/stories/jive.expo/324",
+		"no scheme":                      "instagram.com/stories/manjo.expo/324",
 		"no host":                        "https://",
 		"a scheme a browser cannot open": "javascript:alert(1)",
 		"a file":                         "file:///etc/passwd",
@@ -77,12 +77,12 @@ func TestAnyValidLinkIsAccepted(t *testing.T) {
 		one story cannot be claimed twice.
 	*/
 	for name, raw := range map[string]string{
-		"a story":           "https://instagram.com/stories/jive.expo/324",
+		"a story":           "https://instagram.com/stories/manjo.expo/324",
 		"a shortlink":       "https://l.instagram.com/?u=abc",
-		"a profile":         "https://instagram.com/jive.expo",
+		"a profile":         "https://instagram.com/manjo.expo",
 		"a post":            "https://instagram.com/p/Cxyz123/",
-		"another platform":  "https://www.tiktok.com/@jive/video/7",
-		"plain http":        "http://instagram.com/stories/jive.expo/324",
+		"another platform":  "https://www.tiktok.com/@manjo/video/7",
+		"plain http":        "http://instagram.com/stories/manjo.expo/324",
 		"an unknown domain": "https://stories.example.com/abc",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -98,17 +98,17 @@ func TestTheKeyIsUnchangedForTheLinksAlreadyStored(t *testing.T) {
 	// The normalised form is `host + path`, which for an Instagram address is
 	// exactly what `"instagram.com" + path` produced — so widening what is
 	// ACCEPTED did not re-key anything already claimed.
-	key, err := normaliseStoryLink("https://www.instagram.com/stories/jive.expo/324?igsh=abc")
+	key, err := normaliseStoryLink("https://www.instagram.com/stories/manjo.expo/324?igsh=abc")
 
 	require.NoError(t, err)
-	assert.Equal(t, "instagram.com/stories/jive.expo/324", key)
+	assert.Equal(t, "instagram.com/stories/manjo.expo/324", key)
 }
 
 func TestSurroundingSpaceIsIgnored(t *testing.T) {
 	// A pasted link arrives with a trailing space often enough that refusing it
 	// would read as the product being broken.
-	key, err := normaliseStoryLink("  https://instagram.com/stories/jive.expo/324  ")
+	key, err := normaliseStoryLink("  https://instagram.com/stories/manjo.expo/324  ")
 
 	require.NoError(t, err)
-	assert.Equal(t, "instagram.com/stories/jive.expo/324", key)
+	assert.Equal(t, "instagram.com/stories/manjo.expo/324", key)
 }

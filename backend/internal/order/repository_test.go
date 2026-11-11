@@ -642,7 +642,7 @@ func TestAnAttendeeSlotIsStampedWithItsEventsHandlePrefix(t *testing.T) {
 	// against the wrong value. The move removed that trap along with the
 	// reach-across it came from.
 	_, err := pool.Exec(ctx,
-		`UPDATE events SET username_prefix = 'jive' WHERE id = $1`, ev.ID)
+		`UPDATE events SET username_prefix = 'manjo' WHERE id = $1`, ev.ID)
 	require.NoError(t, err)
 
 	var slotID uuid.UUID
@@ -661,7 +661,7 @@ func TestAnAttendeeSlotIsStampedWithItsEventsHandlePrefix(t *testing.T) {
 		`SELECT username FROM attendees WHERE id = $1`, slotID).Scan(&username))
 
 	// The EVENT's prefix, then eight digits.
-	assert.Regexp(t, `^jive_\d{8}$`, username)
+	assert.Regexp(t, `^manjo_\d{8}$`, username)
 }
 
 // `user` is the column's DEFAULT and the validator's fallback, so an event whose

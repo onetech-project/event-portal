@@ -40,32 +40,32 @@ describe("GET /api/events/[slug]/brand", () => {
   it("returns the event's name and logo, and nothing else", async () => {
     apiFetch.mockResolvedValue({
       id: "e-1",
-      name: "JIVE 2026",
-      slug: "jive-2026",
+      name: "MANJO 2026",
+      slug: "manjo-2026",
       logo_url: "https://cdn.example/l.png",
       description: "a whole event payload",
     });
 
-    const res = await GET(request, params("jive-2026"));
+    const res = await GET(request, params("manjo-2026"));
 
     expect(res.status).toBe(200);
     // Exactly the two fields — the detail read carries far more, and widening
     // this response would put event content on a surface that only draws a mark.
     await expect(res.json()).resolves.toEqual({
-      name: "JIVE 2026",
+      name: "MANJO 2026",
       logo_url: "https://cdn.example/l.png",
     });
   });
 
   // FR-007's input. An event with no logo is ordinary, so this is a 200.
   it("answers 200 with a null logo for an event that has none", async () => {
-    apiFetch.mockResolvedValue({ name: "JIVE 2026", logo_url: null });
+    apiFetch.mockResolvedValue({ name: "MANJO 2026", logo_url: null });
 
-    const res = await GET(request, params("jive-2026"));
+    const res = await GET(request, params("manjo-2026"));
 
     expect(res.status).toBe(200);
     await expect(res.json()).resolves.toEqual({
-      name: "JIVE 2026",
+      name: "MANJO 2026",
       logo_url: null,
     });
   });
@@ -73,20 +73,20 @@ describe("GET /api/events/[slug]/brand", () => {
   // An older API that does not carry the field yet must not produce `undefined`,
   // which would serialise the key away and break the consumer's null check.
   it("normalises a missing field to null", async () => {
-    apiFetch.mockResolvedValue({ name: "JIVE 2026" });
+    apiFetch.mockResolvedValue({ name: "MANJO 2026" });
 
-    const res = await GET(request, params("jive-2026"));
+    const res = await GET(request, params("manjo-2026"));
 
     await expect(res.json()).resolves.toEqual({
-      name: "JIVE 2026",
+      name: "MANJO 2026",
       logo_url: null,
     });
   });
 
   it("must not outlive an organiser's upload", async () => {
-    apiFetch.mockResolvedValue({ name: "JIVE 2026", logo_url: null });
+    apiFetch.mockResolvedValue({ name: "MANJO 2026", logo_url: null });
 
-    const res = await GET(request, params("jive-2026"));
+    const res = await GET(request, params("manjo-2026"));
 
     expect(res.headers.get("Cache-Control")).toBe("no-store");
   });
@@ -116,7 +116,7 @@ describe("GET /api/events/[slug]/brand", () => {
       new ApiError(0, API_CODES.internal, "unreachable"),
     );
 
-    const res = await GET(request, params("jive-2026"));
+    const res = await GET(request, params("manjo-2026"));
 
     expect(res.status).toBe(502);
   });
@@ -126,7 +126,7 @@ describe("GET /api/events/[slug]/brand", () => {
       new Error("connection string: postgres://secret"),
     );
 
-    const res = await GET(request, params("jive-2026"));
+    const res = await GET(request, params("manjo-2026"));
 
     expect(res.status).toBe(500);
     await expect(res.json()).resolves.toEqual({

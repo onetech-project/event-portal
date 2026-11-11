@@ -16,10 +16,10 @@ describe("displayNameOf", () => {
 
   /**
    * A plus-tag is a routing detail its owner added, not part of who they are —
-   * and "jive2026" appearing in half the leaderboard would read as a surname.
+   * and "manjo2026" appearing in half the leaderboard would read as a surname.
    */
   it("drops a plus-tag", () => {
-    expect(displayNameOf("budi+jive2026@example.com")).toBe("budi");
+    expect(displayNameOf("budi+manjo2026@example.com")).toBe("budi");
   });
 
   // Never renders empty. A blank cell in a ranked table reads as a bug.
@@ -41,7 +41,7 @@ describe("initialsOf", () => {
    * on the podium reads as a rendering fault rather than as an initial.
    */
   it("takes two characters from a single-word address", () => {
-    expect(initialsOf("jivester@example.com")).toBe("JI");
+    expect(initialsOf("manjoster@example.com")).toBe("MA");
   });
 
   it("uppercases whatever it found", () => {

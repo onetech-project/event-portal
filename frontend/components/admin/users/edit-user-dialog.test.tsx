@@ -74,7 +74,7 @@ const user: StaffRow = {
   assignment: "Kopi Kita",
   last_login_at: null,
   event_id: "e1",
-  event_name: "JIVE",
+  event_name: "MANJO",
   can_edit: true,
   can_delete: true,
 };

@@ -38,7 +38,7 @@ describe("GET /api/super-admin/events/options", () => {
 
   beforeEach(() => {
     adminFetch.mockReset();
-    adminFetch.mockResolvedValue([{ id: "e1", name: "JIVE Jakarta" }]);
+    adminFetch.mockResolvedValue([{ id: "e1", name: "MANJO Jakarta" }]);
   });
 
   /**
@@ -73,6 +73,8 @@ describe("GET /api/super-admin/events/options", () => {
 
   it("returns what the API served", async () => {
     const response = await GET(req());
-    expect(await response.json()).toEqual([{ id: "e1", name: "JIVE Jakarta" }]);
+    expect(await response.json()).toEqual([
+      { id: "e1", name: "MANJO Jakarta" },
+    ]);
   });
 });

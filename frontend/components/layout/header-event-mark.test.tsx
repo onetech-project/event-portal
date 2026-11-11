@@ -15,7 +15,7 @@ import type { EventBrand } from "@/types/event/event";
  * both are client leaves that resolve the current event from a layout above
  * `events/[slug]/` and fall back totally when they cannot.
  */
-const SLUG = "jive-2026";
+const SLUG = "manjo-2026";
 
 // Mutable module-scope params. `{}` is what Next hands back on a page that
 // names no single event — the event LIST and every dead end — which is the
@@ -59,11 +59,11 @@ beforeEach(() => {
 
 describe("HeaderEventMark", () => {
   it("shows the event's logo once it resolves", async () => {
-    withBrand({ name: "JIVE 2026", logo_url: "https://cdn.example/l.png" });
+    withBrand({ name: "MANJO 2026", logo_url: "https://cdn.example/l.png" });
     render(<HeaderEventMark />, { wrapper: Providers });
 
     await waitFor(() =>
-      expect(screen.getByRole("img", { name: "JIVE 2026" })).toHaveAttribute(
+      expect(screen.getByRole("img", { name: "MANJO 2026" })).toHaveAttribute(
         "src",
         "https://cdn.example/l.png",
       ),
@@ -73,7 +73,7 @@ describe("HeaderEventMark", () => {
   // Spec 033 FR-006: an event that never uploaded one wears the Manjo mark, and
   // nothing beside it — the event's name no longer accompanies the fallback.
   it("shows the Manjo mark alone for an event with no logo", async () => {
-    withBrand({ name: "JIVE 2026", logo_url: null });
+    withBrand({ name: "MANJO 2026", logo_url: null });
     render(<HeaderEventMark />, { wrapper: Providers });
 
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
@@ -81,8 +81,8 @@ describe("HeaderEventMark", () => {
       "src",
       "/brand/manjo.png",
     );
-    expect(screen.queryByText("JIVE 2026")).toBeNull();
-    expect(screen.queryByRole("img", { name: "JIVE 2026" })).toBeNull();
+    expect(screen.queryByText("MANJO 2026")).toBeNull();
+    expect(screen.queryByRole("img", { name: "MANJO 2026" })).toBeNull();
   });
 
   /*
@@ -102,7 +102,7 @@ describe("HeaderEventMark", () => {
     before.unmount();
 
     params = { slug: SLUG };
-    withBrand({ name: "JIVE 2026", logo_url: null });
+    withBrand({ name: "MANJO 2026", logo_url: null });
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -143,7 +143,7 @@ describe("HeaderEventMark", () => {
   */
   it("shows the platform mark where no event is named", async () => {
     params = {};
-    withBrand({ name: "JIVE 2026", logo_url: "https://cdn.example/l.png" });
+    withBrand({ name: "MANJO 2026", logo_url: "https://cdn.example/l.png" });
     render(<HeaderEventMark />, { wrapper: Providers });
 
     expect(screen.getByRole("img", { name: "Manjo" })).toHaveAttribute(
@@ -156,7 +156,7 @@ describe("HeaderEventMark", () => {
   // written about — the criterion speaks of the SETTLED state precisely because
   // this render exists and is correct.
   it("shows the platform mark before the event resolves", () => {
-    withBrand({ name: "JIVE 2026", logo_url: "https://cdn.example/l.png" });
+    withBrand({ name: "MANJO 2026", logo_url: "https://cdn.example/l.png" });
     render(<HeaderEventMark />, { wrapper: Providers });
 
     expect(screen.getByRole("img", { name: "Manjo" })).toHaveAttribute(

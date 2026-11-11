@@ -191,7 +191,7 @@ func TestBookStampsEverySlotWithItsOwnHandleOnTheEventPrefix(t *testing.T) {
 
 	ctx := context.Background()
 	_, err := f.pool.Exec(ctx,
-		`UPDATE events SET username_prefix = 'jive' WHERE id = $1`, ev.ID)
+		`UPDATE events SET username_prefix = 'manjo' WHERE id = $1`, ev.ID)
 	require.NoError(t, err)
 
 	pkgID := pkg.ID
@@ -213,7 +213,7 @@ func TestBookStampsEverySlotWithItsOwnHandleOnTheEventPrefix(t *testing.T) {
 	for rows.Next() {
 		var handle string
 		require.NoError(t, rows.Scan(&handle))
-		assert.Regexp(t, `^jive_\d{8}$`, handle,
+		assert.Regexp(t, `^manjo_\d{8}$`, handle,
 			"the handle carries the event's own prefix, stamped by the insert")
 		seen[handle] = true
 	}

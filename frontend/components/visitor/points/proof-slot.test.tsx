@@ -32,7 +32,7 @@ describe("ProofSlot", () => {
   it("is pending until something is attached, then names the file", () => {
     const { rerender } = render(
       <ProofSlot
-        label="1. Proof of Following @jive.expo"
+        label="1. Proof of Following @manjo.expo"
         file={null}
         onPick={vi.fn()}
       />,
@@ -42,7 +42,7 @@ describe("ProofSlot", () => {
 
     rerender(
       <ProofSlot
-        label="1. Proof of Following @jive.expo"
+        label="1. Proof of Following @manjo.expo"
         file={fileOf("follow.png", "image/png")}
         onPick={vi.fn()}
       />,
@@ -122,28 +122,30 @@ describe("ProofSlot", () => {
   /*
     The pink note beside the label is the design's (nodes 548-2050, 548-2079)
     and it does NOT replace the accessible one: proof 3's note names a
-    CONDITION — "Must tag Jive and Manjo" — and a reader who hears only that
+    CONDITION — "Must tag Manjo Expo and Manjo" — and a reader who hears only that
     learns the tagging rule without learning the proof cannot be skipped.
   */
   it("shows the design's note and still announces the proof as required", () => {
     render(
       <ProofSlot
         label="Proof"
-        requirement="Must tag Jive and Manjo"
+        requirement="Must tag Manjo Expo and Manjo"
         file={null}
         onPick={vi.fn()}
       />,
     );
 
     expect(screen.getByText("(required)")).toBeInTheDocument();
-    expect(screen.getByText(/Must tag Jive and Manjo/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Must tag Manjo Expo and Manjo/),
+    ).toBeInTheDocument();
   });
 
   it("defaults the note to Required, and carries the caller's hint", () => {
     render(
       <ProofSlot
-        label="1. Proof of Following @jive.expo"
-        hint="Screenshot showing you have followed Instagram @jive.expo."
+        label="1. Proof of Following @manjo.expo"
+        hint="Screenshot showing you have followed Instagram @manjo.expo."
         file={null}
         onPick={vi.fn()}
       />,
@@ -152,7 +154,7 @@ describe("ProofSlot", () => {
     expect(screen.getByText(/\(Required\)/)).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Screenshot showing you have followed Instagram @jive.expo.",
+        "Screenshot showing you have followed Instagram @manjo.expo.",
       ),
     ).toBeInTheDocument();
   });

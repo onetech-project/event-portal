@@ -229,7 +229,7 @@ describe("a workspace the role does not own (spec 027 FR-037)", () => {
   it("does not refuse a workspace it cannot classify", () => {
     // A path outside every workspace is not this rule's business — the matcher
     // should not even route it here, and if it does, it is public.
-    expect(decide(request("/events/jive-2026", asTenant), NOW)).toEqual({
+    expect(decide(request("/events/manjo-2026", asTenant), NOW)).toEqual({
       kind: "continue",
     });
   });

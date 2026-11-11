@@ -18,13 +18,13 @@ const { ProfileView } = await import("./profile-view");
 afterEach(cleanup);
 
 const profile: Profile = {
-  username: "ADMIN-JIVE",
+  username: "ADMIN-MANJO",
   display_name: "Sri Wahyuni",
   email: "sri@vapefest.my",
   role_id: 3,
   role: "Admin",
   scope_kind: "EVENT",
-  event_name: "JIVE Jakarta 2026",
+  event_name: "MANJO Jakarta 2026",
   password_changed_at: "2025-08-16T04:12:00Z",
 };
 
@@ -90,6 +90,6 @@ describe("ProfileView", () => {
 
     expect(screen.getByText("Profile Information")).toBeInTheDocument();
     expect(screen.getByText("Password & Security")).toBeInTheDocument();
-    expect(screen.queryByText("JIVE Jakarta 2026")).toBeNull();
+    expect(screen.queryByText("MANJO Jakarta 2026")).toBeNull();
   });
 });

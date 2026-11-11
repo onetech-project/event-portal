@@ -128,8 +128,8 @@ function Harness({
       </button>
       <TermsDialog
         eventId={EVENT_ID}
-        eventSlug="jive-2026"
-        eventName="Jive Indonesia 2026"
+        eventSlug="manjo-2026"
+        eventName="Manjo Indonesia 2026"
         lines={LINES}
         open={open}
         onOpenChange={setOpen}
@@ -164,7 +164,7 @@ describe("TermsDialog", () => {
 
     expect(screen.getByText(/i agree to terms/i)).toBeTruthy();
     // The event is named as the subject of the terms, not just the page title.
-    expect(screen.getByText("Jive Indonesia 2026")).toBeTruthy();
+    expect(screen.getByText("Manjo Indonesia 2026")).toBeTruthy();
     // The clause comes from the fetched document, not a static copy.
     expect(await screen.findByText(/all ticket sales are final/i)).toBeTruthy();
   });
@@ -236,7 +236,9 @@ describe("TermsDialog", () => {
     await userEvent.click(screen.getByRole("button", { name: /^agree$/i }));
 
     await waitFor(() =>
-      expect(push).toHaveBeenCalledWith(`/events/jive-2026/orders/${ORDER_ID}`),
+      expect(push).toHaveBeenCalledWith(
+        `/events/manjo-2026/orders/${ORDER_ID}`,
+      ),
     );
 
     // Routing is asynchronous and the dialog outlives it, so a guest whose
@@ -303,7 +305,9 @@ describe("TermsDialog", () => {
     await userEvent.click(retry);
 
     await waitFor(() =>
-      expect(push).toHaveBeenCalledWith(`/events/jive-2026/orders/${ORDER_ID}`),
+      expect(push).toHaveBeenCalledWith(
+        `/events/manjo-2026/orders/${ORDER_ID}`,
+      ),
     );
     const bookCalls = fetchSpy.mock.calls.filter((args) =>
       String(args[0]).includes("/ticket/book"),

@@ -53,8 +53,8 @@ func sampleOrder() notification.OrderDelivery {
 
 func sampleBrand() notification.Branding {
 	return notification.Branding{
-		SiteName:     "JIVE",
-		SiteURL:      "https://www.jive.co.id",
+		SiteName:     "MANJO",
+		SiteURL:      "https://www.manjo.co.id",
 		SupportEmail: "help@manjo.com",
 		LegalEntity:  "PT Manjo Teknologi Indonesia",
 		Attribution:  "Powered By Manjo",

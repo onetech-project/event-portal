@@ -262,7 +262,7 @@ test.describe("US2: a ticket holder checks where they stand", () => {
     await page.goto(`/events/${board.event.slug}/leaderboard?view=board`);
 
     await page.getByRole("button", { name: "COME JOIN US!" }).click();
-    await expect(page.getByText("Welcome to the JIVE Challenge!")).toBeVisible();
+    await expect(page.getByText("Welcome to the Manjo Challenge!")).toBeVisible();
     // Nothing to send yet, so nothing to press.
     await expect(page.getByRole("button", { name: "Continue" })).toBeDisabled();
 
@@ -290,7 +290,7 @@ test.describe("US2: a ticket holder checks where they stand", () => {
     await page.getByRole("button", { name: "COME JOIN US!" }).click();
     await page.getByRole("button", { name: "Cancel" }).click();
 
-    await expect(page.getByText("Welcome to the JIVE Challenge!")).toHaveCount(0);
+    await expect(page.getByText("Welcome to the Manjo Challenge!")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "COME JOIN US!" })).toBeVisible();
     await expect(page.getByText("YOUR TOTAL POINTS")).toHaveCount(0);
   });
@@ -764,17 +764,17 @@ test.describe("US6: an organiser changes the default-name prefix", () => {
     const organiser = await context.newPage();
     await signInAs(organiser, admin, "/admin", /\/admin\//);
     await organiser.goto("/admin/event?tab=others");
-    await organiser.getByLabel("Visitor handle prefix").fill("JIVER");
+    await organiser.getByLabel("Visitor handle prefix").fill("MANJOR");
     await organiser.getByRole("button", { name: /save prefix/i }).click();
     await expect(toastWith(organiser, "Prefix saved")).toBeVisible({ timeout: 15_000 });
     await organiser.close();
 
     // FR-038: the open board follows within five seconds, keeping each name's
     // own eight digits — so nothing about WHO is where has changed.
-    await expect(podium(page).nth(0)).toContainText(`JIVER_${firstDigits}`, {
+    await expect(podium(page).nth(0)).toContainText(`MANJOR_${firstDigits}`, {
       timeout: 5_000,
     });
-    await expect(podium(page).nth(2)).toContainText(`JIVER_${thirdDigits}`, {
+    await expect(podium(page).nth(2)).toContainText(`MANJOR_${thirdDigits}`, {
       timeout: 5_000,
     });
     // The chosen name is the visitor's, whatever the organiser renames.
@@ -782,9 +782,9 @@ test.describe("US6: an organiser changes the default-name prefix", () => {
 
     // And the ranking is untouched: same three, same order.
     const after = await usernamesByEmail(adminToken);
-    expect(after.get(board.emails[0])).toBe(`JIVER_${firstDigits}`);
+    expect(after.get(board.emails[0])).toBe(`MANJOR_${firstDigits}`);
     expect(after.get(board.emails[1])).toBe("Arjuna");
-    expect(after.get(board.emails[2])).toBe(`JIVER_${thirdDigits}`);
+    expect(after.get(board.emails[2])).toBe(`MANJOR_${thirdDigits}`);
   });
 
   test("stamps a ticket issued afterwards with the new prefix", async ({ page }) => {
@@ -794,7 +794,7 @@ test.describe("US6: an organiser changes the default-name prefix", () => {
 
     await signInAs(page, admin, "/admin", /\/admin\//);
     await page.goto("/admin/event?tab=others");
-    await page.getByLabel("Visitor handle prefix").fill("JIVER");
+    await page.getByLabel("Visitor handle prefix").fill("MANJOR");
     await page.getByRole("button", { name: /save prefix/i }).click();
     await expect(toastWith(page, "Prefix saved")).toBeVisible({ timeout: 15_000 });
 
@@ -825,7 +825,7 @@ test.describe("US6: an organiser changes the default-name prefix", () => {
     await adjustPoints(adminToken, email, "10");
 
     const names = await usernamesByEmail(adminToken);
-    expect(names.get(email)).toMatch(/^JIVER_\d{8}$/);
+    expect(names.get(email)).toMatch(/^MANJOR_\d{8}$/);
   });
 });
 

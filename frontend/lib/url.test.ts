@@ -14,8 +14,8 @@ import { isLink, linkHost } from "./url";
 describe("isLink", () => {
   it("takes an address a browser could open", () => {
     for (const raw of [
-      "https://instagram.com/stories/jive.expo/324",
-      "http://instagram.com/stories/jive.expo/324",
+      "https://instagram.com/stories/manjo.expo/324",
+      "http://instagram.com/stories/manjo.expo/324",
       "https://l.instagram.com/?u=abc",
       "https://wa.me/6285894311174",
       "  https://example.com/a  ",
@@ -61,8 +61,8 @@ describe("linkHost", () => {
     // Callers compare hosts — "is this really a TikTok address?" — and each one
     // doing its own trimming is how two screens come to disagree about whether
     // `WWW.TikTok.com` matches.
-    expect(linkHost("https://WWW.TikTok.com/@jive")).toBe("tiktok.com");
-    expect(linkHost("https://instagram.com/jive")).toBe("instagram.com");
+    expect(linkHost("https://WWW.TikTok.com/@manjo")).toBe("tiktok.com");
+    expect(linkHost("https://instagram.com/manjo")).toBe("instagram.com");
   });
 
   it("keeps a subdomain that is not www", () => {

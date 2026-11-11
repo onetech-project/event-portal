@@ -44,7 +44,7 @@ export default async function AdminOrdersPage({
   //
   // The filter is a lazy combobox now (FR-269), so on a shared link or a reload
   // it holds an id it has no name for until someone opens it. One lookup for one
-  // event is what lets the trigger say "JIVE Jakarta" rather than "Selected
+  // event is what lets the trigger say "MANJO Jakarta" rather than "Selected
   // event" — and it costs nothing on the unfiltered view, which is most of them.
   const selectedEventName = await eventNameFor(eventId);
 

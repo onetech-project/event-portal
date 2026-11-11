@@ -223,14 +223,14 @@ func TestRenderTicketsPDFAppliesTheLatin1Guard(t *testing.T) {
 // (research R-025). RenderTicketsPDFPlain is the seam that makes it readable.
 func TestRenderTicketsPDFFooterCarriesTheConfiguredContacts(t *testing.T) {
 	brand := sampleBrand()
-	brand.SiteURL = "https://www.jive-promotion.com/"
+	brand.SiteURL = "https://www.manjo.co.id/"
 	brand.SupportEmail = "help@manjo.co.id"
 
 	doc, err := notification.RenderTicketsPDFPlain(sampleOrder(), sampleTickets(1), brand)
 	require.NoError(t, err)
 
 	text := string(doc)
-	assert.Contains(t, text, "https://www.jive-promotion.com/")
+	assert.Contains(t, text, "https://www.manjo.co.id/")
 	assert.Contains(t, text, "help@manjo.co.id")
 	assert.Contains(t, text, "CUSTOMER SERVICE")
 }
@@ -246,7 +246,7 @@ func TestTicketFooterCustomerServiceBlockIsLeftAlignedWithin(t *testing.T) {
 	addresses := []string{
 		"a@b.co",
 		"help@manjo.co.id",
-		"customer-service.team@jive-promotion.example.com",
+		"customer-service.team@manjo-promotion.example.com",
 	}
 
 	for _, address := range addresses {
@@ -268,7 +268,7 @@ func TestTicketFooterCustomerServiceBlockIsLeftAlignedWithin(t *testing.T) {
 // right-aligning each line independently used to do.
 func TestTicketFooterBlockGrowsLeftwardsAsTheAddressGrows(t *testing.T) {
 	shortLeft, _ := notification.TicketFooterGeometry("a@b.co")
-	longLeft, _ := notification.TicketFooterGeometry("customer-service.team@jive-promotion.example.com")
+	longLeft, _ := notification.TicketFooterGeometry("customer-service.team@manjo-promotion.example.com")
 
 	assert.Less(t, longLeft, shortLeft,
 		"a longer address must extend the block leftwards from a fixed right edge")
@@ -353,7 +353,7 @@ func TestRenderTicketsPDFFooterLabelsRecedeBehindTheirValues(t *testing.T) {
 	assert.Contains(t, string(doc), notification.ColorOperator(notification.PdfWhite),
 		"the site URL and support address are drawn in pure white")
 	assert.Contains(t, string(doc), notification.ColorOperator(notification.PdfBandLabel),
-		"the JIVE and CUSTOMER SERVICE labels are drawn dimmed")
+		"the MANJO and CUSTOMER SERVICE labels are drawn dimmed")
 
 	// The ordering, not just the two values: a future palette edit that made the
 	// label brighter again would satisfy the two assertions above only until the

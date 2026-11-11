@@ -102,7 +102,7 @@ export default async function MissionPage({
         slug={slug}
         state={standing.mission.state}
         pointsPerUpload={standing.mission.points_per_upload}
-        // The EVENT'S OWN NAME is the "Jive" half of "Must tag Jive and Manjo"
+        // The EVENT'S OWN NAME is the event's half of "Must tag <event> and Manjo"
         // (FR-080), and it comes from the read this page already makes. The
         // accounts to follow come from the mission, so the page and the
         // submission it would make cannot disagree about who they are.

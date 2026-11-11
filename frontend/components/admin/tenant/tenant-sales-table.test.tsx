@@ -54,7 +54,7 @@ const sale = (over: Partial<TenantSale> = {}): TenantSale => ({
   amount: "320000.00",
   points: "250",
   email: "ada@example.com",
-  username: "jive_04812345",
+  username: "manjo_04812345",
   has_receipt: true,
   ...over,
 });
@@ -76,7 +76,7 @@ describe("TenantSalesTable", () => {
     const table = await screen.findByRole("table");
     expect(within(table).getByText(/320\.000/)).toBeInTheDocument();
     expect(within(table).getByText("+250")).toBeInTheDocument();
-    expect(within(table).getByText("jive_04812345")).toBeInTheDocument();
+    expect(within(table).getByText("manjo_04812345")).toBeInTheDocument();
   });
 
   it("shows NO aggregate over amounts, which is what the amendment left standing", () => {

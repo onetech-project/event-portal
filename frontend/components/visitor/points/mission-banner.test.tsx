@@ -8,13 +8,13 @@ afterEach(cleanup);
 describe("MissionBanner", () => {
   it("invites the visitor to the mission, naming the award", () => {
     render(
-      <MissionBanner slug="jive-2026" state="open" pointsPerUpload="100.00" />,
+      <MissionBanner slug="manjo-2026" state="open" pointsPerUpload="100.00" />,
     );
 
     const link = screen.getByRole("link");
     expect(link).toHaveAttribute(
       "href",
-      "/events/jive-2026/leaderboard/mission",
+      "/events/manjo-2026/leaderboard/mission",
     );
     expect(link).toHaveTextContent("UPLOAD YOUR EXCITING INSTAGRAM STORY!");
     expect(link).toHaveTextContent(
@@ -29,12 +29,12 @@ describe("MissionBanner", () => {
   */
   it("stays out of the way when the mission does not run here, or has closed", () => {
     const { rerender, container } = render(
-      <MissionBanner slug="jive-2026" state="off" pointsPerUpload="100" />,
+      <MissionBanner slug="manjo-2026" state="off" pointsPerUpload="100" />,
     );
     expect(container).toBeEmptyDOMElement();
 
     rerender(
-      <MissionBanner slug="jive-2026" state="ended" pointsPerUpload="100" />,
+      <MissionBanner slug="manjo-2026" state="ended" pointsPerUpload="100" />,
     );
     expect(container).toBeEmptyDOMElement();
   });
@@ -42,7 +42,7 @@ describe("MissionBanner", () => {
   it("still leads to the mission for a visitor who has not been scanned in", () => {
     render(
       <MissionBanner
-        slug="jive-2026"
+        slug="manjo-2026"
         state="not_admitted"
         pointsPerUpload="100"
       />,

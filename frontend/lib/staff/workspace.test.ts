@@ -45,7 +45,7 @@ describe("workspaceForPath", () => {
   it("returns null for a public path", () => {
     // The guest journey must never have a session evaluated for it.
     expect(workspaceForPath("/")).toBeNull();
-    expect(workspaceForPath("/events/jive-2026")).toBeNull();
+    expect(workspaceForPath("/events/manjo-2026")).toBeNull();
     expect(workspaceForPath("/tickets/TIX-0001")).toBeNull();
   });
 

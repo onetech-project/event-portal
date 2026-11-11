@@ -92,7 +92,7 @@ func TestSocialLinkCRUDRoundTripsInPlatformOrder(t *testing.T) {
 
 	// Created out of platform order on purpose: the read must not return save order.
 	rec := doJSON(t, e, http.MethodPost, base,
-		`{"platform_id":2,"url":"https://instagram.com/jive"}`)
+		`{"platform_id":2,"url":"https://instagram.com/manjo"}`)
 	require.Equal(t, http.StatusCreated, rec.Code)
 	var created socialLinkView
 	require.NoError(t, json.Unmarshal(testsupport.UnwrapData(t, rec.Body.Bytes()), &created))
@@ -113,12 +113,12 @@ func TestSocialLinkCRUDRoundTripsInPlatformOrder(t *testing.T) {
 
 	// Update answers 200 with a null data field, NOT 204 — content.go's convention.
 	rec = doJSON(t, e, http.MethodPut, base+"/"+created.ID.String(),
-		`{"platform_id":2,"url":"https://instagram.com/jive-expo"}`)
+		`{"platform_id":2,"url":"https://instagram.com/manjo-expo"}`)
 	require.Equal(t, http.StatusOK, rec.Code)
 
 	rec = doJSON(t, e, http.MethodGet, base, "")
 	require.NoError(t, json.Unmarshal(testsupport.UnwrapData(t, rec.Body.Bytes()), &links))
-	assert.Equal(t, "https://instagram.com/jive-expo", links[1].URL)
+	assert.Equal(t, "https://instagram.com/manjo-expo", links[1].URL)
 
 	rec = doJSON(t, e, http.MethodDelete, base+"/"+created.ID.String(), "")
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -160,7 +160,7 @@ func TestMalformedURLsAreRefusedWith400005(t *testing.T) {
 	base := "/api/v1/super-admin/events/" + ev.ID.String() + "/social-media"
 
 	for _, tc := range []struct{ name, body string }{
-		{"no scheme", `{"platform_id":2,"url":"instagram.com/jive"}`},
+		{"no scheme", `{"platform_id":2,"url":"instagram.com/manjo"}`},
 		{"unsupported scheme", `{"platform_id":2,"url":"javascript:alert(1)"}`},
 		{"ftp scheme", `{"platform_id":2,"url":"ftp://example.com/x"}`},
 		{"no host", `{"platform_id":2,"url":"https://"}`},

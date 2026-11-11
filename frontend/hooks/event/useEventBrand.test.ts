@@ -18,25 +18,25 @@ describe("useEventBrand", () => {
     const fetchMock = vi.fn<(input: RequestInfo | URL) => Promise<Response>>(
       async () =>
         new Response(
-          JSON.stringify({ name: "JIVE 2026", logo_url: "https://c/l.png" }),
+          JSON.stringify({ name: "MANJO 2026", logo_url: "https://c/l.png" }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         ),
     );
     stubGlobal("fetch", fetchMock);
 
-    const { result } = renderHook(() => useEventBrand("jive-2026"), {
+    const { result } = renderHook(() => useEventBrand("manjo-2026"), {
       wrapper: Providers,
     });
 
     await waitFor(() => expect(result.current.data).toBeDefined());
     expect(result.current.data).toEqual({
-      name: "JIVE 2026",
+      name: "MANJO 2026",
       logo_url: "https://c/l.png",
     });
     // Principle X: the browser addresses this application, never the ticketing
     // API. The path is what proves it.
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain(
-      "/api/events/jive-2026/brand",
+      "/api/events/manjo-2026/brand",
     );
   });
 

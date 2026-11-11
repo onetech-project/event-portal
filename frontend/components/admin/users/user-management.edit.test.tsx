@@ -65,7 +65,7 @@ const member = (over: Partial<StaffRow> = {}): StaffRow => ({
   assignment: "Kopi Kita",
   last_login_at: null,
   event_id: "e1",
-  event_name: "JIVE Jakarta",
+  event_name: "MANJO Jakarta",
   can_edit: true,
   can_delete: true,
   ...over,
