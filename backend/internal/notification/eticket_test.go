@@ -144,14 +144,20 @@ func TestRenderTicketsPDFCarriesTheConfiguredBranding(t *testing.T) {
 // A configured logo that does not exist must not fail a delivery — it is
 // decorative, and FR-006 covers document generation, not ornament (research
 // R-005).
-func TestRenderTicketsPDFFallsBackToAWordmarkWhenTheLogoIsUnusable(t *testing.T) {
+//
+// It also must not strip the mark: an unreadable override path falls back to the
+// embedded Manjo mark (spec 016 FR-023a, spec 033 FR-014), which is DRAWN — so
+// the image count matches a render with no override at all. This used to assert
+// "JIVE" was present, which the footer's site name made true either way.
+func TestRenderTicketsPDFUsesThePlatformMarkWhenTheOverrideIsMissing(t *testing.T) {
 	brand := sampleBrand()
 	brand.LogoPath = "/nonexistent/definitely-not-here.png"
 
 	doc, err := notification.RenderTicketsPDFPlain(sampleOrder(), sampleTickets(1), brand)
 
 	require.NoError(t, err, "a missing logo must never fail a send")
-	assert.Contains(t, string(doc), "JIVE", "the text wordmark stands in for the missing asset")
+	assert.Equal(t, platformMarkImageCount(t), imageCount(doc),
+		"a missing override must leave the embedded Manjo mark drawn, not the text wordmark")
 }
 
 // --- Spec 016 research R-006: the cp1252 guard ----------------------------
@@ -276,16 +282,27 @@ func TestTicketFooterBlockGrowsLeftwardsAsTheAddressGrows(t *testing.T) {
 // because it made every ticket visibly taller for a credit nobody reads off a
 // pass. The assertion is kept, pointing the other way, so the enlargement cannot
 // return by accident.
+// The mark is FITTED TO THE BAND'S HEIGHT, and the band never moves (FR-023b).
+//
+// This used to bound the WIDTH at 30mm, which was really a statement about the
+// JIVE mark's 1.76:1 ratio (≈24.6mm at this height). The Manjo mark is ~3.1:1, so
+// it is legitimately 43.3mm wide at the same 14mm height (spec 033 research R9).
+// What the guard protects is unchanged: the height is exactly the band less its
+// insets, the width follows the asset's own ratio, and it can never exceed the
+// page's content width — nothing else is drawn inside the band, so 43.3mm sits
+// clear at x≈149.7–193mm.
 func TestBrandMarkIsCappedByTheBandAndNeverGrowsIt(t *testing.T) {
 	w, h, ok := notification.BrandMarkBox(sampleBrand())
 	require.True(t, ok, "the embedded mark must register as an image")
 
 	assert.Equal(t, 21.0, notification.BandHeight,
 		"the header band is fixed; a mark must never size it")
-	assert.Less(t, h, notification.BandHeight,
-		"the mark must fit inside the band with inset to spare")
-	assert.Less(t, w, 30.0,
-		"a mark wider than ~30mm means the band grew to fit it again")
+	assert.InDelta(t, notification.BandHeight-2*3.5, h, 0.001,
+		"the mark is fitted to the band's height less its insets")
+	assert.InDelta(t, 14.0*408/132, w, 0.1,
+		"the width follows the Manjo asset's own 408:132 ratio")
+	assert.LessOrEqual(t, w, notification.ContentWide,
+		"a mark wider than the content area means the band layout broke")
 }
 
 // R-023 / T131. drawEnvelope sets round line caps and joins, which are STICKY

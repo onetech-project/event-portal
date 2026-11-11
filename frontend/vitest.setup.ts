@@ -83,6 +83,31 @@ if (typeof window.localStorage?.clear !== "function") {
 
 vi.setConfig({ testTimeout: 15_000 });
 
+/*
+  AN <img> IS STILL LOADING, NOT ALREADY BROKEN (spec 033 research R4).
+
+  happy-dom never fetches an image, and it reports every one as
+  `complete === true` with `naturalWidth === 0` — measured 2026-11-11. In a
+  browser that pair is the signature of an image that FAILED; a freshly attached
+  image that is still on its way reports `complete === false`.
+
+  `EventMark` reads exactly that signature to catch a logo that failed before
+  hydration (React attaches the `error` listener at hydration and never replays
+  an earlier one). Under happy-dom's default every brand mark in every test would
+  therefore look broken and fall down the ladder to the word "Manjo".
+
+  So the default here is the browser's for an image in flight: not complete. A
+  test that wants a failed image says so explicitly — `event-mark.test.tsx`'s
+  `brokenImagesExcept` overrides this getter and restores it. Nothing else in the
+  application reads `complete` (checked when this was added).
+*/
+Object.defineProperty(HTMLImageElement.prototype, "complete", {
+  configurable: true,
+  get() {
+    return false;
+  },
+});
+
 beforeEach(() => {
   // Every test starts from a known API base URL and an empty token store, so
   // no test can leak an authenticated session into the next one.

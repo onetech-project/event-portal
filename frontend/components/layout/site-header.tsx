@@ -8,8 +8,8 @@ import { SiteNav } from "@/components/layout/site-nav";
  * The guest-facing header: brand mark and navigation left, Help link right, on
  * the dark brand bar.
  *
- * The mark is the EVENT's inside an event's pages, and the platform's
- * everywhere else (spec 031 FR-004, FR-005). It is resolved by a client leaf
+ * The mark is the EVENT's inside an event's pages, and the platform's Manjo
+ * mark everywhere else (spec 031 FR-004, FR-005; spec 033). It is resolved by a client leaf
  * rather than by moving this header somewhere that has an event — see the note
  * on `HeaderEventMark` below.
  *
@@ -34,8 +34,9 @@ export function SiteHeader() {
 
             This was a hardcoded `<img>` of the platform mark until 031. It is
             now a client leaf that resolves the current event and falls back to
-            that same mark everywhere no event is named — the listing and every
-            dead end (FR-005).
+            the platform's Manjo mark everywhere no event is named — the listing
+            and every dead end (FR-005) — and, since spec 033, for an event that
+            has no logo too (FR-006).
 
             Boundaried for the same reason `SiteNav` is, not for taste: the leaf
             reads the route's params, which is request data. The fallback is

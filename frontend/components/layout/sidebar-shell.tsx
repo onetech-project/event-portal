@@ -2,12 +2,12 @@
 
 import { useRef } from "react";
 
-import { Store } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode } from "react";
 
 import { ContentColumn } from "@/components/layout/content-column";
+import { EventMark } from "@/components/layout/event-mark";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { SignOutButton } from "@/components/shared/sign-out-button";
 import {
@@ -47,9 +47,10 @@ type SidebarShellProps = {
   /**
    * The event's own logo, shown in the sidebar header.
    *
-   * Null falls back to a mark rather than to nothing: a Super Admin acts on no
-   * single event and so has no logo to wear, and an event that has not uploaded
-   * one is the ordinary case rather than an error.
+   * Null falls back to the platform's Manjo mark rather than to nothing: a
+   * Super Admin acts on no single event and so has no logo to wear, and an event
+   * that has not uploaded one is the ordinary case rather than an error
+   * (spec 033 FR-007).
    */
   logoUrl?: string | null;
   /** The section label above the first group. */
@@ -137,32 +138,17 @@ export function SidebarShell({
           it outright rather than shrink it, which is what
           `group-data-[collapsible=icon]:hidden` does.
 
-          The logo is the EVENT's when it has one. The fallback is a mark rather
-          than the product wordmark: a Super Admin acts on no single event and
-          an event that has not uploaded a logo is ordinary, so both land here.
+          The logo is the EVENT's when it has one, and the platform's Manjo mark
+          otherwise — a Super Admin acts on no single event and an event that
+          has not uploaded a logo is ordinary, so both land on it (spec 033
+          FR-007). The decision is `EventMark`'s, the same component every guest
+          surface uses (FR-010): this rail used to draw its own `<img>` and a
+          store glyph, and was the one surface left out of spec 031's shared
+          rule. The mark is alone, never beside a name — the workspace and its
+          event are the footer card's job.
         */}
         <SidebarHeader className="h-20 items-start justify-center border-b border-sidebar-border px-6 group-data-[collapsible=icon]:hidden">
-          {logoUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={logoUrl}
-              alt={workspace}
-              className="h-10 object-contain"
-            />
-          ) : (
-            /*
-              The icon ALONE, with no name beside it. The workspace and the
-              event it acts on are the footer card's job, and putting the name
-              in both places rendered it twice — which the shell's own test
-              caught as an ambiguous query before anyone saw the screen.
-            */
-            <span
-              aria-hidden
-              className="flex size-14 shrink-0 items-center justify-center rounded-lg border border-primary/20 bg-primary/10 text-primary"
-            >
-              <Store className="size-7" />
-            </span>
-          )}
+          <EventMark name={workspace} logoUrl={logoUrl} className="h-10" />
         </SidebarHeader>
 
         {/*

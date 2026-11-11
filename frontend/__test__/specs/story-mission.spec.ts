@@ -617,9 +617,8 @@ test.describe("the event's mark on the mission", () => {  /*
     ).toHaveAttribute("src", signedLinkTo(logoURL));
   });
 
-  test("an event with no logo gets the icon mark and its name", async ({
-    page,
-  }) => {
+  // Spec 033 FR-006: the Manjo mark ALONE, as on the board.
+  test("an event with no logo gets the Manjo mark alone", async ({ page }) => {
     const at = await mission("sm-logo-absent");
 
     await page.goto(`/events/${at.event.slug}/leaderboard?view=board`);
@@ -627,7 +626,9 @@ test.describe("the event's mark on the mission", () => {  /*
     await page.goto(`/events/${at.event.slug}/leaderboard/mission`);
 
     const header = page.locator("header");
-    await expect(header.getByText(at.event.name)).toBeVisible();
-    await expect(header.getByRole("img")).toHaveCount(0);
+    const mark = header.getByRole("img", { name: "Manjo" });
+    await expect(mark).toBeVisible();
+    await expect(mark).toHaveAttribute("src", "/brand/manjo.png");
+    await expect(header.getByText(at.event.name)).toHaveCount(0);
   });
 });

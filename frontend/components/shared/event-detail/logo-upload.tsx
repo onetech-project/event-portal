@@ -83,11 +83,16 @@ export function LogoUpload({
         ink on transparency looks right everywhere except the one place nobody
         checks until a buyer mentions it. Flattening it onto white was considered
         and rejected — it would erase a white-on-transparent logo instead.
+
+        And what shows WITHOUT one (spec 033 FR-018): the platform's Manjo mark,
+        on every one of those places. Leaving the logo empty is a real choice,
+        and the organiser makes it knowing the answer.
       */}
       <p className="text-sm text-muted-foreground">
         Shown on this event&rsquo;s pages, its leaderboard, and the ticket
         email. Use a small file — a few hundred kilobytes is plenty — and a logo
-        that stays legible on a dark background.
+        that stays legible on a dark background. Without a logo, these places
+        show the Manjo mark.
       </p>
 
       <Button

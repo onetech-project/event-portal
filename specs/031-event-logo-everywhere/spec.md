@@ -228,9 +228,11 @@ journey and confirm it completes and the email arrives.
 2. **Given** the object store is disabled, **When** a guest opens an event page,
    **Then** the page renders normally.
 3. **Given** the object store is unreachable, **When** a ticket email is sent,
-   **Then** it is sent, carrying the embedded JIVE mark.
+   **Then** it is sent, carrying the embedded platform mark — the Manjo mark
+   *(amended by spec 033; it was the JIVE mark)*.
 4. **Given** a stored logo whose bytes cannot be decoded, **When** a document
-   renders, **Then** it carries the embedded JIVE mark and the failure is logged.
+   renders, **Then** it carries the embedded platform mark — the Manjo mark
+   *(amended by spec 033)* — and the failure is logged.
 
 ---
 
@@ -287,9 +289,13 @@ journey and confirm it completes and the email arrives.
   is covered by FR-004.)*
 - **FR-006**: The leaderboard board and the mission page MUST present the event's
   logo, and the mission page MUST gain the header it currently lacks.
-- **FR-007**: When an event has no logo, every surface named in FR-004 and FR-006
-  MUST present a generic icon mark beside the event's name. No event-scoped
-  surface may present a blank space or the event's name alone.
+- **FR-007** *(amended by spec 033)*: ~~When an event has no logo, every surface
+  named in FR-004 and FR-006 MUST present a generic icon mark beside the event's
+  name.~~ When an event has no logo, every surface named in FR-004 and FR-006
+  MUST present the platform's **Manjo mark, alone** (spec 033 FR-006). The
+  requirement that the event's name accompany the fallback is **withdrawn**. No
+  event-scoped surface may present a blank space, a generic glyph, or the event's
+  name in the mark's place.
 - **FR-008**: The resolve rule in FR-004, FR-006 and FR-007 MUST be implemented
   once, in a single shared component, so the three surfaces cannot drift.
 - **FR-008a**: The event that an event-scoped surface belongs to MUST be
@@ -313,7 +319,8 @@ journey and confirm it completes and the email arrives.
 
 - **FR-009**: The email body and the e-ticket PDF MUST present the event's logo
   where they present the brand mark today, falling back to the embedded platform
-  asset when the event has none.
+  asset when the event has none. *(Amended by spec 033: that asset is the green
+  Manjo mark, which replaced the JIVE mark.)*
 
   The **receipt PDF is deliberately excluded**. An earlier draft named it, on the
   assumption that all three surfaces draw a mark. They do not: `drawBrandMark` is
@@ -346,6 +353,9 @@ journey and confirm it completes and the email arrives.
 - **FR-016**: No failure in FR-009 through FR-015 may fail a delivery, a document
   download or a render. Every failure path falls back to the embedded platform
   asset and logs. A decorative asset never costs a buyer their tickets.
+  *(Amended by spec 033: the embedded asset is the Manjo mark, and a mark the
+  e-ticket renderer refuses steps down to the next image before it ever falls to
+  text — spec 033 FR-014.)*
 - **FR-016a**: The e-ticket renderer MUST clear its latched error when image
   **registration** fails, not only when placement fails.
 
@@ -393,8 +403,9 @@ No new stored data. No migration. The feature reads the `uploads` row that
 - **SC-001**: An organiser who uploads a logo sees it on the event detail page,
   every screen of the purchase journey, the leaderboard, the mission page, the
   ticket email and both PDFs, with no further action.
-- **SC-002**: An event with no logo renders every one of those surfaces with the
-  icon mark and the event's name, and its documents with the platform asset.
+- **SC-002** *(amended by spec 033)*: An event with no logo renders every one of
+  those surfaces with ~~the icon mark and the event's name~~ the Manjo mark alone,
+  and its documents with the platform asset (the Manjo mark).
 - **SC-003**: A ticket email carrying a logo of any accepted upload size stays
   under 1 MB raw.
 - **SC-004**: A logo whose aspect ratio differs from 108:61 renders undistorted
@@ -496,8 +507,10 @@ guessed:
   wrong on a mixed-tone mark. The consequence is an organiser-facing one and
   belongs in the upload control's help text: *upload a logo that reads on a dark
   background.*
-- **The fallback icon is a ticket glyph** in the tinted rounded square
-  `SidebarShell` already uses. Cosmetic and cheap to change.
+- ~~**The fallback icon is a ticket glyph** in the tinted rounded square
+  `SidebarShell` already uses. Cosmetic and cheap to change.~~ **Superseded by
+  spec 033:** the fallback is the platform's green Manjo mark, alone, and the
+  sidebar wears it too through the same `EventMark`.
 - **The mark swaps after hydration, and that is accepted.** Because the event is
   resolved client-side from within the existing chrome (FR-008a), a guest sees
   the platform mark first and the event's logo a moment later. This is the same

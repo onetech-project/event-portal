@@ -624,6 +624,13 @@ byte the codes issued the first time.
   The retired mark MUST be removed from both the frontend's public assets and the backend's
   embedded assets, so no second logo can drift out of step. Where a linked design still
   draws the retired mark, the asset supersedes the design.
+
+  *(Amended by spec 033.)* The platform asset is now the **green Manjo mark**, ONE variant
+  (`manjo.png`, 408×132) used on every ground, dark and light — it reads at 4.6:1 or better
+  on every dark band. The JIVE WHITE and BLACK variants are retired from both trees under
+  this requirement's own rule. The single-asset rule now has a test behind it: the frontend
+  and the API are built from separate contexts and must each hold a copy, so both tiers pin
+  their copy to the same SHA-256 (spec 033 research R3).
 - **FR-024**: The body MUST show an order panel containing the order status as a badge, the
   order number, the order date, and the payment method.
 - **FR-024c**: The payment method shown in the order panel MUST be upper case, per

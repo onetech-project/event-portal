@@ -126,6 +126,34 @@ test.describe("Event Admin: event management", () => {
     await expect(page.getByRole("combobox", { name: /event/i })).toHaveCount(0);
   });
 
+  /*
+    SPEC 033 FR-007: THE CONSOLE RAIL WEARS THE MANJO MARK.
+
+    An event that never uploaded a logo used to put a store glyph in the Admin's
+    rail, and the Super Admin's — which acts on no single event — always showed
+    it. Both now wear the platform's Manjo mark through the same `EventMark`
+    every guest surface uses (FR-010), so a rail can no longer drift from them.
+  */
+  test("an unbranded event's Admin rail shows the Manjo mark", async ({
+    page,
+  }) => {
+    const { admin } = await eventWithAdmin("uat-rail-manjo");
+
+    await signInAs(page, admin, "/admin", /\/admin\/leaderboard/);
+
+    await expect(page.getByRole("img", { name: "Manjo" })).toBeVisible();
+    await expect(page.getByRole("img", { name: "Manjo" })).toHaveAttribute(
+      "src",
+      "/brand/manjo.png",
+    );
+  });
+
+  test("the Super Admin rail shows the Manjo mark", async ({ page }) => {
+    await signInAsSuperAdmin(page);
+
+    await expect(page.getByRole("img", { name: "Manjo" })).toBeVisible();
+  });
+
   /**
    * FR-230: the tab lives in the URL, so it is linkable, reloadable and
    * reachable by the back button. Asserted by RELOADING a copied address in a

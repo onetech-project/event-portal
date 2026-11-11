@@ -257,6 +257,16 @@ func jpegBytes(t *testing.T) []byte {
 	return buf.Bytes()
 }
 
+// pngBytes is an ordinary 8-bit RGBA PNG that every consumer accepts — an
+// organiser's logo as it usually arrives.
+func pngBytes(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, 64, 32))
+	var buf bytes.Buffer
+	require.NoError(t, png.Encode(&buf, img))
+	return buf.Bytes()
+}
+
 // png16Bytes is a valid PNG at 16 bits per channel, which gofpdf refuses with
 // "16-bit depth not supported in PNG file".
 func png16Bytes(t *testing.T) []byte {
@@ -283,13 +293,62 @@ func TestRenderTicketsPDFStillRendersWhenTheBrandMarkIs16Bit(t *testing.T) {
 	assert.Greater(t, len(out), 1000)
 }
 
-// The wordmark is the documented fallback, so prove the document actually falls
-// back rather than merely surviving. Uses the *Plain renderer because production
-// compresses its streams (research R-025).
-func TestRenderTicketsPDFFallsBackToTheWordmarkForAnUnreadableMark(t *testing.T) {
-	out, err := notification.RenderTicketsPDFPlain(
+// ═════════════════════════════════════════════════════════════════════════════
+// A REFUSED MARK STEPS DOWN ONE RUNG, NOT STRAIGHT TO TEXT (spec 033 FR-014).
+//
+// `drawBrandMark` used to try exactly one image — the first of event logo,
+// operator override, embedded mark — and write the site name as TEXT the moment
+// gofpdf refused it, although the embedded Manjo mark was sitting right there and
+// always valid. Now it walks the candidates, and text is reached only when no
+// image at all can be drawn.
+//
+// HOW THIS IS OBSERVED, because the obvious assertions cannot see it:
+//
+//   - "an image is present" is always true — the QR code is an image;
+//   - "SiteName is present" is always true — the footer prints it.
+//
+// The two tests these replaced asserted "JIVE" was present and passed in both
+// worlds. What does discriminate is the NUMBER of image objects, compared with
+// a render of the same order that has no logo at all, where the embedded mark
+// is drawn. A refused mark that falls to text has fewer; one that steps down to
+// the embedded mark has exactly as many.
+// ═════════════════════════════════════════════════════════════════════════════
+
+// imageCount counts image XObjects. Object dictionaries are never inside a
+// compressed stream, so this reads the same on either renderer.
+func imageCount(doc []byte) int {
+	return bytes.Count(doc, []byte("/Subtype /Image"))
+}
+
+// platformMarkImageCount is the image count of a one-ticket document that draws
+// the embedded platform mark — the baseline every refused-mark case must match.
+func platformMarkImageCount(t *testing.T) int {
+	t.Helper()
+	doc, err := notification.RenderTicketsPDFPlain(sampleOrder(), sampleTickets(1), sampleBrand())
+	require.NoError(t, err)
+	return imageCount(doc)
+}
+
+// An EVENT's logo that decodes — so spec 031's derive step accepts it and, being
+// small, embeds it verbatim — but that gofpdf refuses: a 16-bit PNG.
+func TestRenderTicketsPDFStepsDownToThePlatformMarkWhenTheEventLogoIsRefused(t *testing.T) {
+	brand := sampleBrand()
+	brand.Logo = png16Bytes(t) // zero LogoFormat is PNG
+
+	doc, err := notification.RenderTicketsPDFPlain(sampleOrder(), sampleTickets(1), brand)
+
+	require.NoError(t, err, "a refused brand mark must never fail the document")
+	assert.Equal(t, platformMarkImageCount(t), imageCount(doc),
+		"the refused event logo fell to the text wordmark instead of the embedded Manjo mark")
+}
+
+// The same, for an operator override that gofpdf refuses: a JPEG behind a path
+// whose bytes are declared PNG.
+func TestRenderTicketsPDFStepsDownToThePlatformMarkWhenTheOverrideIsRefused(t *testing.T) {
+	doc, err := notification.RenderTicketsPDFPlain(
 		sampleOrder(), sampleTickets(1), brandFile(t, "logo.jpg", jpegBytes(t)))
 
 	require.NoError(t, err)
-	assert.Contains(t, pdfDrawnText(out), "JIVE")
+	assert.Equal(t, platformMarkImageCount(t), imageCount(doc),
+		"the refused override fell to the text wordmark instead of the embedded Manjo mark")
 }

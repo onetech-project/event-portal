@@ -21,23 +21,27 @@ describe("LeaderboardHeader", () => {
   });
 
   /*
-    An event with no logo still says whose board this is — and since spec 031
-    FR-007 it says so with a MARK beside the name, not with bare text.
+    An event with no logo wears the platform's Manjo mark, ALONE (spec 033
+    FR-006).
 
-    This assertion used to stop at "no image, name present". That passed for the
-    wrong reason: bare text is also what a broken stylesheet looks like, and it
-    disagreed with every other event-scoped surface. The icon is `aria-hidden`
-    (the name carries the meaning), so `queryByRole("img")` still finds nothing
-    — what changed is that something is now drawn.
+    It was a ticket glyph beside the event's name (spec 031 FR-007), and before
+    that the name as bare text. The 2026-11-11 clarification withdrew the name,
+    so an unbranded venue screen no longer names its event in the header — an
+    accepted cost, recorded in spec 033's edge cases. The name's absence and the
+    glyph's absence are both asserted, because either one coming back would be
+    the old rule returning.
   */
-  it("falls back to the icon mark and the event's name when there is no logo", () => {
+  it("falls back to the Manjo mark alone when there is no logo", () => {
     const { container } = render(
       <LeaderboardHeader event={{ name: "JIVE 2026", logo_url: "" }} />,
     );
 
-    expect(screen.queryByRole("img")).toBeNull();
-    expect(screen.getByText("JIVE 2026")).toBeInTheDocument();
-    expect(container.querySelector("svg")).not.toBeNull();
+    expect(screen.getByRole("img", { name: "Manjo" })).toHaveAttribute(
+      "src",
+      "/brand/manjo.png",
+    );
+    expect(screen.queryByText("JIVE 2026")).toBeNull();
+    expect(container.querySelector("svg")).toBeNull();
   });
 
   // `null` as well as `""`. `EventDetail.logo_url` is nullable and the board's
@@ -45,8 +49,8 @@ describe("LeaderboardHeader", () => {
   it("treats a null logo as no logo", () => {
     render(<LeaderboardHeader event={{ name: "JIVE 2026", logo_url: null }} />);
 
-    expect(screen.queryByRole("img")).toBeNull();
-    expect(screen.getByText("JIVE 2026")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Manjo" })).toBeInTheDocument();
+    expect(screen.queryByText("JIVE 2026")).toBeNull();
   });
 
   it("renders what it is given on the right", () => {

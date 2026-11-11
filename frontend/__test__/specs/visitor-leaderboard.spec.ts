@@ -1076,15 +1076,54 @@ test.describe("the event's mark on the board", () => {  /*
     ).toHaveAttribute("src", signedLinkTo(logoURL));
   });
 
-  test("an event with no logo gets the icon mark and its name", async ({
+  /*
+    SPEC 033 FR-008: A LOGO THAT CANNOT BE FETCHED FALLS BACK, IT DOES NOT BREAK.
+
+    The board is the surface where this bites, and the reason it is tested HERE
+    rather than only on the guest header: the board server-renders the event's
+    signed logo link, so the browser requests — and fails — the image while it
+    is still parsing HTML, BEFORE React hydrates and attaches the image's error
+    listener. React does not replay that event. A fix that only listened for
+    `error` would pass a unit test and still show a broken image on a venue
+    screen whose link expired overnight (research R4).
+
+    The outage is a refused request for the stored object, which is exactly
+    what an expired link or an unreachable store looks like to a browser. The
+    scenario records what it aborted and fails if that was nothing, because a
+    pattern that matched no request would test nothing (the same guard
+    guest-purchase's "a logo that cannot be fetched" carries).
+  */
+  test("a logo that cannot be fetched falls back to the Manjo mark", async ({
     page,
   }) => {
+    const board = await scoredBoard(token, "lb-logo-down", 3);
+    await attachEventLogo(board.event.id, token);
+
+    const aborted: string[] = [];
+    await page.route("**/ticketing/event/**", (route) => {
+      aborted.push(route.request().url());
+      return route.abort();
+    });
+
+    await page.goto(`/events/${board.event.slug}/leaderboard?view=board`);
+
+    await expect(
+      page.locator("header").getByRole("img", { name: "Manjo" }),
+    ).toBeVisible();
+    await expect.poll(() => aborted.length).toBeGreaterThan(0);
+  });
+
+  // Spec 033 FR-006: the Manjo mark ALONE. An unbranded venue screen no longer
+  // names its event in the header — an accepted cost (spec 033 edge cases).
+  test("an event with no logo gets the Manjo mark alone", async ({ page }) => {
     const board = await scoredBoard(token, "lb-logo-absent", 3);
 
     await page.goto(`/events/${board.event.slug}/leaderboard?view=board`);
 
     const header = page.locator("header");
-    await expect(header.getByText(board.event.name)).toBeVisible();
-    await expect(header.getByRole("img")).toHaveCount(0);
+    const mark = header.getByRole("img", { name: "Manjo" });
+    await expect(mark).toBeVisible();
+    await expect(mark).toHaveAttribute("src", "/brand/manjo.png");
+    await expect(header.getByText(board.event.name)).toHaveCount(0);
   });
 });

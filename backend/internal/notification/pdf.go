@@ -407,79 +407,33 @@ func drawBand(pdf *gofpdf.Fpdf, top, height float64) {
 	pdf.Rect(0, top, pageWidth, height, "F")
 }
 
-// drawBrandMark places the logo if one is configured and usable, and otherwise
-// writes the site name as a text wordmark.
+// drawBrandMark places the best brand mark gofpdf will accept, and writes the
+// site name as a text wordmark only when it accepts none.
 //
 // A decorative asset must never fail a delivery, so every failure path here is a
 // fallback rather than an error (research R-005). The file is read and validated
 // before gofpdf sees it, because gofpdf latches an error state that would then
 // fail the whole document.
+//
+// ─────────────────────────────────────────────────────────────────────────────
+// ONE RUNG DOWN PER FAILURE (spec 033 FR-014).
+//
+// This used to try exactly ONE image — the head of the precedence chain — and
+// write the site name as text the moment gofpdf refused it. But the embedded
+// Manjo mark was sitting one rung below and is always valid, so a refused event
+// logo produced a ticket with a text wordmark where an image could have been.
+// Now each candidate is tried in turn: the event's logo, the operator's
+// override, the embedded mark. Text is reached only when no image at all can be
+// drawn — which, with the embedded mark's bytes pinned by a test, means never.
+//
+// Each rung registers under its OWN gofpdf name (markSource.pdfName): gofpdf
+// caches images by name for the whole document, and the band is drawn once per
+// ticket page.
+// ─────────────────────────────────────────────────────────────────────────────
 func drawBrandMark(pdf *gofpdf.Fpdf, brand Branding, right, bandTop, bandHeight float64) {
-	if content, format := logoImage(brand); len(content) > 0 {
-		// DECLARED FROM THE BYTES, not hardcoded (spec 031 FR-011). This was a
-		// `const imageType = "PNG"`, which is correct for the embedded asset and
-		// wrong for an event's own mark — organisers upload JPEGs. gofpdf
-		// refuses a mismatch outright, and before FR-016a that refusal failed
-		// the entire document.
-		imageType := format.pdfImageType()
-		name := "brand-logo"
-		// Whether the document was already broken BEFORE this function touched
-		// it. Only an error THIS function latched may be cleared below; calling
-		// SetError(nil) unconditionally would swallow a failure that arrived
-		// earlier and hide it behind a decorative asset.
-		wasOK := pdf.Ok()
-		info := pdf.GetImageInfo(name)
-		if info == nil {
-			info = pdf.RegisterImageOptionsReader(name,
-				gofpdf.ImageOptions{ImageType: imageType}, bytes.NewReader(content))
-		}
-		if pdf.Ok() && info != nil && info.Height() > 0 {
-			// Fit to the BAND, not to an arbitrary width. The asset's background
-			// is opaque, so anything taller than the band draws a dark rectangle
-			// hanging past it — which is exactly what a width-driven auto height
-			// produced. Height is the constraint; width follows from the asset's
-			// own aspect ratio, so replacing the asset cannot break the layout.
-			height := bandHeight - 2*logoBandInset
-			width := height * info.Width() / info.Height()
-			pdf.ImageOptions(name, right-width, bandTop+logoBandInset, width, height, false,
-				gofpdf.ImageOptions{ImageType: imageType}, 0, "")
-			if pdf.Ok() {
-				return
-			}
-		}
-
-		// ═════════════════════════════════════════════════════════════════════
-		// CLEARING THE LATCHED ERROR, WHICH THIS CODE ONLY APPEARED TO DO
-		// (spec 031 FR-016a).
-		//
-		// Two defects, one line. The old code called `pdf.SetError(nil)` from
-		// inside the block above, and neither half of that worked:
-		//
-		//  1. `SetError` is `if f.err == nil && err != nil { f.err = err }`. It
-		//     is a SETTER that ignores nil, so `SetError(nil)` is a no-op and
-		//     has never cleared anything. `ClearError()` is the documented way,
-		//     and gofpdf describes it for exactly this case — "an error is used
-		//     to select an alternate form of the document".
-		//  2. It sat inside `if pdf.Ok() && …`, so it was only reached when
-		//     registration SUCCEEDED and placement failed. A failed
-		//     registration skipped the block entirely.
-		//
-		// So a brand mark gofpdf could not read latched an error that survived
-		// to `Output()`: `RenderTicketsPDF` returned an error, `buildDocuments`
-		// failed, and `SendTicketEmail` returned one too. The buyer received NO
-		// TICKETS AT ALL because a decorative image could not be read.
-		//
-		// Unreachable while the only mark was the embedded PNG. Spec 031 makes
-		// it reachable — an organiser's logo may be a JPEG, and a logo small
-		// enough to embed verbatim (FR-013) may be 16-bit or interlaced, both
-		// of which gofpdf refuses outright.
-		//
-		// `wasOK` bounds the clear to an error THIS function caused. Clearing
-		// unconditionally would swallow a failure that arrived earlier and hide
-		// it behind a decorative asset.
-		// ═════════════════════════════════════════════════════════════════════
-		if wasOK && !pdf.Ok() {
-			pdf.ClearError()
+	for _, candidate := range logoCandidates(brand) {
+		if placeBrandMark(pdf, candidate, right, bandTop, bandHeight) {
+			return
 		}
 	}
 
@@ -487,6 +441,79 @@ func drawBrandMark(pdf *gofpdf.Fpdf, brand Branding, right, bandTop, bandHeight 
 	pdf.SetFont("Helvetica", "B", 15)
 	pdf.SetXY(right-42, bandTop+(bandHeight-10)/2)
 	pdf.CellFormat(42, 10, latin1(strings.ToUpper(brand.SiteName)), "", 0, "R", false, 0, "")
+}
+
+// placeBrandMark registers and draws one candidate, reporting whether it is now
+// on the page. A refused candidate leaves the document exactly as healthy as it
+// found it, so the caller can try the next.
+func placeBrandMark(pdf *gofpdf.Fpdf, candidate logoCandidate, right, bandTop, bandHeight float64) bool {
+	// DECLARED FROM THE BYTES, not hardcoded (spec 031 FR-011). This was a
+	// `const imageType = "PNG"`, which is correct for the embedded asset and
+	// wrong for an event's own mark — organisers upload JPEGs. gofpdf
+	// refuses a mismatch outright, and before FR-016a that refusal failed
+	// the entire document.
+	imageType := candidate.format.pdfImageType()
+	name := candidate.source.pdfName()
+	// Whether the document was already broken BEFORE this candidate touched
+	// it. Only an error THIS candidate latched may be cleared below; calling
+	// SetError(nil) unconditionally would swallow a failure that arrived
+	// earlier and hide it behind a decorative asset.
+	wasOK := pdf.Ok()
+	info := pdf.GetImageInfo(name)
+	if info == nil {
+		info = pdf.RegisterImageOptionsReader(name,
+			gofpdf.ImageOptions{ImageType: imageType}, bytes.NewReader(candidate.content))
+	}
+	if pdf.Ok() && info != nil && info.Height() > 0 {
+		// Fit to the BAND, not to an arbitrary width. A mark taller than the
+		// band would hang past it — which is exactly what a width-driven auto
+		// height produced. Height is the constraint; width follows from the
+		// asset's own aspect ratio, so replacing the asset cannot break the
+		// layout (the Manjo mark is 43.3mm at this height — research R9).
+		height := bandHeight - 2*logoBandInset
+		width := height * info.Width() / info.Height()
+		pdf.ImageOptions(name, right-width, bandTop+logoBandInset, width, height, false,
+			gofpdf.ImageOptions{ImageType: imageType}, 0, "")
+		if pdf.Ok() {
+			return true
+		}
+	}
+
+	// ═════════════════════════════════════════════════════════════════════
+	// CLEARING THE LATCHED ERROR, WHICH THIS CODE ONLY APPEARED TO DO
+	// (spec 031 FR-016a).
+	//
+	// Two defects, one line. The old code called `pdf.SetError(nil)` from
+	// inside the block above, and neither half of that worked:
+	//
+	//  1. `SetError` is `if f.err == nil && err != nil { f.err = err }`. It
+	//     is a SETTER that ignores nil, so `SetError(nil)` is a no-op and
+	//     has never cleared anything. `ClearError()` is the documented way,
+	//     and gofpdf describes it for exactly this case — "an error is used
+	//     to select an alternate form of the document".
+	//  2. It sat inside `if pdf.Ok() && …`, so it was only reached when
+	//     registration SUCCEEDED and placement failed. A failed
+	//     registration skipped the block entirely.
+	//
+	// So a brand mark gofpdf could not read latched an error that survived
+	// to `Output()`: `RenderTicketsPDF` returned an error, `buildDocuments`
+	// failed, and `SendTicketEmail` returned one too. The buyer received NO
+	// TICKETS AT ALL because a decorative image could not be read.
+	//
+	// Unreachable while the only mark was the embedded PNG. Spec 031 makes
+	// it reachable — an organiser's logo may be a JPEG, and a logo small
+	// enough to embed verbatim (FR-013) may be 16-bit or interlaced, both
+	// of which gofpdf refuses outright.
+	//
+	// `wasOK` bounds the clear to an error THIS candidate caused. Clearing
+	// unconditionally would swallow a failure that arrived earlier and hide
+	// it behind a decorative asset. Since spec 033 the bound is applied PER
+	// RUNG, which is what lets the next candidate start on a clean document.
+	// ═════════════════════════════════════════════════════════════════════
+	if wasOK && !pdf.Ok() {
+		pdf.ClearError()
+	}
+	return false
 }
 
 // logoBandInset is the breathing room above and below the mark inside its band.

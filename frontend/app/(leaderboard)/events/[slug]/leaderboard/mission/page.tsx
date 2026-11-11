@@ -67,7 +67,8 @@ export default async function MissionPage({
         Server-rendered from the event this page ALREADY reads, so there is no
         second fetch and no swap after hydration. `LeaderboardHeader` is not
         reused: its right-hand slot is the board's visitor chip, and the mission
-        has no such state to show.
+        has no such state to show. An event with no logo wears the Manjo mark
+        here, alone, as every other surface does (spec 033 FR-006).
       */}
       <header>
         <EventMark

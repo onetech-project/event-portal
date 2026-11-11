@@ -395,7 +395,7 @@ func TestSendTicketEmailBodyHasEverySectionOfTheDesign(t *testing.T) {
 	body := f.mailer.sent[0].HTMLBody
 
 	sections := []string{
-		"cid:jive-logo-white.png",         // FR-023a real logo, referenced by content ID
+		"cid:manjo.png",                   // FR-023a real logo, referenced by content ID
 		"Hooray, you've got your ticket!", // FR-023 headline
 		"Budi Santoso",                    // FR-023 greeting
 		"Order Status",                    // FR-024
@@ -875,6 +875,50 @@ func TestEmailHeaderDoesNotPinTheMarksHeight(t *testing.T) {
 		"a pinned height distorts any logo that is not the platform mark's shape")
 	assert.Contains(t, body, "height:auto",
 		"the asset's own ratio is what decides the height")
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// THE MARK'S TEXT ALTERNATIVE NAMES WHOSE MARK IT IS (spec 033 FR-015).
+//
+// It was `Branding.SiteName` in every case — "JIVE" by default — so after the
+// platform mark became Manjo's it would have described a Manjo image as "JIVE",
+// and an organiser's logo as "JIVE" too. The `alt` now follows the rung the mark
+// resolved from: the event's own logo is named for the event, an operator's
+// override for the operator's site, and the platform mark is "Manjo".
+// ═════════════════════════════════════════════════════════════════════════════
+
+func TestEmailHeaderNamesThePlatformMarkManjo(t *testing.T) {
+	body, inline := notification.BuildEmailBody(sampleOrder(), sampleTickets(1), sampleBrand())
+
+	assert.Contains(t, body, `src="cid:manjo.png"`)
+	assert.Contains(t, body, `alt="Manjo"`)
+	assert.NotContains(t, body, `alt="JIVE"`,
+		"the platform mark is Manjo's; the configured site name must not describe it")
+	require.NotEmpty(t, inline)
+	assert.Equal(t, "manjo.png", inline[0].Filename)
+}
+
+func TestEmailHeaderNamesAnEventLogoByTheEvent(t *testing.T) {
+	order := sampleOrder()
+	order.Event.Name = "Rock & Roll Night"
+	brand := sampleBrand()
+	brand.Logo = pngBytes(t)
+
+	body, _ := notification.BuildEmailBody(order, sampleTickets(1), brand)
+
+	assert.Contains(t, body, `src="cid:event-logo.png"`)
+	assert.Contains(t, body, `alt="Rock &amp; Roll Night"`,
+		"an event's own logo is named for the event, HTML-escaped")
+}
+
+func TestEmailHeaderNamesAnOverrideBySiteName(t *testing.T) {
+	brand := brandFile(t, "override.png", pngBytes(t))
+
+	body, _ := notification.BuildEmailBody(sampleOrder(), sampleTickets(1), brand)
+
+	assert.Contains(t, body, `alt="JIVE"`,
+		"an operator's own platform mark is the operator's to name")
+	assert.NotContains(t, body, `alt="Manjo"`)
 }
 
 // SC-018 / FR-031b. The mark must always be allowed to scale down rather than

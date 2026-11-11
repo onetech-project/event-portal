@@ -453,7 +453,7 @@ func (s *Service) SendTicketEmail(ctx context.Context, orderID uuid.UUID) (strin
 // site read as one product (Figma 741-5105).
 const (
 	emailBrand    = "#cb1c4f"
-	emailBand     = "#151a26" // matches the logo's opaque background — see pdfBand
+	emailBand     = "#151a26" // the dark header band; the green Manjo mark reads at 4.6:1 on it — see pdfBand
 	emailInk      = "#18181b"
 	emailMuted    = "#6b7280"
 	emailRule     = "#e4e4e7"
@@ -469,9 +469,10 @@ const (
 // filenames — go-mail derives Content-ID from the name — so these constants are
 // the single place the two must agree.
 const (
-	// cidLogo names the PLATFORM's mark. An event's own is named for its format
-	// by `ImageFormat.filename()` — see logoPart in assets.go.
-	cidLogo = "jive-logo-white.png"
+	// cidLogo names the PLATFORM's mark — the Manjo mark since spec 033. An
+	// event's own is named for its format by `ImageFormat.filename()` — see
+	// logoPart in assets.go.
+	cidLogo = "manjo.png"
 	cidPin  = "location-pin.png"
 )
 
@@ -488,8 +489,29 @@ const (
 // It is still the single place the body's reference and the part's name agree,
 // which is what makes a dangling `cid:` unrepresentable.
 func logoCID(brand Branding) string {
-	_, _, filename := logoPart(brand)
+	_, _, filename, _ := logoPart(brand)
 	return filename
+}
+
+// logoAlt is the email mark's text alternative: WHOSE mark it is (spec 033
+// FR-015). It was the configured site name in every case, which described an
+// organiser's logo — and, once the platform mark became Manjo's, the Manjo mark —
+// as "JIVE".
+//
+// Returned unescaped; the caller escapes it into the attribute.
+func logoAlt(source markSource, eventName string, brand Branding) string {
+	switch source {
+	case sourceEvent:
+		if eventName != "" {
+			return eventName
+		}
+		return brand.SiteName
+	case sourceOverride:
+		// An operator's own platform mark is the operator's to name.
+		return brand.SiteName
+	default:
+		return "Manjo"
+	}
 }
 
 // buildEmailBody renders the buyer's confirmation email (Figma 741-5105): a dark
@@ -523,7 +545,7 @@ func buildEmailBody(order OrderDelivery, tickets []TicketDetail, brand Branding)
 
 	// The logo's bytes, name and media type are resolved TOGETHER, from one
 	// call, so the three cannot disagree about what is being attached.
-	logoContent, logoFormat, logoName := logoPart(brand)
+	logoContent, logoFormat, logoName, logoSource := logoPart(brand)
 	inline := []Attachment{
 		{
 			Filename:    logoName,
@@ -570,7 +592,7 @@ func buildEmailBody(order OrderDelivery, tickets []TicketDetail, brand Branding)
 	// roughly the left two-thirds of it and cut the rest off.
 	sb.WriteString(`<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:12px;overflow:hidden">`)
 
-	emailHeader(&sb, brand)
+	emailHeader(&sb, logoName, logoAlt(logoSource, eventName, brand))
 	emailGreeting(&sb, order, eventName)
 	emailOrderPanel(&sb, order)
 	emailEventBlock(&sb, order, eventName)
@@ -612,7 +634,7 @@ func buildEmailBody(order OrderDelivery, tickets []TicketDetail, brand Branding)
 // max-width/height:auto are kept regardless. They cost nothing at this size and
 // they are what stops any future asset or size change from scrolling the body
 // sideways on a small phone (SC-018).
-func emailHeader(sb *strings.Builder, brand Branding) {
+func emailHeader(sb *strings.Builder, cid, alt string) {
 	// ═════════════════════════════════════════════════════════════════════════
 	// NO FIXED HEIGHT (spec 031 FR-012).
 	//
@@ -632,7 +654,7 @@ func emailHeader(sb *strings.Builder, brand Branding) {
 			`style="display:block;border:0;outline:none;text-decoration:none;`+
 			`width:108px;max-width:100%%;height:auto">`+
 			`</td></tr>`,
-		emailBand, logoCID(brand), html.EscapeString(brand.SiteName))
+		emailBand, cid, html.EscapeString(alt))
 }
 
 // emailGreeting draws the confirmation headline and the greeting naming the
