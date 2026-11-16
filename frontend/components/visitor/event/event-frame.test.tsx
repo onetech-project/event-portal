@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EventFrame } from "./event-frame";
 import type { EventDetail } from "@/types/event/event";
 
-const SLUG = "jive-2026";
+const SLUG = "manjo-2026";
 
 // Mutable so each test can choose which screen of the journey it frames. The
 // detail page is the default; journey screens set a deeper path.
@@ -15,7 +15,7 @@ vi.mock("next/navigation", () => ({
 
 const EVENT: EventDetail = {
   id: "11111111-1111-1111-1111-111111111111",
-  name: "Jive Jakarta 2026",
+  name: "Manjo Jakarta 2026",
   slug: SLUG,
   venue: "JIExpo",
   address: "Kemayoran",

@@ -49,7 +49,7 @@ describe("ProofViewerDialog", () => {
 
     /*
       CAPTIONED BY WHAT THEY ARE, not by an account's name (FR-080): the
-      accounts are per-event configuration now, so "@JIVE" in a label would be
+      accounts are per-event configuration now, so "@MANJO" in a label would be
       the literal this feature spent a migration removing.
     */
     expect(await screen.findByAltText("Event account")).toHaveAttribute(

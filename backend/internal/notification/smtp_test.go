@@ -107,19 +107,19 @@ func TestComposeEmbedsInlineImagesAsRelatedParts(t *testing.T) {
 	wire := composed(t, notification.Message{
 		To:       "budi@example.com",
 		Subject:  "Your tickets",
-		HTMLBody: `<img src="cid:jive-logo-white.png">`,
+		HTMLBody: `<img src="cid:manjo.png">`,
 		Attachments: []notification.Attachment{
 			{Filename: "receipt-ORD-1.pdf", ContentType: "application/pdf", Content: []byte("%PDF-1.4 a")},
 			{Filename: "tickets-ORD-1.pdf", ContentType: "application/pdf", Content: []byte("%PDF-1.4 b")},
 		},
 		Inline: []notification.Attachment{
-			{Filename: "jive-logo-white.png", ContentType: "image/png", Content: []byte("\x89PNG\r\n\x1a\n")},
+			{Filename: "manjo.png", ContentType: "image/png", Content: []byte("\x89PNG\r\n\x1a\n")},
 		},
 	})
 
 	// The image is inline and addressable by the body.
-	assert.Contains(t, wire, `Content-Disposition: inline; filename="jive-logo-white.png"`)
-	assert.Contains(t, wire, "Content-ID: <jive-logo-white.png>")
+	assert.Contains(t, wire, `Content-Disposition: inline; filename="manjo.png"`)
+	assert.Contains(t, wire, "Content-ID: <manjo.png>")
 	assert.Contains(t, wire, "image/png")
 
 	// The HTML and the image live in a multipart/related, which is what makes a
@@ -130,7 +130,7 @@ func TestComposeEmbedsInlineImagesAsRelatedParts(t *testing.T) {
 	// files (FR-001) — the image is not one of them.
 	assert.Contains(t, wire, `Content-Disposition: attachment; filename="receipt-ORD-1.pdf"`)
 	assert.Contains(t, wire, `Content-Disposition: attachment; filename="tickets-ORD-1.pdf"`)
-	assert.NotContains(t, wire, `Content-Disposition: attachment; filename="jive-logo-white.png"`)
+	assert.NotContains(t, wire, `Content-Disposition: attachment; filename="manjo.png"`)
 }
 
 // A message with no inline parts must compose exactly as before — no stray

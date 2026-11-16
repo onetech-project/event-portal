@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
 import { expect, test } from "@playwright/test";
 
 import {
@@ -170,7 +173,7 @@ test.describe("Guest purchase, end to end", () => {
     const mail = await waitForMail(defaultHolder.email);
 
     // FR-005a / SC-022: the subject names the order and the event it belongs to.
-    // event.name is "UAT Full Journey" here, not "JIVE 2026", so this assertion
+    // event.name is "UAT Full Journey" here, not "MANJO 2026", so this assertion
     // also fails a hardcoded event name — which is what makes FR-005a's "read it
     // from the order" genuinely covered rather than merely stated.
     expect(mail.Subject).toBe(`[${orderNumber}] E-receipt & E-Ticket for ${event.name}`);
@@ -2298,18 +2301,24 @@ test.describe("the event's brand mark", () => {
 
     await page.goto("/events");
 
-    await expect(markOf(page)).toHaveAttribute(
-      "src",
-      "/brand/jive-logo-white.png",
-    );
+    // The platform mark is Manjo's since spec 033 (FR-005).
+    await expect(markOf(page)).toHaveAttribute("src", "/brand/manjo.png");
+    await expect(
+      page.getByRole("banner").getByRole("img", { name: "Manjo" }),
+    ).toBeVisible();
   });
 
   /*
-    US4 / FR-007. An event that never uploaded a logo is ORDINARY, not an error.
-    It gets a mark and its NAME — not an empty box, and not the platform's mark
-    pretending to be theirs.
+    Spec 033 FR-006 (amending 031 FR-007). An event that never uploaded a logo
+    is ORDINARY, not an error, and it wears the platform's Manjo mark — ALONE.
+
+    It was a ticket glyph beside the event's name until the 2026-11-11
+    clarification withdrew the name, so both the name and the glyph are asserted
+    ABSENT from the banner: either coming back is the old rule returning. The
+    glyph is matched by its lucide class rather than as "any svg", because the
+    banner also holds the Help link's WhatsApp icon.
   */
-  test("an event with no logo shows the icon mark and its name", async ({
+  test("an event with no logo shows the Manjo mark alone", async ({
     page,
   }) => {
     const { event } = await createSellableEvent(token, {
@@ -2321,8 +2330,10 @@ test.describe("the event's brand mark", () => {
     await page.goto(`/events/${event.slug}`);
 
     const banner = page.getByRole("banner");
-    await expect(banner.getByText("Unbranded Festival")).toBeVisible();
-    await expect(banner.getByRole("img")).toHaveCount(0);
+    await expect(banner.getByRole("img", { name: "Manjo" })).toBeVisible();
+    await expect(markOf(page)).toHaveAttribute("src", "/brand/manjo.png");
+    await expect(banner.getByText("Unbranded Festival")).toHaveCount(0);
+    await expect(banner.locator("svg.lucide-ticket")).toHaveCount(0);
   });
 
   /*
@@ -2363,6 +2374,14 @@ test.describe("the event's brand mark", () => {
     // …and the outage really happened: the logo's signed request was refused.
     await expect.poll(() => aborted.length).toBeGreaterThan(0);
     expect(aborted[0]).toContain("X-Amz-Signature=");
+
+    // Spec 033 FR-008: and the header shows the Manjo mark in its place, not a
+    // broken image. The page surviving was never the whole promise — a guest
+    // looking at a broken-image icon over the event they are buying reads it as
+    // a broken site.
+    await expect(
+      page.getByRole("banner").getByRole("img", { name: "Manjo" }),
+    ).toBeVisible();
   });
 });
 
@@ -2409,7 +2428,7 @@ test.describe("the event's mark on the buyer's documents", () => {
     const mail = await waitForMail(defaultHolder.email);
 
     // ONE inline logo part, named for the EVENT's mark rather than the
-    // platform's. The platform default keeps `jive-logo-white.png`, so this name
+    // platform's. The platform default is `manjo.png` (spec 033), so this name
     // is itself the evidence that an event logo was resolved.
     const logoPart = mail.Inline.find((part) =>
       part.FileName.startsWith("event-logo."),
@@ -2434,6 +2453,10 @@ test.describe("the event's mark on the buyer's documents", () => {
 
     // And nothing is fetched from the network to render the header.
     expect(mail.HTML).not.toContain("<img src=\"http");
+
+    // Spec 033 FR-015: the event's own mark is described by the EVENT, not by
+    // the platform's configured site name.
+    expect(mail.HTML).toContain(`alt="${event.name}"`);
   });
 
   /*
@@ -2466,13 +2489,31 @@ test.describe("the event's mark on the buyer's documents", () => {
 
     // Both documents arrive, unchanged by the absence of a logo.
     expect(mail.Attachments).toHaveLength(2);
+    const platformPart = mail.Inline.find(
+      (part) => part.FileName === "manjo.png",
+    );
     expect(
-      mail.Inline.some((part) => part.FileName === "jive-logo-white.png"),
-      "the platform mark is the fallback, and it must still be embedded",
-    ).toBe(true);
+      platformPart,
+      "the Manjo mark is the fallback, and it must still be embedded",
+    ).toBeDefined();
     expect(
       mail.Inline.some((part) => part.FileName.startsWith("event-logo.")),
       "an event with no logo must not produce an event-logo part",
     ).toBe(false);
+
+    // Spec 033 FR-004: the bytes the buyer receives are the SAME artwork the web
+    // serves. The API embeds its own copy (separate build contexts — research
+    // R3); this is the one place the two copies meet after a real SMTP hop.
+    const shipped = readFileSync(
+      path.join(import.meta.dirname, "..", "..", "public", "brand", "manjo.png"),
+    );
+    const embedded = await downloadAttachment(mail.ID, platformPart!.PartID);
+    expect(
+      embedded.equals(shipped),
+      "the email's fallback mark is not the Manjo asset the web serves",
+    ).toBe(true);
+
+    // FR-015: and it is described as what it is.
+    expect(mail.HTML).toContain('alt="Manjo"');
   });
 });

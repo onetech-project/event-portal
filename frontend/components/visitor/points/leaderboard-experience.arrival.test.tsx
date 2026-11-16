@@ -38,7 +38,7 @@ globalThis.EventSource = FakeEventSource;
 */
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
-  usePathname: () => "/events/jive-2026/leaderboard",
+  usePathname: () => "/events/manjo-2026/leaderboard",
   useSearchParams: () => new URLSearchParams(),
 }));
 
@@ -53,8 +53,8 @@ function board(count: number): PublicBoard {
   return {
     event: {
       id: "event-1",
-      name: "JIVE 2026",
-      slug: "jive-2026",
+      name: "MANJO 2026",
+      slug: "manjo-2026",
       logo_url: "",
     },
     ends_at: "2026-10-01T00:00:00Z",
@@ -83,7 +83,7 @@ function standing(): VisitorStanding {
       used_today: 0,
       daily_limit: 5,
       accounts: {
-        follow_event: "jive.expo",
+        follow_event: "manjo.expo",
         follow_platform: "manjoindonesia",
         platform_name: "Manjo",
       },
@@ -139,7 +139,7 @@ describe("LeaderboardExperience — the arrival", () => {
 
   it("opens on the intro, then the onboarding, then the board", () => {
     vi.useFakeTimers();
-    show(<LeaderboardExperience initial={board(5)} slug="jive-2026" />);
+    show(<LeaderboardExperience initial={board(5)} slug="manjo-2026" />);
 
     expect(
       screen.getByRole("heading", { name: "Welcome to Millions Vault" }),
@@ -175,7 +175,7 @@ describe("LeaderboardExperience — the arrival", () => {
   it("skips the held intro when the device asks for reduced motion", () => {
     vi.useFakeTimers();
     prefersReducedMotion(true);
-    show(<LeaderboardExperience initial={board(5)} slug="jive-2026" />);
+    show(<LeaderboardExperience initial={board(5)} slug="manjo-2026" />);
 
     act(() => {
       vi.advanceTimersByTime(0);
@@ -202,7 +202,7 @@ describe("LeaderboardExperience — the arrival", () => {
     show(
       <LeaderboardExperience
         initial={board(5)}
-        slug="jive-2026"
+        slug="manjo-2026"
         initialStanding={standing()}
       />,
     );

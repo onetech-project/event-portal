@@ -2456,7 +2456,7 @@ type UpdateEventUsernamePrefixRow struct {
 // That reverses spec 028's rule, which held existing handles fixed on the
 // grounds that "a handle already shown to a visitor must not change under
 // them". What it produced instead was a leaderboard showing two shapes at once,
-// `JAVER_04817263` beside `JIVER_00918822`, which reads as a fault rather than
+// `JAVER_04817263` beside `MANJOR_00918822`, which reads as a fault rather than
 // as a rename. A name the visitor CHOSE is still never touched: it lives in
 // `visitor_usernames`.
 //

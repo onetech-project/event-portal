@@ -32,7 +32,7 @@ func (f fixture) submissions(t *testing.T, filter points.StorySubmissionFilter) 
 func TestTheListNamesTheVisitorAndWhatTheyClaimed(t *testing.T) {
 	f := newFixture(t, &noRanking{}).withPublishedEvent().withStore(t, false)
 	f.storySettings(t, "100", 5)
-	_, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/77")
+	_, err := f.submitStory(t, "https://instagram.com/stories/manjo.expo/77")
 	require.NoError(t, err)
 
 	rows, total := f.submissions(t, points.StorySubmissionFilter{EventID: &f.eventID})
@@ -45,7 +45,7 @@ func TestTheListNamesTheVisitorAndWhatTheyClaimed(t *testing.T) {
 	assert.Equal(t, "Ada", rows[0].VisitorName)
 	assert.NotEmpty(t, rows[0].Username)
 	require.NotNil(t, rows[0].StoryLink)
-	assert.Equal(t, "https://instagram.com/stories/jive.expo/77", *rows[0].StoryLink)
+	assert.Equal(t, "https://instagram.com/stories/manjo.expo/77", *rows[0].StoryLink)
 	assert.Equal(t, "100", rows[0].PointsAwarded.String())
 	assert.Len(t, rows[0].Proofs, 3)
 }
@@ -67,7 +67,7 @@ func TestAClaimStoredWithNoLinkIsStillListedWithNone(t *testing.T) {
 	// ───────────────────────────────────────────────────────────────────────
 	f := newFixture(t, &noRanking{}).withPublishedEvent().withStore(t, false)
 	f.storySettings(t, "100", 5)
-	_, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/manage-1")
+	_, err := f.submitStory(t, "https://instagram.com/stories/manjo.expo/manage-1")
 	require.NoError(t, err)
 	// Both columns together: `story_submissions_link_paired` requires it.
 	_, err = f.pool.Exec(context.Background(),
@@ -86,7 +86,7 @@ func TestTheListIsNewestFirstAndPaged(t *testing.T) {
 	f.storySettings(t, "100", 5)
 	var ids []uuid.UUID
 	for i := range 3 {
-		result, err := f.submitStory(t, fmt.Sprintf("https://instagram.com/stories/jive.expo/%d", i))
+		result, err := f.submitStory(t, fmt.Sprintf("https://instagram.com/stories/manjo.expo/%d", i))
 		require.NoError(t, err)
 		ids = append(ids, result.SubmissionID)
 	}
@@ -105,7 +105,7 @@ func TestTheSearchFindsTheVisitorByAnyOfTheirNames(t *testing.T) {
 	f := newFixture(t, &noRanking{}).withPublishedEvent().withStore(t, false)
 	f.storySettings(t, "100", 5)
 	f.handleFor(t, f.email, "JAVER_00000042")
-	_, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/manage-2")
+	_, err := f.submitStory(t, "https://instagram.com/stories/manjo.expo/manage-2")
 	require.NoError(t, err)
 
 	for name, query := range map[string]string{
@@ -136,7 +136,7 @@ func TestAChosenNameIsWhatTheListSearchesAndShows(t *testing.T) {
 	f.storySettings(t, "100", 5)
 	f.handleFor(t, f.email, "JAVER_00000042")
 	f.chooseName(t, f.email, "Arjuna")
-	_, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/manage-3")
+	_, err := f.submitStory(t, "https://instagram.com/stories/manjo.expo/manage-3")
 	require.NoError(t, err)
 
 	rows, total := f.submissions(t, points.StorySubmissionFilter{EventID: &f.eventID, Query: "arjun"})
@@ -148,7 +148,7 @@ func TestAChosenNameIsWhatTheListSearchesAndShows(t *testing.T) {
 func TestAnAdminSeesOnlyTheirOwnEventAndASuperAdminSeesEvery(t *testing.T) {
 	f := newFixture(t, &noRanking{}).withPublishedEvent().withStore(t, false)
 	f.storySettings(t, "100", 5)
-	_, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/manage-4")
+	_, err := f.submitStory(t, "https://instagram.com/stories/manjo.expo/manage-4")
 	require.NoError(t, err)
 	elsewhere := uuid.New()
 
@@ -173,7 +173,7 @@ func TestAnAdminSeesOnlyTheirOwnEventAndASuperAdminSeesEvery(t *testing.T) {
 func TestTheProofsAreThreeShortLivedLinksScopedByEvent(t *testing.T) {
 	f := newFixture(t, &noRanking{}).withPublishedEvent().withStore(t, false)
 	f.storySettings(t, "100", 5)
-	result, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/manage-5")
+	result, err := f.submitStory(t, "https://instagram.com/stories/manjo.expo/manage-5")
 	require.NoError(t, err)
 
 	links, err := f.svc.StoryProofs(context.Background(), &f.eventID, result.SubmissionID)

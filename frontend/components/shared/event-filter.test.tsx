@@ -36,8 +36,8 @@ beforeEach(() => {
       ok: true,
       json: () =>
         Promise.resolve([
-          { id: "e1", name: "JIVE Jakarta" },
-          { id: "e2", name: "JIVE Bandung" },
+          { id: "e1", name: "MANJO Jakarta" },
+          { id: "e2", name: "MANJO Bandung" },
         ]),
     });
   }) as unknown as typeof fetch;
@@ -83,7 +83,7 @@ describe("EventFilter", () => {
     renderFilter("e2", ["tenant_id", "booth_id"]);
 
     await openIt();
-    await userEvent.click(await screen.findByText("JIVE Jakarta"));
+    await userEvent.click(await screen.findByText("MANJO Jakarta"));
 
     const next = new URLSearchParams(
       String(replace.mock.calls[0]?.[0]).split("?")[1],
@@ -126,7 +126,7 @@ describe("EventFilter", () => {
     renderFilter("e2");
 
     await openIt();
-    await userEvent.click(await screen.findByText("JIVE Jakarta"));
+    await userEvent.click(await screen.findByText("MANJO Jakarta"));
 
     const next = new URLSearchParams(
       String(replace.mock.calls[0]?.[0]).split("?")[1],

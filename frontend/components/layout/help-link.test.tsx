@@ -14,7 +14,7 @@ import type { EventSocialLink } from "@/types/event/event";
  * Split from one `site-chrome` file so each test sits beside its own subject,
  * which the directory contract requires (frontend-architecture-refactor FR-034).
  */
-const SLUG = "jive-2026";
+const SLUG = "manjo-2026";
 
 // Mutable module-scope params, the same shape event-frame.test.tsx uses for
 // usePathname. `{}` is what Next actually hands back on a non-event page — the
@@ -30,7 +30,7 @@ const INSTAGRAM: EventSocialLink = {
   platform_id: 2,
   platform_name: "Instagram",
   icon: "brand:instagram",
-  url: "https://instagram.com/jive-expo",
+  url: "https://instagram.com/manjo-expo",
   username: "",
   leaderboard: false,
 };

@@ -74,8 +74,8 @@ function harness() {
     terms_agreed_at: null,
     payment_started: true,
     event: {
-      name: "Jive",
-      slug: "jive-2026",
+      name: "Manjo",
+      slug: "manjo-2026",
       venue: "Stadion Madya GBK",
       address: "Jakarta, Indonesia",
       start_date: "2026-09-26T08:00:00Z",

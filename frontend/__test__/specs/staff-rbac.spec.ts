@@ -484,7 +484,7 @@ test.describe("A wrong address inside a workspace keeps its own chrome", () => {
     ).toBeVisible();
     // The workspace's own bar, not the guest header.
     await expect(page.getByRole("button", { name: /sign out/i })).toBeVisible();
-    await expect(page.getByRole("img", { name: "JIVE" })).toHaveCount(0);
+    await expect(page.getByRole("img", { name: "Manjo" })).toHaveCount(0);
 
     await page.getByRole("link", { name: /back to the till/i }).click();
     await expect(page).toHaveURL(/\/tenant$/);
@@ -503,6 +503,6 @@ test.describe("A wrong address inside a workspace keeps its own chrome", () => {
     await expect(
       page.getByRole("heading", { name: /couldn't find that page/i }),
     ).toBeVisible();
-    await expect(page.getByRole("img", { name: "JIVE" })).toHaveCount(0);
+    await expect(page.getByRole("img", { name: "Manjo" })).toHaveCount(0);
   });
 });

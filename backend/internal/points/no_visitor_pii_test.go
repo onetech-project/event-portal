@@ -37,7 +37,7 @@ their own code, in User Stories 4, 5 and 6.
 // timestamp or a points figure by accident.
 const (
 	pryingEmail = "ada@example.com" // the fixture's own holder
-	pryingLink  = "https://instagram.com/stories/jive.expo/9876543210987654321"
+	pryingLink  = "https://instagram.com/stories/manjo.expo/9876543210987654321"
 )
 
 // newVisitorLoggingFixture is a fixture whose service logs into `into` and

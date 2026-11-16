@@ -451,8 +451,8 @@ func Load() (*Config, error) {
 		SMTPFrom:     l.str("SMTP_FROM", "tickets@example.com"),
 		SMTPFromName: l.str("SMTP_FROM_NAME", "Event Ticketing"),
 
-		BrandSiteName:     l.str("BRAND_SITE_NAME", "JIVE"),
-		BrandSiteURL:      l.str("BRAND_SITE_URL", "https://www.jive-promotion.com/"),
+		BrandSiteName:     l.str("BRAND_SITE_NAME", "Manjo"),
+		BrandSiteURL:      l.str("BRAND_SITE_URL", "https://www.manjo.co.id/"),
 		BrandSupportEmail: l.str("BRAND_SUPPORT_EMAIL", "help@manjo.co.id"),
 		BrandLegalEntity:  l.str("BRAND_LEGAL_ENTITY", "PT Manjo Teknologi Indonesia"),
 		BrandAttribution:  l.str("BRAND_ATTRIBUTION", "Powered By Manjo"),

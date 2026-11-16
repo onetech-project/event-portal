@@ -16,7 +16,7 @@ func validGenderSet() map[int16]struct{} { return map[int16]struct{}{1: {}, 2: {
 
 func validRegistration() RegistrationRequest {
 	return RegistrationRequest{
-		Slug:                "jive-jakarta-2026",
+		Slug:                "manjo-jakarta-2026",
 		Name:                "Halo Registrant",
 		Email:               "halo@example.com",
 		Phone:               "628125567820",

@@ -83,6 +83,10 @@ func TicketFooterGeometry(address string) (left, width float64) {
 // FooterRightMargin is the x the block's right edge must meet.
 const FooterRightMargin = pageWidth - marginRight
 
+// ContentWide is the page's content width, the bound no band mark may exceed
+// (spec 033 research R9).
+const ContentWide = contentWide
+
 // BrandMarkBox reports the width and height the mark is drawn at inside the
 // header band, so a test can assert the band was sized to hold a legible mark
 // (FR-023b) rather than the mark squeezed to fit the band.
@@ -90,19 +94,23 @@ func BrandMarkBox(brand Branding) (w, h float64, ok bool) {
 	// The format is declared FROM THE BYTES, as drawBrandMark now does — a
 	// hardcoded "PNG" here would make this helper report a box for a JPEG mark
 	// that the real renderer never draws (spec 031 FR-011).
-	content, format := logoImage(brand)
-	if len(content) == 0 {
-		return 0, 0, false
+	//
+	// It reports the FIRST candidate gofpdf accepts, because that is the one
+	// drawBrandMark actually draws since spec 033 FR-014 — a refused event logo
+	// steps down to the next rung rather than to text.
+	for _, candidate := range logoCandidates(brand) {
+		pdf := gofpdf.New("P", "mm", "A4", "")
+		pdf.AddPage()
+		info := pdf.RegisterImageOptionsReader("probe",
+			gofpdf.ImageOptions{ImageType: candidate.format.pdfImageType()},
+			bytes.NewReader(candidate.content))
+		if !pdf.Ok() || info == nil || info.Height() == 0 {
+			continue
+		}
+		h = bandHeight - 2*logoBandInset
+		return h * info.Width() / info.Height(), h, true
 	}
-	pdf := gofpdf.New("P", "mm", "A4", "")
-	pdf.AddPage()
-	info := pdf.RegisterImageOptionsReader("probe",
-		gofpdf.ImageOptions{ImageType: format.pdfImageType()}, bytes.NewReader(content))
-	if !pdf.Ok() || info == nil || info.Height() == 0 {
-		return 0, 0, false
-	}
-	h = bandHeight - 2*logoBandInset
-	return h * info.Width() / info.Height(), h, true
+	return 0, 0, false
 }
 
 // --- Spec 016 Revision 5: colour seams -------------------------------------

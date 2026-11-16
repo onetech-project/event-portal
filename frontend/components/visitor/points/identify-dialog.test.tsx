@@ -51,7 +51,7 @@ describe("IdentifyDialog", () => {
     open();
 
     expect(
-      await screen.findByText("Welcome to the JIVE Challenge!"),
+      await screen.findByText("Welcome to the Manjo Challenge!"),
     ).toBeInTheDocument();
     expect(
       screen.getByText("Enter the email address associated with your e-ticket"),

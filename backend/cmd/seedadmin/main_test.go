@@ -128,7 +128,7 @@ func TestUsernameIsDerivedFromTheEmailLocalPart(t *testing.T) {
 	assert.Equal(t, "ada", UsernameFor("ada@example.com"))
 	assert.Equal(t, "ops.team", UsernameFor("Ops.Team@Example.COM"))
 	// `+` is not in the permitted set, so a tagged address strips it.
-	assert.Equal(t, "opsteamjive", UsernameFor("ops+team+jive@example.com"))
+	assert.Equal(t, "opsteammanjo", UsernameFor("ops+team+manjo@example.com"))
 	// An all-punctuation local part strips to nothing. `username` is NOT NULL,
 	// and "" would satisfy the column while being unusable.
 	assert.Equal(t, "admin", UsernameFor("!!!@example.com"))

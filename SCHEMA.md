@@ -40,7 +40,7 @@ CREATE TABLE events (
     -- Spec 027, migration 000039. MOVED HERE from `event_point_settings`.
     --
     -- The string every visitor display name at this event begins with --
-    -- `jive` gives `jive_04817263` (spec 028 FR-037).
+    -- `manjo` gives `manjo_04817263` (spec 028 FR-037).
     --
     -- Spec 029, migration 000053 era: CHANGING IT RE-ISSUES EVERY DEFAULT HANDLE
     -- at the event, before and after the change alike, keeping each handle's 8
@@ -559,8 +559,8 @@ CREATE TABLE event_social_media (
     platform_id SMALLINT NOT NULL REFERENCES master_social_media(id) ON DELETE RESTRICT,
     url TEXT NOT NULL, -- validated structurally on write (absolute, http/https, has a host); never fetched
     -- Spec 029 FR-080, migration 000056. The handle, WITHOUT its '@': the sigil is
-    -- punctuation a screen adds, and storing it would make "@jive.expo" and
-    -- "jive.expo" two spellings of one account. Nullable -- a mark in the footer
+    -- punctuation a screen adds, and storing it would make "@manjo.expo" and
+    -- "manjo.expo" two spellings of one account. Nullable -- a mark in the footer
     -- needs only a URL, and most rows will never carry one.
     username VARCHAR(30),
     -- Which of an event's accounts the leaderboard's mission asks visitors to
@@ -1040,7 +1040,7 @@ CREATE TABLE event_point_settings (
     default_award_period VARCHAR(10) NOT NULL DEFAULT 'LIFETIME'
         CHECK (default_award_period IN ('LIFETIME', 'DAY', 'WEEK', 'MONTH')),
     -- Spec 027, migration 000025. The prefix every visitor handle at this event
-    -- starts with -- `{prefix}_{8 digits}`, so 'jive' gives 'jive_04817263'.
+    -- starts with -- `{prefix}_{8 digits}`, so 'manjo' gives 'manjo_04817263'.
     --
     -- Here rather than on `events` because it is per-event configuration of the
     -- POINTS feature, seeded with its neighbours when the event is created

@@ -262,7 +262,7 @@ test.describe("US2: a ticket holder checks where they stand", () => {
     await page.goto(`/events/${board.event.slug}/leaderboard?view=board`);
 
     await page.getByRole("button", { name: "COME JOIN US!" }).click();
-    await expect(page.getByText("Welcome to the JIVE Challenge!")).toBeVisible();
+    await expect(page.getByText("Welcome to the Manjo Challenge!")).toBeVisible();
     // Nothing to send yet, so nothing to press.
     await expect(page.getByRole("button", { name: "Continue" })).toBeDisabled();
 
@@ -290,7 +290,7 @@ test.describe("US2: a ticket holder checks where they stand", () => {
     await page.getByRole("button", { name: "COME JOIN US!" }).click();
     await page.getByRole("button", { name: "Cancel" }).click();
 
-    await expect(page.getByText("Welcome to the JIVE Challenge!")).toHaveCount(0);
+    await expect(page.getByText("Welcome to the Manjo Challenge!")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "COME JOIN US!" })).toBeVisible();
     await expect(page.getByText("YOUR TOTAL POINTS")).toHaveCount(0);
   });
@@ -764,17 +764,17 @@ test.describe("US6: an organiser changes the default-name prefix", () => {
     const organiser = await context.newPage();
     await signInAs(organiser, admin, "/admin", /\/admin\//);
     await organiser.goto("/admin/event?tab=others");
-    await organiser.getByLabel("Visitor handle prefix").fill("JIVER");
+    await organiser.getByLabel("Visitor handle prefix").fill("MANJOR");
     await organiser.getByRole("button", { name: /save prefix/i }).click();
     await expect(toastWith(organiser, "Prefix saved")).toBeVisible({ timeout: 15_000 });
     await organiser.close();
 
     // FR-038: the open board follows within five seconds, keeping each name's
     // own eight digits — so nothing about WHO is where has changed.
-    await expect(podium(page).nth(0)).toContainText(`JIVER_${firstDigits}`, {
+    await expect(podium(page).nth(0)).toContainText(`MANJOR_${firstDigits}`, {
       timeout: 5_000,
     });
-    await expect(podium(page).nth(2)).toContainText(`JIVER_${thirdDigits}`, {
+    await expect(podium(page).nth(2)).toContainText(`MANJOR_${thirdDigits}`, {
       timeout: 5_000,
     });
     // The chosen name is the visitor's, whatever the organiser renames.
@@ -782,9 +782,9 @@ test.describe("US6: an organiser changes the default-name prefix", () => {
 
     // And the ranking is untouched: same three, same order.
     const after = await usernamesByEmail(adminToken);
-    expect(after.get(board.emails[0])).toBe(`JIVER_${firstDigits}`);
+    expect(after.get(board.emails[0])).toBe(`MANJOR_${firstDigits}`);
     expect(after.get(board.emails[1])).toBe("Arjuna");
-    expect(after.get(board.emails[2])).toBe(`JIVER_${thirdDigits}`);
+    expect(after.get(board.emails[2])).toBe(`MANJOR_${thirdDigits}`);
   });
 
   test("stamps a ticket issued afterwards with the new prefix", async ({ page }) => {
@@ -794,7 +794,7 @@ test.describe("US6: an organiser changes the default-name prefix", () => {
 
     await signInAs(page, admin, "/admin", /\/admin\//);
     await page.goto("/admin/event?tab=others");
-    await page.getByLabel("Visitor handle prefix").fill("JIVER");
+    await page.getByLabel("Visitor handle prefix").fill("MANJOR");
     await page.getByRole("button", { name: /save prefix/i }).click();
     await expect(toastWith(page, "Prefix saved")).toBeVisible({ timeout: 15_000 });
 
@@ -825,7 +825,7 @@ test.describe("US6: an organiser changes the default-name prefix", () => {
     await adjustPoints(adminToken, email, "10");
 
     const names = await usernamesByEmail(adminToken);
-    expect(names.get(email)).toMatch(/^JIVER_\d{8}$/);
+    expect(names.get(email)).toMatch(/^MANJOR_\d{8}$/);
   });
 });
 
@@ -1076,15 +1076,54 @@ test.describe("the event's mark on the board", () => {  /*
     ).toHaveAttribute("src", signedLinkTo(logoURL));
   });
 
-  test("an event with no logo gets the icon mark and its name", async ({
+  /*
+    SPEC 033 FR-008: A LOGO THAT CANNOT BE FETCHED FALLS BACK, IT DOES NOT BREAK.
+
+    The board is the surface where this bites, and the reason it is tested HERE
+    rather than only on the guest header: the board server-renders the event's
+    signed logo link, so the browser requests — and fails — the image while it
+    is still parsing HTML, BEFORE React hydrates and attaches the image's error
+    listener. React does not replay that event. A fix that only listened for
+    `error` would pass a unit test and still show a broken image on a venue
+    screen whose link expired overnight (research R4).
+
+    The outage is a refused request for the stored object, which is exactly
+    what an expired link or an unreachable store looks like to a browser. The
+    scenario records what it aborted and fails if that was nothing, because a
+    pattern that matched no request would test nothing (the same guard
+    guest-purchase's "a logo that cannot be fetched" carries).
+  */
+  test("a logo that cannot be fetched falls back to the Manjo mark", async ({
     page,
   }) => {
+    const board = await scoredBoard(token, "lb-logo-down", 3);
+    await attachEventLogo(board.event.id, token);
+
+    const aborted: string[] = [];
+    await page.route("**/ticketing/event/**", (route) => {
+      aborted.push(route.request().url());
+      return route.abort();
+    });
+
+    await page.goto(`/events/${board.event.slug}/leaderboard?view=board`);
+
+    await expect(
+      page.locator("header").getByRole("img", { name: "Manjo" }),
+    ).toBeVisible();
+    await expect.poll(() => aborted.length).toBeGreaterThan(0);
+  });
+
+  // Spec 033 FR-006: the Manjo mark ALONE. An unbranded venue screen no longer
+  // names its event in the header — an accepted cost (spec 033 edge cases).
+  test("an event with no logo gets the Manjo mark alone", async ({ page }) => {
     const board = await scoredBoard(token, "lb-logo-absent", 3);
 
     await page.goto(`/events/${board.event.slug}/leaderboard?view=board`);
 
     const header = page.locator("header");
-    await expect(header.getByText(board.event.name)).toBeVisible();
-    await expect(header.getByRole("img")).toHaveCount(0);
+    const mark = header.getByRole("img", { name: "Manjo" });
+    await expect(mark).toBeVisible();
+    await expect(mark).toHaveAttribute("src", "/brand/manjo.png");
+    await expect(header.getByText(board.event.name)).toHaveCount(0);
   });
 });

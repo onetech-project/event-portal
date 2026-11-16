@@ -55,7 +55,7 @@ const BUNDLE = "33333333-3333-3333-3333-333333333333";
 const day1: SelectionLine = {
   kind: "ticket",
   id: DAY1,
-  name: "Jive (Day 1) - 26 Apr 2026",
+  name: "Manjo (Day 1) - 26 Apr 2026",
   unitPrice: "35000.00",
   quantity: 1,
 };
@@ -63,13 +63,13 @@ const day1: SelectionLine = {
 const day2: SelectionLine = {
   ...day1,
   id: DAY2,
-  name: "Jive (Day 2) - 27 Apr 2026",
+  name: "Manjo (Day 2) - 27 Apr 2026",
 };
 
 const bundle: SelectionLine = {
   kind: "package",
   id: BUNDLE,
-  name: "Jive (Day 1 and 2) - 26 - 27 Apr 2026",
+  name: "Manjo (Day 1 and 2) - 26 - 27 Apr 2026",
   unitPrice: "50000.00",
   quantity: 1,
 };
@@ -111,8 +111,8 @@ function renderSelection(lines: SelectionLine[] = [day1]) {
     <SelectionSummary
       lines={lines}
       eventId="11111111-0000-0000-0000-000000000000"
-      eventSlug="jive-2026"
-      eventName="Jive Indonesia 2026"
+      eventSlug="manjo-2026"
+      eventName="Manjo Indonesia 2026"
     />,
   );
 }
@@ -132,8 +132,8 @@ describe("SelectionSummary", () => {
       <SelectionSummary
         lines={[]}
         eventId="11111111-0000-0000-0000-000000000000"
-        eventSlug="jive-2026"
-        eventName="Jive Indonesia 2026"
+        eventSlug="manjo-2026"
+        eventName="Manjo Indonesia 2026"
       />,
     );
 
@@ -147,8 +147,8 @@ describe("SelectionSummary", () => {
       <SelectionSummary
         lines={[day1]}
         eventId="11111111-0000-0000-0000-000000000000"
-        eventSlug="jive-2026"
-        eventName="Jive Indonesia 2026"
+        eventSlug="manjo-2026"
+        eventName="Manjo Indonesia 2026"
       />,
     );
 
@@ -163,8 +163,8 @@ describe("SelectionSummary", () => {
       <SelectionSummary
         lines={[day1, day2]}
         eventId="11111111-0000-0000-0000-000000000000"
-        eventSlug="jive-2026"
-        eventName="Jive Indonesia 2026"
+        eventSlug="manjo-2026"
+        eventName="Manjo Indonesia 2026"
       />,
     );
 
@@ -177,8 +177,8 @@ describe("SelectionSummary", () => {
       <SelectionSummary
         lines={[bundle]}
         eventId="11111111-0000-0000-0000-000000000000"
-        eventSlug="jive-2026"
-        eventName="Jive Indonesia 2026"
+        eventSlug="manjo-2026"
+        eventName="Manjo Indonesia 2026"
       />,
     );
 
@@ -194,8 +194,8 @@ describe("SelectionSummary", () => {
       <SelectionSummary
         lines={[day1, bundle]}
         eventId="11111111-0000-0000-0000-000000000000"
-        eventSlug="jive-2026"
-        eventName="Jive Indonesia 2026"
+        eventSlug="manjo-2026"
+        eventName="Manjo Indonesia 2026"
       />,
     );
 
@@ -209,8 +209,8 @@ describe("SelectionSummary", () => {
       <SelectionSummary
         lines={[{ ...bundle, quantity: 3 }]}
         eventId="11111111-0000-0000-0000-000000000000"
-        eventSlug="jive-2026"
-        eventName="Jive Indonesia 2026"
+        eventSlug="manjo-2026"
+        eventName="Manjo Indonesia 2026"
       />,
     );
 
@@ -276,7 +276,7 @@ describe("SelectionSummary availability gate", () => {
           ticket_type_id: DAY2,
           code: "TICKET_TYPE_NOT_ON_SALE",
           message:
-            'Ticket type "Jive (Day 2) - 27 Apr 2026" is not currently on sale.',
+            'Ticket type "Manjo (Day 2) - 27 Apr 2026" is not currently on sale.',
         }),
       ],
     });
@@ -345,8 +345,8 @@ describe("SelectionSummary availability gate", () => {
       <SelectionSummary
         lines={[{ ...day1, quantity: 2 }]}
         eventId="11111111-0000-0000-0000-000000000000"
-        eventSlug="jive-2026"
-        eventName="Jive Indonesia 2026"
+        eventSlug="manjo-2026"
+        eventName="Manjo Indonesia 2026"
       />,
     );
 
@@ -371,8 +371,8 @@ describe("SelectionSummary availability gate", () => {
         <SelectionSummary
           lines={lines}
           eventId="11111111-0000-0000-0000-000000000000"
-          eventSlug="jive-2026"
-          eventName="Jive Indonesia 2026"
+          eventSlug="manjo-2026"
+          eventName="Manjo Indonesia 2026"
         />,
       );
 

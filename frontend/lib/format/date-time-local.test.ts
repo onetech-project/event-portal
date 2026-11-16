@@ -93,7 +93,7 @@ describe("formatPeriodLabel", () => {
    * ═══════════════════════════════════════════════════════════════════════════
    * NO RANGE IS NOT NO CAPTION.
    *
-   * The caption is a sentence — "Total Registrations — JIVE Jakarta —
+   * The caption is a sentence — "Total Registrations — MANJO Jakarta —
    * September 2026" — and an empty `{period}` leaves it ending in a dangling
    * dash, which reads as a failed lookup rather than as "no filter applied".
    * ═══════════════════════════════════════════════════════════════════════════

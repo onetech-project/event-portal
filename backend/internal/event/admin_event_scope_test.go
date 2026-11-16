@@ -256,7 +256,7 @@ func TestAnUnscopedCallerIsRefusedTheAdminEventSurface(t *testing.T) {
 //
 // What that reasoning missed is the SCREEN it produces. An event that renames
 // its prefix mid-event then shows two shapes on one leaderboard —
-// `JAVER_04817263` beside `JIVER_00918822` — and nobody reading it can tell
+// `JAVER_04817263` beside `MANJOR_00918822` — and nobody reading it can tell
 // whether that is a rename in progress or a bug. The organiser asked for one
 // name for their event, and half of it silently opted out.
 //

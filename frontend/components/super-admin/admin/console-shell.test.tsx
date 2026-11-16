@@ -39,6 +39,17 @@ describe("ConsoleShell", () => {
     expect(screen.getByText("page body")).toBeInTheDocument();
   });
 
+  // A Super Admin acts on no single event, so there is never a logo to wear:
+  // the rail always shows the platform's Manjo mark (spec 033 FR-007).
+  it("wears the Manjo mark in the rail", () => {
+    renderAt("/super-admin/events");
+
+    expect(screen.getByRole("img", { name: "Manjo" })).toHaveAttribute(
+      "src",
+      "/brand/manjo.png",
+    );
+  });
+
   /**
    * Every destination, in the order the two sections put them (design node
    * 1109-7764): the day-to-day surfaces first, then a "System" group.

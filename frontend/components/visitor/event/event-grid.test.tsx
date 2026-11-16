@@ -9,8 +9,8 @@ import type { EventSummary } from "@/types/event/event";
 const EVENTS: EventSummary[] = [
   {
     id: "11111111-1111-1111-1111-111111111111",
-    name: "Jive Jakarta 2026",
-    slug: "jive-2026",
+    name: "Manjo Jakarta 2026",
+    slug: "manjo-2026",
     venue: "JIExpo",
     address: "Kemayoran",
     start_date: "2026-08-20T12:00:00Z",
@@ -52,13 +52,13 @@ describe("EventGrid", () => {
   it("renders every published event as a card linking to its detail page", () => {
     renderGrid(EVENTS);
 
-    expect(screen.getByText("Jive Jakarta 2026")).toBeTruthy();
+    expect(screen.getByText("Manjo Jakarta 2026")).toBeTruthy();
     expect(screen.getByText("Rock Fest")).toBeTruthy();
     expect(screen.getByText("JIExpo")).toBeTruthy();
 
     const links = screen.getAllByRole("link");
     expect(links.map((l) => l.getAttribute("href"))).toEqual([
-      "/events/jive-2026",
+      "/events/manjo-2026",
       "/events/rock-fest",
     ]);
   });

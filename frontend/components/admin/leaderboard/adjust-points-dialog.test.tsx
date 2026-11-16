@@ -49,7 +49,7 @@ beforeEach(() => {
 
 const target = {
   email: "ada@example.com",
-  username: "jive_04812345",
+  username: "manjo_04812345",
   points: "1500",
 };
 
@@ -80,7 +80,7 @@ describe("AdjustPointsDialog", () => {
     // sure of before pressing Save.
     render(<AdjustPointsDialog target={target} onClose={vi.fn()} />);
 
-    expect(await screen.findByText("jive_04812345")).toBeTruthy();
+    expect(await screen.findByText("manjo_04812345")).toBeTruthy();
   });
 
   it("starts on ADD, which is a recorded decision and not an accident", async () => {

@@ -22,7 +22,7 @@ vi.mock("@/lib/server/visitor", () => ({
 const { submitStory } = await import("./submit-story");
 
 const CLAIM = {
-  story_link: "https://instagram.com/stories/jive.expo/1",
+  story_link: "https://instagram.com/stories/manjo.expo/1",
   follow_event: "up-0",
   follow_platform: "up-1",
   story: "up-2",
@@ -51,7 +51,7 @@ describe("submitStory", () => {
       method: "POST",
       visitorToken: "visitor-token-1",
       body: {
-        story_link: "https://instagram.com/stories/jive.expo/1",
+        story_link: "https://instagram.com/stories/manjo.expo/1",
         proofs: [
           { role: "follow_event", upload_id: "up-0" },
           { role: "follow_platform", upload_id: "up-1" },

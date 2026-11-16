@@ -58,6 +58,12 @@ type Branding struct {
 	// the embedded asset rather than to nothing, so a typo in an environment
 	// variable cannot strip the mark from every document.
 	//
+	// The embedded asset is the green Manjo mark since spec 033, and the e-ticket
+	// now walks the chain rung by rung: a mark gofpdf refuses steps down to the
+	// next IMAGE, and the text wordmark is reached only when none can be drawn
+	// (FR-014). The email takes the chain's head and names it for whose it is
+	// (FR-015).
+	//
 	// Spec 016 FR-035 and FR-036 said this MUST NOT vary per event. Spec 031
 	// amended both: the site address, customer-service address and attribution
 	// remain platform-wide, and the MARK became the event's own.

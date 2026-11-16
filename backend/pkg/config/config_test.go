@@ -328,8 +328,8 @@ func TestLoadDefaultsEveryBrandingValue(t *testing.T) {
 	cfg, err := config.Load()
 
 	require.NoError(t, err)
-	assert.Equal(t, "JIVE", cfg.BrandSiteName)
-	assert.Equal(t, "https://www.jive-promotion.com/", cfg.BrandSiteURL)
+	assert.Equal(t, "Manjo", cfg.BrandSiteName)
+	assert.Equal(t, "https://www.manjo.co.id/", cfg.BrandSiteURL)
 	assert.Equal(t, "help@manjo.co.id", cfg.BrandSupportEmail)
 	assert.Equal(t, "PT Manjo Teknologi Indonesia", cfg.BrandLegalEntity)
 	assert.Equal(t, "Powered By Manjo", cfg.BrandAttribution)
@@ -727,7 +727,7 @@ func TestLoadValidatesTheBrowserFacingStoreAddress(t *testing.T) {
 	}
 
 	refused := []string{
-		"https://storage-hwc-api.manjo.co.id/uat-jive",
+		"https://storage-hwc-api.manjo.co.id/uat-manjo",
 		"https://storage-hwc-api.manjo.co.id/?x=1",
 		"https://storage-hwc-api.manjo.co.id/#frag",
 		"ftp://storage-hwc-api.manjo.co.id",

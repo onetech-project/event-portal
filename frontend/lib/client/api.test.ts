@@ -58,12 +58,12 @@ describe("apiFetch", () => {
       failure(404, { code: 404002, message: "No terms authored yet." }),
     );
 
-    await expect(apiFetch("/api/events/jive/terms")).rejects.toMatchObject({
+    await expect(apiFetch("/api/events/manjo/terms")).rejects.toMatchObject({
       status: 404,
       code: 404002,
       message: "No terms authored yet.",
     });
-    await expect(apiFetch("/api/events/jive/terms")).rejects.toBeInstanceOf(
+    await expect(apiFetch("/api/events/manjo/terms")).rejects.toBeInstanceOf(
       ApiError,
     );
   });

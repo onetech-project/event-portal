@@ -210,9 +210,9 @@ describe("SocialLinksCard", () => {
     await choosePlatform("Instagram");
     await userEvent.type(
       screen.getByLabelText("URL"),
-      "https://instagram.com/jive",
+      "https://instagram.com/manjo",
     );
-    await userEvent.type(screen.getByLabelText("Username"), "  jive.expo  ");
+    await userEvent.type(screen.getByLabelText("Username"), "  manjo.expo  ");
     await userEvent.click(
       screen.getByRole("switch", { name: /use for the leaderboard/i }),
     );
@@ -221,8 +221,8 @@ describe("SocialLinksCard", () => {
     expect(createContentBlock).toHaveBeenCalledWith(EVENT_ID, "super-admin", {
       kind: "social-media",
       platform_id: 2,
-      url: "https://instagram.com/jive",
-      username: "jive.expo",
+      url: "https://instagram.com/manjo",
+      username: "manjo.expo",
       leaderboard: true,
     });
   });
@@ -236,7 +236,7 @@ describe("SocialLinksCard", () => {
     await choosePlatform("Instagram");
     await userEvent.type(
       screen.getByLabelText("URL"),
-      "https://instagram.com/jive",
+      "https://instagram.com/manjo",
     );
 
     /*
@@ -252,7 +252,7 @@ describe("SocialLinksCard", () => {
     await userEvent.click(choice);
     expect(choice).toHaveAttribute("aria-checked", "false");
 
-    await userEvent.type(screen.getByLabelText("Username"), "jive.expo");
+    await userEvent.type(screen.getByLabelText("Username"), "manjo.expo");
     await userEvent.click(choice);
     expect(choice).toHaveAttribute("aria-checked", "true");
   });
@@ -264,14 +264,14 @@ describe("SocialLinksCard", () => {
         platform_id: 2,
         platform_name: "Instagram",
         icon: "brand:instagram",
-        url: "https://instagram.com/jive",
-        username: "jive.expo",
+        url: "https://instagram.com/manjo",
+        username: "manjo.expo",
         leaderboard: true,
       },
     ]);
 
     expect(screen.getByText("Leaderboard")).toBeInTheDocument();
-    expect(screen.getByText("@jive.expo")).toBeInTheDocument();
+    expect(screen.getByText("@manjo.expo")).toBeInTheDocument();
   });
 
   // FR-014's refusal has to reach the admin as something they can act on. The

@@ -32,14 +32,14 @@ func receiptOrder() notification.OrderDelivery {
 		TotalAmount: decimal.RequireFromString("121550"),
 		Items: []notification.ReceiptLine{
 			{
-				Name: "Jive Jakarta International Vape (Day 1)", Quantity: 2,
+				Name: "Manjo Jakarta International Vape (Day 1)", Quantity: 2,
 				UnitPrice:       decimal.RequireFromString("35000"),
 				Subtotal:        decimal.RequireFromString("70000"),
 				AdmissionStarts: []time.Time{time.Date(2026, 4, 26, 10, 0, 0, 0, time.UTC)},
 				Descriptor:      "Expo Entrance Ticket",
 			},
 			{
-				Name: "Jive Jakarta International Vape (Day 2)", Quantity: 1,
+				Name: "Manjo Jakarta International Vape (Day 2)", Quantity: 1,
 				UnitPrice:       decimal.RequireFromString("35000"),
 				Subtotal:        decimal.RequireFromString("35000"),
 				AdmissionStarts: []time.Time{time.Date(2026, 4, 27, 10, 0, 0, 0, time.UTC)},
@@ -51,8 +51,8 @@ func receiptOrder() notification.OrderDelivery {
 			{Name: "Application Fee (Admin Fee)", Amount: decimal.RequireFromString("5000")},
 		},
 		Event: notification.DeliveryEvent{
-			Name:    "JIVE 2026",
-			Venue:   "JIVE Jakarta",
+			Name:    "MANJO 2026",
+			Venue:   "MANJO Jakarta",
 			Address: "Pademangan, Jkt Utara, Daerah Khusus Ibukota Jakarta 14410",
 		},
 		Payment: notification.PaymentSummary{
@@ -137,8 +137,8 @@ func TestRenderReceiptPDFItemizesEveryLine(t *testing.T) {
 	// appears as `\(Day 1\)` in the content stream. Asserting the escaped form is
 	// deliberate — searching for the raw form would silently never match.
 	assert.Contains(t, text, "Product")
-	assert.Contains(t, text, "Jive Jakarta International Vape \\(Day 1\\)")
-	assert.Contains(t, text, "Jive Jakarta International Vape \\(Day 2\\)")
+	assert.Contains(t, text, "Manjo Jakarta International Vape \\(Day 1\\)")
+	assert.Contains(t, text, "Manjo Jakarta International Vape \\(Day 2\\)")
 	assert.Contains(t, text, "x 2")
 	assert.Contains(t, text, "x 1")
 	assert.Contains(t, text, "IDR 70.000")

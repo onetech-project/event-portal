@@ -106,7 +106,7 @@ func movements() map[string]func(t *testing.T, f fixture, rec *recordingRanking)
 		"a story claim": func(t *testing.T, f fixture, rec *recordingRanking) {
 			f.storySettings(t, "100", 5)
 			rec.forget()
-			_, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/ranking-1")
+			_, err := f.submitStory(t, "https://instagram.com/stories/manjo.expo/ranking-1")
 			require.NoError(t, err)
 		},
 		"an admin adjustment": func(t *testing.T, f fixture, rec *recordingRanking) {

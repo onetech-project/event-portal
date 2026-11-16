@@ -13,7 +13,7 @@ import type { RegistrationPrereqs } from "@/types/ticket/registration";
 const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push, replace: vi.fn(), refresh: vi.fn() }),
-  usePathname: () => "/events/jive-2026/register/tt-1",
+  usePathname: () => "/events/manjo-2026/register/tt-1",
   useSearchParams: () => new URLSearchParams(),
 }));
 
@@ -37,7 +37,7 @@ const { RegistrationForm } = await import("./registration-form");
 const PREREQS: RegistrationPrereqs = {
   ticket_type_id: "tt-1",
   ticket_type_name: "Invitation",
-  event: { id: "ev-1", name: "JIVE 2026", slug: "jive-2026" },
+  event: { id: "ev-1", name: "MANJO 2026", slug: "manjo-2026" },
   event_terms_id: "terms-1",
   event_terms_updated_at: "2026-08-01T00:00:00Z",
   genders: [
@@ -52,7 +52,7 @@ function show() {
   });
   render(
     <QueryClientProvider client={client}>
-      <RegistrationForm slug="jive-2026" ticketId="tt-1" prereqs={PREREQS} />
+      <RegistrationForm slug="manjo-2026" ticketId="tt-1" prereqs={PREREQS} />
       <Toaster />
     </QueryClientProvider>,
   );

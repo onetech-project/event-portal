@@ -8,13 +8,14 @@ import { HeaderEventMark } from "./header-event-mark";
 import type { EventBrand } from "@/types/event/event";
 
 /**
- * The guest header's brand mark (spec 031 FR-004, FR-005, FR-007).
+ * The guest header's brand mark (spec 031 FR-004, FR-005; spec 033 FR-005,
+ * FR-006 — the platform mark and the no-logo fallback are both the Manjo mark).
  *
  * The harness mirrors `help-link.test.tsx` exactly, because the component does:
  * both are client leaves that resolve the current event from a layout above
  * `events/[slug]/` and fall back totally when they cannot.
  */
-const SLUG = "jive-2026";
+const SLUG = "manjo-2026";
 
 // Mutable module-scope params. `{}` is what Next hands back on a page that
 // names no single event — the event LIST and every dead end — which is the
@@ -58,26 +59,76 @@ beforeEach(() => {
 
 describe("HeaderEventMark", () => {
   it("shows the event's logo once it resolves", async () => {
-    withBrand({ name: "JIVE 2026", logo_url: "https://cdn.example/l.png" });
+    withBrand({ name: "MANJO 2026", logo_url: "https://cdn.example/l.png" });
     render(<HeaderEventMark />, { wrapper: Providers });
 
     await waitFor(() =>
-      expect(screen.getByRole("img", { name: "JIVE 2026" })).toHaveAttribute(
+      expect(screen.getByRole("img", { name: "MANJO 2026" })).toHaveAttribute(
         "src",
         "https://cdn.example/l.png",
       ),
     );
   });
 
-  // FR-007: an event that never uploaded one still says whose event it is.
-  it("falls back to the icon mark and the name for an event with no logo", async () => {
-    withBrand({ name: "JIVE 2026", logo_url: null });
+  // Spec 033 FR-006: an event that never uploaded one wears the Manjo mark, and
+  // nothing beside it — the event's name no longer accompanies the fallback.
+  it("shows the Manjo mark alone for an event with no logo", async () => {
+    withBrand({ name: "MANJO 2026", logo_url: null });
     render(<HeaderEventMark />, { wrapper: Providers });
 
-    await waitFor(() =>
-      expect(screen.getByText("JIVE 2026")).toBeInTheDocument(),
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
+    expect(screen.getByRole("img", { name: "Manjo" })).toHaveAttribute(
+      "src",
+      "/brand/manjo.png",
     );
-    expect(screen.queryByRole("img", { name: "JIVE 2026" })).toBeNull();
+    expect(screen.queryByText("MANJO 2026")).toBeNull();
+    expect(screen.queryByRole("img", { name: "MANJO 2026" })).toBeNull();
+  });
+
+  /*
+    SC-007: AN UNBRANDED EVENT'S HEADER NEVER VISIBLY CHANGES.
+
+    The server render and the first client render have no data yet, so they
+    show the platform mark; once the brand read lands with a null logo, the
+    header shows the fallback. Spec 033 made those the SAME mark, and this pins
+    that they are the same ELEMENT — same src, alt and classes — so there is
+    nothing for a guest to watch swap. A difference here would be a flash on
+    every unbranded event page.
+  */
+  it("renders identical markup before and after an unbranded event resolves", async () => {
+    params = {};
+    const before = render(<HeaderEventMark />, { wrapper: Providers });
+    const unresolved = before.container.innerHTML;
+    before.unmount();
+
+    params = { slug: SLUG };
+    withBrand({ name: "MANJO 2026", logo_url: null });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const after = render(<HeaderEventMark />, {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(client.getQueryCache().getAll()[0]?.state.status).toBe("success"),
+    );
+
+    expect(after.container.innerHTML).toBe(unresolved);
+  });
+
+  // R6: at 360px the listing's row (mark, Events tab, Help) overflows by ~52px
+  // with the mark uncapped. The cap applies below `sm` only.
+  it("caps the mark's width on narrow screens", () => {
+    params = {};
+    render(<HeaderEventMark />, { wrapper: Providers });
+
+    const mark = screen.getByRole("img", { name: "Manjo" });
+    expect(mark).toHaveClass("max-w-28");
+    expect(mark).toHaveClass("sm:max-w-none");
+    expect(mark).toHaveClass("h-13.75");
   });
 
   /*
@@ -92,12 +143,12 @@ describe("HeaderEventMark", () => {
   */
   it("shows the platform mark where no event is named", async () => {
     params = {};
-    withBrand({ name: "JIVE 2026", logo_url: "https://cdn.example/l.png" });
+    withBrand({ name: "MANJO 2026", logo_url: "https://cdn.example/l.png" });
     render(<HeaderEventMark />, { wrapper: Providers });
 
-    expect(screen.getByRole("img", { name: "JIVE" })).toHaveAttribute(
+    expect(screen.getByRole("img", { name: "Manjo" })).toHaveAttribute(
       "src",
-      "/brand/jive-logo-white.png",
+      "/brand/manjo.png",
     );
   });
 
@@ -105,12 +156,12 @@ describe("HeaderEventMark", () => {
   // written about — the criterion speaks of the SETTLED state precisely because
   // this render exists and is correct.
   it("shows the platform mark before the event resolves", () => {
-    withBrand({ name: "JIVE 2026", logo_url: "https://cdn.example/l.png" });
+    withBrand({ name: "MANJO 2026", logo_url: "https://cdn.example/l.png" });
     render(<HeaderEventMark />, { wrapper: Providers });
 
-    expect(screen.getByRole("img", { name: "JIVE" })).toHaveAttribute(
+    expect(screen.getByRole("img", { name: "Manjo" })).toHaveAttribute(
       "src",
-      "/brand/jive-logo-white.png",
+      "/brand/manjo.png",
     );
   });
 
@@ -121,7 +172,7 @@ describe("HeaderEventMark", () => {
     render(<HeaderEventMark />, { wrapper: Providers });
 
     await waitFor(() =>
-      expect(screen.getByRole("img", { name: "JIVE" })).toBeInTheDocument(),
+      expect(screen.getByRole("img", { name: "Manjo" })).toBeInTheDocument(),
     );
   });
 });

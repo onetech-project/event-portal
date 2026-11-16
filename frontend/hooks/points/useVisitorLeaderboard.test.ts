@@ -32,7 +32,7 @@ const entry = (rank: number, username: string): PublicEntry => ({
 });
 
 const initial: PublicBoard = {
-  event: { id: "ev-1", name: "JIVE", slug: "jive", logo_url: "" },
+  event: { id: "ev-1", name: "MANJO", slug: "manjo", logo_url: "" },
   ends_at: "2026-09-21T15:00:00Z",
   mission: { points_per_upload: "100", enabled: true },
   entries: [entry(1, "Dotmod"), entry(2, "OXVA")],

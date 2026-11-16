@@ -42,9 +42,9 @@ function row(overrides: Partial<StorySubmissionRow> = {}): StorySubmissionRow {
     id: "sub-1",
     submitted_at: "2026-09-18T10:12:41Z",
     visitor_name: "Ahmad Razif",
-    username: "Jivester_23",
+    username: "Manjoster_23",
     email: "ahmad@example.com",
-    story_link: "https://instagram.com/stories/jive.expo/1",
+    story_link: "https://instagram.com/stories/manjo.expo/1",
     points_awarded: "100",
     proofs: ["follow_event", "follow_platform", "story"],
     ...overrides,
@@ -81,14 +81,14 @@ describe("StorySubmissionsTable", () => {
   it("names the visitor, what the claim was worth, and how many proofs", () => {
     render(<StorySubmissionsTable submissions={page([row()])} query="" />);
 
-    expect(screen.getByText("Jivester_23")).toBeInTheDocument();
+    expect(screen.getByText("Manjoster_23")).toBeInTheDocument();
     expect(screen.getByText("ahmad@example.com")).toBeInTheDocument();
     expect(screen.getByText("+100")).toBeInTheDocument();
     // ONE button for the set, not one per proof (clarified 2026-09-16): all
     // three opened the same dialog, so two of them did nothing the first did
     // not. It names the visitor, because several rows share a page.
     expect(
-      screen.getByRole("button", { name: /View the proofs from Jivester_23/ }),
+      screen.getByRole("button", { name: /View the proofs from Manjoster_23/ }),
     ).toBeInTheDocument();
   });
 
@@ -141,7 +141,7 @@ describe("StorySubmissionsTable", () => {
 
     await waitFor(() =>
       expect(copy).toHaveBeenCalledWith(
-        "https://instagram.com/stories/jive.expo/1",
+        "https://instagram.com/stories/manjo.expo/1",
       ),
     );
   });
@@ -156,7 +156,7 @@ describe("StorySubmissionsTable", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Delete the submission from Jivester_23",
+        name: "Delete the submission from Manjoster_23",
       }),
     );
 
@@ -164,7 +164,7 @@ describe("StorySubmissionsTable", () => {
     expect(within(dialog).getByText("Delete Point?")).toBeInTheDocument();
     expect(
       within(dialog).getByText(
-        "This will deduct 100 points from Jivester_23 total score and cannot be undone.",
+        "This will deduct 100 points from Manjoster_23 total score and cannot be undone.",
       ),
     ).toBeInTheDocument();
 
@@ -187,7 +187,7 @@ describe("StorySubmissionsTable", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Delete the submission from Jivester_23",
+        name: "Delete the submission from Manjoster_23",
       }),
     );
     fireEvent.click(
@@ -219,7 +219,7 @@ describe("StorySubmissionsTable", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Delete the submission from Jivester_23",
+        name: "Delete the submission from Manjoster_23",
       }),
     );
     fireEvent.click(
@@ -251,7 +251,7 @@ describe("StorySubmissionsTable", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Delete the submission from Jivester_23",
+        name: "Delete the submission from Manjoster_23",
       }),
     );
     fireEvent.click(

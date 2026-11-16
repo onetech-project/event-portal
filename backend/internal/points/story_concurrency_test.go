@@ -80,7 +80,7 @@ func TestTenSimultaneousClaimsAgainstOneRemainingAllowanceCreditOne(t *testing.T
 	// the allowance said, and this test would pass while proving nothing.
 	links := make([]string, len(sets))
 	for i := range links {
-		links[i] = fmt.Sprintf("https://instagram.com/stories/jive.expo/rush-%d", i)
+		links[i] = fmt.Sprintf("https://instagram.com/stories/manjo.expo/rush-%d", i)
 	}
 
 	credited := submitConcurrently(t, f, sets, links)
@@ -97,7 +97,7 @@ func TestTwoSimultaneousClaimsOfOneStoryCreditOne(t *testing.T) {
 	f.storySettings(t, "100", 5)
 	sets := f.mintSets(t, 2)
 
-	one := "https://instagram.com/stories/jive.expo/324"
+	one := "https://instagram.com/stories/manjo.expo/324"
 	credited := submitConcurrently(t, f, sets, []string{one, one})
 
 	assert.Equal(t, 1, credited, "one story was claimed twice")

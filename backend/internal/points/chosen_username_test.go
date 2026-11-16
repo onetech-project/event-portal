@@ -49,11 +49,11 @@ func standingOf(t *testing.T, page points.LeaderboardPage, email string) points.
 
 func TestAChosenNameWinsOnTheBoardAndSaysItWasChosen(t *testing.T) {
 	f := newFixture(t, &noRanking{})
-	f.handleFor(t, f.email, "jive_00000001")
+	f.handleFor(t, f.email, "manjo_00000001")
 	f.creditAt(t, f.email, "50", at(1))
 
 	before := standingOf(t, f.board(t, "", 20, 0), f.email)
-	assert.Equal(t, "jive_00000001", before.Username)
+	assert.Equal(t, "manjo_00000001", before.Username)
 	assert.False(t, before.UsernameChosen, "a default handle is not a chosen name")
 
 	f.chooseName(t, f.email, "Arjuna")
@@ -67,7 +67,7 @@ func TestAChosenNameWinsInTheTableAndIsSearchable(t *testing.T) {
 	// Four competitors so the fixture's visitor lands in the TABLE, which is the
 	// ledger path rather than the podium's handle lookup.
 	f := newFixture(t, &noRanking{})
-	f.handleFor(t, f.email, "jive_00000001")
+	f.handleFor(t, f.email, "manjo_00000001")
 	f.competitors(t, 3)
 	f.creditAt(t, f.email, "1", at(1))
 	f.chooseName(t, f.email, "Arjuna")
@@ -82,7 +82,7 @@ func TestAChosenNameWinsInTheTableAndIsSearchable(t *testing.T) {
 
 func TestTheLedgerShowsTheChosenName(t *testing.T) {
 	f := newFixture(t, &noRanking{})
-	f.handleFor(t, f.email, "jive_00000001")
+	f.handleFor(t, f.email, "manjo_00000001")
 	f.creditAt(t, f.email, "5", at(1))
 	f.chooseName(t, f.email, "Arjuna")
 

@@ -127,4 +127,13 @@ describe("LogoUpload", () => {
       "https://cdn.example/logo.png",
     );
   });
+
+  // Spec 033 FR-018: leaving it empty is a choice the organiser makes knowing
+  // what shows instead — the platform's Manjo mark, on every surface the
+  // guidance already lists.
+  it("says what an event without a logo shows", () => {
+    render(<LogoUpload eventId="e-1" currentUrl={null} />);
+
+    expect(screen.getByText(/without a logo.*Manjo/i)).toBeInTheDocument();
+  });
 });

@@ -33,7 +33,7 @@ const sales = page<TenantSale>([
     amount: "320000.00",
     points: "250",
     email: "ada@example.com",
-    username: "jive_04812345",
+    username: "manjo_04812345",
     has_receipt: true,
   },
 ]);
@@ -66,7 +66,7 @@ describe("TenantDetailTabs", () => {
       <TenantDetailTabs query="" tenantID="t1" sales={sales} staff={staff} />,
     );
 
-    expect(await screen.findByText("jive_04812345")).toBeInTheDocument();
+    expect(await screen.findByText("manjo_04812345")).toBeInTheDocument();
   });
 
   it("switches to the team roster", async () => {

@@ -88,7 +88,7 @@
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
 
-  /* JIVE booking-step palette. Held as tokens rather than inline hex so the
+  /* Manjo booking-step palette. Held as tokens rather than inline hex so the
      brand can move in one place; --primary above stays the neutral shadcn
      default that the admin surfaces are built on. */
   --color-brand: var(--brand);
@@ -110,7 +110,7 @@
 }
 
 :root {
-  /* JIVE booking-step palette, taken from the Figma booking frames. */
+  /* Manjo booking-step palette, taken from the Figma booking frames. */
   /* Two accents that are NOT the brand, and must not be.
      ─────────────────────────────────────────────────────────────────────────
      `--brand` above is the EVENT's, replaced at runtime by whatever colour an
@@ -344,7 +344,7 @@
    * and username dialogs are portalled to `<body>`, and tokens declared on the
    * page's wrapper would never reach them.
    *
-   * The crimson and the ground are the JIVE design's own, not an event's brand:
+   * The crimson and the ground are the Manjo design's own, not an event's brand:
    * this route group injects no brand colour, and the cyan that marks second
    * and third place is `--highlight` at `:root`, shared with the staff podium.
    *

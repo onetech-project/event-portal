@@ -39,7 +39,7 @@ globalThis.EventSource = FakeEventSource;
 const replace = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
-  usePathname: () => "/events/jive-2026/leaderboard",
+  usePathname: () => "/events/manjo-2026/leaderboard",
   useSearchParams: () => new URLSearchParams(),
 }));
 
@@ -75,7 +75,7 @@ function standing(overrides: Partial<VisitorStanding> = {}): VisitorStanding {
       used_today: 0,
       daily_limit: 5,
       accounts: {
-        follow_event: "jive.expo",
+        follow_event: "manjo.expo",
         follow_platform: "manjoindonesia",
         platform_name: "Manjo",
       },
@@ -98,8 +98,8 @@ function board(count: number): PublicBoard {
   return {
     event: {
       id: "event-1",
-      name: "JIVE 2026",
-      slug: "jive-2026",
+      name: "MANJO 2026",
+      slug: "manjo-2026",
       logo_url: "",
     },
     ends_at: "2026-10-01T00:00:00Z",
@@ -165,7 +165,7 @@ describe("LeaderboardExperience", () => {
     show(
       <LeaderboardExperience
         initial={board(5)}
-        slug="jive-2026"
+        slug="manjo-2026"
         startOnBoard
       />,
     );
@@ -177,7 +177,7 @@ describe("LeaderboardExperience", () => {
       window.history.pushState(
         null,
         "",
-        "/events/jive-2026/leaderboard?view=board",
+        "/events/manjo-2026/leaderboard?view=board",
       );
     });
     // …and any render afterwards puts it right.
@@ -190,7 +190,7 @@ describe("LeaderboardExperience", () => {
     expect(replace).toHaveBeenLastCalledWith(
       null,
       "",
-      "/events/jive-2026/leaderboard",
+      "/events/manjo-2026/leaderboard",
     );
   });
 
@@ -201,7 +201,7 @@ describe("LeaderboardExperience", () => {
     show(
       <LeaderboardExperience
         initial={board(5)}
-        slug="jive-2026"
+        slug="manjo-2026"
         startOnBoard
       />,
     );
@@ -213,7 +213,7 @@ describe("LeaderboardExperience", () => {
     expect(replace).toHaveBeenCalledWith(
       null,
       "",
-      "/events/jive-2026/leaderboard",
+      "/events/manjo-2026/leaderboard",
     );
 
     // And nothing later drags it back to the intro.
@@ -226,7 +226,7 @@ describe("LeaderboardExperience", () => {
   });
 
   it("leaves the address alone on a fresh arrival", () => {
-    show(<LeaderboardExperience initial={board(5)} slug="jive-2026" />);
+    show(<LeaderboardExperience initial={board(5)} slug="manjo-2026" />);
 
     expect(replace).not.toHaveBeenCalled();
   });
@@ -235,7 +235,7 @@ describe("LeaderboardExperience", () => {
     show(
       <LeaderboardExperience
         initial={board(20)}
-        slug="jive-2026"
+        slug="manjo-2026"
         startOnBoard
       />,
     );
@@ -252,7 +252,7 @@ describe("LeaderboardExperience", () => {
     show(
       <LeaderboardExperience
         initial={board(5)}
-        slug="jive-2026"
+        slug="manjo-2026"
         startOnBoard
       />,
     );
@@ -260,7 +260,7 @@ describe("LeaderboardExperience", () => {
     fireEvent.click(screen.getByRole("button", { name: "COME JOIN US!" }));
 
     expect(
-      await screen.findByText("Welcome to the JIVE Challenge!"),
+      await screen.findByText("Welcome to the Manjo Challenge!"),
     ).toBeInTheDocument();
   });
 
@@ -268,19 +268,19 @@ describe("LeaderboardExperience", () => {
     show(
       <LeaderboardExperience
         initial={board(5)}
-        slug="jive-2026"
+        slug="manjo-2026"
         startOnBoard
         openIdentify
       />,
     );
 
     expect(
-      await screen.findByText("Welcome to the JIVE Challenge!"),
+      await screen.findByText("Welcome to the Manjo Challenge!"),
     ).toBeInTheDocument();
     expect(replace).toHaveBeenCalledWith(
       null,
       "",
-      "/events/jive-2026/leaderboard",
+      "/events/manjo-2026/leaderboard",
     );
   });
 
@@ -288,7 +288,7 @@ describe("LeaderboardExperience", () => {
     show(
       <LeaderboardExperience
         initial={board(5)}
-        slug="jive-2026"
+        slug="manjo-2026"
         initialStanding={standing()}
         startOnBoard
       />,
@@ -299,7 +299,7 @@ describe("LeaderboardExperience", () => {
     expect(screen.getByText("YOUR TOTAL POINTS")).toBeInTheDocument();
     expect(screen.getByRole("link")).toHaveAttribute(
       "href",
-      "/events/jive-2026/leaderboard/mission",
+      "/events/manjo-2026/leaderboard/mission",
     );
     // The board marks their own place, and nobody else's.
     const podium = screen.getByRole("list", { name: /top three/i });
@@ -314,7 +314,7 @@ describe("LeaderboardExperience", () => {
     show(
       <LeaderboardExperience
         initial={board(5)}
-        slug="jive-2026"
+        slug="manjo-2026"
         // Read as third; the board below has this entry fifth.
         initialStanding={standing({ entry_id: "entry-5", rank: 3 })}
         startOnBoard
@@ -343,7 +343,7 @@ describe("LeaderboardExperience", () => {
     show(
       <LeaderboardExperience
         initial={board(5)}
-        slug="jive-2026"
+        slug="manjo-2026"
         initialStanding={standing({ entry_id: "entry-99" })}
         startOnBoard
       />,
@@ -382,7 +382,7 @@ describe("LeaderboardExperience", () => {
     show(
       <LeaderboardExperience
         initial={board(5)}
-        slug="jive-2026"
+        slug="manjo-2026"
         // Third on 300, which is what the board below says too.
         initialStanding={standing({ points: "300" })}
         startOnBoard
@@ -455,7 +455,7 @@ describe("LeaderboardExperience", () => {
       <QueryClientProvider client={client}>
         <LeaderboardExperience
           initial={board(5)}
-          slug="jive-2026"
+          slug="manjo-2026"
           // Off the board, so the READ is what the card shows — see above.
           initialStanding={standing({ entry_id: "entry-99", points: "500" })}
           startOnBoard
@@ -479,7 +479,7 @@ describe("LeaderboardExperience", () => {
     show(
       <LeaderboardExperience
         initial={board(0)}
-        slug="jive-2026"
+        slug="manjo-2026"
         startOnBoard
       />,
     );

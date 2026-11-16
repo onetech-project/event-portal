@@ -17,7 +17,7 @@ const onIdentify = vi.hoisted(() => vi.fn());
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh, push: vi.fn(), replace: vi.fn() }),
-  usePathname: () => "/events/jive-2026/leaderboard",
+  usePathname: () => "/events/manjo-2026/leaderboard",
   useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock("@/services/points/visitor/change-username", () => ({

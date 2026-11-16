@@ -203,14 +203,13 @@ describe("DatePicker, as a single date and time", () => {
     );
     await open(user, /27\/08\/2026/);
 
-    const grid = await screen.findByRole("grid");
-    const august30 = within(grid)
-      .getAllByRole("button")
-      .find(
-        (d) =>
-          d.textContent === "30" && d.getAttribute("data-outside") === null,
-      );
-    await user.click(august30!);
+    // By the day's full label, through `day` above: the August grid opens with
+    // July 26–31, and this used to find the "30" by `data-outside` on the
+    // BUTTON — an attribute the button does not carry, so it clicked July 30th.
+    // It passed only while the calendar opened on today's month instead of the
+    // value's, and November 2026 has no leading 30th.
+    await screen.findByRole("grid");
+    await user.click(within(day("30", "August")).getByRole("button"));
 
     expect(onChange).toHaveBeenCalledWith("2026-08-30T18:00");
   });
@@ -581,5 +580,153 @@ describe("DatePicker, with presets", () => {
     fireEvent.click(screen.getByRole("button"));
 
     expect(document.querySelector("[data-slot='date-presets']")).toBeNull();
+  });
+});
+
+/**
+ * ═════════════════════════════════════════════════════════════════════════════
+ * THE CALENDAR OPENS WHERE THE READER'S DATE IS, NOT ON TODAY.
+ *
+ * react-day-picker opens on the CURRENT month unless told otherwise, and this
+ * component never told it. So a stored date months away opened on today's month
+ * and the reader had to page back to their own value — and every test above that
+ * names a September day passed only while "today" WAS September 2026. On
+ * 2026-11-11 fourteen of them failed at once, here and in the leaderboard's
+ * event-time dialog, which renders this component.
+ *
+ * The clock is PINNED in this block, to a "today" deliberately far from every
+ * date the cases use, so the rule is asserted rather than coincided with:
+ *
+ *   1. a stored value — the range's start, else its end — names the month;
+ *   2. with none, a bound that today lies outside of names it — the event a
+ *      duration must sit inside is the month the reader has come to pick in;
+ *   3. otherwise today, the library's own default.
+ * ═════════════════════════════════════════════════════════════════════════════
+ */
+describe("DatePicker, the month it opens on", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function pinToday() {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 11, 10, 0)); // 11 November 2026
+  }
+
+  it("opens a single picker on its stored value's month", () => {
+    pinToday();
+    openSingle({ value: "2026-08-27T18:00" });
+
+    expect(day("27", "August")).toBeInTheDocument();
+  });
+
+  it("opens a range picker on its start's month", () => {
+    pinToday();
+    openRange({ start: "2026-03-20T09:00", end: "2026-03-22T17:30" });
+
+    expect(day("20", "March")).toBeInTheDocument();
+  });
+
+  it("opens a range with only an end on the end's month", () => {
+    pinToday();
+    openRange({ start: "", end: "2026-05-14T17:00" });
+
+    expect(day("14", "May")).toBeInTheDocument();
+  });
+
+  it("opens on the upper bound's month when the bounds are all in the past", () => {
+    pinToday();
+    openSingle({ value: "", min: "2026-09-10", max: "2026-09-20" });
+
+    expect(day("20", "September")).toBeInTheDocument();
+  });
+
+  // In a LATER year on purpose — which only works since the calendar was given
+  // an `endMonth` (see the block below).
+  it("opens on the lower bound's month when the bounds are all in the future", () => {
+    pinToday();
+    openSingle({ value: "", min: "2027-02-10", max: "2027-02-20" });
+
+    expect(day("10", "February")).toBeInTheDocument();
+  });
+
+  it("opens on today when there is no value and today is within the bounds", () => {
+    pinToday();
+    openSingle({ value: "", min: "2026-10-01", max: "2026-12-31" });
+
+    expect(day("11", "November")).toBeInTheDocument();
+  });
+
+  it("opens on today when there is nothing to go by", () => {
+    pinToday();
+    openSingle({ value: "" });
+
+    expect(day("11", "November")).toBeInTheDocument();
+  });
+});
+
+/**
+ * ═════════════════════════════════════════════════════════════════════════════
+ * THE CALENDAR REACHES PAST THIS YEAR.
+ *
+ * With the dropdown caption and no `endMonth`, react-day-picker's navigation
+ * ENDS at December of the current year — its documented default is "the last
+ * 100 years". So from November 2026 nobody could pick a date in 2027 in any
+ * picker in the product, an event's own dates included: the next-month arrow
+ * stopped at December and the year dropdown had no 2027 in it. It went unseen
+ * while every event being set up fell inside the current year.
+ *
+ * The rule: at least five years past the current one, and further still when a
+ * stored date or a bound lies beyond that — a value the reader must be able to
+ * SEE is never outside the range they can navigate.
+ * ═════════════════════════════════════════════════════════════════════════════
+ */
+describe("DatePicker, how far ahead it reaches", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function pinToday() {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 11, 10, 0)); // 11 November 2026
+  }
+
+  function yearOptions(): string[] {
+    const years = screen.getByRole("combobox", { name: /year/i });
+    return within(years)
+      .getAllByRole("option")
+      .map((option) => option.textContent ?? "");
+  }
+
+  it("offers five years past the current one when nothing later is stored", () => {
+    pinToday();
+    openSingle({ value: "2026-09-15T09:00" });
+
+    expect(yearOptions()).toContain("2031");
+    expect(yearOptions()).not.toContain("2032");
+  });
+
+  it("opens on a stored value in a later year", () => {
+    pinToday();
+    openSingle({ value: "2027-03-05T10:00" });
+
+    expect(day("5", "March")).toBeInTheDocument();
+    expect(yearOptions()).toContain("2027");
+  });
+
+  it("reaches a stored value further out than five years", () => {
+    pinToday();
+    openSingle({ value: "2035-06-10T10:00" });
+
+    expect(day("10", "June")).toBeInTheDocument();
+    expect(yearOptions()).toContain("2035");
+  });
+
+  it("reaches a range's bounds further out than five years", () => {
+    pinToday();
+    openRange({ start: "", end: "", min: "2034-01-01", max: "2034-01-31" });
+
+    expect(day("15", "January")).toBeInTheDocument();
+    expect(yearOptions()).toContain("2034");
   });
 });

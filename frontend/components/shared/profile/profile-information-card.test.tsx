@@ -8,13 +8,13 @@ import { ProfileInformationCard } from "./profile-information-card";
 afterEach(cleanup);
 
 const admin: Profile = {
-  username: "ADMIN-JIVE",
+  username: "ADMIN-MANJO",
   display_name: "Sri Wahyuni",
   email: "sri@vapefest.my",
   role_id: 3,
   role: "Admin",
   scope_kind: "EVENT",
-  event_name: "JIVE Jakarta 2026",
+  event_name: "MANJO Jakarta 2026",
   password_changed_at: null,
 };
 
@@ -37,7 +37,7 @@ describe("ProfileInformationCard", () => {
     render(<ProfileInformationCard profile={admin} />);
 
     expect(screen.getByText("Username")).toBeInTheDocument();
-    expect(screen.getByText("ADMIN-JIVE")).toBeInTheDocument();
+    expect(screen.getByText("ADMIN-MANJO")).toBeInTheDocument();
   });
 
   it("shows the name, the email and the role", () => {
@@ -77,7 +77,7 @@ describe("ProfileInformationCard", () => {
   it("names the event an admin acts on", () => {
     render(<ProfileInformationCard profile={admin} />);
 
-    expect(screen.getByText("JIVE Jakarta 2026")).toBeInTheDocument();
+    expect(screen.getByText("MANJO Jakarta 2026")).toBeInTheDocument();
   });
 
   /**
@@ -98,7 +98,7 @@ describe("ProfileInformationCard", () => {
       />,
     );
 
-    expect(screen.queryByText("JIVE Jakarta 2026")).toBeNull();
+    expect(screen.queryByText("MANJO Jakarta 2026")).toBeNull();
     expect(screen.getByText("Super Admin")).toBeInTheDocument();
   });
 

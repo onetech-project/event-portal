@@ -133,8 +133,8 @@ function Harness({
       </button>
       <TermsDialog
         eventId={EVENT_ID}
-        eventSlug="jive-2026"
-        eventName="Jive Indonesia 2026"
+        eventSlug="manjo-2026"
+        eventName="Manjo Indonesia 2026"
         lines={LINES}
         open={open}
         onOpenChange={setOpen}

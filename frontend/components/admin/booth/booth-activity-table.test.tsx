@@ -38,7 +38,7 @@ const award = (over: Partial<BoothAward> = {}): BoothAward => ({
   created_at: "2026-09-05T10:00:00Z",
   points: "250",
   email: "ada@example.com",
-  username: "jive_04812345",
+  username: "manjo_04812345",
   ...over,
 });
 
@@ -87,7 +87,7 @@ describe("BoothActivityTable", () => {
     );
 
     const table = await screen.findByRole("table");
-    expect(within(table).getByText("jive_04812345")).toBeInTheDocument();
+    expect(within(table).getByText("manjo_04812345")).toBeInTheDocument();
     expect(within(table).getByText("ada@example.com")).toBeInTheDocument();
   });
 
@@ -105,7 +105,7 @@ describe("BoothActivityTable", () => {
 
     expect(
       await screen.findByRole("button", {
-        name: "Remove the award for jive_04812345",
+        name: "Remove the award for manjo_04812345",
       }),
     ).toBeInTheDocument();
     expect(
@@ -166,7 +166,7 @@ describe("BoothActivityTable", () => {
       <BoothActivityTable
         boothID="b1"
         query=""
-        awards={page([award({ points: "250", username: "jive_04812345" })])}
+        awards={page([award({ points: "250", username: "manjo_04812345" })])}
       />,
     );
 
@@ -178,7 +178,7 @@ describe("BoothActivityTable", () => {
     // A confirmation that says only "are you sure?" asks the reader to trust
     // they pressed the right bin. This one restates the consequence.
     expect(dialog.textContent).toContain("250");
-    expect(dialog.textContent).toContain("jive_04812345");
+    expect(dialog.textContent).toContain("manjo_04812345");
     expect(dialog.textContent).toContain("deducts");
   });
 

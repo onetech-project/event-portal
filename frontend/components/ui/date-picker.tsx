@@ -204,6 +204,8 @@ export function DatePicker(props: DatePickerProps) {
           <Calendar
             mode="single"
             selected={parseDateTimeLocal(props.value) ?? undefined}
+            defaultMonth={openingMonth(props.value, props.min, props.max)}
+            endMonth={lastReachableMonth(props.value, props.min, props.max)}
             captionLayout="dropdown"
             // Same matcher as the range variant below. A value ALREADY outside
             // the bounds still renders as selected — bounds constrain what can
@@ -236,6 +238,17 @@ export function DatePicker(props: DatePickerProps) {
                   }
                 : undefined
             }
+            defaultMonth={openingMonth(
+              props.start || props.end,
+              props.min,
+              props.max,
+            )}
+            endMonth={lastReachableMonth(
+              props.start,
+              props.end,
+              props.min,
+              props.max,
+            )}
             captionLayout="dropdown"
             // `before`/`after` is react-day-picker's own matcher shape,
             // verified 2026-09-12 against v10. Omitting a bound leaves that
@@ -431,6 +444,72 @@ function PresetColumn({
  * present, which is what caught this before it shipped.
  * ═════════════════════════════════════════════════════════════════════════════
  */
+/**
+ * The month the calendar OPENS on.
+ *
+ * react-day-picker opens on the CURRENT month unless given `defaultMonth`, and
+ * this component used to give it nothing — so a stored date months away opened
+ * on today's month, and the reader had to page back to the value they came to
+ * change. It went unnoticed because "today" was the month every test used; the
+ * day the clock moved on, fourteen tests failed at once (2026-11-11).
+ *
+ * In order:
+ *   1. the stored value (a range passes its start, else its end);
+ *   2. with none, the bound today lies OUTSIDE of — an event's window is the
+ *      month the reader has come to pick in, and opening anywhere else shows a
+ *      grid of disabled days;
+ *   3. otherwise undefined: today, the library's own default.
+ *
+ * `defaultMonth`, not `month`: the reader still pages freely. The popover's
+ * content mounts on each open, so this is re-read every time it opens.
+ */
+function openingMonth(
+  value: string,
+  min?: string,
+  max?: string,
+): Date | undefined {
+  const selected = value ? parseDateTimeLocal(value) : null;
+  if (selected) return selected;
+  const now = new Date();
+  if (min && now < startOfDay(min)) return startOfDay(min);
+  if (max && now > endOfDay(max)) return startOfDay(max);
+  return undefined;
+}
+
+/**
+ * How many years past the current one the calendar can always reach.
+ *
+ * Events are set up months ahead, and a duration or a sales window sits inside
+ * an event, so five years is generous for anything this product schedules —
+ * while keeping the year dropdown a list a reader can scan.
+ */
+const YEARS_AHEAD = 5;
+
+/**
+ * The LAST month the calendar can navigate to (react-day-picker's `endMonth`).
+ *
+ * With the dropdown caption and no `endMonth`, react-day-picker ends navigation
+ * at December of the CURRENT year — its documented default is "the last 100
+ * years". So from late in a year, nobody could pick a date in the next one in
+ * any picker in the product: the next-month arrow stopped at December and the
+ * year dropdown had no next year in it (found 2026-11-11, with 2027 out of
+ * reach for every event's own dates).
+ *
+ * At least `YEARS_AHEAD` past the current year, and further when any stored
+ * date or bound lies beyond that — a value the reader must be able to SEE is
+ * never outside the range they can navigate, and `openingMonth` may open on it.
+ * The earliest month keeps the library's default, a hundred years back.
+ */
+function lastReachableMonth(...dates: (string | undefined)[]): Date {
+  let last = new Date(new Date().getFullYear() + YEARS_AHEAD, 11, 1);
+  for (const date of dates) {
+    if (!date) continue;
+    const day = startOfDay(date);
+    if (day > last) last = new Date(day.getFullYear(), day.getMonth(), 1);
+  }
+  return last;
+}
+
 function boundsMatcher(min?: string, max?: string) {
   const matchers: ({ before: Date } | { after: Date })[] = [];
   if (min) matchers.push({ before: startOfDay(min) });

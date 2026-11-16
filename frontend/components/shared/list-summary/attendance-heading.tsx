@@ -10,7 +10,7 @@ import { formatPeriodLabel } from "@/lib/format/date-time-local";
  * A deliberate deviation from FR-240, which puts filters inside the table's own
  * header and keeps search, ticket type, scanner and status there. The range is
  * different in kind: it changes what the CAPTION claims. "Total Registrations —
- * JIVE Jakarta — 3 Sep – 10 Sep" is a sentence about the whole page, and a
+ * MANJO Jakarta — 3 Sep – 10 Sep" is a sentence about the whole page, and a
  * control that rewrites a sentence belongs beside the sentence rather than two
  * sections below it, where the reader would have to connect them.
  * ═════════════════════════════════════════════════════════════════════════════

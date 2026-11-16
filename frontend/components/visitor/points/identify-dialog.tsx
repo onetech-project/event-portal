@@ -91,7 +91,7 @@ export function IdentifyDialog({
       >
         <div className="flex flex-col gap-2 text-center">
           <DialogTitle className="text-[18px] font-bold text-foreground">
-            Welcome to the JIVE Challenge!
+            Welcome to the Manjo Challenge!
           </DialogTitle>
           <DialogDescription className="text-[13px] leading-[19.5px] text-muted-foreground">
             Enter the email address associated with your e-ticket

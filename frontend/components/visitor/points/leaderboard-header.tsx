@@ -11,12 +11,14 @@ import { EventMark } from "@/components/layout/event-mark";
  * with their own event handlers, and taking them as children keeps this one
  * free of the directive.
  *
- * ## The mark is shared, and the fallback changed (spec 031 FR-007, FR-008)
+ * ## The mark is shared, and the fallback is the Manjo mark (spec 033 FR-006)
  *
- * An event with no brand logo used to get its NAME as bare text. That read as a
- * styling lapse rather than as "this event has no logo", and it disagreed with
- * every other event-scoped surface — so the rule lives in `EventMark` now, and
- * the fallback is an icon mark WITH the name beside it.
+ * An event with no brand logo used to get its NAME as bare text, then (spec
+ * 031 FR-007) a ticket glyph beside the name. The rule lives in `EventMark`,
+ * shared with every other surface that wears a logo, and since spec 033 the
+ * fallback is the platform's Manjo mark ALONE. An unbranded venue screen
+ * therefore no longer names its event in this bar — accepted in the 2026-11-11
+ * clarification; an organiser who wants it named uploads a logo.
  *
  * `EventMark` renders a plain `<img>` for the same reason this file used to say
  * so itself: the logo is served by the object store under an address

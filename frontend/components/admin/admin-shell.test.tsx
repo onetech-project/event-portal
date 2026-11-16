@@ -154,15 +154,20 @@ describe("AdminShell", () => {
 
   /**
    * An event that has not uploaded a logo is ORDINARY, not an error — it gets
-   * the generic mark, exactly as the Super Admin's console does.
+   * the platform's Manjo mark, exactly as the Super Admin's console does and as
+   * every guest surface does (spec 033 FR-007, FR-010). It was a store glyph
+   * the rail drew on its own until the sidebar joined the shared `EventMark`.
    */
-  it("falls back to the generic mark when there is no logo", () => {
+  it("falls back to the Manjo mark when there is no logo", () => {
     render(
       <AdminShell logoUrl={null}>
         <p>body</p>
       </AdminShell>,
     );
 
-    expect(screen.queryAllByRole("img").length).toBe(0);
+    expect(screen.getByRole("img", { name: "Manjo" })).toHaveAttribute(
+      "src",
+      "/brand/manjo.png",
+    );
   });
 });

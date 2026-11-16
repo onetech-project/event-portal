@@ -35,14 +35,14 @@ describe("AttendanceHeading", () => {
   it("names the event and the applied window", () => {
     render(
       <AttendanceHeading
-        eventName="JIVE Jakarta"
+        eventName="MANJO Jakarta"
         start="2026-09-03"
         end="2026-09-10"
       />,
     );
 
     expect(caption()).toBe(
-      "Total Registrations — JIVE Jakarta — 3 Sep – 10 Sep",
+      "Total Registrations — MANJO Jakarta — 3 Sep – 10 Sep",
     );
   });
 
@@ -65,15 +65,15 @@ describe("AttendanceHeading", () => {
   /** No range applied still names a period — the caption is a sentence. */
   it("names the current month when no range is applied", () => {
     const now = new Date();
-    render(<AttendanceHeading eventName="JIVE Jakarta" />);
+    render(<AttendanceHeading eventName="MANJO Jakarta" />);
 
     expect(caption()).toContain(String(now.getFullYear()));
-    expect(caption()).toContain("JIVE Jakarta");
+    expect(caption()).toContain("MANJO Jakarta");
   });
 
   /** The picker is IN the header, which is the deviation FR-264 records. */
   it("carries the date picker beside the caption", () => {
-    render(<AttendanceHeading eventName="JIVE Jakarta" />);
+    render(<AttendanceHeading eventName="MANJO Jakarta" />);
 
     expect(screen.getByText("All dates")).toBeInTheDocument();
   });

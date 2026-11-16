@@ -51,7 +51,7 @@ describe("useStaffWorkspacePrefix", () => {
     expect(useStaffWorkspacePrefix()).toBe("/gate-keeper");
   });
 
-  it.each(["/", "/events/jive-2026", "/admin-ish", "/api/admin"])(
+  it.each(["/", "/events/manjo-2026", "/admin-ish", "/api/admin"])(
     "refuses %s rather than guessing",
     (path) => {
       at(path);

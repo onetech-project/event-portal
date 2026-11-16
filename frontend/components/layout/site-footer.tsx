@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { SocialRow } from "@/components/layout/social-row";
 
 /**
- * The guest-facing JIVE footer on the dark brand bar. Admin screens do not use
+ * The guest-facing Manjo footer on the dark brand bar. Admin screens do not use
  * it — they have their own chrome.
  *
  * Spec 024 removed the hardcoded operator social row that used to live here. It
@@ -38,7 +38,7 @@ export function SiteFooter() {
     <footer className="mt-auto border-t bg-ink">
       <div className="mx-auto flex min-h-24.25 max-w-7xl flex-wrap items-center justify-between gap-4 px-8 py-8">
         <p className="text-sm font-medium text-white">
-          © {new Date().getFullYear()} Jive. All rights reserved.
+          © {new Date().getFullYear()} Manjo. All rights reserved.
         </p>
 
         {/* `null` is not a placeholder here, it is the component's own empty

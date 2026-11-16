@@ -52,7 +52,7 @@ export function ProofSlot({
   label: string;
   /**
    * The design's pink note beside the label — "Required" for the two following
-   * proofs, "Must tag Jive and Manjo" for the story (FR-043). It never replaces
+   * proofs, "Must tag <event> and Manjo" for the story (FR-043). It never replaces
    * the accessible one below: a proof whose note names a CONDITION is still
    * required, and a screen reader must hear that as well.
    */

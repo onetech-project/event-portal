@@ -6,6 +6,7 @@ import {
   createRegistrationEvent,
   currentTermsUpdatedAt,
   flushCache,
+  isoDaysFromNow,
   isoHoursFromNow,
   request,
   updateEvent,
@@ -1274,9 +1275,14 @@ test.describe("The leaderboard duration", () => {
       exactly how the first version of this test failed, reporting 200 where it
       expected a refusal.
     */
+    // The start is passed EXPLICITLY (the helper's own default, made visible)
+    // because the calendar now opens on it — see the assertion below.
+    const eventStart = isoDaysFromNow(30);
     const event = await createEvent(token, {
       slug: "uat-duration-bounds",
       name: "UAT duration bounds",
+      startDate: eventStart,
+      endDate: isoDaysFromNow(31),
     });
     const admin = await createEventAdmin(token, event.id);
     const adminToken = await staffLogin(admin.username, admin.password);
@@ -1301,24 +1307,47 @@ test.describe("The leaderboard duration", () => {
       page.getByRole("form", { name: /leaderboard duration/i }),
     ).toBeVisible();
 
-    // The Start calendar opens on today's month; the event is 30 days out, so
-    // today is a day this control must refuse.
     await page.locator("form button:has(svg.lucide-calendar)").first().click();
 
     /*
       MATCHED BY MONTH AS WELL AS NUMBER. A month grid carries its neighbours'
       leading and trailing days, so the number alone can find the SAME date in
       the previous month — which is also disabled here, and would pass this
-      assertion while proving nothing about today.
+      assertion while proving nothing about the day meant.
+    */
+    const cell = (date: Date) =>
+      page
+        .getByRole("gridcell")
+        .filter({ hasText: new RegExp(`^${date.getDate()}$`) })
+        .filter({
+          has: page.locator(
+            `button[aria-label*="${date.toLocaleString("en-US", { month: "long" })}"]`,
+          ),
+        })
+        .first();
+
+    /*
+      With no duration stored, the Start calendar opens on the EVENT's first
+      month, not on today's (fixed 2026-11-11: it used to open on today, so an
+      admin met a grid of refused days and had to page to their own event). The
+      event's first day is in view and selectable.
+    */
+    const start = new Date(eventStart);
+    await expect(cell(start).locator("button")).toBeEnabled();
+
+    /*
+      And TODAY — 30 days before the event — is refused. Reached through the
+      year and month dropdowns rather than "previous month", because 30 days
+      can cross two month boundaries (31 January → 2 March) or a year end.
     */
     const now = new Date();
-    const month = now.toLocaleString("en-US", { month: "long" });
-    const today = page
-      .getByRole("gridcell")
-      .filter({ hasText: new RegExp(`^${now.getDate()}$`) })
-      .filter({ has: page.locator(`button[aria-label*="${month}"]`) })
-      .first();
-    await expect(today.locator("button")).toBeDisabled();
+    await page
+      .getByRole("combobox", { name: /year/i })
+      .selectOption({ label: String(now.getFullYear()) });
+    await page
+      .getByRole("combobox", { name: /month/i })
+      .selectOption({ label: now.toLocaleString("en-US", { month: "short" }) });
+    await expect(cell(now).locator("button")).toBeDisabled();
   });
 
   /*

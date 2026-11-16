@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { BOOKING_STEPS } from "@/components/visitor/order/booking-steps";
 import { bookingStageFromPathname } from "./booking-stage";
 
-const SLUG = "jive-2026";
+const SLUG = "manjo-2026";
 const ORDER = "ORD-20260801-A1B2C3D4";
 
 describe("bookingStageFromPathname", () => {

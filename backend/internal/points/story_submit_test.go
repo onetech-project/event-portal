@@ -142,7 +142,7 @@ func TestAClaimedMissionCreditsTheConfiguredAwardWithNoStaffAuthor(t *testing.T)
 	f := newFixture(t, &noRanking{}).withPublishedEvent().withStore(t, false)
 	f.storySettings(t, "100", 5)
 
-	result, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/324")
+	result, err := f.submitStory(t, "https://instagram.com/stories/manjo.expo/324")
 	require.NoError(t, err)
 
 	assert.True(t, result.PointsAwarded.Equal(decimal.RequireFromString("100")))
@@ -166,11 +166,11 @@ func TestAClaimedMissionCreditsTheConfiguredAwardWithNoStaffAuthor(t *testing.T)
 func TestTheAwardIsTheSettingAtSubmissionAndDoesNotFollowLaterChanges(t *testing.T) {
 	f := newFixture(t, &noRanking{}).withPublishedEvent().withStore(t, false)
 	f.storySettings(t, "100", 5)
-	first, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/award-first")
+	first, err := f.submitStory(t, "https://instagram.com/stories/manjo.expo/award-first")
 	require.NoError(t, err)
 
 	f.storySettings(t, "250", 5)
-	second, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/award-second")
+	second, err := f.submitStory(t, "https://instagram.com/stories/manjo.expo/award-second")
 	require.NoError(t, err)
 
 	assert.True(t, first.PointsAwarded.Equal(decimal.RequireFromString("100")))
@@ -201,15 +201,15 @@ func TestTheDailyLimitRefusesTheClaimAfterIt(t *testing.T) {
 	// minting the third afterwards would never reach the submission this test
 	// is about.
 	third := f.mintProofs(t, f.email)
-	_, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/limit-1")
+	_, err := f.submitStory(t, "https://instagram.com/stories/manjo.expo/limit-1")
 	require.NoError(t, err)
-	_, err = f.submitStory(t, "https://instagram.com/stories/jive.expo/limit-2")
+	_, err = f.submitStory(t, "https://instagram.com/stories/manjo.expo/limit-2")
 	require.NoError(t, err)
 
 	_, err = f.svc.SubmitStory(context.Background(), f.eventID, f.email, points.SubmitStoryRequest{
 		// A link of its own, so what refuses this third claim is the ALLOWANCE
 		// and not the duplicate rule or a missing address.
-		Link: "https://instagram.com/stories/jive.expo/limit-3", Proofs: proofsOf(third),
+		Link: "https://instagram.com/stories/manjo.expo/limit-3", Proofs: proofsOf(third),
 	})
 
 	requireStoryRefusal(t, err, apperr.CodeStoryDailyLimitReached)
@@ -223,7 +223,7 @@ func TestSubmissionsSwitchedOffRefuseBeforeAnythingIsSpent(t *testing.T) {
 	f.storySettings(t, "100", 0)
 
 	_, err := f.svc.SubmitStory(context.Background(), f.eventID, f.email, points.SubmitStoryRequest{
-		Link: "https://instagram.com/stories/jive.expo/switched-off", Proofs: proofsOf(credentials),
+		Link: "https://instagram.com/stories/manjo.expo/switched-off", Proofs: proofsOf(credentials),
 	})
 
 	requireStoryRefusal(t, err, apperr.CodeStorySubmissionsOff)
@@ -235,7 +235,7 @@ func TestADuplicateStoryIsRefusedAndCostsNoAllowance(t *testing.T) {
 	// claim back, or a visitor loses a day's allowance to somebody else's link.
 	f := newFixture(t, &noRanking{}).withPublishedEvent().withStore(t, false)
 	f.storySettings(t, "100", 5)
-	link := "https://instagram.com/stories/jive.expo/324"
+	link := "https://instagram.com/stories/manjo.expo/324"
 	_, err := f.submitStory(t, link)
 	require.NoError(t, err)
 	spent := f.allowanceUsed(t)
@@ -307,7 +307,7 @@ func TestProofsBelongingToSomebodyElseCannotBeClaimed(t *testing.T) {
 
 	_, err := f.svc.SubmitStory(context.Background(), f.eventID, "someone.else@example.com",
 		points.SubmitStoryRequest{
-			Link:   "https://instagram.com/stories/jive.expo/someone-else",
+			Link:   "https://instagram.com/stories/manjo.expo/someone-else",
 			Proofs: proofsOf(credentials),
 		})
 
@@ -323,7 +323,7 @@ func TestAClaimWithTooFewProofsIsRefusedWhole(t *testing.T) {
 	credentials := f.mintProofs(t, f.email)
 
 	_, err := f.svc.SubmitStory(context.Background(), f.eventID, f.email, points.SubmitStoryRequest{
-		Link: "https://instagram.com/stories/jive.expo/too-few", Proofs: proofsOf(credentials)[:2],
+		Link: "https://instagram.com/stories/manjo.expo/too-few", Proofs: proofsOf(credentials)[:2],
 	})
 
 	requireStoryRefusal(t, err, apperr.CodeStoryProofMissing)
@@ -336,14 +336,14 @@ func TestAProofCannotBeClaimedTwice(t *testing.T) {
 	f.storySettings(t, "100", 5)
 	credentials := f.mintProofs(t, f.email)
 	_, err := f.svc.SubmitStory(context.Background(), f.eventID, f.email, points.SubmitStoryRequest{
-		Link: "https://instagram.com/stories/jive.expo/reclaim-first", Proofs: proofsOf(credentials),
+		Link: "https://instagram.com/stories/manjo.expo/reclaim-first", Proofs: proofsOf(credentials),
 	})
 	require.NoError(t, err)
 
 	// A DIFFERENT link, so the second claim is refused for reusing the PROOFS
 	// rather than for naming a story that has already been submitted.
 	_, err = f.svc.SubmitStory(context.Background(), f.eventID, f.email, points.SubmitStoryRequest{
-		Link: "https://instagram.com/stories/jive.expo/reclaim-second", Proofs: proofsOf(credentials),
+		Link: "https://instagram.com/stories/manjo.expo/reclaim-second", Proofs: proofsOf(credentials),
 	})
 
 	requireStoryRefusal(t, err, apperr.CodeStoryProofMissing)
@@ -374,7 +374,7 @@ func TestMintingRefusesAVisitorWhoCannotClaimBeforeTheyUpload(t *testing.T) {
 	// refusal, is the outcome this pre-check exists to prevent.
 	f := newFixture(t, &noRanking{}).withPublishedEvent().withStore(t, false)
 	f.storySettings(t, "100", 1)
-	_, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/store-off")
+	_, err := f.submitStory(t, "https://instagram.com/stories/manjo.expo/store-off")
 	require.NoError(t, err)
 
 	_, err = f.svc.MintStoryUploads(context.Background(), f.eventID, f.email,
@@ -405,7 +405,7 @@ func TestTheStoryCreditIsCountedByTheBoardAndTheStanding(t *testing.T) {
 	f := newFixture(t, &noRanking{}).withPublishedEvent().withStore(t, false)
 	f.storySettings(t, "100", 5)
 
-	_, err := f.submitStory(t, "https://instagram.com/stories/jive.expo/counted")
+	_, err := f.submitStory(t, "https://instagram.com/stories/manjo.expo/counted")
 	require.NoError(t, err)
 
 	standing := f.standing(t, f.email)
@@ -439,7 +439,7 @@ func TestAProofUnderTheLegacyFolderCanStillBeClaimed(t *testing.T) {
 	f.relayer(t, credentials, f.eventID)
 
 	result, err := f.svc.SubmitStory(context.Background(), f.eventID, f.email, points.SubmitStoryRequest{
-		Link: "https://instagram.com/stories/jive.expo/legacy", Proofs: proofsOf(credentials),
+		Link: "https://instagram.com/stories/manjo.expo/legacy", Proofs: proofsOf(credentials),
 	})
 
 	require.NoError(t, err)
@@ -455,7 +455,7 @@ func TestALegacyProofForAnotherEventIsRefused(t *testing.T) {
 	f.relayer(t, credentials, uuid.New())
 
 	_, err := f.svc.SubmitStory(context.Background(), f.eventID, f.email, points.SubmitStoryRequest{
-		Link: "https://instagram.com/stories/jive.expo/legacy-elsewhere", Proofs: proofsOf(credentials),
+		Link: "https://instagram.com/stories/manjo.expo/legacy-elsewhere", Proofs: proofsOf(credentials),
 	})
 
 	requireStoryRefusal(t, err, apperr.CodeStoryProofMissing)

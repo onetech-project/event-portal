@@ -20,8 +20,8 @@ import (
 
 func TestAnAddressThisApplicationAcceptsIsParsed(t *testing.T) {
 	for _, raw := range []string{
-		"https://instagram.com/stories/jive.expo/324",
-		"http://instagram.com/stories/jive.expo/324",
+		"https://instagram.com/stories/manjo.expo/324",
+		"http://instagram.com/stories/manjo.expo/324",
 		"https://wa.me/6285894311174",
 		"  https://example.com/a  ",
 		"https://example.com",
@@ -76,7 +76,7 @@ func TestTheSentinelSaysWHICHRuleFailed(t *testing.T) {
 func TestHostIsLowercasedWithoutItsWWW(t *testing.T) {
 	// Each caller trimming its own is how two of them come to disagree about
 	// whether `WWW.Instagram.com` matches.
-	host, err := weblink.Host("https://WWW.Instagram.com/jive")
+	host, err := weblink.Host("https://WWW.Instagram.com/manjo")
 	require.NoError(t, err)
 	assert.Equal(t, "instagram.com", host)
 
